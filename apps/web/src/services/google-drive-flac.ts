@@ -269,12 +269,48 @@ export async function listGoogleDriveFlacFiles(
   return entries;
 }
 
+export async function listPublicSharedDriveFlacFiles(
+  folderId: string,
+  apiBaseUrl = '',
+  authHeaders: Record<string, string> = {},
+  fetchFn: typeof fetch = globalThis.fetch.bind(globalThis)
+): Promise<DriveFlacEntry[]> {
+  const token = authHeaders['X-PMusic-Token'] ?? authHeaders['x-pmusic-token'];
+  const tokenQuery = token ? `?token=${encodeURIComponent(token)}` : '';
+  const url = `${apiBaseUrl.replace(/\/+$/, '')}/api/drive-list/${encodeURIComponent(folderId.trim())}${tokenQuery}`;
+  const res = await fetchFn(url, { headers: authHeaders });
+  if (res.status === 401 || res.status === 403) {
+    throw new Error('GDRIVE_PUBLIC_OR_AUTH_NEEDED');
+  }
+  if (!res.ok) {
+    throw new Error(`GDRIVE_HTTP_${res.status}`);
+  }
+  const data = (await res.json()) as { files?: Array<{ id: string; name: string }> };
+  return (data.files ?? []).map((f) =>
+    buildFlacEntry({ id: f.id, name: f.name, size: 0 })
+  );
+}
+
 export async function probeGoogleDriveFlacMetadata(
   fileId: string,
   fileSizeBytes: number,
   auth: DriveFlacAuth,
-  fetchFn: typeof fetch = globalThis.fetch.bind(globalThis)
+  fetchFn: typeof fetch = globalThis.fetch.bind(globalThis),
+  proxyBaseUrl?: string
 ): Promise<FlacStreamInfoMeta | null> {
+  if (proxyBaseUrl !== undefined && !auth.accessToken?.trim() && !auth.apiKey?.trim()) {
+    try {
+      const res = await fetchFn(
+        `${proxyBaseUrl.replace(/\/+$/, '')}/api/drive-stream/${encodeURIComponent(fileId)}`,
+        { headers: { Range: 'bytes=0-63' } }
+      );
+      if (!res.ok) return null;
+      const buf = new Uint8Array(await res.arrayBuffer());
+      return parseFlacStreamInfoHeader(buf, fileSizeBytes);
+    } catch {
+      return null;
+    }
+  }
   if (!auth.accessToken?.trim() && !auth.apiKey?.trim()) return null;
   const base = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media`;
   const { url, headers } = buildDriveRequestHeadersAndUrl(base, auth);

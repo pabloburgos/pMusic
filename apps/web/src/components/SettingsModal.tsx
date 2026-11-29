@@ -967,7 +967,7 @@ const SettingsModalInner: React.FC = () => {
                           )}
                         </div>
                         <p className="text-xs pm-text-secondary">
-                          Reproduce y descarga en FLAC / Hi-Res directo desde tu carpeta compartida de Google Drive (nombra los archivos «Artista - Título.flac»)
+                          Más fácil: comparte tu carpeta en Google Drive como <strong>«Cualquier persona con el enlace (Lector)»</strong> y pulsa <strong>Sincronizar carpeta</strong> (o conecta por OAuth). Nombra los archivos «Artista - Título.flac».
                         </p>
                       </div>
                       <PMusicSwitch

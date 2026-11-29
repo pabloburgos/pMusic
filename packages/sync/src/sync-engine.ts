@@ -328,7 +328,8 @@ export class SyncEngine implements ISyncEngine {
       // fall back to persisted token
     }
     try {
-      const raw = await this.preferencesStorage.getItem(GOOGLE_DRIVE_TOKEN_KEY);
+      const lsRaw = typeof localStorage !== 'undefined' ? localStorage.getItem(GOOGLE_DRIVE_TOKEN_KEY) : null;
+      const raw = lsRaw ?? (await this.preferencesStorage.getItem(GOOGLE_DRIVE_TOKEN_KEY));
       if (!raw) return null;
       const parsed = JSON.parse(raw) as { accessToken?: string; savedAtMs?: number };
       if (typeof parsed?.accessToken === 'string' && parsed.accessToken.trim().length > 10) {
@@ -346,11 +347,12 @@ export class SyncEngine implements ISyncEngine {
   public async setGoogleProviderToken(token: string): Promise<void> {
     const clean = token.trim();
     if (clean.length < 10) return;
+    const serialized = JSON.stringify({ accessToken: clean, savedAtMs: Date.now() });
     try {
-      await this.preferencesStorage.setItem(
-        GOOGLE_DRIVE_TOKEN_KEY,
-        JSON.stringify({ accessToken: clean, savedAtMs: Date.now() })
-      );
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem(GOOGLE_DRIVE_TOKEN_KEY, serialized);
+      }
+      await this.preferencesStorage.setItem(GOOGLE_DRIVE_TOKEN_KEY, serialized);
     } catch {
       // ignore storage errors
     }
@@ -358,6 +360,9 @@ export class SyncEngine implements ISyncEngine {
 
   public async clearGoogleProviderToken(): Promise<void> {
     try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.removeItem(GOOGLE_DRIVE_TOKEN_KEY);
+      }
       await this.preferencesStorage.removeItem(GOOGLE_DRIVE_TOKEN_KEY);
     } catch {
       // ignore storage errors
@@ -557,11 +562,16 @@ export class SyncEngine implements ISyncEngine {
         redirectTo,
         skipBrowserRedirect: true,
         ...(scopes ? { scopes } : {}),
-        queryParams: {
-          access_type: 'offline',
-          prompt: options?.promptConsent ? 'consent select_account' : 'select_account',
-          max_age: '0',
-        },
+        queryParams: options?.includeDriveScope
+          ? {
+              access_type: 'offline',
+              prompt: 'consent',
+            }
+          : {
+              access_type: 'offline',
+              prompt: options?.promptConsent ? 'consent select_account' : 'select_account',
+              max_age: '0',
+            },
       },
     });
     if (error || !data?.url) {

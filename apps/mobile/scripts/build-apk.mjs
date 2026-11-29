@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="78"
-    android:versionName="0.24.17">
+    android:versionCode="79"
+    android:versionName="0.24.18">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2297,7 +2297,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.24.17";
+    private static final String NATIVE_APP_VERSION = "0.24.18";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3229,6 +3229,56 @@ public class MainActivity extends Activity {
                         return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(emptyYtm));
                     }
 
+                    if (path.startsWith("/api/drive-list/")) {
+                        String folderId = Uri.decode(path.substring("/api/drive-list/".length())).trim();
+                        if (folderId.matches("[A-Za-z0-9_-]{10,128}")) {
+                            HttpURLConnection conn = null;
+                            try {
+                                URL u = new URL("https://drive.google.com/embeddedfolderview?id=" + Uri.encode(folderId) + "#list");
+                                conn = (HttpURLConnection) u.openConnection();
+                                conn.setConnectTimeout(7000);
+                                conn.setReadTimeout(12000);
+                                conn.setInstanceFollowRedirects(true);
+                                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+                                int status = conn.getResponseCode();
+                                if (status >= 200 && status < 300) {
+                                    InputStream in = conn.getInputStream();
+                                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                    byte[] buf = new byte[8192];
+                                    int n;
+                                    while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+                                    in.close();
+                                    String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+                                    StringBuilder jsonOut = new StringBuilder("{\\"files\\":[");
+                                    Pattern p = Pattern.compile("file/d/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
+                                    Matcher m = p.matcher(html);
+                                    java.util.HashSet<String> seen = new java.util.HashSet<String>();
+                                    boolean first = true;
+                                    while (m.find()) {
+                                        String fid = m.group(1);
+                                        String fname = m.group(2);
+                                        if (fid == null || fname == null || seen.contains(fid)) continue;
+                                        seen.add(fid);
+                                        String cleanName = fname.trim();
+                                        if (!cleanName.toLowerCase(Locale.ROOT).endsWith(".flac")) continue;
+                                        if (!first) jsonOut.append(',');
+                                        first = false;
+                                        String escName = cleanName.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+                                        jsonOut.append("{\\"id\\":\\"").append(fid).append("\\",\\"name\\":\\"").append(escName).append("\\"}");
+                                    }
+                                    jsonOut.append("]}");
+                                    return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(jsonOut.toString().getBytes(StandardCharsets.UTF_8)));
+                                }
+                                int outCode = (status == 401 || status == 403) ? status : 502;
+                                return new WebResourceResponse("application/json", "UTF-8", outCode, "Drive Folder Error", corsHeaders, new ByteArrayInputStream("{\\"error\\":\\"drive_error\\"}".getBytes(StandardCharsets.UTF_8)));
+                            } catch (Throwable ignored) {
+                            } finally {
+                                if (conn != null) conn.disconnect();
+                            }
+                        }
+                        return new WebResourceResponse("application/json", "UTF-8", 400, "Bad Request", corsHeaders, new ByteArrayInputStream("{\\"error\\":\\"invalid_folder\\"}".getBytes(StandardCharsets.UTF_8)));
+                    }
+
                     if ("/api/radar-proxy".equals(path)) {
                         String targetUrl = uri.getQueryParameter("url");
                         String authHdr = uri.getQueryParameter("auth");
@@ -3798,14 +3848,18 @@ public class MainActivity extends Activity {
                 String driveFileId = Uri.decode(path.substring("/api/drive-stream/".length())).trim();
                 String driveToken = uri.getQueryParameter("accessToken");
                 String driveKey = uri.getQueryParameter("apiKey");
-                if (driveFileId.isEmpty() || ((driveToken == null || driveToken.trim().isEmpty()) && (driveKey == null || driveKey.trim().isEmpty()))) {
-                    out.write("HTTP/1.1 401 Unauthorized\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                if (driveFileId.isEmpty()) {
+                    out.write("HTTP/1.1 400 Bad Request\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
                     out.flush();
                     return;
                 }
-                String driveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
-                if ((driveToken == null || driveToken.trim().isEmpty()) && driveKey != null && !driveKey.trim().isEmpty()) {
-                    driveUrl += "&key=" + Uri.encode(driveKey.trim());
+                String driveUrl;
+                if (driveToken != null && !driveToken.trim().isEmpty()) {
+                    driveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
+                } else if (driveKey != null && !driveKey.trim().isEmpty()) {
+                    driveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media&key=" + Uri.encode(driveKey.trim());
+                } else {
+                    driveUrl = "https://drive.usercontent.google.com/download?id=" + Uri.encode(driveFileId) + "&export=download&confirm=t";
                 }
                 boolean isHead = "HEAD".equals(method);
                 String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
@@ -3814,6 +3868,7 @@ public class MainActivity extends Activity {
                 conn.setConnectTimeout(10000);
                 conn.setReadTimeout(30000);
                 conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
                 if (driveToken != null && !driveToken.trim().isEmpty()) {
                     conn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
                 }
@@ -6215,7 +6270,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.17");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.18");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -6239,7 +6294,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.17");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.18");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();

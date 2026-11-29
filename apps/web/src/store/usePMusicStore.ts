@@ -226,6 +226,7 @@ import {
   buildDriveFlacQualityInfo,
   extractGoogleDriveFolderId,
   listGoogleDriveFlacFiles,
+  listPublicSharedDriveFlacFiles,
   matchTrackToDriveFlac,
   parseFlacStreamInfoHeader,
   probeGoogleDriveFlacMetadata,
@@ -693,37 +694,42 @@ export async function resolveTrackStreamUrl(
         currentGdriveAccessToken = tok.accessToken;
       }
     }
-    if (currentGdriveAccessToken || activeGdriveApiKey) {
-      const match = matchTrackToDriveFlac(track, activeGdriveIndex);
-      if (match) {
-        const driveUrl = await buildDriveProxyStreamUrl(
+    const match = matchTrackToDriveFlac(track, activeGdriveIndex);
+    if (match) {
+      const driveUrl = await buildDriveProxyStreamUrl(
+        match.fileId,
+        currentGdriveAccessToken,
+        activeGdriveApiKey
+      );
+      recordResolvedTrackQuality(track.id, buildDriveFlacQualityInfo(match, false));
+      if (!match.audioMeta) {
+        const apiBase = await defaultPlatformBridge.getApiBaseUrl().catch(() => '');
+        void probeGoogleDriveFlacMetadata(
           match.fileId,
-          currentGdriveAccessToken,
-          activeGdriveApiKey
-        );
-        recordResolvedTrackQuality(track.id, buildDriveFlacQualityInfo(match, false));
-        if (!match.audioMeta) {
-          void probeGoogleDriveFlacMetadata(match.fileId, match.sizeBytes, {
+          match.sizeBytes,
+          {
             accessToken: currentGdriveAccessToken ?? undefined,
             apiKey: activeGdriveApiKey || undefined,
-          }).then((meta) => {
-            if (!meta) return;
-            match.audioMeta = meta;
-            currentGdriveIndex = currentGdriveIndex.map((e) =>
-              e.fileId === match.fileId ? { ...e, audioMeta: meta } : e
-            );
-            writeGdriveIndexCache(currentGdriveIndex);
-            const updatedInfo = buildDriveFlacQualityInfo({ ...match, audioMeta: meta }, false);
-            recordResolvedTrackQuality(track.id, updatedInfo);
-            try {
-              usePMusicStore.setState({ gdriveIndex: currentGdriveIndex });
-            } catch {
-              // ignore
-            }
-          });
-        }
-        return driveUrl;
+          },
+          undefined,
+          apiBase
+        ).then((meta) => {
+          if (!meta) return;
+          match.audioMeta = meta;
+          currentGdriveIndex = currentGdriveIndex.map((e) =>
+            e.fileId === match.fileId ? { ...e, audioMeta: meta } : e
+          );
+          writeGdriveIndexCache(currentGdriveIndex);
+          const updatedInfo = buildDriveFlacQualityInfo({ ...match, audioMeta: meta }, false);
+          recordResolvedTrackQuality(track.id, updatedInfo);
+          try {
+            usePMusicStore.setState({ gdriveIndex: currentGdriveIndex });
+          } catch {
+            // ignore
+          }
+        });
       }
+      return driveUrl;
     }
   }
 
@@ -11791,14 +11797,23 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         }
       }
       const apiKey = st.gdriveApiKey.trim() || undefined;
-      if (!accessToken && !apiKey) {
-        throw new Error('Conecta tu Google Drive con OAuth o introduce una API Key en Ajustes.');
-      }
+      const apiBase = await defaultPlatformBridge.getApiBaseUrl().catch(() => '');
+      const authHeaders = await defaultPlatformBridge.getAuthHeaders().catch(() => ({}));
 
-      const entries = await listGoogleDriveFlacFiles(folderId, {
-        accessToken: accessToken ?? undefined,
-        apiKey,
-      });
+      let entries: DriveFlacEntry[] | null = null;
+      if (accessToken || apiKey) {
+        try {
+          entries = await listGoogleDriveFlacFiles(folderId, {
+            accessToken: accessToken ?? undefined,
+            apiKey,
+          });
+        } catch {
+          entries = null;
+        }
+      }
+      if (!entries) {
+        entries = await listPublicSharedDriveFlacFiles(folderId, apiBase, authHeaders);
+      }
 
       // Preserve previously probed STREAMINFO metadata across re-syncs
       const prevMetaById = new Map(
@@ -11825,10 +11840,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (toProbe.length > 0) {
         void Promise.allSettled(
           toProbe.map(async (item) => {
-            const meta = await probeGoogleDriveFlacMetadata(item.fileId, item.sizeBytes, {
-              accessToken: accessToken ?? undefined,
-              apiKey,
-            });
+            const meta = await probeGoogleDriveFlacMetadata(
+              item.fileId,
+              item.sizeBytes,
+              {
+                accessToken: accessToken ?? undefined,
+                apiKey,
+              },
+              undefined,
+              apiBase
+            );
             if (meta) item.audioMeta = meta;
           })
         ).then(() => {
@@ -11849,11 +11870,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Error sincronizando Google Drive';
       const friendly =
-        rawMsg === 'GDRIVE_AUTH_EXPIRED'
-          ? 'Permiso de Google Drive caducado o no autorizado. Pulsa "Conectar Google Drive (OAuth)".'
-          : rawMsg === 'GDRIVE_AUTH_MISSING'
-            ? 'Pulsa "Conectar Google Drive (OAuth)" para dar permiso de lectura.'
-            : rawMsg;
+        rawMsg === 'GDRIVE_AUTH_EXPIRED' ||
+        rawMsg === 'GDRIVE_AUTH_MISSING' ||
+        rawMsg === 'GDRIVE_PUBLIC_OR_AUTH_NEEDED'
+          ? 'Pon tu carpeta en Google Drive como «Cualquier persona con el enlace (Lector)» y pulsa Sincronizar (o conecta por OAuth).'
+          : rawMsg;
       set({ gdriveSyncing: false, gdriveLastError: friendly });
       if (!opts?.silent) st.showToast(friendly);
       return 0;

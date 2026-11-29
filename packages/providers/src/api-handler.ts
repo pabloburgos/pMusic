@@ -733,6 +733,50 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         return true;
       }
 
+      if (pathname.startsWith('/api/drive-list/')) {
+        const folderId = decodeURIComponent(pathname.slice('/api/drive-list/'.length)).trim();
+        if (!/^[A-Za-z0-9_-]{10,128}$/.test(folderId)) {
+          sendJson(res, 400, { error: 'ID de carpeta de Google Drive inválido' });
+          return true;
+        }
+        try {
+          const folderUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
+          const up = await fetchFn(folderUrl, {
+            headers: {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            },
+          });
+          if (!up.ok) {
+            sendJson(res, up.status === 401 || up.status === 403 ? up.status : 502, {
+              error: `Google Drive carpeta HTTP ${up.status}`,
+            });
+            return true;
+          }
+          const html = await up.text();
+          const files: Array<{ id: string; name: string }> = [];
+          const seen = new Set<string>();
+          const entryRe = /file\/d\/([A-Za-z0-9_-]{15,64})[\s\S]*?flip-entry-title[^>]*>([^<]+)</gi;
+          let m: RegExpExecArray | null;
+          while ((m = entryRe.exec(html)) !== null) {
+            const id = (m[1] ?? '').trim();
+            const name = (m[2] ?? '').trim();
+            if (!id || !name || seen.has(id)) continue;
+            seen.add(id);
+            if (name.toLowerCase().endsWith('.flac')) {
+              files.push({ id, name });
+            }
+          }
+          sendJson(res, 200, { files });
+          return true;
+        } catch (e) {
+          sendJson(res, 502, {
+            error: e instanceof Error ? e.message : 'Error leyendo carpeta compartida',
+          });
+          return true;
+        }
+      }
+
       if (pathname.startsWith('/api/drive-stream/')) {
         const fileId = decodeURIComponent(pathname.slice('/api/drive-stream/'.length)).trim();
         if (!/^[A-Za-z0-9_-]{10,128}$/.test(fileId)) {
@@ -741,15 +785,14 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         }
         const accessToken = (urlObj.searchParams.get('accessToken') ?? '').trim();
         const apiKey = (urlObj.searchParams.get('apiKey') ?? '').trim();
-        if (!accessToken && !apiKey) {
-          sendJson(res, 401, { error: 'Falta token o clave API de Google Drive' });
-          return true;
-        }
-        const driveUrl =
-          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media` +
-          (apiKey && !accessToken ? `&key=${encodeURIComponent(apiKey)}` : '');
+        const driveUrl = accessToken || apiKey
+          ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media` +
+            (apiKey && !accessToken ? `&key=${encodeURIComponent(apiKey)}` : '')
+          : `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
         const upstreamHeaders: Record<string, string> = {
           Accept: '*/*',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         };
         if (accessToken) {
           upstreamHeaders.Authorization = `Bearer ${accessToken}`;
@@ -765,6 +808,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         const up = await fetchFn(driveUrl, {
           method: isHead ? 'HEAD' : 'GET',
           headers: upstreamHeaders,
+          redirect: 'follow',
         });
         if (!up.ok && up.status !== 206) {
           const errStatus = up.status === 401 || up.status === 403 || up.status === 404 ? up.status : 502;
