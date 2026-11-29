@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="77"
-    android:versionName="0.24.16">
+    android:versionCode="78"
+    android:versionName="0.24.17">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2297,7 +2297,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.24.16";
+    private static final String NATIVE_APP_VERSION = "0.24.17";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3794,6 +3794,77 @@ public class MainActivity extends Activity {
 
             Uri uri = Uri.parse("http://127.0.0.1" + target);
             String path = uri.getPath();
+            if (path != null && path.startsWith("/api/drive-stream/")) {
+                String driveFileId = Uri.decode(path.substring("/api/drive-stream/".length())).trim();
+                String driveToken = uri.getQueryParameter("accessToken");
+                String driveKey = uri.getQueryParameter("apiKey");
+                if (driveFileId.isEmpty() || ((driveToken == null || driveToken.trim().isEmpty()) && (driveKey == null || driveKey.trim().isEmpty()))) {
+                    out.write("HTTP/1.1 401 Unauthorized\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    return;
+                }
+                String driveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
+                if ((driveToken == null || driveToken.trim().isEmpty()) && driveKey != null && !driveKey.trim().isEmpty()) {
+                    driveUrl += "&key=" + Uri.encode(driveKey.trim());
+                }
+                boolean isHead = "HEAD".equals(method);
+                String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
+                conn = (HttpURLConnection) new URL(driveUrl).openConnection();
+                conn.setRequestMethod(isHead ? "HEAD" : "GET");
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(30000);
+                conn.setInstanceFollowRedirects(true);
+                if (driveToken != null && !driveToken.trim().isEmpty()) {
+                    conn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
+                }
+                if (clientRange != null && !clientRange.trim().isEmpty()) {
+                    conn.setRequestProperty("Range", clientRange.trim());
+                }
+                conn.setRequestProperty("Accept", "*/*");
+                conn.setRequestProperty("Connection", "close");
+                int dCode = conn.getResponseCode();
+                if (dCode == 200 || dCode == 206) {
+                    String upLen = conn.getHeaderField("Content-Length");
+                    String upRange = conn.getHeaderField("Content-Range");
+                    String upMime = conn.getHeaderField("Content-Type");
+                    if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
+                        upMime = "audio/flac";
+                    }
+                    String dReason = dCode == 206 ? "Partial Content" : "OK";
+                    StringBuilder dsb = new StringBuilder();
+                    dsb.append("HTTP/1.1 ").append(dCode).append(' ').append(dReason).append("\\r\\n");
+                    dsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                    dsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                    dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                    dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
+                    dsb.append("Accept-Ranges: bytes\\r\\n");
+                    dsb.append("Cache-Control: no-cache\\r\\n");
+                    dsb.append("Content-Type: ").append(upMime).append("\\r\\n");
+                    if (upLen != null) dsb.append("Content-Length: ").append(upLen).append("\\r\\n");
+                    if (dCode == 206 && upRange != null) dsb.append("Content-Range: ").append(upRange).append("\\r\\n");
+                    dsb.append("Connection: close\\r\\n\\r\\n");
+                    out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
+                    if (!isHead) {
+                        InputStream din = conn.getInputStream();
+                        byte[] dbuf = new byte[65536];
+                        int dr;
+                        while ((dr = din.read(dbuf)) != -1) {
+                            out.write(dbuf, 0, dr);
+                        }
+                        din.close();
+                    }
+                    out.flush();
+                    conn.disconnect();
+                    conn = null;
+                    return;
+                }
+                int errOut = (dCode == 401 || dCode == 403 || dCode == 404) ? dCode : 502;
+                conn.disconnect();
+                conn = null;
+                out.write(("HTTP/1.1 " + errOut + " Drive Error\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                return;
+            }
             if (path == null || !path.startsWith("/api/stream/")) {
                 out.write("HTTP/1.1 404 Not Found\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
@@ -6144,7 +6215,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.16");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.17");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -6168,7 +6239,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.16");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.17");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();

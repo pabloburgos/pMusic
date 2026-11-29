@@ -733,6 +733,71 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         return true;
       }
 
+      if (pathname.startsWith('/api/drive-stream/')) {
+        const fileId = decodeURIComponent(pathname.slice('/api/drive-stream/'.length)).trim();
+        if (!/^[A-Za-z0-9_-]{10,128}$/.test(fileId)) {
+          sendJson(res, 400, { error: 'ID de archivo de Google Drive inválido' });
+          return true;
+        }
+        const accessToken = (urlObj.searchParams.get('accessToken') ?? '').trim();
+        const apiKey = (urlObj.searchParams.get('apiKey') ?? '').trim();
+        if (!accessToken && !apiKey) {
+          sendJson(res, 401, { error: 'Falta token o clave API de Google Drive' });
+          return true;
+        }
+        const driveUrl =
+          `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media` +
+          (apiKey && !accessToken ? `&key=${encodeURIComponent(apiKey)}` : '');
+        const upstreamHeaders: Record<string, string> = {
+          Accept: '*/*',
+        };
+        if (accessToken) {
+          upstreamHeaders.Authorization = `Bearer ${accessToken}`;
+        }
+        const rangeHeader =
+          typeof req.headers.range === 'string' && req.headers.range.trim()
+            ? req.headers.range.trim()
+            : undefined;
+        if (rangeHeader) {
+          upstreamHeaders.Range = rangeHeader;
+        }
+        const isHead = (req.method ?? 'GET').toUpperCase() === 'HEAD';
+        const up = await fetchFn(driveUrl, {
+          method: isHead ? 'HEAD' : 'GET',
+          headers: upstreamHeaders,
+        });
+        if (!up.ok && up.status !== 206) {
+          const errStatus = up.status === 401 || up.status === 403 || up.status === 404 ? up.status : 502;
+          sendJson(res, errStatus, { error: `Google Drive HTTP ${up.status}` });
+          return true;
+        }
+        res.statusCode = up.status === 206 ? 206 : 200;
+        const cType = up.headers.get('content-type') || 'audio/flac';
+        const cRange = up.headers.get('content-range');
+        const cLen = up.headers.get('content-length');
+        res.setHeader('Content-Type', cType.startsWith('application/') ? 'audio/flac' : cType);
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'no-cache');
+        if (cRange) res.setHeader('Content-Range', cRange);
+        if (cLen) res.setHeader('Content-Length', cLen);
+        if (isHead || !up.body) {
+          res.end();
+          return true;
+        }
+        const reader = up.body.getReader();
+        try {
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (value) res.write(value);
+          }
+          res.end();
+        } catch {
+          res.end();
+        }
+        return true;
+      }
+
       if (pathname.startsWith('/api/stream/')) {
         const streamId = decodeURIComponent(pathname.slice('/api/stream/'.length));
         const titleParam = urlObj.searchParams.get('title') ?? undefined;

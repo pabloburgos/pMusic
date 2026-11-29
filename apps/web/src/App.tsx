@@ -132,6 +132,7 @@ import {
   JamJoinAudioModal,
   NowPlayingSheet,
 } from './components/Overlays.tsx';
+import { AudioQualityBadge } from './components/AudioQualityBadge.tsx';
 
 export function dismissBootSplashElement(): void {
   if (typeof document === 'undefined') return;
@@ -294,6 +295,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     spotlightOpen,
     themeId,
     playerBarStyle,
+    currentAudioQuality,
     reducedMotionPref,
     isAppHidden,
     marqueeTextEnabled,
@@ -404,6 +406,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       spotlightOpen: s.spotlightOpen,
       themeId: s.themeId,
       playerBarStyle: s.playerBarStyle,
+      currentAudioQuality: s.currentAudioQuality,
       reducedMotionPref: s.reducedMotionPref,
       isAppHidden: s.isAppHidden,
       marqueeTextEnabled: s.marqueeTextEnabled,
@@ -3526,6 +3529,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       E
                     </span>
                   )}
+                  <span className="hidden sm:inline-flex">
+                    <AudioQualityBadge quality={currentAudioQuality} compact align="left" />
+                  </span>
                   <MarqueeText
                     disabled={!marqueeTextEnabled || reducedMotionPref || crossfadePairActive}
                     testId="dock-artist-marquee"

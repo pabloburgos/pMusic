@@ -105,6 +105,132 @@ function writeOfflineTrackMeta(map: Record<string, Track>): void {
   }
 }
 
+const DOWNLOAD_QUALITY_STORAGE_KEY = 'pmusic_download_quality_v1';
+const GDRIVE_CONFIG_STORAGE_KEY = 'pmusic_gdrive_config_v1';
+const GDRIVE_INDEX_STORAGE_KEY = 'pmusic_gdrive_index_v1';
+const OFFLINE_QUALITY_MAP_KEY = 'pmusic_offline_quality_map_v1';
+
+interface GDriveFlacConfigStored {
+  enabled: boolean;
+  folderId: string;
+  apiKey: string;
+}
+
+function readDownloadQualityPref(): AudioDownloadQuality {
+  try {
+    if (typeof localStorage === 'undefined') return 'high';
+    const raw = localStorage.getItem(DOWNLOAD_QUALITY_STORAGE_KEY);
+    if (raw === 'lossless' || raw === 'high' || raw === 'medium' || raw === 'low') {
+      return raw;
+    }
+  } catch {
+    // ignore
+  }
+  return 'high';
+}
+
+function writeDownloadQualityPref(q: AudioDownloadQuality): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(DOWNLOAD_QUALITY_STORAGE_KEY, q);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function readGdriveConfigPref(): GDriveFlacConfigStored {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem(GDRIVE_CONFIG_STORAGE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GDriveFlacConfigStored>;
+        return {
+          enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
+          folderId:
+            typeof parsed.folderId === 'string' && parsed.folderId.trim()
+              ? parsed.folderId.trim()
+              : DEFAULT_GDRIVE_FLAC_FOLDER_ID,
+          apiKey: typeof parsed.apiKey === 'string' ? parsed.apiKey.trim() : '',
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return {
+    enabled: true,
+    folderId: DEFAULT_GDRIVE_FLAC_FOLDER_ID,
+    apiKey: '',
+  };
+}
+
+function writeGdriveConfigPref(cfg: GDriveFlacConfigStored): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GDRIVE_CONFIG_STORAGE_KEY, JSON.stringify(cfg));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function readGdriveIndexCache(): DriveFlacEntry[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(GDRIVE_INDEX_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed) ? (parsed as DriveFlacEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeGdriveIndexCache(entries: DriveFlacEntry[]): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(GDRIVE_INDEX_STORAGE_KEY, JSON.stringify(entries));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function readOfflineQualityMap(): Record<string, AudioPlaybackQualityInfo> {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    const raw = localStorage.getItem(OFFLINE_QUALITY_MAP_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    return parsed && typeof parsed === 'object'
+      ? (parsed as Record<string, AudioPlaybackQualityInfo>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeOfflineQualityMap(map: Record<string, AudioPlaybackQualityInfo>): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(OFFLINE_QUALITY_MAP_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // ignore
+  }
+}
+
+import {
+  DEFAULT_GDRIVE_FLAC_FOLDER_ID,
+  buildDriveFlacQualityInfo,
+  extractGoogleDriveFolderId,
+  listGoogleDriveFlacFiles,
+  matchTrackToDriveFlac,
+  parseFlacStreamInfoHeader,
+  probeGoogleDriveFlacMetadata,
+  type DriveFlacEntry,
+} from '../services/google-drive-flac.ts';
 import {
   isMeteredOrCellularNetwork,
   recordStreamLoadTelemetry,
@@ -123,7 +249,9 @@ import {
   type ArtistDetail,
   type ArtistSummary,
   type AudioAnalyserData,
+  type AudioDownloadQuality,
   type AudioEngineState,
+  type AudioPlaybackQualityInfo,
   type AudioStreamQuality,
   type AutocompleteSuggestion,
   type DeckId,
@@ -424,24 +552,202 @@ const recommendationEngine = new RecommendationEngine({
   },
 });
 
-async function resolveTrackStreamUrl(
-  track: Track,
-  overrideQuality?: ConcreteStreamQuality
-): Promise<string> {
-  const quality = overrideQuality ?? resolveEffectiveStreamQuality(currentStreamQualityPref);
-  const baseUrl = await defaultPlatformBridge.buildStreamUrl(track.id, quality);
-  if (baseUrl.startsWith('blob:') || baseUrl.startsWith('data:')) {
-    return baseUrl;
+let currentStreamQualityPref: AudioStreamQuality = 'high';
+let currentDownloadQualityPref: AudioDownloadQuality = readDownloadQualityPref();
+let currentGdriveConfigPref: GDriveFlacConfigStored = readGdriveConfigPref();
+let currentGdriveIndex: DriveFlacEntry[] = readGdriveIndexCache();
+let currentGdriveAccessToken: string | null = null;
+let offlineQualityMapCache: Record<string, AudioPlaybackQualityInfo> = readOfflineQualityMap();
+const resolvedTrackQualityById = new Map<string, AudioPlaybackQualityInfo>();
+
+function standardQualityInfoForPref(
+  quality: ConcreteStreamQuality,
+  isOffline: boolean
+): AudioPlaybackQualityInfo {
+  if (quality === 'high') {
+    return {
+      tier: 'high',
+      codec: 'Opus',
+      bitrateKbps: 160,
+      sampleRateHz: 48_000,
+      source: isOffline ? 'offline_standard' : 'stream',
+      isOffline,
+    };
   }
-  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+  if (quality === 'medium') {
+    return {
+      tier: 'medium',
+      codec: 'AAC',
+      bitrateKbps: 128,
+      sampleRateHz: 44_100,
+      source: isOffline ? 'offline_standard' : 'stream',
+      isOffline,
+    };
+  }
+  return {
+    tier: 'low',
+    codec: 'Opus',
+    bitrateKbps: 64,
+    sampleRateHz: 44_100,
+    source: isOffline ? 'offline_standard' : 'stream',
+    isOffline,
+  };
+}
+
+function recordResolvedTrackQuality(trackId: string, info: AudioPlaybackQualityInfo): void {
+  resolvedTrackQualityById.set(trackId, info);
+  try {
+    const st = usePMusicStore.getState();
+    if (st.currentTrack?.id === trackId) {
+      usePMusicStore.setState({ currentAudioQuality: info });
+    }
+  } catch {
+    // Store may still be initializing
+  }
+}
+
+async function buildDriveProxyStreamUrl(
+  fileId: string,
+  accessToken: string | null,
+  apiKey: string
+): Promise<string> {
+  let base = await defaultPlatformBridge.getApiBaseUrl();
+  if (!base && typeof window !== 'undefined') {
+    const nativeBridge = (window as unknown as { PMusicNative?: { getStreamBaseUrl?: () => string } }).PMusicNative;
+    const nativeBase = nativeBridge?.getStreamBaseUrl?.();
+    if (typeof nativeBase === 'string' && nativeBase.startsWith('http://127.0.0.1:')) {
+      base = nativeBase;
+    }
+  }
+  const authHeaders = await defaultPlatformBridge.getAuthHeaders();
+  const loopTok = authHeaders['X-PMusic-Token'] ?? authHeaders['x-pmusic-token'];
+  const params = new URLSearchParams();
+  if (accessToken?.trim()) {
+    params.set('accessToken', accessToken.trim());
+  } else if (apiKey.trim()) {
+    params.set('apiKey', apiKey.trim());
+  }
+  if (loopTok) {
+    params.set('token', loopTok);
+  }
+  return `${base.replace(/\/+$/, '')}/api/drive-stream/${encodeURIComponent(fileId)}?${params.toString()}`;
+}
+
+export interface ResolveStreamOptions {
+  skipOffline?: boolean;
+  skipDrive?: boolean;
+  forDownload?: boolean;
+  overrideDownloadQuality?: AudioDownloadQuality;
+}
+
+export async function resolveTrackStreamUrl(
+  track: Track,
+  overrideQuality?: ConcreteStreamQuality,
+  options?: ResolveStreamOptions
+): Promise<string> {
+  let storeSnap: Partial<PMusicStoreState> | null = null;
+  try {
+    storeSnap = usePMusicStore.getState();
+  } catch {
+    storeSnap = null;
+  }
+  const activeStreamPref = storeSnap?.streamQuality ?? currentStreamQualityPref;
+  const activeDownloadPref = storeSnap?.downloadQuality ?? currentDownloadQualityPref;
+  const activeOfflineQualityMap = storeSnap?.offlineTrackQualityMap ?? offlineQualityMapCache;
+  const activeGdriveEnabled = storeSnap?.gdriveFlacEnabled ?? currentGdriveConfigPref.enabled;
+  const activeGdriveIndex = storeSnap?.gdriveIndex ?? currentGdriveIndex;
+  const activeGdriveApiKey = storeSnap?.gdriveApiKey ?? currentGdriveConfigPref.apiKey;
+
+  if (!options?.skipOffline) {
+    const offlineUrl = await defaultPlatformBridge.offlineStorage.getAudioUrl(track.id);
+    if (offlineUrl) {
+      const savedMeta = activeOfflineQualityMap[track.id];
+      const info: AudioPlaybackQualityInfo = savedMeta
+        ? { ...savedMeta, isOffline: true }
+        : standardQualityInfoForPref('high', true);
+      recordResolvedTrackQuality(track.id, info);
+      return offlineUrl;
+    }
+  }
+
+  const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
+  if (offlineNow) {
     throw new Error('TRACK_OFFLINE_UNAVAILABLE');
   }
+
+  const dlQual = options?.overrideDownloadQuality ?? activeDownloadPref;
+  const wantLossless = options?.forDownload
+    ? dlQual === 'lossless'
+    : !overrideQuality &&
+      (activeStreamPref === 'high' || activeStreamPref === 'auto');
+
+  if (
+    !options?.skipDrive &&
+    wantLossless &&
+    activeGdriveEnabled &&
+    activeGdriveIndex.length > 0
+  ) {
+    if (!currentGdriveAccessToken && !activeGdriveApiKey) {
+      const tok = await syncEngine.getGoogleProviderToken().catch(() => null);
+      if (tok?.accessToken) {
+        currentGdriveAccessToken = tok.accessToken;
+      }
+    }
+    if (currentGdriveAccessToken || activeGdriveApiKey) {
+      const match = matchTrackToDriveFlac(track, activeGdriveIndex);
+      if (match) {
+        const driveUrl = await buildDriveProxyStreamUrl(
+          match.fileId,
+          currentGdriveAccessToken,
+          activeGdriveApiKey
+        );
+        recordResolvedTrackQuality(track.id, buildDriveFlacQualityInfo(match, false));
+        if (!match.audioMeta) {
+          void probeGoogleDriveFlacMetadata(match.fileId, match.sizeBytes, {
+            accessToken: currentGdriveAccessToken ?? undefined,
+            apiKey: activeGdriveApiKey || undefined,
+          }).then((meta) => {
+            if (!meta) return;
+            match.audioMeta = meta;
+            currentGdriveIndex = currentGdriveIndex.map((e) =>
+              e.fileId === match.fileId ? { ...e, audioMeta: meta } : e
+            );
+            writeGdriveIndexCache(currentGdriveIndex);
+            const updatedInfo = buildDriveFlacQualityInfo({ ...match, audioMeta: meta }, false);
+            recordResolvedTrackQuality(track.id, updatedInfo);
+            try {
+              usePMusicStore.setState({ gdriveIndex: currentGdriveIndex });
+            } catch {
+              // ignore
+            }
+          });
+        }
+        return driveUrl;
+      }
+    }
+  }
+
+  const quality =
+    overrideQuality ??
+    (options?.forDownload
+      ? dlQual === 'lossless'
+        ? 'high'
+        : dlQual
+      : resolveEffectiveStreamQuality(activeStreamPref));
+  const baseUrl = await defaultPlatformBridge.buildStreamUrl(track.id, quality);
+  if (baseUrl.startsWith('blob:') || baseUrl.startsWith('data:')) {
+    const savedMeta = activeOfflineQualityMap[track.id];
+    recordResolvedTrackQuality(
+      track.id,
+      savedMeta ? { ...savedMeta, isOffline: true } : standardQualityInfoForPref(quality, true)
+    );
+    return baseUrl;
+  }
+  recordResolvedTrackQuality(track.id, standardQualityInfoForPref(quality, false));
   const sep = baseUrl.includes('?') ? '&' : '?';
   const artist = track.artists[0]?.name ?? '';
   return `${baseUrl}${sep}title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(artist)}&durationSec=${Math.round(track.durationSec || 200)}`;
 }
-
-let currentStreamQualityPref: AudioStreamQuality = 'high';
 
 const djPlanner = new DjCuePlanner();
 const audioEngine = new DualDeckAudioEngine({
@@ -450,8 +756,11 @@ const audioEngine = new DualDeckAudioEngine({
     recordStreamLoadTelemetry(durationMs, failed);
   },
   resolveFallbackStreamUrl: async (track, failedSrc) => {
+    if (failedSrc.includes('/api/drive-stream/')) {
+      return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true });
+    }
     if (currentStreamQualityPref === 'auto' && !failedSrc.includes('quality=low')) {
-      return resolveTrackStreamUrl(track, 'low');
+      return resolveTrackStreamUrl(track, 'low', { skipOffline: true, skipDrive: true });
     }
     return null;
   },
@@ -1241,6 +1550,16 @@ export interface PMusicStoreState {
   stereoBalance: number;
   monoAudio: boolean;
   streamQuality: AudioStreamQuality;
+  downloadQuality: AudioDownloadQuality;
+  currentAudioQuality: AudioPlaybackQualityInfo | null;
+  offlineTrackQualityMap: Record<string, AudioPlaybackQualityInfo>;
+  gdriveFlacEnabled: boolean;
+  gdriveFolderId: string;
+  gdriveApiKey: string;
+  gdriveConnected: boolean;
+  gdriveSyncing: boolean;
+  gdriveIndex: DriveFlacEntry[];
+  gdriveLastError: string | null;
   sleepTimerMode: 'off' | 'minutes' | 'end_of_track';
   sleepTimerRemainingSec: number;
   trackInfoModalTrack: Track | null;
@@ -1715,6 +2034,11 @@ export interface PMusicStoreState {
   setStereoBalance: (pan: number) => void;
   setMonoAudio: (enabled: boolean) => void;
   setStreamQuality: (quality: AudioStreamQuality) => void;
+  setDownloadQuality: (quality: AudioDownloadQuality) => void;
+  setGdriveConfig: (patch: { enabled?: boolean; folderUrlOrId?: string; apiKey?: string }) => void;
+  connectGoogleDriveFlac: () => Promise<void>;
+  syncGoogleDriveFlacIndex: (opts?: { silent?: boolean }) => Promise<number>;
+  disconnectGoogleDriveFlac: () => Promise<void>;
   setDjStemSculpting: (enabled: boolean) => void;
   setDjVocalClashProtection: (enabled: boolean) => void;
   setDjAutoReorder: (enabled: boolean) => void;
@@ -3885,6 +4209,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       stereoBalance: st.stereoBalance,
       monoAudio: st.monoAudio,
       streamQuality: st.streamQuality,
+      downloadQuality: st.downloadQuality,
+      gdriveFlacEnabled: st.gdriveFlacEnabled,
+      gdriveFolderId: st.gdriveFolderId,
       autoplayEnabled: st.autoplayEnabled,
       safeCrossfade: st.safeCrossfade,
       userEq: st.userEq,
@@ -4053,6 +4380,34 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       stereoBalance: Number(prefs.stereoBalance ?? prev.stereoBalance),
       monoAudio: Boolean(prefs.monoAudio ?? prev.monoAudio),
       streamQuality: prefs.streamQuality ?? prev.streamQuality,
+      downloadQuality:
+        prefs.downloadQuality === 'lossless' ||
+        prefs.downloadQuality === 'high' ||
+        prefs.downloadQuality === 'medium' ||
+        prefs.downloadQuality === 'low'
+          ? (() => {
+              currentDownloadQualityPref = prefs.downloadQuality;
+              writeDownloadQualityPref(prefs.downloadQuality);
+              return prefs.downloadQuality as AudioDownloadQuality;
+            })()
+          : prev.downloadQuality,
+      gdriveFlacEnabled:
+        typeof prefs.gdriveFlacEnabled === 'boolean'
+          ? (() => {
+              currentGdriveConfigPref = { ...currentGdriveConfigPref, enabled: prefs.gdriveFlacEnabled };
+              writeGdriveConfigPref(currentGdriveConfigPref);
+              return prefs.gdriveFlacEnabled as boolean;
+            })()
+          : prev.gdriveFlacEnabled,
+      gdriveFolderId:
+        typeof prefs.gdriveFolderId === 'string' && prefs.gdriveFolderId.trim()
+          ? (() => {
+              const fid = prefs.gdriveFolderId.trim();
+              currentGdriveConfigPref = { ...currentGdriveConfigPref, folderId: fid };
+              writeGdriveConfigPref(currentGdriveConfigPref);
+              return fid;
+            })()
+          : prev.gdriveFolderId,
       autoplayEnabled: Boolean(prefs.autoplayEnabled ?? prev.autoplayEnabled),
       safeCrossfade: prefs.safeCrossfade ?? prev.safeCrossfade,
       userEq: prefs.userEq ?? prev.userEq,
@@ -4339,6 +4694,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   stereoBalance: 0,
   monoAudio: false,
   streamQuality: 'high',
+  downloadQuality: currentDownloadQualityPref,
+  currentAudioQuality: null,
+  offlineTrackQualityMap: offlineQualityMapCache,
+  gdriveFlacEnabled: currentGdriveConfigPref.enabled,
+  gdriveFolderId: currentGdriveConfigPref.folderId,
+  gdriveApiKey: currentGdriveConfigPref.apiKey,
+  gdriveConnected: currentGdriveIndex.length > 0,
+  gdriveSyncing: false,
+  gdriveIndex: currentGdriveIndex,
+  gdriveLastError: null,
   sleepTimerMode: 'off',
   sleepTimerRemainingSec: 0,
   trackInfoModalTrack: null,
@@ -4918,6 +5283,38 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             stereoBalance: Number(hydratedPrefs.stereoBalance ?? prev.stereoBalance),
             monoAudio: Boolean(hydratedPrefs.monoAudio ?? prev.monoAudio),
             streamQuality: hydratedPrefs.streamQuality ?? prev.streamQuality,
+            downloadQuality:
+              hydratedPrefs.downloadQuality === 'lossless' ||
+              hydratedPrefs.downloadQuality === 'high' ||
+              hydratedPrefs.downloadQuality === 'medium' ||
+              hydratedPrefs.downloadQuality === 'low'
+                ? (() => {
+                    currentDownloadQualityPref = hydratedPrefs.downloadQuality;
+                    writeDownloadQualityPref(hydratedPrefs.downloadQuality);
+                    return hydratedPrefs.downloadQuality as AudioDownloadQuality;
+                  })()
+                : prev.downloadQuality,
+            gdriveFlacEnabled:
+              typeof hydratedPrefs.gdriveFlacEnabled === 'boolean'
+                ? (() => {
+                    currentGdriveConfigPref = {
+                      ...currentGdriveConfigPref,
+                      enabled: hydratedPrefs.gdriveFlacEnabled,
+                    };
+                    writeGdriveConfigPref(currentGdriveConfigPref);
+                    return hydratedPrefs.gdriveFlacEnabled as boolean;
+                  })()
+                : prev.gdriveFlacEnabled,
+            gdriveFolderId:
+              typeof hydratedPrefs.gdriveFolderId === 'string' &&
+              hydratedPrefs.gdriveFolderId.trim()
+                ? (() => {
+                    const fid = hydratedPrefs.gdriveFolderId.trim();
+                    currentGdriveConfigPref = { ...currentGdriveConfigPref, folderId: fid };
+                    writeGdriveConfigPref(currentGdriveConfigPref);
+                    return fid;
+                  })()
+                : prev.gdriveFolderId,
             autoplayEnabled: Boolean(hydratedPrefs.autoplayEnabled ?? prev.autoplayEnabled),
             safeCrossfade: hydratedPrefs.safeCrossfade ?? prev.safeCrossfade,
             userEq: hydratedPrefs.userEq ?? prev.userEq,
@@ -5413,8 +5810,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
     }
 
-    // Show first-launch onboarding if guest (session already restored above)
-    if (!restoredAuth.connected) {
+    // Show first-launch onboarding if guest (never prompt login when booted offline)
+    const bootedOffline =
+      typeof navigator !== 'undefined' && navigator.onLine === false;
+    if (!restoredAuth.connected && !bootedOffline) {
       const isTestEnv =
         Boolean((import.meta as any).vitest) ||
         (import.meta as any).env?.MODE === 'test';
@@ -5429,6 +5828,26 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (!isTestEnv && !dismissed) {
         set({ authOnboardingOpen: true });
       }
+    }
+
+    if (!bootedOffline) {
+      void syncEngine
+        .getGoogleProviderToken()
+        .then((tok) => {
+          if (tok?.accessToken) {
+            currentGdriveAccessToken = tok.accessToken;
+            set({ gdriveConnected: true });
+          }
+          const stNow = get();
+          if (
+            stNow.gdriveFlacEnabled &&
+            stNow.gdriveFolderId &&
+            (tok?.accessToken || stNow.gdriveApiKey)
+          ) {
+            void get().syncGoogleDriveFlacIndex({ silent: true });
+          }
+        })
+        .catch(() => {});
     }
 
     if (isElectronDesktopRuntime()) {
@@ -6127,6 +6546,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         currentLyrics: null,
         activeLyricIndex: -1,
         lyricsUserScrolled: false,
+        currentAudioQuality:
+          offlineQualityMapCache[track.id] ??
+          resolvedTrackQualityById.get(track.id) ??
+          standardQualityInfoForPref(resolveEffectiveStreamQuality(currentStreamQualityPref), false),
       });
 
       djPreloadedKey = '';
@@ -9795,9 +10218,24 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }));
 
     try {
-      const url = await resolveTrackStreamUrl(track);
+      const dlPref = st.downloadQuality;
+      const fallbackStdQuality: ConcreteStreamQuality = dlPref === 'lossless' ? 'high' : dlPref;
+      let url = await resolveTrackStreamUrl(track, undefined, {
+        skipOffline: true,
+        forDownload: true,
+        overrideDownloadQuality: dlPref,
+      });
       const headers = await defaultPlatformBridge.getAuthHeaders();
-      const res = await fetch(url, { headers });
+      let res = await fetch(url, { headers });
+      if ((!res.ok || res.status >= 400) && url.includes('/api/drive-stream/')) {
+        url = await resolveTrackStreamUrl(track, fallbackStdQuality, {
+          skipOffline: true,
+          skipDrive: true,
+          forDownload: true,
+          overrideDownloadQuality: fallbackStdQuality,
+        });
+        res = await fetch(url, { headers });
+      }
       if (!res.ok) throw new Error('stream');
       const contentType = (res.headers.get('content-type') ?? 'audio/mp4').toLowerCase();
       if (
@@ -9811,11 +10249,27 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (buf.byteLength < 32_768) {
         throw new Error('audio_too_small');
       }
-      await defaultPlatformBridge.offlineStorage.saveAudio(
-        track.id,
-        buf,
-        res.headers.get('content-type') ?? 'audio/mp4'
+      const isFlacDownload = url.includes('/api/drive-stream/') || contentType.includes('flac');
+      const mimeToSave = isFlacDownload ? 'audio/flac' : res.headers.get('content-type') ?? 'audio/mp4';
+      await defaultPlatformBridge.offlineStorage.saveAudio(track.id, buf, mimeToSave);
+      let savedQualityInfo: AudioPlaybackQualityInfo = standardQualityInfoForPref(
+        fallbackStdQuality,
+        true
       );
+      if (isFlacDownload) {
+        const flacMeta = parseFlacStreamInfoHeader(new Uint8Array(buf.slice(0, 64)), buf.byteLength);
+        const driveMatch = matchTrackToDriveFlac(track, currentGdriveIndex);
+        savedQualityInfo = {
+          tier: flacMeta?.tier ?? driveMatch?.audioMeta?.tier ?? 'lossless',
+          codec: 'FLAC',
+          bitDepth: flacMeta?.bitDepth ?? driveMatch?.audioMeta?.bitDepth ?? 16,
+          sampleRateHz: flacMeta?.sampleRateHz ?? driveMatch?.audioMeta?.sampleRateHz ?? 44_100,
+          bitrateKbps: flacMeta?.bitrateKbps ?? driveMatch?.audioMeta?.bitrateKbps,
+          source: 'offline_flac',
+          fileName: driveMatch?.fileName,
+          isOffline: true,
+        };
+      }
       const hdCoverUrl = upgradeCoverUrlToHd(track.thumbnailHighUrl ?? track.thumbnailUrl);
       if (hdCoverUrl) {
         await saveOfflineCover(track.id, hdCoverUrl).catch(() => false);
@@ -9826,10 +10280,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       set((prev) => {
         const nextMeta = { ...prev.offlineTrackMeta, [track.id]: canonicalizeTrackArtists(track) };
         writeOfflineTrackMeta(nextMeta);
+        const nextQualityMap = { ...prev.offlineTrackQualityMap, [track.id]: savedQualityInfo };
+        offlineQualityMapCache = nextQualityMap;
+        writeOfflineQualityMap(nextQualityMap);
         return {
           offlineDownloads: { ...prev.offlineDownloads, [track.id]: 'downloaded' },
           offlineEntries: entries,
           offlineTrackMeta: nextMeta,
+          offlineTrackQualityMap: nextQualityMap,
         };
       });
     } catch {
@@ -10331,6 +10789,18 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           type: 'request_state',
         });
         void get().hydrateSocialAndSubscribe();
+        void syncEngine
+          .getGoogleProviderToken()
+          .then((tok) => {
+            if (tok?.accessToken) {
+              currentGdriveAccessToken = tok.accessToken;
+              set({ gdriveConnected: true });
+              if (get().gdriveFlacEnabled && get().gdriveFolderId) {
+                void get().syncGoogleDriveFlacIndex({ silent: true });
+              }
+            }
+          })
+          .catch(() => {});
       } else {
         set({ authCallbackError: 'No se recibió una sesión válida de Google. Inténtalo de nuevo.' });
       }
@@ -11193,9 +11663,214 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     persistPrefsFromStore(true);
     get().showToast(
       `Calidad de audio: ${
-        quality === 'high' ? 'Alta' : quality === 'medium' ? 'Equilibrada' : 'Ahorro 3G/E'
+        quality === 'auto'
+          ? 'Automática'
+          : quality === 'high'
+            ? 'Máxima'
+            : quality === 'medium'
+              ? 'Equilibrada'
+              : 'Ahorro 3G/E'
       }`
     );
+  },
+
+  setDownloadQuality: (quality) => {
+    currentDownloadQualityPref = quality;
+    writeDownloadQualityPref(quality);
+    set({ downloadQuality: quality });
+    persistPrefsFromStore(true);
+    get().showToast(
+      `Calidad de descargas: ${
+        quality === 'lossless'
+          ? 'Sin pérdida (FLAC)'
+          : quality === 'high'
+            ? 'Alta'
+            : quality === 'medium'
+              ? 'Equilibrada'
+              : 'Ahorro datos'
+      }`
+    );
+  },
+
+  setGdriveConfig: (patch) => {
+    const cur = currentGdriveConfigPref;
+    let nextFolderId = cur.folderId;
+    if (patch.folderUrlOrId !== undefined) {
+      const parsed = extractGoogleDriveFolderId(patch.folderUrlOrId);
+      nextFolderId = parsed ?? (patch.folderUrlOrId.trim() || DEFAULT_GDRIVE_FLAC_FOLDER_ID);
+    }
+    const nextCfg: GDriveFlacConfigStored = {
+      enabled: patch.enabled !== undefined ? patch.enabled : cur.enabled,
+      folderId: nextFolderId,
+      apiKey: patch.apiKey !== undefined ? patch.apiKey.trim() : cur.apiKey,
+    };
+    currentGdriveConfigPref = nextCfg;
+    writeGdriveConfigPref(nextCfg);
+    set({
+      gdriveFlacEnabled: nextCfg.enabled,
+      gdriveFolderId: nextCfg.folderId,
+      gdriveApiKey: nextCfg.apiKey,
+      gdriveLastError: null,
+    });
+    persistPrefsFromStore(true);
+  },
+
+  connectGoogleDriveFlac: async () => {
+    const desktopBridge = typeof window !== 'undefined' ? (window as any).pmusicDesktop : null;
+    const isAndroidApp =
+      typeof window !== 'undefined' && window.location?.hostname === 'appassets.pmusic.local';
+
+    let redirectTo = 'pmusic://auth/callback';
+    if (desktopBridge?.getOAuthRedirectUrl) {
+      try {
+        const loopbackRedirect = await desktopBridge.getOAuthRedirectUrl();
+        if (typeof loopbackRedirect === 'string' && loopbackRedirect.startsWith('http://127.0.0.1:')) {
+          redirectTo = loopbackRedirect;
+        }
+      } catch {
+        redirectTo = 'pmusic://auth/callback';
+      }
+    } else if (!isAndroidApp && typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')) {
+      redirectTo = `${window.location.origin}${window.location.pathname}`;
+    }
+
+    const res = await syncEngine.signInWithGoogle?.(redirectTo, {
+      includeDriveScope: true,
+      promptConsent: true,
+    });
+    if (!res?.url) {
+      throw new Error('No se pudo obtener la URL de autorización de Google Drive.');
+    }
+    if (typeof window !== 'undefined') {
+      const androidNative = (window as any).PMusicNative;
+      if (desktopBridge?.openAuthWindow) {
+        await desktopBridge.openAuthWindow(res.url);
+        get().showToast('Autoriza el acceso de lectura a Google Drive…');
+        return;
+      }
+      if (desktopBridge?.openExternalUrl) {
+        await desktopBridge.openExternalUrl(res.url);
+        get().showToast('Autoriza Google Drive en tu navegador…');
+        return;
+      }
+      if (androidNative?.openExternalUrl) {
+        androidNative.openExternalUrl(res.url);
+        get().showToast('Autoriza Google Drive en Chrome…');
+        return;
+      }
+      const popup = window.open(
+        res.url,
+        'pmusic-google-drive-auth',
+        'popup=yes,width=520,height=700,menubar=no,toolbar=no,status=no,resizable=yes,scrollbars=yes'
+      );
+      if (!popup) {
+        window.location.href = res.url;
+      }
+    }
+  },
+
+  syncGoogleDriveFlacIndex: async (opts) => {
+    const st = get();
+    const folderId =
+      extractGoogleDriveFolderId(st.gdriveFolderId) ?? st.gdriveFolderId.trim();
+    if (!folderId) {
+      const msg = 'Introduce un enlace o ID de carpeta válido de Google Drive';
+      set({ gdriveLastError: msg });
+      if (!opts?.silent) st.showToast(msg);
+      return 0;
+    }
+
+    set({ gdriveSyncing: true, gdriveLastError: null });
+    try {
+      let accessToken = currentGdriveAccessToken;
+      if (!accessToken) {
+        const tok = await syncEngine.getGoogleProviderToken().catch(() => null);
+        if (tok?.accessToken) {
+          accessToken = tok.accessToken;
+          currentGdriveAccessToken = tok.accessToken;
+        }
+      }
+      const apiKey = st.gdriveApiKey.trim() || undefined;
+      if (!accessToken && !apiKey) {
+        throw new Error('Conecta tu Google Drive con OAuth o introduce una API Key en Ajustes.');
+      }
+
+      const entries = await listGoogleDriveFlacFiles(folderId, {
+        accessToken: accessToken ?? undefined,
+        apiKey,
+      });
+
+      // Preserve previously probed STREAMINFO metadata across re-syncs
+      const prevMetaById = new Map(
+        currentGdriveIndex
+          .filter((e) => e.audioMeta)
+          .map((e) => [e.fileId, e.audioMeta!])
+      );
+      const merged = entries.map((e) => {
+        const cachedMeta = prevMetaById.get(e.fileId);
+        return cachedMeta ? { ...e, audioMeta: cachedMeta } : e;
+      });
+      currentGdriveIndex = merged;
+      writeGdriveIndexCache(merged);
+
+      set({
+        gdriveIndex: merged,
+        gdriveConnected: true,
+        gdriveSyncing: false,
+        gdriveLastError: null,
+      });
+
+      // Eagerly probe header metadata for the first 12 tracks so Hi-Res badges appear instantly
+      const toProbe = merged.filter((e) => !e.audioMeta).slice(0, 12);
+      if (toProbe.length > 0) {
+        void Promise.allSettled(
+          toProbe.map(async (item) => {
+            const meta = await probeGoogleDriveFlacMetadata(item.fileId, item.sizeBytes, {
+              accessToken: accessToken ?? undefined,
+              apiKey,
+            });
+            if (meta) item.audioMeta = meta;
+          })
+        ).then(() => {
+          currentGdriveIndex = [...merged];
+          writeGdriveIndexCache(currentGdriveIndex);
+          set({ gdriveIndex: currentGdriveIndex });
+        });
+      }
+
+      if (!opts?.silent) {
+        st.showToast(
+          merged.length > 0
+            ? `${merged.length} canciones FLAC indexadas desde Google Drive`
+            : 'Carpeta sincronizada (0 archivos .flac encontrados)'
+        );
+      }
+      return merged.length;
+    } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : 'Error sincronizando Google Drive';
+      const friendly =
+        rawMsg === 'GDRIVE_AUTH_EXPIRED'
+          ? 'Permiso de Google Drive caducado o no autorizado. Pulsa "Conectar Google Drive (OAuth)".'
+          : rawMsg === 'GDRIVE_AUTH_MISSING'
+            ? 'Pulsa "Conectar Google Drive (OAuth)" para dar permiso de lectura.'
+            : rawMsg;
+      set({ gdriveSyncing: false, gdriveLastError: friendly });
+      if (!opts?.silent) st.showToast(friendly);
+      return 0;
+    }
+  },
+
+  disconnectGoogleDriveFlac: async () => {
+    currentGdriveAccessToken = null;
+    currentGdriveIndex = [];
+    writeGdriveIndexCache([]);
+    await syncEngine.clearGoogleProviderToken();
+    set({
+      gdriveConnected: false,
+      gdriveIndex: [],
+      gdriveLastError: null,
+    });
+    get().showToast('Google Drive desconectado');
   },
 
   setDiscordRpcEnabled: (enabled) => {

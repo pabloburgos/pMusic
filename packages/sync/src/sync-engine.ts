@@ -39,6 +39,8 @@ export interface SyncEngineOptions {
 const PRESENCE_THROTTLE_MS = 8_000;
 const BROADCAST_MAX_QUEUE_TRACKS = 100;
 const SAVED_ACCOUNTS_KEY = 'pmusic.saved_accounts.v1';
+const LAST_AUTH_STATE_KEY = 'pmusic.sync.lastAuthState.v1';
+const GOOGLE_DRIVE_TOKEN_KEY = 'pmusic.gdrive.token.v1';
 
 export interface SavedAccountSlot {
   userId: string;
@@ -271,6 +273,97 @@ export class SyncEngine implements ISyncEngine {
     };
   }
 
+  private isNavigatorOffline(): boolean {
+    return typeof navigator !== 'undefined' && navigator.onLine === false;
+  }
+
+  private async readCachedOfflineAuth(): Promise<SyncAuthState | null> {
+    try {
+      const raw = await this.preferencesStorage.getItem(LAST_AUTH_STATE_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<SyncAuthState>;
+        if (parsed && parsed.userId && parsed.connected !== false) {
+          return {
+            userId: String(parsed.userId),
+            email: parsed.email ?? null,
+            connected: true,
+            displayName: parsed.displayName ?? null,
+            avatarUrl: parsed.avatarUrl ?? null,
+          };
+        }
+      }
+    } catch {
+      // ignore corrupted cache
+    }
+    try {
+      const slots = await this.listSavedAccounts();
+      const latest = slots[0];
+      if (latest?.userId) {
+        return {
+          userId: latest.userId,
+          email: latest.email ?? null,
+          connected: true,
+          displayName: latest.displayName ?? null,
+          avatarUrl: latest.avatarUrl ?? null,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  public async getGoogleProviderToken(): Promise<{ accessToken: string; savedAtMs: number } | null> {
+    try {
+      if (this.supabaseBackend) {
+        const { data } = await this.supabaseBackend.client.auth.getSession().catch(() => ({ data: null }));
+        const liveTok = (data?.session as { provider_token?: string | null } | null)?.provider_token;
+        if (typeof liveTok === 'string' && liveTok.trim().length > 10) {
+          const clean = liveTok.trim();
+          await this.setGoogleProviderToken(clean);
+          return { accessToken: clean, savedAtMs: Date.now() };
+        }
+      }
+    } catch {
+      // fall back to persisted token
+    }
+    try {
+      const raw = await this.preferencesStorage.getItem(GOOGLE_DRIVE_TOKEN_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as { accessToken?: string; savedAtMs?: number };
+      if (typeof parsed?.accessToken === 'string' && parsed.accessToken.trim().length > 10) {
+        return {
+          accessToken: parsed.accessToken.trim(),
+          savedAtMs: typeof parsed.savedAtMs === 'number' ? parsed.savedAtMs : 0,
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+
+  public async setGoogleProviderToken(token: string): Promise<void> {
+    const clean = token.trim();
+    if (clean.length < 10) return;
+    try {
+      await this.preferencesStorage.setItem(
+        GOOGLE_DRIVE_TOKEN_KEY,
+        JSON.stringify({ accessToken: clean, savedAtMs: Date.now() })
+      );
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  public async clearGoogleProviderToken(): Promise<void> {
+    try {
+      await this.preferencesStorage.removeItem(GOOGLE_DRIVE_TOKEN_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
+
   public async restoreSession(options?: { deferSync?: boolean }): Promise<SyncAuthState> {
     try {
       const savedName = await this.preferencesStorage.getItem('pmusic.sync.deviceName');
@@ -287,36 +380,67 @@ export class SyncEngine implements ISyncEngine {
     }
 
     if (!this.supabaseBackend) {
+      const cached = await this.readCachedOfflineAuth();
+      if (cached?.userId) {
+        await this.ensureLocalLibraryOwner(cached.userId);
+        this.updateAuthState(cached);
+      }
       return this.getAuthState();
     }
 
     try {
       const { data } = await this.supabaseBackend.client.auth.getSession();
-      const session = data?.session;
+      const session = data?.session as
+        | (NonNullable<typeof data.session> & { provider_token?: string | null })
+        | null
+        | undefined;
       if (session?.user) {
+        if (typeof session.provider_token === 'string' && session.provider_token.trim()) {
+          void this.setGoogleProviderToken(session.provider_token);
+        }
         await this.ensureLocalLibraryOwner(session.user.id);
         this.updateAuthState(this.extractAuthMeta(session.user));
         void this.rememberCurrentAccountSession();
-        if (!options?.deferSync) {
+        if (!options?.deferSync && !this.isNavigatorOffline()) {
           await this.connectRealtime();
           await this.syncNow();
+        }
+      } else {
+        const cached = await this.readCachedOfflineAuth();
+        if (cached?.userId && (this.isNavigatorOffline() || this.libraryStore.getOwnerUserId() === cached.userId)) {
+          await this.ensureLocalLibraryOwner(cached.userId);
+          this.updateAuthState(cached);
         }
       }
       if (!this.authListenerRegistered) {
         this.authListenerRegistered = true;
-        this.supabaseBackend.client.auth.onAuthStateChange((_event, nextSession) => {
+        this.supabaseBackend.client.auth.onAuthStateChange((event, nextSession) => {
           if (this.signingOut) return;
-          if (nextSession?.user) {
-            const changed = this.authState.userId !== nextSession.user.id || !this.authState.connected;
-            this.updateAuthState(this.extractAuthMeta(nextSession.user));
+          const extSession = nextSession as
+            | (NonNullable<typeof nextSession> & { provider_token?: string | null })
+            | null
+            | undefined;
+          if (extSession?.user) {
+            if (typeof extSession.provider_token === 'string' && extSession.provider_token.trim()) {
+              void this.setGoogleProviderToken(extSession.provider_token);
+            }
+            const changed = this.authState.userId !== extSession.user.id || !this.authState.connected;
+            this.updateAuthState(this.extractAuthMeta(extSession.user));
             if (changed) {
               void (async () => {
-                await this.ensureLocalLibraryOwner(nextSession.user.id);
-                await this.connectRealtime();
-                await this.syncNow();
+                await this.ensureLocalLibraryOwner(extSession.user.id);
+                if (!this.isNavigatorOffline()) {
+                  await this.connectRealtime();
+                  await this.syncNow();
+                }
               })();
             }
-          } else if (this.authState.connected) {
+          } else if (
+            this.authState.connected &&
+            event === 'SIGNED_OUT' &&
+            !this.isNavigatorOffline()
+          ) {
+            void this.preferencesStorage.removeItem(LAST_AUTH_STATE_KEY).catch(() => {});
             this.updateAuthState({
               userId: null,
               email: null,
@@ -330,7 +454,11 @@ export class SyncEngine implements ISyncEngine {
         });
       }
     } catch {
-      // Keep local-only gracefully if offline
+      const cached = await this.readCachedOfflineAuth();
+      if (cached?.userId) {
+        await this.ensureLocalLibraryOwner(cached.userId).catch(() => {});
+        this.updateAuthState(cached);
+      }
     }
     return this.getAuthState();
   }
@@ -413,18 +541,25 @@ export class SyncEngine implements ISyncEngine {
     return { userId: data.user.id };
   }
 
-  public async signInWithGoogle(redirectTo: string): Promise<{ url: string }> {
+  public async signInWithGoogle(
+    redirectTo: string,
+    options?: { includeDriveScope?: boolean; scopes?: string; promptConsent?: boolean }
+  ): Promise<{ url: string }> {
     if (!this.supabaseBackend) {
       throw new Error('Supabase no está configurado en esta instancia.');
     }
+    const scopes =
+      options?.scopes ??
+      (options?.includeDriveScope ? 'https://www.googleapis.com/auth/drive.readonly' : undefined);
     const { data, error } = await this.supabaseBackend.client.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo,
         skipBrowserRedirect: true,
+        ...(scopes ? { scopes } : {}),
         queryParams: {
           access_type: 'offline',
-          prompt: 'select_account',
+          prompt: options?.promptConsent ? 'consent select_account' : 'select_account',
           max_age: '0',
         },
       },
@@ -460,6 +595,13 @@ export class SyncEngine implements ISyncEngine {
         if (error) {
           throw new Error(this.formatAuthError(error.message, 'Error completando acceso con Google'));
         }
+        const extSess = data.session as
+          | (NonNullable<typeof data.session> & { provider_token?: string | null })
+          | null
+          | undefined;
+        if (typeof extSess?.provider_token === 'string' && extSess.provider_token.trim()) {
+          await this.setGoogleProviderToken(extSess.provider_token);
+        }
         if (data.session?.user) {
           await this.ensureLocalLibraryOwner(data.session.user.id);
           this.updateAuthState(this.extractAuthMeta(data.session.user));
@@ -473,6 +615,10 @@ export class SyncEngine implements ISyncEngine {
       const hashParams = new URLSearchParams(hashRaw);
       const accessToken = hashParams.get('access_token');
       const refreshToken = hashParams.get('refresh_token');
+      const providerToken = hashParams.get('provider_token');
+      if (providerToken && providerToken.trim().length > 10) {
+        await this.setGoogleProviderToken(providerToken);
+      }
       if (accessToken && refreshToken) {
         const { data, error } = await this.supabaseBackend.client.auth.setSession({
           access_token: accessToken,
@@ -480,6 +626,13 @@ export class SyncEngine implements ISyncEngine {
         });
         if (error) {
           throw new Error(this.formatAuthError(error.message, 'Error guardando sesión de Google'));
+        }
+        const extSess = data.session as
+          | (NonNullable<typeof data.session> & { provider_token?: string | null })
+          | null
+          | undefined;
+        if (typeof extSess?.provider_token === 'string' && extSess.provider_token.trim()) {
+          await this.setGoogleProviderToken(extSess.provider_token);
         }
         if (data.session?.user) {
           await this.ensureLocalLibraryOwner(data.session.user.id);
@@ -737,6 +890,8 @@ export class SyncEngine implements ISyncEngine {
       const authKeysToPurge = new Set<string>([
         'pmusic_user_prefs_v1',
         'pmusic.profile.guest',
+        LAST_AUTH_STATE_KEY,
+        GOOGLE_DRIVE_TOKEN_KEY,
       ]);
       if (prevUserId) {
         authKeysToPurge.add(`pmusic.profile.${prevUserId}`);
@@ -2040,6 +2195,21 @@ export class SyncEngine implements ISyncEngine {
 
   private updateAuthState(next: SyncAuthState): void {
     this.authState = next;
+    if (next.connected && next.userId) {
+      void this.preferencesStorage
+        .setItem(
+          LAST_AUTH_STATE_KEY,
+          JSON.stringify({
+            userId: next.userId,
+            email: next.email,
+            displayName: next.displayName ?? null,
+            avatarUrl: next.avatarUrl ?? null,
+            connected: true,
+            updatedAt: Date.now(),
+          })
+        )
+        .catch(() => {});
+    }
     for (const cb of this.authListeners) {
       cb({ ...this.authState });
     }

@@ -20,8 +20,13 @@ import {
   USER_EQ_FREQUENCIES_HZ,
   USER_EQ_PRESETS,
   formatDurationSec,
+  type AudioDownloadQuality,
 } from '@pmusic/core';
 import { DEFAULT_DISCORD_CLIENT_ID, usePMusicStore } from '../store/usePMusicStore.ts';
+import {
+  DEFAULT_GDRIVE_FLAC_FOLDER_ID,
+  extractGoogleDriveFolderId,
+} from '../services/google-drive-flac.ts';
 import {
   PMUSIC_ACCENT_PRESETS,
   PMUSIC_THEMES,
@@ -121,6 +126,14 @@ const SettingsModalInner: React.FC = () => {
     stereoBalance,
     monoAudio,
     streamQuality,
+    downloadQuality,
+    gdriveFlacEnabled,
+    gdriveFolderId,
+    gdriveApiKey,
+    gdriveConnected,
+    gdriveSyncing,
+    gdriveIndex,
+    gdriveLastError,
     autoplayEnabled,
     djMode,
     discordRpcEnabled,
@@ -170,6 +183,11 @@ const SettingsModalInner: React.FC = () => {
     setStereoBalance,
     setMonoAudio,
     setStreamQuality,
+    setDownloadQuality,
+    setGdriveConfig,
+    connectGoogleDriveFlac,
+    syncGoogleDriveFlacIndex,
+    disconnectGoogleDriveFlac,
     setAutoplayEnabled,
     toggleDjMode,
     setDjSessionStyle,
@@ -225,8 +243,20 @@ const SettingsModalInner: React.FC = () => {
     userProfile?.avatarUrl ?? authState.avatarUrl ?? ''
   );
   const [profileSaving, setProfileSaving] = useState(false);
+  const [gdriveFolderInput, setGdriveFolderInput] = useState(
+    gdriveFolderId || DEFAULT_GDRIVE_FLAC_FOLDER_ID
+  );
+  const [gdriveApiKeyInput, setGdriveApiKeyInput] = useState(gdriveApiKey);
   const avatarFileInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setGdriveFolderInput(gdriveFolderId || DEFAULT_GDRIVE_FLAC_FOLDER_ID);
+  }, [gdriveFolderId]);
+
+  useEffect(() => {
+    setGdriveApiKeyInput(gdriveApiKey);
+  }, [gdriveApiKey]);
 
   useEffect(() => {
     setProfileNameDraft(userProfile?.displayName ?? authState.displayName ?? '');
@@ -874,6 +904,154 @@ const SettingsModalInner: React.FC = () => {
                         </div>
                       )}
                     </div>
+                  </div>
+
+                  <div className="space-y-2 border-t pm-border pt-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="text-sm font-bold pm-text-primary">
+                        Calidad de descargas
+                      </div>
+                      <span className="text-[11px] pm-text-secondary">
+                        {downloadQuality === 'lossless'
+                          ? 'FLAC desde Google Drive (con respaldo Alta)'
+                          : downloadQuality === 'high'
+                            ? 'Opus ~160 kbps · 48 kHz'
+                            : downloadQuality === 'medium'
+                              ? 'AAC ~128 kbps · 44.1 kHz'
+                              : 'Ahorro ~64 kbps'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {(
+                        [
+                          { id: 'lossless', label: 'Sin pérdida (FLAC)' },
+                          { id: 'high', label: 'Alta (Máxima)' },
+                          { id: 'medium', label: 'Equilibrada' },
+                          { id: 'low', label: 'Ahorro datos' },
+                        ] as ReadonlyArray<{ id: AudioDownloadQuality; label: string }>
+                      ).map((q) => (
+                        <button
+                          key={q.id}
+                          type="button"
+                          data-testid={`settings-download-quality-${q.id}`}
+                          onClick={() => setDownloadQuality(q.id)}
+                          className={`rounded-[12px] py-2 text-xs font-bold ${
+                            downloadQuality === q.id ? 'pm-btn-primary' : 'pm-btn-secondary'
+                          }`}
+                        >
+                          {q.label}
+                        </button>
+                      ))}
+                    </div>
+                    <SwitchRow
+                      title="Descargar solo con Wi-Fi"
+                      description="Evita descargas offline automáticas o manuales bajo red móvil"
+                      checked={wifiOnlyDownloads}
+                      onToggle={() => setWifiOnlyDownloads(!wifiOnlyDownloads)}
+                    />
+                  </div>
+
+                  {/* Google Drive FLAC / Hi-Res Library Connector */}
+                  <div
+                    data-testid="settings-gdrive-flac-section"
+                    className="space-y-3 border-t pm-border pt-3"
+                  >
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 text-sm font-bold pm-text-primary">
+                          <span>Biblioteca FLAC / Hi-Res en Google Drive</span>
+                          {gdriveIndex.length > 0 && (
+                            <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-bold text-emerald-300">
+                              {gdriveIndex.length} FLAC
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs pm-text-secondary">
+                          Reproduce y descarga en FLAC / Hi-Res directo desde tu carpeta compartida de Google Drive (nombra los archivos «Artista - Título.flac»)
+                        </p>
+                      </div>
+                      <PMusicSwitch
+                        checked={gdriveFlacEnabled}
+                        ariaLabel="Activar biblioteca FLAC en Google Drive"
+                        onChange={() => setGdriveConfig({ enabled: !gdriveFlacEnabled })}
+                      />
+                    </div>
+
+                    <div className="space-y-2">
+                      <label className="block text-[11px] font-semibold pm-text-secondary">
+                        Enlace o ID de carpeta de Google Drive
+                      </label>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        <input
+                          type="text"
+                          value={gdriveFolderInput}
+                          onChange={(e) => setGdriveFolderInput(e.target.value)}
+                          onBlur={() => setGdriveConfig({ folderUrlOrId: gdriveFolderInput })}
+                          placeholder="https://drive.google.com/drive/folders/..."
+                          className="pm-input flex-1 px-3 py-2 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const parsed = extractGoogleDriveFolderId(gdriveFolderInput) ?? gdriveFolderInput;
+                            setGdriveConfig({ folderUrlOrId: parsed });
+                            void syncGoogleDriveFlacIndex();
+                          }}
+                          disabled={gdriveSyncing}
+                          data-testid="settings-gdrive-sync-btn"
+                          className="pm-btn-secondary inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[10px] px-3.5 py-2 text-xs font-bold disabled:opacity-60"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${gdriveSyncing ? 'animate-spin' : ''}`} />
+                          <span>{gdriveSyncing ? 'Indexando...' : 'Sincronizar carpeta'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        data-testid="settings-gdrive-connect-btn"
+                        onClick={() => {
+                          setGdriveConfig({
+                            folderUrlOrId: gdriveFolderInput,
+                            apiKey: gdriveApiKeyInput,
+                          });
+                          void connectGoogleDriveFlac();
+                        }}
+                        className="pm-btn-primary rounded-[10px] px-3.5 py-1.5 text-xs font-bold"
+                      >
+                        {gdriveConnected ? 'Reconectar Google Drive (OAuth)' : 'Conectar Google Drive (OAuth)'}
+                      </button>
+                      {gdriveConnected && (
+                        <button
+                          type="button"
+                          onClick={() => void disconnectGoogleDriveFlac()}
+                          className="pm-btn-secondary rounded-[10px] px-3 py-1.5 text-xs font-semibold"
+                        >
+                          Desconectar
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-[11px] font-semibold pm-text-secondary">
+                        API Key opcional (si la carpeta es pública con lectura por enlace)
+                      </label>
+                      <input
+                        type="password"
+                        value={gdriveApiKeyInput}
+                        onChange={(e) => setGdriveApiKeyInput(e.target.value)}
+                        onBlur={() => setGdriveConfig({ apiKey: gdriveApiKeyInput })}
+                        placeholder="AIza... (opcional si ya conectaste por OAuth)"
+                        className="pm-input w-full px-3 py-1.5 text-xs"
+                      />
+                    </div>
+
+                    {gdriveLastError && (
+                      <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        {gdriveLastError}
+                      </div>
+                    )}
                   </div>
 
                   <div className="border-t pm-border pt-3">

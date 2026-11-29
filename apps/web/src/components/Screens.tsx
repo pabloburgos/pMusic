@@ -4020,6 +4020,9 @@ export const HomeScreen: React.FC = React.memo(() => {
     exploreEmergingArtists,
     playlistPlayCounts,
     isOfflineNetwork,
+    offlineEntries,
+    offlineTrackMeta,
+    offlineDownloads,
     favoriteArtists,
     playTrack,
     playCollection,
@@ -4044,6 +4047,9 @@ export const HomeScreen: React.FC = React.memo(() => {
       exploreEmergingArtists: s.exploreEmergingArtists,
       playlistPlayCounts: s.playlistPlayCounts,
       isOfflineNetwork: s.isOfflineNetwork,
+      offlineEntries: s.offlineEntries,
+      offlineTrackMeta: s.offlineTrackMeta,
+      offlineDownloads: s.offlineDownloads,
       favoriteArtists: s.favoriteArtists,
       playTrack: s.playTrack,
       playCollection: s.playCollection,
@@ -4240,11 +4246,84 @@ export const HomeScreen: React.FC = React.memo(() => {
       </div>
 
       {isOfflineNetwork && (
-        <div
-          role="status"
-          className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-[13px] font-medium pm-text-primary"
-        >
-          Sin conexión. Mostrando tu caché offline y catálogo guardado.
+        <div className="space-y-4">
+          <div
+            role="status"
+            className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-[13px] font-medium pm-text-primary"
+          >
+            Sin conexión. Mostrando tu caché offline y catálogo guardado.
+          </div>
+          {(() => {
+            const downloadedIds = new Set<string>([
+              ...offlineEntries.map((e) => e.trackId),
+              ...Object.keys(offlineDownloads).filter((id) => offlineDownloads[id] === 'downloaded'),
+            ]);
+            if (downloadedIds.size === 0) return null;
+            const byId = new Map<string, Track>();
+            for (const [id, tr] of Object.entries(offlineTrackMeta)) {
+              if (downloadedIds.has(id) && tr?.id) byId.set(id, tr);
+            }
+            for (const pl of playlists) {
+              for (const tr of pl.tracks) {
+                if (downloadedIds.has(tr.id) && !byId.has(tr.id)) byId.set(tr.id, tr);
+              }
+            }
+            for (const l of likedTracks) {
+              if (downloadedIds.has(l.track.id) && !byId.has(l.track.id)) byId.set(l.track.id, l.track);
+            }
+            for (const h of playHistory) {
+              if (downloadedIds.has(h.track.id) && !byId.has(h.track.id)) byId.set(h.track.id, h.track);
+            }
+            const offlineTracksList = Array.from(byId.values());
+            if (offlineTracksList.length === 0) return null;
+            return (
+              <section
+                data-testid="home-offline-downloads"
+                className="pm-surface-card space-y-2.5 rounded-[16px] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-base font-bold pm-text-primary">
+                      En este dispositivo · Listas para reproducir ({offlineTracksList.length})
+                    </h2>
+                    <p className="text-xs pm-text-secondary">
+                      Audio guardado en local disponible sin internet
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void playCollection(offlineTracksList)}
+                    className="pm-btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold"
+                  >
+                    <Play className="h-3.5 w-3.5 fill-current" />
+                    Reproducir descargadas
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
+                  {offlineTracksList.slice(0, 12).map((tr, idx) => (
+                    <button
+                      key={tr.id}
+                      type="button"
+                      onClick={() => void playTrack(tr, offlineTracksList)}
+                      className="flex items-center gap-2.5 rounded-[10px] p-2 text-left transition-colors hover:bg-white/[0.08]"
+                    >
+                      <span className="w-5 shrink-0 text-center text-[11px] font-bold pm-text-tertiary">
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-semibold pm-text-primary">
+                          {tr.title}
+                        </div>
+                        <div className="truncate text-[11px] pm-text-secondary">
+                          {tr.artists.map((a) => a.name).join(', ')}
+                        </div>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            );
+          })()}
         </div>
       )}
 

@@ -200,7 +200,10 @@ export interface ISyncEngine {
     password: string
   ): Promise<{ userId: string; needsEmailConfirmation: boolean }>;
   signIn(email: string, password: string): Promise<{ userId: string }>;
-  signInWithGoogle?(redirectTo: string): Promise<{ url: string }>;
+  signInWithGoogle?(
+    redirectTo: string,
+    options?: { includeDriveScope?: boolean; scopes?: string; promptConsent?: boolean }
+  ): Promise<{ url: string }>;
   completeOAuthCallback?(callbackUrl: string): Promise<SyncAuthState>;
   signOut(): Promise<void>;
   restoreSession?(): Promise<SyncAuthState>;

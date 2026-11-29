@@ -72,11 +72,13 @@ import {
   USER_EQ_FREQUENCIES_HZ,
   USER_EQ_PRESETS,
   formatDurationSec,
+  type AudioDownloadQuality,
   type AudioStreamQuality,
   type DjFxToggles,
   type LyricLine,
   type Track,
 } from '@pmusic/core';
+import { AudioQualityBadge } from './AudioQualityBadge.tsx';
 import { parsePlaylistCsvOrText } from '@pmusic/providers';
 import {
   getLivePlaybackPosition,
@@ -312,11 +314,13 @@ const NowPlayingSheetInner: React.FC = () => {
     activeJamSession,
     activeJamRole,
     streamQuality,
+    currentAudioQuality,
   } = usePMusicStore(
     useShallow((s) => {
       const nextTrackCand = s.queue[s.queueIndex + 1] ?? s.recommendedQueue[0] ?? null;
       return {
         streamQuality: s.streamQuality,
+        currentAudioQuality: s.currentAudioQuality,
         nowPlayingOpen: s.nowPlayingOpen,
         nowPlayingTab: s.nowPlayingTab,
         setNowPlayingOpen: s.setNowPlayingOpen,
@@ -1605,6 +1609,9 @@ const NowPlayingSheetInner: React.FC = () => {
                 )}
               </div>
             </MarqueeText>
+            <div className="mt-1.5 flex items-center gap-2">
+              <AudioQualityBadge quality={currentAudioQuality} align="left" />
+            </div>
           </>
         )}
       </div>
@@ -3006,6 +3013,8 @@ const AudioStudioSheetInner: React.FC = () => {
     startFullDjRadio,
     streamQuality,
     setStreamQuality,
+    downloadQuality,
+    setDownloadQuality,
     audioNormalization,
     setAudioNormalization,
     nowPlayingBackdropStyle,
@@ -3061,6 +3070,8 @@ const AudioStudioSheetInner: React.FC = () => {
         startFullDjRadio: s.startFullDjRadio,
         streamQuality: s.streamQuality,
         setStreamQuality: s.setStreamQuality,
+        downloadQuality: s.downloadQuality,
+        setDownloadQuality: s.setDownloadQuality,
         audioNormalization: s.audioNormalization,
         setAudioNormalization: s.setAudioNormalization,
         nowPlayingBackdropStyle: s.nowPlayingBackdropStyle,
@@ -3586,6 +3597,49 @@ const AudioStudioSheetInner: React.FC = () => {
                     </button>
                   );
                 })}
+              </div>
+
+              <div className="mt-1 space-y-1.5 border-t border-white/10 pt-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold">Calidad de descargas</span>
+                  <span className="truncate text-[10.5px] opacity-70">
+                    {downloadQuality === 'lossless'
+                      ? 'FLAC (Drive)'
+                      : downloadQuality === 'high'
+                        ? 'Alta'
+                        : downloadQuality === 'medium'
+                          ? 'Media'
+                          : 'Ahorro'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {(
+                    [
+                      { id: 'lossless', label: 'FLAC' },
+                      { id: 'high', label: 'Alta' },
+                      { id: 'medium', label: 'Media' },
+                      { id: 'low', label: '64k' },
+                    ] as ReadonlyArray<{ id: AudioDownloadQuality; label: string }>
+                  ).map((q) => {
+                    const selected = downloadQuality === q.id;
+                    return (
+                      <button
+                        key={q.id}
+                        type="button"
+                        data-testid={`audio-studio-dl-quality-${q.id}`}
+                        aria-pressed={selected}
+                        onClick={() => setDownloadQuality(q.id)}
+                        className={`rounded-[10px] py-1 text-[10.5px] font-bold transition-all ${
+                          selected
+                            ? 'bg-white text-[#070709] shadow-sm'
+                            : 'bg-white/[0.08] opacity-80 hover:bg-white/[0.15]'
+                        }`}
+                      >
+                        {q.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="flex items-center justify-between pt-1">

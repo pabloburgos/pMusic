@@ -3,6 +3,19 @@ import type { Unsubscribe } from './utility.ts';
 
 export type AudioStreamQuality = 'auto' | 'high' | 'medium' | 'low';
 
+export type AudioDownloadQuality = 'lossless' | 'high' | 'medium' | 'low';
+
+export interface AudioPlaybackQualityInfo {
+  tier: 'hires' | 'lossless' | 'high' | 'medium' | 'low';
+  codec: string;
+  bitDepth?: number;
+  sampleRateHz?: number;
+  bitrateKbps?: number;
+  source: 'gdrive_flac' | 'offline_flac' | 'offline_standard' | 'stream';
+  fileName?: string;
+  isOffline: boolean;
+}
+
 export interface NativeFetchRequest {
   method?: string;
   headers?: Record<string, string>;
