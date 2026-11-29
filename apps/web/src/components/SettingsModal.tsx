@@ -325,6 +325,34 @@ const SettingsModalInner: React.FC = () => {
               ? 'Desactivado'
               : 'Discord no detectado (reintento automático cada 15 s)';
 
+  const handleDownloadPlaylistsList = () => {
+    const all = [...playlists, ...sharedPlaylists];
+    if (all.length === 0) {
+      showToast('No hay playlists para exportar');
+      return;
+    }
+    const lines: string[] = [
+      `pMusic · Lista de playlists (${new Date().toISOString().slice(0, 10)})`,
+      `${all.length} playlists · ${all.reduce((n, p) => n + p.tracks.length, 0)} canciones`,
+      '',
+    ];
+    all.forEach((pl, idx) => {
+      lines.push(`${idx + 1}. ${pl.name} (${pl.tracks.length} canciones)`);
+      pl.tracks.forEach((t, i) => {
+        lines.push(`   ${i + 1}. ${t.artists.map((a) => a.name).join(', ')} - ${t.title}`);
+      });
+      lines.push('');
+    });
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pmusic-playlists-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast(`Lista exportada: ${all.length} playlists completas`);
+  };
+
   const handleDownloadJsonBackup = () => {
     const json = exportLibraryJson();
     const blob = new Blob([json], { type: 'application/json' });
@@ -2170,6 +2198,15 @@ const SettingsModalInner: React.FC = () => {
                       >
                         <Download className="h-3.5 w-3.5" />
                         <span>Exportar JSON</span>
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="settings-export-playlists-list"
+                        onClick={handleDownloadPlaylistsList}
+                        className="pm-btn-secondary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
+                      >
+                        <Download className="h-3.5 w-3.5" />
+                        <span>Exportar lista (TXT)</span>
                       </button>
                       <button
                         type="button"
