@@ -13,16 +13,12 @@ function formatSampleRateKhz(hz?: number): string {
   return Number.isInteger(khz) ? `${khz} kHz` : `${khz.toFixed(1)} kHz`;
 }
 
-const TIER_LEVEL: Record<AudioPlaybackQualityInfo['tier'], number> = {
-  low: 1,
-  medium: 2,
-  high: 3,
-  lossless: 4,
-  hires: 5,
-};
-
+/**
+ * Tidal-style quality tag: tiny outlined rounded tag showing only "MAX" (Hi-Res FLAC),
+ * "HiFi" (Lossless FLAC) or "HQ" (lossy). All details live in the hover tooltip.
+ */
 export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
-  ({ quality, compact = false, align = 'left' }) => {
+  ({ quality, align = 'left' }) => {
     const [hovered, setHovered] = useState(false);
 
     const eff: AudioPlaybackQualityInfo = quality ?? {
@@ -37,17 +33,9 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
     const isHires = eff.tier === 'hires';
     const isLossless = eff.tier === 'lossless';
     const isFlac = isHires || isLossless;
-    const level = TIER_LEVEL[eff.tier];
 
-    const label = isHires
-      ? 'Hi-Res'
-      : isLossless
-        ? 'Lossless'
-        : eff.tier === 'high'
-          ? 'HQ'
-          : eff.tier === 'medium'
-            ? '128k'
-            : '64k';
+    const tag = isHires ? 'MAX' : isLossless ? 'HiFi' : 'HQ';
+    const accent = isHires ? '#FFD432' : isLossless ? '#33FFEE' : '#A1A1AA';
 
     const headline = isHires
       ? 'FLAC Hi-Res · Sin pérdida'
@@ -79,16 +67,6 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
             ? 'Streaming directo · Google Drive'
             : 'Streaming estándar';
 
-    const accent = isHires ? '#FBBF24' : isLossless ? '#34D399' : '#A1A1AA';
-    const pillStyle: React.CSSProperties = {
-      color: accent,
-      borderColor: `${accent}55`,
-      background: isFlac
-        ? `linear-gradient(135deg, ${accent}26, ${accent}0D)`
-        : 'rgba(255,255,255,0.06)',
-      boxShadow: hovered && isFlac ? `0 0 14px ${accent}55` : undefined,
-    };
-
     return (
       <div
         className="pm-dock-interactive relative inline-flex shrink-0 items-center"
@@ -101,30 +79,17 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
           aria-label={`${headline}. ${specsLine}`}
           onFocus={() => setHovered(true)}
           onBlur={() => setHovered(false)}
-          style={pillStyle}
-          className="inline-flex h-6 items-center gap-1.5 rounded-full border px-2 text-[10px] font-extrabold uppercase tracking-[0.08em] transition-all duration-200 hover:scale-[1.04] active:scale-95"
+          style={{ color: accent, borderColor: accent }}
+          className="inline-flex h-[18px] items-center justify-center rounded-[4px] border px-1 text-[9.5px] font-black leading-none tracking-[0.02em] transition-transform duration-150 hover:scale-110 active:scale-95"
         >
-          <span aria-hidden="true" className="flex h-2.5 items-end gap-[1.5px]">
-            {[0, 1, 2, 3, 4].map((i) => (
-              <span
-                key={i}
-                className="w-[2px] rounded-full transition-all duration-300"
-                style={{
-                  height: `${30 + i * 17}%`,
-                  background: accent,
-                  opacity: i < level ? 1 : 0.22,
-                }}
-              />
-            ))}
-          </span>
-          <span>{compact ? label : isFlac ? `${label} · FLAC` : label}</span>
+          {tag}
         </button>
 
         <div
           role="tooltip"
           data-testid={hovered ? 'audio-quality-tooltip' : undefined}
           aria-hidden={!hovered}
-          className={`pm-glass-frosted-neutral pm-hud-dark pointer-events-none absolute bottom-[calc(100%+12px)] z-50 w-64 origin-bottom rounded-[16px] border border-white/15 p-3.5 text-left shadow-[0_18px_48px_rgba(0,0,0,0.82)] transition-all duration-200 ${
+          className={`pm-glass-frosted-neutral pm-hud-dark pointer-events-none absolute bottom-[calc(100%+12px)] z-50 w-60 origin-bottom rounded-[14px] border border-white/15 p-3 text-left shadow-[0_18px_48px_rgba(0,0,0,0.82)] transition-all duration-200 ${
             align === 'right' ? 'right-0' : 'left-0'
           } ${hovered ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-1.5 scale-95 opacity-0'}`}
         >
@@ -140,16 +105,7 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
               <div className="mt-1.5 text-[11.5px] font-semibold tabular-nums text-white/85">
                 {specsLine}
               </div>
-              <div className="mt-2.5 flex gap-1" aria-hidden="true">
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <span
-                    key={n}
-                    className="h-1 flex-1 rounded-full"
-                    style={{ background: n <= level ? accent : 'rgba(255,255,255,0.14)' }}
-                  />
-                ))}
-              </div>
-              <div className="mt-2 flex items-center justify-between gap-2 text-[10.5px] text-white/60">
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[10.5px] text-white/60">
                 <span>{sourceLabel}</span>
                 {eff.fileName && (
                   <span className="max-w-[90px] truncate font-mono text-[9.5px] text-white/45">

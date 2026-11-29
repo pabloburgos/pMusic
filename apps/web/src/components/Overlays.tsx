@@ -78,7 +78,6 @@ import {
   type LyricLine,
   type Track,
 } from '@pmusic/core';
-import { AudioQualityBadge } from './AudioQualityBadge.tsx';
 import { parsePlaylistCsvOrText } from '@pmusic/providers';
 import {
   getLivePlaybackPosition,
@@ -314,13 +313,11 @@ const NowPlayingSheetInner: React.FC = () => {
     activeJamSession,
     activeJamRole,
     streamQuality,
-    currentAudioQuality,
   } = usePMusicStore(
     useShallow((s) => {
       const nextTrackCand = s.queue[s.queueIndex + 1] ?? s.recommendedQueue[0] ?? null;
       return {
         streamQuality: s.streamQuality,
-        currentAudioQuality: s.currentAudioQuality,
         nowPlayingOpen: s.nowPlayingOpen,
         nowPlayingTab: s.nowPlayingTab,
         setNowPlayingOpen: s.setNowPlayingOpen,
@@ -1609,9 +1606,6 @@ const NowPlayingSheetInner: React.FC = () => {
                 )}
               </div>
             </MarqueeText>
-            <div className="mt-1.5 flex items-center gap-2">
-              <AudioQualityBadge quality={currentAudioQuality} align="left" />
-            </div>
           </>
         )}
       </div>

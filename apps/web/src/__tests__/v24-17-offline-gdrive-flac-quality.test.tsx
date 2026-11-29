@@ -437,7 +437,7 @@ describe('pMusic v0.24.17 Offline Persistence, Download Quality, Google Drive FL
     );
 
     const badge = screen.getByTestId('audio-quality-badge');
-    expect(badge.textContent).toContain('HI-RES FLAC');
+    expect(badge.textContent).toContain('MAX');
     fireEvent.mouseEnter(badge.parentElement!);
 
     const tooltip = screen.getByTestId('audio-quality-tooltip');
@@ -458,7 +458,7 @@ describe('pMusic v0.24.17 Offline Persistence, Download Quality, Google Drive FL
         }}
       />
     );
-    expect(screen.getByTestId('audio-quality-badge').textContent).toContain('FLAC');
+    expect(screen.getByTestId('audio-quality-badge').textContent).toContain('HiFi');
     expect(screen.getByTestId('audio-quality-tooltip').textContent).toContain('FLAC Lossless');
     expect(screen.getByTestId('audio-quality-tooltip').textContent).toContain('16-bit · 44.1 kHz');
 
