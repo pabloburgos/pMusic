@@ -3529,9 +3529,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       E
                     </span>
                   )}
-                  <span className="hidden sm:inline-flex">
-                    <AudioQualityBadge quality={currentAudioQuality} compact align="left" />
-                  </span>
                   <MarqueeText
                     disabled={!marqueeTextEnabled || reducedMotionPref || crossfadePairActive}
                     testId="dock-artist-marquee"
@@ -4048,6 +4045,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               </div>
             ) : (
             <div className="pm-dock-interactive pm-dock-cluster pointer-events-auto flex items-center gap-0.5 lg:gap-1 rounded-full px-1.5 lg:px-2 py-1">
+              <span className="hidden sm:inline-flex">
+                <AudioQualityBadge quality={currentAudioQuality} compact align="right" />
+              </span>
               <button
                 type="button"
                 data-testid="dock-eq-btn"
