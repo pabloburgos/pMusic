@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.24.22';
+export const APP_VERSION = '0.24.23';
 
 const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json';
@@ -271,3 +271,4 @@ export async function runSplashAutoUpdateCheck(
 
   return { updating: false };
 }
+

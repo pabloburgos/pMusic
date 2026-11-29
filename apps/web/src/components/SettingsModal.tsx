@@ -220,6 +220,10 @@ const SettingsModalInner: React.FC = () => {
     showToast,
     activeJamSession,
     activeJamRole,
+    homeShelves,
+    likedTracks,
+    playHistory,
+    recommendedQueue,
   } = usePMusicStore();
 
   const isGuestInJam = Boolean(activeJamSession?.active && activeJamRole === 'guest');
@@ -326,31 +330,140 @@ const SettingsModalInner: React.FC = () => {
               : 'Discord no detectado (reintento automático cada 15 s)';
 
   const handleDownloadPlaylistsList = () => {
-    const all = [...playlists, ...sharedPlaylists];
-    if (all.length === 0) {
-      showToast('No hay playlists para exportar');
-      return;
-    }
+    const today = new Date().toISOString().slice(0, 10);
     const lines: string[] = [
-      `pMusic · Lista de playlists (${new Date().toISOString().slice(0, 10)})`,
-      `${all.length} playlists · ${all.reduce((n, p) => n + p.tracks.length, 0)} canciones`,
+      `pMusic · Catálogo completo (${today})`,
+      '═'.repeat(60),
       '',
     ];
-    all.forEach((pl, idx) => {
-      lines.push(`${idx + 1}. ${pl.name} (${pl.tracks.length} canciones)`);
-      pl.tracks.forEach((t, i) => {
-        lines.push(`   ${i + 1}. ${t.artists.map((a) => a.name).join(', ')} - ${t.title}`);
+
+    // ── 1. Playlists locales ──────────────────────────────────────
+    const allPlaylists = [...playlists, ...sharedPlaylists];
+    lines.push(`📁 PLAYLISTS (${allPlaylists.length})`);
+    lines.push('─'.repeat(40));
+    if (allPlaylists.length === 0) {
+      lines.push('  (sin playlists)');
+    } else {
+      allPlaylists.forEach((pl, idx) => {
+        lines.push(`${idx + 1}. ${pl.name} · ${pl.tracks.length} canciones`);
+        pl.tracks.forEach((t, i) => {
+          lines.push(`   ${i + 1}. ${t.artists.map((a) => a.name).join(', ')} – ${t.title}`);
+        });
+        lines.push('');
+      });
+    }
+
+    // ── 2. Shelves editoriales (Daily Mix, Discover, etc.) ────────
+    const shelves = homeShelves ?? [];
+    if (shelves.length > 0) {
+      lines.push('');
+      lines.push(`🎶 SHELVES EDITORIALES (${shelves.length} listas)`);
+      lines.push('─'.repeat(40));
+      shelves.forEach((shelf) => {
+        const shelfTracks = (shelf as { tracks?: { artists?: { name: string }[]; title?: string }[]; title?: string }).tracks ?? [];
+        lines.push(`▸ ${(shelf as { title?: string }).title ?? shelf.kind} · ${shelfTracks.length} canciones`);
+        shelfTracks.forEach((t, i) => {
+          const artists = t.artists?.map((a) => a.name).join(', ') ?? '';
+          lines.push(`   ${i + 1}. ${artists} – ${t.title ?? ''}`);
+        });
+        lines.push('');
+      });
+    }
+
+    // ── 3. Canciones que te gustan ────────────────────────────────
+    const liked = likedTracks ?? [];
+    if (liked.length > 0) {
+      lines.push('');
+      lines.push(`❤️  CANCIONES QUE TE GUSTAN (${liked.length})`);
+      lines.push('─'.repeat(40));
+      liked.forEach((lt, i) => {
+        const t = (lt as { track?: { artists?: { name: string }[]; title?: string } }).track ?? lt;
+        const artists = (t as { artists?: { name: string }[] }).artists?.map((a: { name: string }) => a.name).join(', ') ?? '';
+        lines.push(`   ${i + 1}. ${artists} – ${(t as { title?: string }).title ?? ''}`);
       });
       lines.push('');
+    }
+
+    // ── 4. Historial reciente (deduplicado) ───────────────────────
+    const histSeen = new Set<string>();
+    const histUniq: string[] = [];
+    (playHistory ?? []).forEach((h) => {
+      const t = (h as { track?: { id?: string; artists?: { name: string }[]; title?: string } }).track ?? h;
+      const id: string = (t as { id?: string }).id ?? '';
+      if (!id || histSeen.has(id)) return;
+      histSeen.add(id);
+      const artists = (t as { artists?: { name: string }[] }).artists?.map((a: { name: string }) => a.name).join(', ') ?? '';
+      histUniq.push(`${artists} – ${(t as { title?: string }).title ?? ''}`);
     });
+    if (histUniq.length > 0) {
+      lines.push('');
+      lines.push(`🕓 HISTORIAL RECIENTE (${histUniq.length} únicas)`);
+      lines.push('─'.repeat(40));
+      histUniq.forEach((s, i) => lines.push(`   ${i + 1}. ${s}`));
+      lines.push('');
+    }
+
+    // ── 5. Cola recomendada actual ────────────────────────────────
+    const rq = recommendedQueue ?? [];
+    if (rq.length > 0) {
+      lines.push('');
+      lines.push(`🤖 COLA RECOMENDADA ACTUAL (${rq.length})`);
+      lines.push('─'.repeat(40));
+      rq.forEach((t, i) => {
+        const artists = (t as { artists?: { name: string }[] }).artists?.map((a: { name: string }) => a.name).join(', ') ?? '';
+        lines.push(`   ${i + 1}. ${artists} – ${(t as { title?: string }).title ?? ''}`);
+      });
+      lines.push('');
+    }
+
+    // ── 6. Catálogo algorítmico ~1000 canciones (deduplicado global) ──
+    type MiniTrack = { id?: string; artists?: { name: string }[]; title?: string };
+    const catSeen = new Set<string>();
+    const catalog: string[] = [];
+
+    const addTrackToCatalog = (t: MiniTrack) => {
+      if (!t) return;
+      const id = t.id ?? `${t.artists?.[0]?.name ?? ''}::${t.title ?? ''}`;
+      if (!id || catSeen.has(id)) return;
+      catSeen.add(id);
+      const artists = t.artists?.map((a) => a.name).join(', ') ?? '';
+      catalog.push(`${artists} – ${t.title ?? ''}`);
+    };
+
+    // Prioridad: shelves editoriales → liked → historial → cola
+    shelves.forEach((shelf) => {
+      ((shelf as { tracks?: MiniTrack[] }).tracks ?? []).forEach(addTrackToCatalog);
+    });
+    liked.forEach((lt) => {
+      addTrackToCatalog(((lt as { track?: MiniTrack }).track ?? lt) as MiniTrack);
+    });
+    histUniq.slice(0, 500).forEach((s) => {
+      // ya añadidos como string; re-buscar en historial original
+    });
+    (playHistory ?? []).forEach((h) => {
+      addTrackToCatalog(((h as { track?: MiniTrack }).track ?? h) as MiniTrack);
+    });
+    rq.forEach((t) => addTrackToCatalog(t as MiniTrack));
+    // también playlists
+    allPlaylists.forEach((pl) => pl.tracks.forEach((t) => addTrackToCatalog(t as MiniTrack)));
+
+    const catalog1000 = catalog.slice(0, 1000);
+    lines.push('');
+    lines.push(`🎵 CATÁLOGO RECOMENDADO (${catalog1000.length} canciones únicas)`);
+    lines.push('─'.repeat(40));
+    catalog1000.forEach((s, i) => lines.push(`   ${i + 1}. ${s}`));
+    lines.push('');
+    lines.push('─'.repeat(60));
+    lines.push(`Total canciones únicas en catálogo: ${catalog1000.length}`);
+
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `pmusic-playlists-${new Date().toISOString().slice(0, 10)}.txt`;
+    a.download = `pmusic-catalogo-${today}.txt`;
     a.click();
     URL.revokeObjectURL(url);
-    showToast(`Lista exportada: ${all.length} playlists completas`);
+    showToast(`Catálogo exportado: ${catalog1000.length} canciones únicas`);
   };
 
   const handleDownloadJsonBackup = () => {

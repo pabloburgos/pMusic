@@ -1,6 +1,6 @@
 {
   "name": "@pmusic/desktop",
-  "version": "0.24.22",
+  "version": "0.24.23",
   "private": true,
   "type": "module",
   "description": "pMusic Desktop — Reproductor de música con Liquid Glass, Sesión DJ AutoMix y sincronización con móvil",
@@ -24,3 +24,4 @@
     "esbuild": "^0.28.2"
   }
 }
+
