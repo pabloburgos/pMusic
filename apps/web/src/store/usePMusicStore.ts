@@ -11870,7 +11870,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     } catch (err) {
       const rawMsg = err instanceof Error ? err.message : 'Error sincronizando Google Drive';
       const friendly =
-        rawMsg === 'GDRIVE_AUTH_EXPIRED' ||
+        rawMsg === 'GDRIVE_HTTP_404'
+          ? 'Actualiza la app nativa (.exe / .apk) a v0.24.19 para activar el proxy de Google Drive.'
+          : rawMsg === 'GDRIVE_AUTH_EXPIRED' ||
         rawMsg === 'GDRIVE_AUTH_MISSING' ||
         rawMsg === 'GDRIVE_PUBLIC_OR_AUTH_NEEDED'
           ? 'Pon tu carpeta en Google Drive como «Cualquier persona con el enlace (Lector)» y pulsa Sincronizar (o conecta por OAuth).'
