@@ -495,6 +495,8 @@ const NowPlayingSheetInner: React.FC = () => {
     durationMs: number;
   } | null>(null);
   const sheetManualSeekAtMsRef = useRef<number>(0);
+  const sheetScrubbingRef = useRef<boolean>(false);
+  const sheetPreviewSecRef = useRef<number | null>(null);
 
   const [isMobileBackdrop, setIsMobileBackdrop] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -703,7 +705,7 @@ const NowPlayingSheetInner: React.FC = () => {
           if (sheetRewindGlowRef.current) {
             sheetRewindGlowRef.current.style.opacity = '1';
           }
-        } else if (!sheetBarRewindRef.current) {
+        } else if (!sheetBarRewindRef.current && !sheetScrubbingRef.current) {
           lastSheetBarPctRef.current = pct;
           if (sheetFillRef.current) {
             sheetFillRef.current.style.transform = `translate3d(${(pct - 100).toFixed(4)}%, 0, 0)`;
@@ -720,13 +722,13 @@ const NowPlayingSheetInner: React.FC = () => {
             if (progressInputRef.current.value !== nextVal) progressInputRef.current.value = nextVal;
           }
         }
-        if (progressTimeRef.current) {
+        if (progressTimeRef.current && !sheetScrubbingRef.current) {
           const txt = formatDurationSec(clampedPos);
           if (progressTimeRef.current.textContent !== txt) {
             progressTimeRef.current.textContent = txt;
           }
         }
-        if (progressRemainRef.current) {
+        if (progressRemainRef.current && !sheetScrubbingRef.current) {
           const rightTxt = showRemainingTimeRef.current
             ? `-${formatDurationSec(Math.max(0, effDur - clampedPos))}`
             : formatDurationSec(effDur);
@@ -923,35 +925,37 @@ const NowPlayingSheetInner: React.FC = () => {
           visualPct = prevPct + (livePct - prevPct) * (1 - Math.exp(-dtSec * 22));
         }
       }
-      lastSheetBarPctRef.current = visualPct;
+      if (!sheetScrubbingRef.current) {
+        lastSheetBarPctRef.current = visualPct;
 
-      if (sheetFillRef.current) {
-        sheetFillRef.current.style.transform = `translate3d(${(visualPct - 100).toFixed(4)}%, 0, 0)`;
-      }
-      if (progressInputRef.current && !sheetBarRewindRef.current) {
-        const roundedMax = String(Math.max(1, Math.round(effDur)));
-        if (progressInputRef.current.max !== roundedMax) {
-          progressInputRef.current.max = roundedMax;
+        if (sheetFillRef.current) {
+          sheetFillRef.current.style.transform = `translate3d(${(visualPct - 100).toFixed(4)}%, 0, 0)`;
         }
-        const nextRangeVal = String(
-          Number(Math.min(effDur, Math.round(((visualPct / 100) * effDur) * 10) / 10).toFixed(1))
-        );
-        if (progressInputRef.current.value !== nextRangeVal) {
-          progressInputRef.current.value = nextRangeVal;
+        if (progressInputRef.current && !sheetBarRewindRef.current) {
+          const roundedMax = String(Math.max(1, Math.round(effDur)));
+          if (progressInputRef.current.max !== roundedMax) {
+            progressInputRef.current.max = roundedMax;
+          }
+          const nextRangeVal = String(
+            Number(Math.min(effDur, Math.round(((visualPct / 100) * effDur) * 10) / 10).toFixed(1))
+          );
+          if (progressInputRef.current.value !== nextRangeVal) {
+            progressInputRef.current.value = nextRangeVal;
+          }
         }
-      }
-      if (progressTimeRef.current) {
-        const txt = formatDurationSec(rendered);
-        if (progressTimeRef.current.textContent !== txt) {
-          progressTimeRef.current.textContent = txt;
+        if (progressTimeRef.current) {
+          const txt = formatDurationSec(rendered);
+          if (progressTimeRef.current.textContent !== txt) {
+            progressTimeRef.current.textContent = txt;
+          }
         }
-      }
-      if (progressRemainRef.current) {
-        const rightTxt = showRemainingTimeRef.current
-          ? `-${formatDurationSec(Math.max(0, effDur - rendered))}`
-          : formatDurationSec(effDur);
-        if (progressRemainRef.current.textContent !== rightTxt) {
-          progressRemainRef.current.textContent = rightTxt;
+        if (progressRemainRef.current) {
+          const rightTxt = showRemainingTimeRef.current
+            ? `-${formatDurationSec(Math.max(0, effDur - rendered))}`
+            : formatDurationSec(effDur);
+          if (progressRemainRef.current.textContent !== rightTxt) {
+            progressRemainRef.current.textContent = rightTxt;
+          }
         }
       }
 
@@ -1652,13 +1656,17 @@ const NowPlayingSheetInner: React.FC = () => {
                 Math.round(((activeSheetFillPct / 100) * activeSheetDurSec) * 10) / 10
               ).toFixed(1)
             )}
+            onPointerDown={() => {
+              if (!lockGuestPlayback) sheetScrubbingRef.current = true;
+            }}
+            onTouchStart={() => {
+              if (!lockGuestPlayback) sheetScrubbingRef.current = true;
+            }}
             onChange={(e) => {
               if (lockGuestPlayback) return;
               const effDur = activeSheetDurSec;
               const next = Math.max(0, Math.min(effDur, Number(e.target.value)));
               const pct = Math.min(100, Math.max(0, (next / effDur) * 100));
-              sheetManualSeekAtMsRef.current =
-                typeof performance !== 'undefined' ? performance.now() : Date.now();
               sheetBarRewindRef.current = null;
               lastSheetBarPctRef.current = pct;
               if (sheetFillRef.current) {
@@ -1678,17 +1686,73 @@ const NowPlayingSheetInner: React.FC = () => {
                   ? `-${formatDurationSec(Math.max(0, effDur - next))}`
                   : formatDurationSec(effDur);
               }
-              lastWholeSecRef.current = Math.floor(next);
-              syncClockRef.current.renderedPosSec = next;
-              syncClockRef.current.posSec = next;
-              lyricClockRef.current = {
-                lastRawPos: next,
-                lastWallMs: typeof performance !== 'undefined' ? performance.now() : 0,
-                smoothedPos: next,
-                trackId: currentTrack.id,
-              };
-              setSmoothPosSec(next);
-              seekTo(next);
+              sheetPreviewSecRef.current = next;
+              if (!sheetScrubbingRef.current) {
+                sheetManualSeekAtMsRef.current =
+                  typeof performance !== 'undefined' ? performance.now() : Date.now();
+                lastWholeSecRef.current = Math.floor(next);
+                syncClockRef.current.renderedPosSec = next;
+                syncClockRef.current.posSec = next;
+                lyricClockRef.current = {
+                  lastRawPos: next,
+                  lastWallMs: typeof performance !== 'undefined' ? performance.now() : 0,
+                  smoothedPos: next,
+                  trackId: currentTrack.id,
+                };
+                setSmoothPosSec(next);
+                seekTo(next);
+              }
+            }}
+            onPointerUp={() => {
+              if (sheetScrubbingRef.current) {
+                sheetScrubbingRef.current = false;
+                const pending = sheetPreviewSecRef.current;
+                sheetPreviewSecRef.current = null;
+                if (pending !== null) {
+                  sheetManualSeekAtMsRef.current =
+                    typeof performance !== 'undefined' ? performance.now() : Date.now();
+                  lastWholeSecRef.current = Math.floor(pending);
+                  syncClockRef.current.renderedPosSec = pending;
+                  syncClockRef.current.posSec = pending;
+                  lyricClockRef.current = {
+                    lastRawPos: pending,
+                    lastWallMs: typeof performance !== 'undefined' ? performance.now() : 0,
+                    smoothedPos: pending,
+                    trackId: currentTrack.id,
+                  };
+                  setSmoothPosSec(pending);
+                  seekTo(pending);
+                }
+              }
+            }}
+            onTouchEnd={() => {
+              if (sheetScrubbingRef.current) {
+                sheetScrubbingRef.current = false;
+                const pending = sheetPreviewSecRef.current;
+                sheetPreviewSecRef.current = null;
+                if (pending !== null) {
+                  sheetManualSeekAtMsRef.current =
+                    typeof performance !== 'undefined' ? performance.now() : Date.now();
+                  lastWholeSecRef.current = Math.floor(pending);
+                  syncClockRef.current.renderedPosSec = pending;
+                  syncClockRef.current.posSec = pending;
+                  setSmoothPosSec(pending);
+                  seekTo(pending);
+                }
+              }
+            }}
+            onBlur={() => {
+              if (sheetScrubbingRef.current) {
+                sheetScrubbingRef.current = false;
+                const pending = sheetPreviewSecRef.current;
+                sheetPreviewSecRef.current = null;
+                if (pending !== null) {
+                  sheetManualSeekAtMsRef.current =
+                    typeof performance !== 'undefined' ? performance.now() : Date.now();
+                  setSmoothPosSec(pending);
+                  seekTo(pending);
+                }
+              }
             }}
             className={`pm-range-gpu-overlay absolute inset-0 z-10 h-full w-full ${
               lockGuestPlayback ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
@@ -3821,6 +3885,7 @@ const DevicesConnectSheetInner: React.FC = () => {
     lastTransferBanner,
     remoteControlledDeviceId,
     remoteDeviceSnapshot,
+    remoteDeviceSnapshotsById,
     transferPlaybackToDevice,
     pullPlaybackFromDevice,
     sendRemoteDeviceCommand,
@@ -3847,11 +3912,30 @@ const DevicesConnectSheetInner: React.FC = () => {
   const [quickAuthBusy, setQuickAuthBusy] = useState(false);
   const [quickAuthMsg, setQuickAuthMsg] = useState<string | null>(null);
   const [remoteVol, setRemoteVol] = useState(85);
+  const [remoteScrubbingById, setRemoteScrubbingById] = useState<Record<string, number>>({});
+  const [liveNowMs, setLiveNowMs] = useState<number>(() => Date.now());
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState(deviceName);
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+
+  useEffect(() => {
+    if (!devicesSheetOpen) return;
+    const pollPeers = () => {
+      const peers = onlineDevices.filter((d) => d.device_id !== selfDeviceId);
+      for (const p of peers) {
+        void sendRemoteDeviceCommand(p.device_id, 'request_state');
+      }
+    };
+    pollPeers();
+    const stateIv = setInterval(pollPeers, 4000);
+    const clockIv = setInterval(() => setLiveNowMs(Date.now()), 500);
+    return () => {
+      clearInterval(stateIv);
+      clearInterval(clockIv);
+    };
+  }, [devicesSheetOpen, onlineDevices.length, selfDeviceId, sendRemoteDeviceCommand]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -4195,6 +4279,39 @@ const DevicesConnectSheetInner: React.FC = () => {
           ) : (
             peerDevices.map((dev) => {
               const isRemoteTarget = remoteControlledDeviceId === dev.device_id;
+              const snap =
+                remoteDeviceSnapshotsById[dev.device_id] ??
+                (remoteDeviceSnapshot?.deviceId === dev.device_id ? remoteDeviceSnapshot : null);
+              const devPlaying = snap ? snap.isPlaying : dev.is_playing;
+              const durMs = Math.max(1000, snap?.durationMs || 180_000);
+              const elapsedMs =
+                snap && snap.isPlaying && typeof snap.receivedAtMs === 'number'
+                  ? Math.max(0, liveNowMs - snap.receivedAtMs)
+                  : 0;
+              const computedPosMs = snap
+                ? Math.min(durMs, Math.max(0, snap.positionMs + elapsedMs))
+                : 0;
+              const scrubbingMs = remoteScrubbingById[dev.device_id];
+              const displayPosMs = typeof scrubbingMs === 'number' ? scrubbingMs : computedPosMs;
+              const displayPosSec = Math.round(displayPosMs / 1000);
+              const durSec = Math.max(1, Math.round(durMs / 1000));
+              const progressPct = Math.min(100, Math.max(0, (displayPosMs / durMs) * 100));
+              const devVolPct =
+                typeof snap?.volume === 'number' ? Math.round(snap.volume * 100) : remoteVol;
+              const trackTitle = snap?.trackTitle || dev.track_title || 'En espera';
+              const trackArtist = snap?.trackArtist || dev.device_name;
+              const commitRemoteSeek = () => {
+                setRemoteScrubbingById((prev) => {
+                  const pendingMs = prev[dev.device_id];
+                  if (typeof pendingMs === 'number') {
+                    void sendRemoteDeviceCommand(dev.device_id, 'seek', undefined, pendingMs);
+                  }
+                  const next = { ...prev };
+                  delete next[dev.device_id];
+                  return next;
+                });
+              };
+
               return (
                 <div
                   key={dev.device_id}
@@ -4216,7 +4333,7 @@ const DevicesConnectSheetInner: React.FC = () => {
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 text-xs font-bold">
                           <span className="truncate">{dev.device_name}</span>
-                          {(dev.is_playing || isRemoteTarget) && (
+                          {(devPlaying || isRemoteTarget) && (
                             <span className="rounded-full bg-emerald-500/20 px-1.5 py-0.5 text-[9.5px] font-semibold text-emerald-300">
                               En vivo
                             </span>
@@ -4246,53 +4363,114 @@ const DevicesConnectSheetInner: React.FC = () => {
                     </button>
                   </div>
 
-                  {/* Interactive Remote Controls + Volume Slider */}
-                  <div className="space-y-2 border-t border-white/10 pt-2">
-                    <div className="grid grid-cols-3 gap-1">
+                  {/* Spotify Connect Style Remote Player Controls, Live Seekbar & Volume */}
+                  <div
+                    data-testid="connect-remote-player"
+                    className="space-y-2.5 rounded-[12px] border border-white/10 bg-black/30 p-2.5"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {snap?.thumbnailUrl ? (
+                        <img
+                          src={snap.thumbnailUrl}
+                          alt={trackTitle}
+                          className="h-9 w-9 shrink-0 rounded-[8px] object-cover ring-1 ring-white/15"
+                        />
+                      ) : (
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-white/10 text-white/70">
+                          <Disc3 className="h-4 w-4" />
+                        </div>
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-bold text-white">{trackTitle}</div>
+                        <div className="truncate text-[10.5px] text-white/65">{trackArtist}</div>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="relative flex h-4 items-center">
+                        <div className="pointer-events-none h-1 w-full overflow-hidden rounded-full bg-white/20">
+                          <div
+                            className="h-full rounded-full bg-white"
+                            style={{ width: `${progressPct.toFixed(2)}%` }}
+                          />
+                        </div>
+                        <input
+                          type="range"
+                          role="slider"
+                          data-testid="connect-remote-seekbar"
+                          aria-label={`Posición remota en ${dev.device_name}`}
+                          min={0}
+                          max={durSec}
+                          step={1}
+                          value={Math.min(durSec, Math.max(0, displayPosSec))}
+                          onChange={(e) => {
+                            const nextMs = Math.max(0, Math.min(durMs, Number(e.target.value) * 1000));
+                            setRemoteScrubbingById((prev) => ({
+                              ...prev,
+                              [dev.device_id]: nextMs,
+                            }));
+                          }}
+                          onPointerUp={commitRemoteSeek}
+                          onTouchEnd={commitRemoteSeek}
+                          onKeyUp={commitRemoteSeek}
+                          className="pm-range-gpu-overlay absolute inset-0 z-10 h-full w-full cursor-pointer"
+                        />
+                      </div>
+                      <div className="tabular-nums flex items-center justify-between text-[10px] font-medium text-white/60">
+                        <span>{formatDurationSec(displayPosSec)}</span>
+                        <span>{snap?.durationMs ? formatDurationSec(durSec) : '--:--'}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-center gap-3">
                       <button
                         type="button"
                         aria-label={`Anterior en ${dev.device_name}`}
                         onClick={() => void sendRemoteDeviceCommand(dev.device_id, 'prev')}
-                        className="rounded-[8px] bg-white/[0.08] py-1 text-[10.5px] font-semibold hover:bg-white/[0.15]"
+                        className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/85 transition-colors hover:bg-white/[0.18] hover:text-white"
                       >
-                        Anterior
+                        <AnimatedSkipBackIcon className="h-4 w-4" filled animate={false} />
                       </button>
                       <button
                         type="button"
                         aria-label={`Play/Pausa en ${dev.device_name}`}
                         onClick={() => void sendRemoteDeviceCommand(dev.device_id, 'toggle')}
-                        className="rounded-[8px] bg-white py-1 text-[10.5px] font-bold text-[#070709]"
+                        className="pm-pressable flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#070709] shadow-md transition-transform hover:scale-105 active:scale-95"
                       >
-                        Play / Pausa
+                        {devPlaying ? (
+                          <RoundedPauseIcon className="h-6 w-6" />
+                        ) : (
+                          <RoundedPlayIcon className="h-6 w-6 translate-x-[0.5px]" />
+                        )}
                       </button>
                       <button
                         type="button"
                         aria-label={`Siguiente en ${dev.device_name}`}
                         onClick={() => void sendRemoteDeviceCommand(dev.device_id, 'next')}
-                        className="rounded-[8px] bg-white/[0.08] py-1 text-[10.5px] font-semibold hover:bg-white/[0.15]"
+                        className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/85 transition-colors hover:bg-white/[0.18] hover:text-white"
                       >
-                        Siguiente
+                        <AnimatedSkipForwardIcon className="h-4 w-4" filled animate={false} />
                       </button>
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-2 pt-0.5">
                       <Volume2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
                       <input
                         type="range"
                         min={0}
                         max={100}
                         aria-label={`Volumen remoto en ${dev.device_name}`}
-                        value={remoteVol}
+                        value={devVolPct}
                         onChange={(e) => {
                           const v = Number(e.target.value);
                           setRemoteVol(v);
-                          void sendRemoteDeviceCommand(dev.device_id, 'toggle', v / 100);
+                          void sendRemoteDeviceCommand(dev.device_id, 'volume', v / 100);
                         }}
-                        style={{ '--pm-fill': `${remoteVol}%` } as React.CSSProperties}
+                        style={{ '--pm-fill': `${devVolPct}%` } as React.CSSProperties}
                         className="pm-range-pill flex-1 cursor-pointer"
                       />
                       <span className="tabular-nums w-8 text-right text-[10.5px] font-semibold opacity-80">
-                        {remoteVol}%
+                        {devVolPct}%
                       </span>
                     </div>
                   </div>

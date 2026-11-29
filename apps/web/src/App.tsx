@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState, useTransition } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
@@ -483,6 +483,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     storedSidebarCollapsed || (autoCollapseLeftSidebar && !manualSidebarExpandedBelow1260);
   const wasBelow1260Ref = useRef(autoCollapseLeftSidebar);
   const topSearchPlaceholder = useRotatingSearchPlaceholder({ paused: spotlightOpen });
+  const [isNavPending, startNavTransition] = useTransition();
   const [sidebarDropTargetId, setSidebarDropTargetId] = useState<string | null>(null);
   const [dockHoverVisible, setDockHoverVisible] = useState<boolean>(false);
   const [heartBurst, setHeartBurst] = useState(false);
@@ -605,6 +606,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   const classicDurRef = useRef<HTMLSpanElement | null>(null);
   const islandMenuRef = useRef<HTMLDivElement | null>(null);
   const scrubDraggingRef = useRef(false);
+  const dockScrubPreviewSecRef = useRef<number | null>(null);
+  const classicScrubbingRef = useRef(false);
+  const classicPreviewSecRef = useRef<number | null>(null);
   const dockHoverVisibleRef = useRef(false);
   const dockHoverHairlineRef = useRef<HTMLDivElement | null>(null);
   const dockHoverPillRef = useRef<HTMLSpanElement | null>(null);
@@ -853,16 +857,16 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         if (!dockNowPlayingOpenRef.current) {
           setSmoothDockPosSec(clampedPos);
         }
-        if (!dockRecedeRef.current) {
+        if (!dockRecedeRef.current && !scrubDraggingRef.current && !classicScrubbingRef.current) {
           lastRenderedPctRef.current = targetPct;
           applyDockFillTransform(targetPct);
-        }
-        const posLabel = formatDurationSec(clampedPos);
-        if (dockTimeRef.current && dockTimeRef.current.textContent !== posLabel) {
-          dockTimeRef.current.textContent = posLabel;
-        }
-        if (classicTimeRef.current && classicTimeRef.current.textContent !== posLabel) {
-          classicTimeRef.current.textContent = posLabel;
+          const posLabel = formatDurationSec(clampedPos);
+          if (dockTimeRef.current && dockTimeRef.current.textContent !== posLabel) {
+            dockTimeRef.current.textContent = posLabel;
+          }
+          if (classicTimeRef.current && classicTimeRef.current.textContent !== posLabel) {
+            classicTimeRef.current.textContent = posLabel;
+          }
         }
       }
     };
@@ -1092,17 +1096,19 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         }
       }
 
-      lastRenderedPctRef.current = visualPct;
-      applyDockFillTransform(visualPct);
+      if (!scrubDraggingRef.current && !classicScrubbingRef.current) {
+        lastRenderedPctRef.current = visualPct;
+        applyDockFillTransform(visualPct);
 
-      const posLabel = formatDurationSec(rendered);
+        const posLabel = formatDurationSec(rendered);
+        if (dockTimeRef.current && dockTimeRef.current.textContent !== posLabel) {
+          dockTimeRef.current.textContent = posLabel;
+        }
+        if (classicTimeRef.current && classicTimeRef.current.textContent !== posLabel) {
+          classicTimeRef.current.textContent = posLabel;
+        }
+      }
       const durLabel = formatDurationSec(effDur);
-      if (dockTimeRef.current && dockTimeRef.current.textContent !== posLabel) {
-        dockTimeRef.current.textContent = posLabel;
-      }
-      if (classicTimeRef.current && classicTimeRef.current.textContent !== posLabel) {
-        classicTimeRef.current.textContent = posLabel;
-      }
       if (dockDurRef.current && dockDurRef.current.textContent !== durLabel) {
         dockDurRef.current.textContent = durLabel;
       }
@@ -1110,7 +1116,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         classicDurRef.current.textContent = durLabel;
       }
 
-      if (!dockRecedeRef.current) {
+      if (!dockRecedeRef.current && !scrubDraggingRef.current && !classicScrubbingRef.current) {
         const rangeVal = String(Number(Math.min(effDur, Math.round(rendered * 10) / 10).toFixed(1)));
         const rangeMax = String(Math.max(1, Math.round(effDur)));
         if (classicRangeRef.current) {
@@ -1671,7 +1677,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   const handleDockPointerHoverMove = (clientX: number, target: HTMLElement | null) => {
     if (playerBarStyle === 'classic-center') return;
     if (scrubDraggingRef.current) {
-      seekFromClientX(clientX);
+      previewDockScrubAtClientX(clientX);
       updateDockHoverPosition(clientX);
       return;
     }
@@ -1682,12 +1688,24 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     updateDockHoverPosition(clientX);
   };
 
-  const seekFromClientX = (clientX: number) => {
+  const previewDockScrubAtClientX = (clientX: number) => {
+    if (!Number.isFinite(clientX)) return;
     const el = dockBarRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
     const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
     const nextSec = Math.round(pct * activeDockDurSec);
+    dockScrubPreviewSecRef.current = nextSec;
+    dockRecedeRef.current = null;
+    setIsDockReceding(false);
+    lastRenderedPctRef.current = pct * 100;
+    applyDockFillTransform(pct * 100);
+    const txt = formatDurationSec(nextSec);
+    if (dockTimeRef.current) dockTimeRef.current.textContent = txt;
+    if (classicTimeRef.current) classicTimeRef.current.textContent = txt;
+  };
+
+  const commitDockSeekSec = (nextSec: number) => {
     const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
     dockClockRef.current = {
       posSec: nextSec,
@@ -1704,13 +1722,23 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     manualSeekAtMsRef.current = now;
     dockRecedeRef.current = null;
     setIsDockReceding(false);
-    lastRenderedPctRef.current = pct * 100;
-    applyDockFillTransform(pct * 100);
+    const pct = activeDockDurSec > 0 ? Math.max(0, Math.min(100, (nextSec / activeDockDurSec) * 100)) : 0;
+    lastRenderedPctRef.current = pct;
+    applyDockFillTransform(pct);
     const txt = formatDurationSec(nextSec);
     if (dockTimeRef.current) dockTimeRef.current.textContent = txt;
     if (classicTimeRef.current) classicTimeRef.current.textContent = txt;
     setSmoothDockPosSec(nextSec);
     seekTo(nextSec);
+  };
+
+  const seekFromClientX = (clientX: number) => {
+    if (!Number.isFinite(clientX)) return;
+    const el = dockBarRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const pct = Math.max(0, Math.min(1, (clientX - rect.left) / Math.max(1, rect.width)));
+    commitDockSeekSec(Math.round(pct * activeDockDurSec));
   };
 
   const handleMiniPlayerSwipeStart = (clientX: number) => {
@@ -2027,7 +2055,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         if (item.id === 'Buscar') {
                           setSpotlightOpen(true);
                         } else {
-                          setActiveTab(item.id);
+                          startNavTransition(() => setActiveTab(item.id));
                         }
                       }}
                       className={
@@ -2115,7 +2143,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           e.stopPropagation();
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
-                        onClick={() => openLocalPlaylistDetail(pl.id)}
+                        onClick={() => startNavTransition(() => openLocalPlaylistDetail(pl.id))}
                         className={`relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] transition-all hover:scale-105 ${
                           isDropActive ? 'ring-2 ring-[var(--pm-accent-primary)]' : ''
                         }`}
@@ -2153,7 +2181,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             e.stopPropagation();
                             openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                           }}
-                          onClick={() => openSharedPlaylistDetail(sp.id)}
+                          onClick={() => startNavTransition(() => openSharedPlaylistDetail(sp.id))}
                           className="relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] transition-all hover:scale-105"
                         >
                           <PlaylistCoverArt
@@ -2270,7 +2298,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           e.stopPropagation();
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
-                        onClick={() => openLocalPlaylistDetail(pl.id)}
+                        onClick={() => startNavTransition(() => openLocalPlaylistDetail(pl.id))}
                         className={`flex w-full items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-all ${
                           isDropActive
                             ? 'pm-active-row ring-2 ring-[var(--pm-accent-primary)]'
@@ -2324,7 +2352,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           e.stopPropagation();
                           openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                         }}
-                        onClick={() => openSharedPlaylistDetail(sp.id)}
+                        onClick={() => startNavTransition(() => openSharedPlaylistDetail(sp.id))}
                         className="pm-hover flex w-full items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-all"
                       >
                         <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-[7px]">
@@ -2504,6 +2532,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             data-testid="main-content-frame"
             className="pm-canvas relative h-full min-w-0 flex-1 overflow-hidden rounded-[20px]"
           >
+            {isNavPending && (
+              <div
+                aria-hidden="true"
+                data-testid="nav-pending-bar"
+                className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] animate-pulse bg-white/55"
+              />
+            )}
             <main
               ref={mainScrollRef}
               data-surface="content"
@@ -3108,7 +3143,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             }
             scrubDraggingRef.current = true;
             e.currentTarget.setPointerCapture?.(e.pointerId);
-            seekFromClientX(e.clientX);
+            previewDockScrubAtClientX(e.clientX);
             updateDockHoverPosition(e.clientX);
           }}
           onPointerMove={(e) => {
@@ -3117,20 +3152,32 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           onMouseMove={(e) => {
             handleDockPointerHoverMove(e.clientX, e.target as HTMLElement | null);
           }}
-          onPointerUp={() => {
-            scrubDraggingRef.current = false;
+          onPointerUp={(e) => {
+            if (scrubDraggingRef.current) {
+              const preview = dockScrubPreviewSecRef.current;
+              scrubDraggingRef.current = false;
+              dockScrubPreviewSecRef.current = null;
+              if (Number.isFinite(e.clientX) && e.clientX > 0) {
+                seekFromClientX(e.clientX);
+              } else if (preview !== null) {
+                commitDockSeekSec(preview);
+              }
+            }
           }}
           onPointerCancel={() => {
             scrubDraggingRef.current = false;
+            dockScrubPreviewSecRef.current = null;
             clearDockHover();
           }}
           onPointerLeave={() => {
-            scrubDraggingRef.current = false;
-            clearDockHover();
+            if (!scrubDraggingRef.current) {
+              clearDockHover();
+            }
           }}
           onMouseLeave={() => {
-            scrubDraggingRef.current = false;
-            clearDockHover();
+            if (!scrubDraggingRef.current) {
+              clearDockHover();
+            }
           }}
           className={`pm-glass-regular fixed z-40 grid select-none items-center gap-2 lg:gap-4 overflow-visible ${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
             playerBarStyle === 'floating-island'
@@ -3747,27 +3794,49 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     value={Number(
                       Math.min(activeDockDurSec, Math.round(liveDockPosSec * 10) / 10).toFixed(1)
                     )}
+                    onPointerDown={() => {
+                      if (!lockGuestPlayback) classicScrubbingRef.current = true;
+                    }}
+                    onTouchStart={() => {
+                      if (!lockGuestPlayback) classicScrubbingRef.current = true;
+                    }}
                     onChange={(e) => {
                       if (lockGuestPlayback) return;
                       const next = Number(e.target.value);
-                      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
-                      manualSeekAtMsRef.current = now;
-                      dockExtrapRef.current = {
-                        lastRawPos: next,
-                        lastWallMs: now,
-                        smoothedPos: next,
-                        trackId: currentTrack.id,
-                      };
-                      dockRecedeRef.current = null;
-                      setIsDockReceding(false);
                       const pct = Math.max(0, Math.min(100, (next / activeDockDurSec) * 100));
                       lastRenderedPctRef.current = pct;
                       applyDockFillTransform(pct);
                       if (classicTimeRef.current) {
                         classicTimeRef.current.textContent = formatDurationSec(next);
                       }
-                      setSmoothDockPosSec(next);
-                      seekTo(next);
+                      classicPreviewSecRef.current = next;
+                      if (!classicScrubbingRef.current) {
+                        commitDockSeekSec(next);
+                      }
+                    }}
+                    onPointerUp={() => {
+                      if (classicScrubbingRef.current) {
+                        classicScrubbingRef.current = false;
+                        const pending = classicPreviewSecRef.current;
+                        classicPreviewSecRef.current = null;
+                        if (pending !== null) commitDockSeekSec(pending);
+                      }
+                    }}
+                    onTouchEnd={() => {
+                      if (classicScrubbingRef.current) {
+                        classicScrubbingRef.current = false;
+                        const pending = classicPreviewSecRef.current;
+                        classicPreviewSecRef.current = null;
+                        if (pending !== null) commitDockSeekSec(pending);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (classicScrubbingRef.current) {
+                        classicScrubbingRef.current = false;
+                        const pending = classicPreviewSecRef.current;
+                        classicPreviewSecRef.current = null;
+                        if (pending !== null) commitDockSeekSec(pending);
+                      }
                     }}
                     className="pm-range-gpu-thumb-only relative z-10 w-full cursor-pointer"
                   />
@@ -4311,7 +4380,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => startNavTransition(() => setActiveTab(item.id))}
                   className={`pm-pressable flex flex-col items-center justify-center rounded-[16px] py-1.5 text-xs font-bold transition-all duration-200 ${
                     active
                       ? 'pm-btn-primary scale-[1.03] shadow-sm'

@@ -148,7 +148,13 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
   const [dragFromIdx, setDragFromIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [syncedPosSec, setSyncedPosSec] = useState(0);
+  const [scrubbingPosSec, setScrubbingPosSec] = useState<number | null>(null);
   const searchSeqRef = useRef(0);
+  const guestChannelRef = useRef<any>(null);
+  const guestClockOffsetMsRef = useRef<number>(0);
+  const guestLastSeqRef = useRef<number>(-1);
+  const guestPendingGuardRef = useRef<{ expectedPlaying?: boolean; untilMs: number } | null>(null);
+  const guestClientIdRef = useRef<string>(`pg_${Math.random().toString(36).slice(2, 10)}`);
 
   const updateGuestPrefs = (patch: Partial<GuestVisualPrefs>) => {
     setGuestPrefs((prev) => {
@@ -168,6 +174,10 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
 
   useEffect(() => {
     let active = true;
+    guestClockOffsetMsRef.current = 0;
+    guestLastSeqRef.current = -1;
+    guestPendingGuardRef.current = null;
+
     const load = async () => {
       try {
         const [s, r] = await Promise.all([
@@ -175,7 +185,14 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           fetchPublicJamRequests(cleanCode),
         ]);
         if (!active) return;
-        setSession(s);
+        const guard = guestPendingGuardRef.current;
+        const nowMs = Date.now();
+        if (s && guard && nowMs < guard.untilMs && typeof guard.expectedPlaying === 'boolean') {
+          setSession({ ...s, isPlaying: guard.expectedPlaying });
+        } else {
+          if (guard && nowMs >= guard.untilMs) guestPendingGuardRef.current = null;
+          setSession(s);
+        }
         setRequests(r);
       } catch {
         if (!active) return;
@@ -187,10 +204,25 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
 
     let channel: any = null;
     let sb: any = null;
+    const sendPing = () => {
+      if (!channel?.send) return;
+      try {
+        void channel.send({
+          type: 'broadcast',
+          event: 'jam_ping',
+          payload: { toId: guestClientIdRef.current, t0: Date.now() },
+        });
+      } catch {
+        // ignore
+      }
+    };
+
     try {
       sb = getAnonSupabaseClient();
       channel = sb
-        .channel(`pmusic-public-jam:${cleanCode}:${Date.now()}`)
+        .channel(`pmusic-jam-room:${cleanCode}`, {
+          config: { broadcast: { self: false, ack: false } },
+        })
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'jam_sessions', filter: `code=eq.${cleanCode}` },
@@ -201,11 +233,76 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           { event: '*', schema: 'public', table: 'jam_requests', filter: `jam_code=eq.${cleanCode}` },
           () => void load()
         )
-        .subscribe();
+        .on('broadcast', { event: 'jam_state' }, ({ payload }: { payload: any }) => {
+          if (!active || !payload || payload.code !== cleanCode || !payload.track) return;
+          const seq = Number(payload.seq ?? 0);
+          if (Number.isFinite(seq) && seq > 0 && seq <= guestLastSeqRef.current) return;
+          if (Number.isFinite(seq) && seq > 0) guestLastSeqRef.current = seq;
+          const nowMs = Date.now();
+          const guard = guestPendingGuardRef.current;
+          if (
+            guard &&
+            nowMs < guard.untilMs &&
+            typeof guard.expectedPlaying === 'boolean' &&
+            payload.isPlaying !== guard.expectedPlaying
+          ) {
+            return;
+          }
+          if (guard && typeof guard.expectedPlaying === 'boolean' && payload.isPlaying === guard.expectedPlaying) {
+            guestPendingGuardRef.current = null;
+          }
+          const trackWithMeta = {
+            ...payload.track,
+            __jamSync: {
+              positionSec: Number(payload.positionSec || 0),
+              updatedAtMs: Number(payload.hostSentAtMs || nowMs) - guestClockOffsetMsRef.current,
+              isPlaying: Boolean(payload.isPlaying),
+              allowGuestPlaybackControls: Boolean(payload.allowGuestPlaybackControls),
+            },
+          };
+          setSession((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  currentTrack: trackWithMeta,
+                  queue: Array.isArray(payload.queue) && payload.queue.length > 0 ? payload.queue : prev.queue,
+                  isPlaying: Boolean(payload.isPlaying),
+                  allowGuestPlaybackControls:
+                    typeof payload.allowGuestPlaybackControls === 'boolean'
+                      ? payload.allowGuestPlaybackControls
+                      : prev.allowGuestPlaybackControls,
+                }
+              : prev
+          );
+          if (payload.forceSeek && guestAudioRef.current) {
+            const elapsed = payload.isPlaying
+              ? Math.max(0, (nowMs + guestClockOffsetMsRef.current - Number(payload.hostSentAtMs || nowMs)) / 1000)
+              : 0;
+            const targetSec = Math.max(0, Number(payload.positionSec || 0) + elapsed);
+            try {
+              guestAudioRef.current.currentTime = targetSec;
+            } catch {
+              // ignore
+            }
+            setSyncedPosSec(targetSec);
+          }
+        })
+        .on('broadcast', { event: 'jam_pong' }, ({ payload }: { payload: any }) => {
+          if (!payload || payload.toId !== guestClientIdRef.current) return;
+          const t1 = Date.now();
+          const t0 = Number(payload.t0 || t1);
+          const hostNow = Number(payload.hostNow || t1);
+          guestClockOffsetMsRef.current = hostNow - (t0 + t1) / 2;
+        })
+        .subscribe((status: string) => {
+          if (status === 'SUBSCRIBED') sendPing();
+        });
+      guestChannelRef.current = channel;
     } catch {
       // fallback polling still keeps data fresh
     }
 
+    const pingIv = window.setInterval(sendPing, 15_000);
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       void load();
@@ -213,6 +310,8 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
 
     return () => {
       active = false;
+      guestChannelRef.current = null;
+      window.clearInterval(pingIv);
       window.clearInterval(timer);
       try {
         void channel?.unsubscribe?.();
@@ -245,7 +344,7 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
       }
     }
     if (session.isPlaying) {
-      if (Math.abs((audio.currentTime || 0) - syncedPosSec) > 2.2) {
+      if (Math.abs((audio.currentTime || 0) - syncedPosSec) > 0.65) {
         try {
           audio.currentTime = syncedPosSec;
         } catch {
@@ -783,13 +882,15 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
         )}
       </div>
 
-      {/* Synced Progress Bar (Interactive when host allows guest playback control) */}
+      {/* Synced Progress Bar (Commit-on-release when host allows guest playback control) */}
       <div className="w-full space-y-1.5">
         <div className="relative flex h-6 items-center">
           <div className="pointer-events-none relative h-[5px] w-full overflow-hidden rounded-full bg-white/20">
             <div
-              className="h-full w-full rounded-full bg-white/85 transition-transform duration-300"
-              style={{ transform: `translate3d(${(progressPct - 100).toFixed(2)}%, 0, 0)` }}
+              className="h-full w-full rounded-full bg-white/85 transition-transform duration-150"
+              style={{
+                transform: `translate3d(${(((scrubbingPosSec !== null ? Math.min(100, Math.max(0, (scrubbingPosSec / Math.max(1, activeDurSec)) * 100)) : progressPct)) - 100).toFixed(2)}%, 0, 0)`,
+              }}
             />
           </div>
           <input
@@ -803,10 +904,16 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
             disabled={!allowGuestPlayback}
             min={0}
             max={Math.round(activeDurSec)}
-            value={Math.round(syncedPosSec)}
+            value={Math.round(scrubbingPosSec ?? syncedPosSec)}
             onChange={(e) => {
               if (!allowGuestPlayback) return;
               const nextSec = Math.max(0, Math.min(activeDurSec, Number(e.target.value)));
+              setScrubbingPosSec(nextSec);
+            }}
+            onPointerUp={() => {
+              if (!allowGuestPlayback || scrubbingPosSec === null) return;
+              const nextSec = scrubbingPosSec;
+              setScrubbingPosSec(null);
               setSyncedPosSec(nextSec);
               if (guestAudioRef.current && guestAudioMode === 'local_and_host') {
                 try {
@@ -815,7 +922,51 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
                   // ignore
                 }
               }
-              void submitPublicJamPlaybackOp(cleanCode, guestName.trim() || 'Invitado', 'seek', nextSec);
+              const cmdId = `${guestClientIdRef.current}_${Date.now()}`;
+              try {
+                void guestChannelRef.current?.send?.({
+                  type: 'broadcast',
+                  event: 'jam_cmd',
+                  payload: {
+                    cmdId,
+                    guestName: guestName.trim() || 'Invitado',
+                    op: 'seek',
+                    seekSec: nextSec,
+                  },
+                });
+              } catch {
+                // ignore
+              }
+              void submitPublicJamPlaybackOp(cleanCode, guestName.trim() || 'Invitado', 'seek', nextSec, `__cmd__${cmdId}`);
+            }}
+            onTouchEnd={() => {
+              if (!allowGuestPlayback || scrubbingPosSec === null) return;
+              const nextSec = scrubbingPosSec;
+              setScrubbingPosSec(null);
+              setSyncedPosSec(nextSec);
+              if (guestAudioRef.current && guestAudioMode === 'local_and_host') {
+                try {
+                  guestAudioRef.current.currentTime = nextSec;
+                } catch {
+                  // ignore
+                }
+              }
+              const cmdId = `${guestClientIdRef.current}_${Date.now()}`;
+              try {
+                void guestChannelRef.current?.send?.({
+                  type: 'broadcast',
+                  event: 'jam_cmd',
+                  payload: {
+                    cmdId,
+                    guestName: guestName.trim() || 'Invitado',
+                    op: 'seek',
+                    seekSec: nextSec,
+                  },
+                });
+              } catch {
+                // ignore
+              }
+              void submitPublicJamPlaybackOp(cleanCode, guestName.trim() || 'Invitado', 'seek', nextSec, `__cmd__${cmdId}`);
             }}
             className={`pm-range-gpu-overlay absolute inset-0 z-10 h-full w-full opacity-0 ${
               allowGuestPlayback ? 'cursor-pointer' : 'cursor-not-allowed'
@@ -823,7 +974,7 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           />
         </div>
         <div className="tabular-nums flex items-center justify-between text-[11px] font-medium text-white/60">
-          <span>{formatDurationSec(syncedPosSec)}</span>
+          <span>{formatDurationSec(scrubbingPosSec ?? syncedPosSec)}</span>
           <button
             type="button"
             onClick={() => updateGuestPrefs({ showRemainingTime: !guestPrefs.showRemainingTime })}
@@ -873,8 +1024,29 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           onClick={() => {
             if (!allowGuestPlayback) return;
             const nextPlaying = !session.isPlaying;
+            guestPendingGuardRef.current = { expectedPlaying: nextPlaying, untilMs: Date.now() + 2600 };
             setSession((prev) => (prev ? { ...prev, isPlaying: nextPlaying } : prev));
-            void submitPublicJamPlaybackOp(cleanCode, guestName.trim() || 'Invitado', 'toggle_play');
+            const cmdId = `${guestClientIdRef.current}_${Date.now()}`;
+            try {
+              void guestChannelRef.current?.send?.({
+                type: 'broadcast',
+                event: 'jam_cmd',
+                payload: {
+                  cmdId,
+                  guestName: guestName.trim() || 'Invitado',
+                  op: nextPlaying ? 'play' : 'pause',
+                },
+              });
+            } catch {
+              // ignore
+            }
+            void submitPublicJamPlaybackOp(
+              cleanCode,
+              guestName.trim() || 'Invitado',
+              'toggle_play',
+              undefined,
+              `__cmd__${cmdId}`
+            );
           }}
           aria-label={
             allowGuestPlayback

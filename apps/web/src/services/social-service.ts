@@ -159,7 +159,7 @@ export interface JamHostSyncMeta {
 }
 
 export interface JamQueueOpPayload {
-  __jamOp: 'move' | 'remove' | 'add_next' | 'toggle_play' | 'next' | 'prev' | 'seek';
+  __jamOp: 'move' | 'remove' | 'add_next' | 'play' | 'pause' | 'toggle_play' | 'next' | 'prev' | 'seek';
   targetTrackId: string;
   toUpNextIndex?: number;
   seekSec?: number;
@@ -1385,12 +1385,13 @@ export async function submitPublicJamQueueOp(
 export async function submitPublicJamPlaybackOp(
   code: string,
   guestName: string,
-  op: 'toggle_play' | 'next' | 'prev' | 'seek',
-  seekSec?: number
+  op: 'play' | 'pause' | 'toggle_play' | 'next' | 'prev' | 'seek',
+  seekSec?: number,
+  targetTrackId?: string
 ): Promise<void> {
   return submitPublicJamQueueOp(code, guestName, {
     __jamOp: op,
-    targetTrackId: op,
+    targetTrackId: targetTrackId ?? op,
     ...(typeof seekSec === 'number' ? { seekSec } : {}),
   });
 }

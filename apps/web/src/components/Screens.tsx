@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDownAZ,
@@ -75,6 +75,7 @@ import {
 } from '../utils/track-dnd.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
+import { VirtualizedTrackList } from './VirtualizedTrackList.tsx';
 import { FriendProfileView } from './FriendProfileView.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { SwipeableTrackRow } from './SwipeableTrackRow.tsx';
@@ -345,6 +346,17 @@ const HeroIconAction: React.FC<{
   </button>
 );
 
+const likedIdsWeakMap = new WeakMap<ReadonlyArray<{ trackId: string }>, Set<string>>();
+
+function getLikedTrackIdSet(likedTracks: ReadonlyArray<{ trackId: string }>): Set<string> {
+  let cached = likedIdsWeakMap.get(likedTracks);
+  if (!cached) {
+    cached = new Set(likedTracks.map((l) => l.trackId));
+    likedIdsWeakMap.set(likedTracks, cached);
+  }
+  return cached;
+}
+
 export const TrackListRow: React.FC<{
   track: Track;
   index?: number;
@@ -373,7 +385,7 @@ export const TrackListRow: React.FC<{
       return {
         isCurrent: cur,
         isPlaying: cur ? s.isPlaying : false,
-        isLiked: s.likedTracks.some((l) => l.trackId === track.id),
+        isLiked: getLikedTrackIdSet(s.likedTracks).has(track.id),
         dlStatus: s.offlineDownloads[track.id] ?? 'idle',
         isOfflineNetwork: s.isOfflineNetwork,
         playTrack: s.playTrack,
@@ -1134,7 +1146,32 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const activeLocalPlaylist = activeLocalPlaylistId
     ? playlists.find((p) => p.id === activeLocalPlaylistId)
     : undefined;
+  const activeSharedPlaylist = activeSharedPlaylistId
+    ? sharedPlaylists.find((p) => p.id === activeSharedPlaylistId)
+    : undefined;
   const activeLocalTrackIdsKey = (activeLocalPlaylist?.tracks ?? []).map((t) => t.id).join('|');
+
+  const localDupInfo = useMemo(
+    () => (activeLocalPlaylist ? findPlaylistDuplicates(activeLocalPlaylist.tracks) : { duplicateCount: 0, duplicateIds: new Set<string>() }),
+    [activeLocalPlaylist]
+  );
+  const localViewRows = useMemo(
+    () =>
+      activeLocalPlaylist
+        ? filterAndSortPlaylistTracks(activeLocalPlaylist.tracks, playlistFilterQuery, playlistSortMode)
+        : [],
+    [activeLocalPlaylist, playlistFilterQuery, playlistSortMode]
+  );
+  const localQueue = useMemo(() => localViewRows.map((r) => r.track), [localViewRows]);
+
+  const sharedViewRows = useMemo(
+    () =>
+      activeSharedPlaylist
+        ? filterAndSortPlaylistTracks(activeSharedPlaylist.tracks, playlistFilterQuery, playlistSortMode)
+        : [],
+    [activeSharedPlaylist, playlistFilterQuery, playlistSortMode]
+  );
+  const sharedQueue = useMemo(() => sharedViewRows.map((r) => r.track), [sharedViewRows]);
 
   useEffect(() => {
     setAddFinderOverride(null);
@@ -2480,16 +2517,18 @@ const activeArtistLatestAppearanceCandidate = (() => {
           </div>
         </section>
 
-        <div className="space-y-0.5">
-          {tracks.map((t, idx) => (
+        <VirtualizedTrackList
+          items={tracks}
+          getKey={(t, idx) => `${t.id}-${idx}`}
+          className="space-y-0.5"
+          renderRow={(t, idx) => (
             <TrackListRow
-              key={t.id}
               track={t}
               index={idx}
               queueContext={tracks}
             />
-          ))}
-        </div>
+          )}
+        />
       </div>
     );
   }
@@ -2678,16 +2717,18 @@ const activeArtistLatestAppearanceCandidate = (() => {
               : `No hay canciones que coincidan con «${playlistFilterQuery}».`}
           </div>
         ) : (
-          <div className="space-y-0.5">
-            {visibleFpTracks.map((t, idx) => (
+          <VirtualizedTrackList
+            items={visibleFpTracks}
+            getKey={(t, idx) => `${t.id}-${idx}`}
+            className="space-y-0.5"
+            renderRow={(t, idx) => (
               <TrackListRow
-                key={`${t.id}-${idx}`}
                 track={t}
                 index={idx}
                 queueContext={fpTracks}
               />
-            ))}
-          </div>
+            )}
+          />
         )}
       </div>
     );
@@ -3228,12 +3269,6 @@ const activeArtistLatestAppearanceCandidate = (() => {
         })}
 
         {(() => {
-          const sharedViewRows = filterAndSortPlaylistTracks(
-            sharedPl.tracks,
-            playlistFilterQuery,
-            playlistSortMode
-          );
-          const sharedQueue = sharedViewRows.map((r) => r.track);
           return (
             <>
               {sharedPl.tracks.length > 0 && (
@@ -3273,27 +3308,32 @@ const activeArtistLatestAppearanceCandidate = (() => {
                     Ninguna canción coincide con «{playlistFilterQuery}»
                   </div>
                 ) : (
-                  sharedViewRows.map(({ track: t, originalIndex }) => (
-                    <div key={`${t.id}-${originalIndex}`} className="group flex items-center gap-1">
-                      <div className="min-w-0 flex-1">
-                        <TrackListRow
-                          track={t}
-                          index={originalIndex}
-                          queueContext={sharedQueue}
-                        />
+                  <VirtualizedTrackList
+                    items={sharedViewRows}
+                    getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
+                    className="space-y-0.5"
+                    renderRow={({ track: t, originalIndex }) => (
+                      <div className="group flex items-center gap-1">
+                        <div className="min-w-0 flex-1">
+                          <TrackListRow
+                            track={t}
+                            index={originalIndex}
+                            queueContext={sharedQueue}
+                          />
+                        </div>
+                        {(sharedPl.ownerId === authState.userId || t.addedBy?.userId === authState.userId) && (
+                          <button
+                            type="button"
+                            aria-label={`Quitar ${t.title}`}
+                            onClick={() => void removeTrackFromCollaborativePlaylist(sharedPl.id, t.id)}
+                            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:bg-rose-500/15 hover:text-rose-400 group-hover:flex"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
-                      {(sharedPl.ownerId === authState.userId || t.addedBy?.userId === authState.userId) && (
-                        <button
-                          type="button"
-                          aria-label={`Quitar ${t.title}`}
-                          onClick={() => void removeTrackFromCollaborativePlaylist(sharedPl.id, t.id)}
-                          className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:bg-rose-500/15 hover:text-rose-400 group-hover:flex"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      )}
-                    </div>
-                  ))
+                    )}
+                  />
                 )}
               </div>
             </>
@@ -3659,13 +3699,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
 
       {/* Playlist Tracks Dropzone + Reorder */}
       {(() => {
-        const dupInfo = findPlaylistDuplicates(localPl.tracks);
-        const localViewRows = filterAndSortPlaylistTracks(
-          localPl.tracks,
-          playlistFilterQuery,
-          playlistSortMode
-        );
-        const localQueue = localViewRows.map((r) => r.track);
+        const dupInfo = localDupInfo;
         const allowManualReorder =
           playlistSortMode === 'custom' && !playlistFilterQuery.trim();
         return (
@@ -3752,20 +3786,24 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   Ninguna canción coincide con «{playlistFilterQuery}»
                 </div>
               ) : (
-                localViewRows.map(({ track: t, originalIndex }) => (
-                  <TrackListRow
-                    key={`${t.id}-${originalIndex}`}
-                    track={t}
-                    index={originalIndex}
-                    queueContext={localQueue}
-                    playlistId={localPl.id}
-                    onDropReorder={
-                      allowManualReorder
-                        ? (from, to) => void reorderPlaylistTrack(localPl.id, from, to)
-                        : undefined
-                    }
-                  />
-                ))
+                <VirtualizedTrackList
+                  items={localViewRows}
+                  getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
+                  className="space-y-0.5"
+                  renderRow={({ track: t, originalIndex }) => (
+                    <TrackListRow
+                      track={t}
+                      index={originalIndex}
+                      queueContext={localQueue}
+                      playlistId={localPl.id}
+                      onDropReorder={
+                        allowManualReorder
+                          ? (from, to) => void reorderPlaylistTrack(localPl.id, from, to)
+                          : undefined
+                      }
+                    />
+                  )}
+                />
               )}
             </div>
           </>
@@ -4026,104 +4064,135 @@ export const HomeScreen: React.FC = React.memo(() => {
   const releases = homeShelves.find((s) => s.kind === 'favorite_new_releases');
 
   // Promote frequently played user playlists into the Quick-Access grid (YouTube Music style)
-  const frequentPlaylists = playlists
-    .map((pl) => {
-      const normKey = pl.name.trim().toLowerCase().replace(/\s+/g, ' ');
-      const stat = playlistPlayCounts[normKey];
-      const count = stat?.count ?? 0;
-      const recencyBonus = stat?.lastPlayedAt ? Math.max(0, 1 - (Date.now() - stat.lastPlayedAt) / (7 * 86400_000)) : 0;
-      return { pl, count, rankScore: count * 3 + recencyBonus };
-    })
-    .filter((item) => item.pl.tracks.length > 0 && item.count >= 1)
-    .sort((a, b) => b.rankScore - a.rankScore)
-    .slice(0, 2)
-    .map((x) => x.pl);
+  const frequentPlaylists = useMemo(
+    () =>
+      playlists
+        .map((pl) => {
+          const normKey = pl.name.trim().toLowerCase().replace(/\s+/g, ' ');
+          const stat = playlistPlayCounts[normKey];
+          const count = stat?.count ?? 0;
+          const recencyBonus = stat?.lastPlayedAt
+            ? Math.max(0, 1 - (Date.now() - stat.lastPlayedAt) / (7 * 86400_000))
+            : 0;
+          return { pl, count, rankScore: count * 3 + recencyBonus };
+        })
+        .filter((item) => item.pl.tracks.length > 0 && item.count >= 1)
+        .sort((a, b) => b.rankScore - a.rankScore)
+        .slice(0, 2)
+        .map((x) => x.pl),
+    [playlists, playlistPlayCounts]
+  );
 
-  const quick = (listen?.tracks ?? []).slice(0, Math.max(4, 6 - frequentPlaylists.length));
+  const quick = useMemo(
+    () => (listen?.tracks ?? []).slice(0, Math.max(4, 6 - frequentPlaylists.length)),
+    [listen?.tracks, frequentPlaylists.length]
+  );
   const show = (name: (typeof HOME_CHIPS)[number]) =>
     chip === 'Todo' || chip === name;
 
-  const liveCoverByTrackId = new Map<string, string>();
-  const recordLiveCover = (tr?: Track | null) => {
-    if (!tr?.id) return;
-    const u = (tr.thumbnailHighUrl ?? tr.thumbnailUrl ?? '').trim();
-    if (!u || liveCoverByTrackId.has(tr.id)) return;
-    liveCoverByTrackId.set(tr.id, u);
-  };
-  recordLiveCover(currentTrack);
-  for (const pl of playlists) {
-    for (const tr of pl.tracks) recordLiveCover(tr);
-  }
-  for (const spl of sharedPlaylists) {
-    for (const tr of spl.tracks) recordLiveCover(tr);
-  }
-  for (const l of likedTracks) recordLiveCover(l.track);
-  for (const h of playHistory) recordLiveCover(h.track);
+  const liveCoverByTrackId = useMemo(() => {
+    const map = new Map<string, string>();
+    const record = (tr?: Track | null) => {
+      if (!tr?.id) return;
+      const u = (tr.thumbnailHighUrl ?? tr.thumbnailUrl ?? '').trim();
+      if (u && !map.has(tr.id)) map.set(tr.id, u);
+    };
+    for (const pl of playlists) {
+      for (const tr of pl.tracks) record(tr);
+    }
+    for (const spl of sharedPlaylists) {
+      for (const tr of spl.tracks) record(tr);
+    }
+    for (const l of likedTracks) record(l.track);
+    for (const h of playHistory) record(h.track);
+    return map;
+  }, [playlists, sharedPlaylists, likedTracks, playHistory]);
 
-  // Build "Tus artistas favoritos" strictly from liked artists (heart) OR >= 2 songs in user playlists / likes / real listening history
-  const userRealTracks: Track[] = [
-    ...playlists.flatMap((p) => p.tracks),
-    ...sharedPlaylists.flatMap((s) => s.tracks),
-    ...likedTracks.map((l) => l.track),
-    ...playHistory.filter((h) => h.signalType !== 'skip_early').map((h) => h.track),
-  ];
-  const findArtistPortrait = (artistName: string): string => {
-    const low = artistName.trim().toLowerCase();
-    const fromSearch = searchResults.artists.find((a) => a.name.trim().toLowerCase() === low)?.thumbnailUrl;
-    if (fromSearch) return fromSearch;
-    const fromEmerging = exploreEmergingArtists.find((a) => a.name.trim().toLowerCase() === low)?.thumbnailUrl;
-    if (fromEmerging) return fromEmerging;
-    const fromUserTrack = userRealTracks.find((t) =>
-      t.artists[0]?.name.trim().toLowerCase() === low
-    );
-    return fromUserTrack?.thumbnailHighUrl ?? fromUserTrack?.thumbnailUrl ?? '';
-  };
+  // Build "Tus artistas favoritos" in O(N) using pre-indexed portrait lookup
+  const artistCards = useMemo(() => {
+    const portraitByArtist = new Map<string, string>();
+    for (const a of searchResults.artists) {
+      const k = a.name.trim().toLowerCase();
+      if (k && a.thumbnailUrl && !portraitByArtist.has(k)) {
+        portraitByArtist.set(k, a.thumbnailUrl);
+      }
+    }
+    for (const a of exploreEmergingArtists) {
+      const k = a.name.trim().toLowerCase();
+      if (k && a.thumbnailUrl && !portraitByArtist.has(k)) {
+        portraitByArtist.set(k, a.thumbnailUrl);
+      }
+    }
 
-  const libraryArtistCounts = new Map<
-    string,
-    { id?: string; name: string; count: number; img: string; isHearted: boolean }
-  >();
-  for (const fa of favoriteArtists) {
-    const k = fa.artistName.trim().toLowerCase();
-    if (!k) continue;
-    libraryArtistCounts.set(k, {
-      id: fa.artistId,
-      name: fa.artistName,
-      count: 1000,
-      img: fa.thumbnailUrl || findArtistPortrait(fa.artistName),
-      isHearted: true,
-    });
-  }
-  const seenTrackIdsForCounts = new Set<string>();
-  for (const t of userRealTracks) {
-    if (!t?.id || seenTrackIdsForCounts.has(t.id)) continue;
-    seenTrackIdsForCounts.add(t.id);
-    const primary = t.artists[0];
-    if (!primary?.name) continue;
-    const k = primary.name.trim().toLowerCase();
-    const existing = libraryArtistCounts.get(k);
-    if (existing) {
-      existing.count += 1;
-      if (!existing.img) existing.img = t.thumbnailHighUrl ?? t.thumbnailUrl ?? '';
-      if (!existing.id && primary.id) existing.id = primary.id;
-    } else {
+    const userRealTracks: Track[] = [
+      ...playlists.flatMap((p) => p.tracks),
+      ...sharedPlaylists.flatMap((s) => s.tracks),
+      ...likedTracks.map((l) => l.track),
+      ...playHistory.filter((h) => h.signalType !== 'skip_early').map((h) => h.track),
+    ];
+
+    for (const t of userRealTracks) {
+      const k = t.artists[0]?.name.trim().toLowerCase();
+      const thumb = t.thumbnailHighUrl ?? t.thumbnailUrl;
+      if (k && thumb && !portraitByArtist.has(k)) {
+        portraitByArtist.set(k, thumb);
+      }
+    }
+
+    const libraryArtistCounts = new Map<
+      string,
+      { id?: string; name: string; count: number; img: string; isHearted: boolean }
+    >();
+    for (const fa of favoriteArtists) {
+      const k = fa.artistName.trim().toLowerCase();
+      if (!k) continue;
       libraryArtistCounts.set(k, {
-        id: primary.id,
-        name: primary.name,
-        count: 1,
-        img: findArtistPortrait(primary.name) || t.thumbnailHighUrl || t.thumbnailUrl || '',
-        isHearted: false,
+        id: fa.artistId,
+        name: fa.artistName,
+        count: 1000,
+        img: fa.thumbnailUrl || portraitByArtist.get(k) || '',
+        isHearted: true,
       });
     }
-  }
-  const artistCards = Array.from(libraryArtistCounts.values())
-    .filter((entry) => entry.isHearted || entry.count >= 2)
-    .sort((a, b) => Number(b.isHearted) - Number(a.isHearted) || b.count - a.count)
-    .slice(0, 12)
-    .map((entry) => ({
-      a: { id: entry.id, name: entry.name },
-      img: entry.img,
-    }));
+    const seenTrackIdsForCounts = new Set<string>();
+    for (const t of userRealTracks) {
+      if (!t?.id || seenTrackIdsForCounts.has(t.id)) continue;
+      seenTrackIdsForCounts.add(t.id);
+      const primary = t.artists[0];
+      if (!primary?.name) continue;
+      const k = primary.name.trim().toLowerCase();
+      const existing = libraryArtistCounts.get(k);
+      if (existing) {
+        existing.count += 1;
+        if (!existing.img) existing.img = t.thumbnailHighUrl ?? t.thumbnailUrl ?? '';
+        if (!existing.id && primary.id) existing.id = primary.id;
+      } else {
+        libraryArtistCounts.set(k, {
+          id: primary.id,
+          name: primary.name,
+          count: 1,
+          img: portraitByArtist.get(k) ?? '',
+          isHearted: false,
+        });
+      }
+    }
+    return Array.from(libraryArtistCounts.values())
+      .filter((entry) => entry.isHearted || entry.count >= 2)
+      .sort((a, b) => Number(b.isHearted) - Number(a.isHearted) || b.count - a.count)
+      .slice(0, 12)
+      .map((entry) => ({
+        a: { id: entry.id, name: entry.name },
+        img: entry.img,
+      }));
+  }, [
+    playlists,
+    sharedPlaylists,
+    likedTracks,
+    playHistory,
+    favoriteArtists,
+    searchResults.artists,
+    exploreEmergingArtists,
+  ]);
 
   return (
     <div className="pm-page-enter space-y-6 sm:space-y-8">
@@ -4293,7 +4362,13 @@ export const HomeScreen: React.FC = React.memo(() => {
             })}
             {quick.map((t) => {
               const isTilePlaying = currentTrack?.id === t.id;
-              const liveThumb = liveCoverByTrackId.get(t.id) ?? t.thumbnailHighUrl ?? t.thumbnailUrl;
+              const liveThumb =
+                (t.id === currentTrack?.id
+                  ? (currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl)
+                  : undefined) ??
+                liveCoverByTrackId.get(t.id) ??
+                t.thumbnailHighUrl ??
+                t.thumbnailUrl;
               return (
                 <div
                   key={t.id}
@@ -4561,38 +4636,48 @@ export const ExploreScreen: React.FC = React.memo(() => {
     }))
   );
 
-  const listen = homeShelves.find((s) => s.kind === 'listen_again');
-  const releases = homeShelves.find((s) => s.kind === 'favorite_new_releases');
-  const ownedTracks = [
-    ...playlists.flatMap((p) => p.tracks),
-    ...likedTracks.map((l) => l.track),
-  ];
-  const ownedIds = new Set(ownedTracks.map((t) => t.id));
-  const ownedKeys = new Set(
-    ownedTracks.map(
-      (t) => `${t.title.trim().toLowerCase()}::${(t.artists[0]?.name ?? '').trim().toLowerCase()}`
-    )
+  const listen = useMemo(
+    () => homeShelves.find((s) => s.kind === 'listen_again'),
+    [homeShelves]
   );
-  const isNotOwned = (t: Track) => {
-    if (ownedIds.has(t.id)) return false;
-    const key = `${t.title.trim().toLowerCase()}::${(t.artists[0]?.name ?? '').trim().toLowerCase()}`;
-    return !ownedKeys.has(key);
-  };
+  const releases = useMemo(
+    () => homeShelves.find((s) => s.kind === 'favorite_new_releases'),
+    [homeShelves]
+  );
+  const { similarDiscoverTracks, trendingSongs } = useMemo(() => {
+    const ownedTracks = [
+      ...playlists.flatMap((p) => p.tracks),
+      ...likedTracks.map((l) => l.track),
+    ];
+    const ownedIds = new Set(ownedTracks.map((t) => t.id));
+    const ownedKeys = new Set(
+      ownedTracks.map(
+        (t) => `${t.title.trim().toLowerCase()}::${(t.artists[0]?.name ?? '').trim().toLowerCase()}`
+      )
+    );
+    const isNotOwned = (t: Track) => {
+      if (ownedIds.has(t.id)) return false;
+      const key = `${t.title.trim().toLowerCase()}::${(t.artists[0]?.name ?? '').trim().toLowerCase()}`;
+      return !ownedKeys.has(key);
+    };
 
-  const similarDiscoverTracks = (
-    exploreSimilarTracks.length > 0
-      ? exploreSimilarTracks
-      : (listen?.tracks ?? [])
-  )
-    .filter(isNotOwned)
-    .slice(0, 8);
-  const trendingSongs = (
-    searchResults.songs.length > 0
-      ? searchResults.songs
-      : listen?.tracks ?? []
-  )
-    .filter(isNotOwned)
-    .slice(0, 6);
+    return {
+      similarDiscoverTracks: (
+        exploreSimilarTracks.length > 0
+          ? exploreSimilarTracks
+          : (listen?.tracks ?? [])
+      )
+        .filter(isNotOwned)
+        .slice(0, 8),
+      trendingSongs: (
+        searchResults.songs.length > 0
+          ? searchResults.songs
+          : listen?.tracks ?? []
+      )
+        .filter(isNotOwned)
+        .slice(0, 6),
+    };
+  }, [playlists, likedTracks, exploreSimilarTracks, listen?.tracks, searchResults.songs]);
   const albums =
     searchResults.albums.length > 0
       ? searchResults.albums

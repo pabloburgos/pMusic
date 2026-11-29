@@ -5,6 +5,7 @@ import { isAuthenticLyricsText } from './lrclib.ts';
 import {
   PlaylistImporter,
   extractSpotifyEmbedAccessToken,
+  fetchAnonymousSpotifyAccessToken,
   fetchSpotifyPathfinderPlaylist,
   parseSpotifyEmbedHtml,
   type SpotifyEmbedExtraction,
@@ -485,17 +486,27 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
       }
 
       if (pathname === '/api/import/spotify') {
-        const targetUrl = urlObj.searchParams.get('url') ?? '';
+        let targetUrl = urlObj.searchParams.get('url') ?? '';
+        if (/^https?:\/\/(?:spotify\.link|spoti\.fi)\//i.test(targetUrl.trim())) {
+          try {
+            const redirRes = await fetchFn(targetUrl.trim(), { redirect: 'follow' });
+            if (redirRes?.url && redirRes.url.includes('spotify.com')) {
+              targetUrl = redirRes.url;
+            }
+          } catch {
+            // keep original URL
+          }
+        }
         const parsed = importer.parseUrl(targetUrl);
-        if (!parsed || parsed.platform !== 'spotify') {
+        if (!parsed || parsed.platform !== 'spotify' || /^https?:\/\/(?:spotify\.link|spoti\.fi)\//i.test(parsed.id)) {
           sendJson(res, 400, { error: 'URL de Spotify no válida' });
           return true;
         }
 
-        const maxParam = Number(urlObj.searchParams.get('max') ?? 500);
+        const maxParam = Number(urlObj.searchParams.get('max') ?? 1000);
         const maxTracks = Number.isFinite(maxParam)
-          ? Math.max(50, Math.min(1000, Math.round(maxParam)))
-          : 500;
+          ? Math.max(50, Math.min(1500, Math.round(maxParam)))
+          : 1000;
         const embedUrl = `https://open.spotify.com/embed/${parsed.kind}/${parsed.id}`;
         try {
           let html = '';
@@ -515,29 +526,33 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
               }
             }
           }
-          if (html) {
-            const embedExtracted = parseSpotifyEmbedHtml(html, parsed);
-            const accessToken = extractSpotifyEmbedAccessToken(html);
-            if (parsed.kind === 'playlist' && accessToken) {
-              const pfExtracted = await fetchSpotifyPathfinderPlaylist(parsed.id, accessToken, {
-                maxTracks,
-                fetchFn,
-                fallbackMeta: {
-                  name: embedExtracted?.name,
-                  author: embedExtracted?.author,
-                  coverUrl: embedExtracted?.coverUrl,
-                  sourceUrl: parsed.canonicalUrl,
-                },
-              });
-              if (pfExtracted && pfExtracted.tracks.length > 0) {
-                sendJson(res, 200, pfExtracted);
-                return true;
-              }
-            }
-            if (embedExtracted && embedExtracted.tracks.length > 0) {
-              sendJson(res, 200, embedExtracted);
+          const embedExtracted = html ? parseSpotifyEmbedHtml(html, parsed) : null;
+          const accessToken =
+            (html ? extractSpotifyEmbedAccessToken(html) : null) ||
+            (parsed.kind === 'playlist' ? await fetchAnonymousSpotifyAccessToken(fetchFn) : null);
+          if (parsed.kind === 'playlist' && accessToken) {
+            const pfExtracted = await fetchSpotifyPathfinderPlaylist(parsed.id, accessToken, {
+              maxTracks,
+              fetchFn,
+              fallbackMeta: {
+                name: embedExtracted?.name,
+                author: embedExtracted?.author,
+                coverUrl: embedExtracted?.coverUrl,
+                sourceUrl: parsed.canonicalUrl,
+              },
+            });
+            if (
+              pfExtracted &&
+              (pfExtracted.tracks.length > (embedExtracted?.tracks.length ?? 0) ||
+                pfExtracted.tracks.length > 0)
+            ) {
+              sendJson(res, 200, pfExtracted);
               return true;
             }
+          }
+          if (embedExtracted && embedExtracted.tracks.length > 0) {
+            sendJson(res, 200, embedExtracted);
+            return true;
           }
         } catch {
           // Fall through to deterministic fallback extraction for offline / sandboxed environment
@@ -560,6 +575,53 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           })),
         };
         sendJson(res, 200, fallbackExtraction);
+        return true;
+      }
+
+      if (pathname === '/api/radar-proxy') {
+        const targetUrl = (urlObj.searchParams.get('url') ?? '').trim();
+        const authHdr = urlObj.searchParams.get('auth') ?? '';
+        const method = (urlObj.searchParams.get('method') ?? 'GET').toUpperCase();
+        const bodyParam = urlObj.searchParams.get('body') ?? undefined;
+        if (
+          targetUrl.startsWith('https://open.spotify.com/embed/') ||
+          targetUrl.startsWith('https://api-partner.spotify.com/pathfinder/')
+        ) {
+          try {
+            const headers: Record<string, string> = {
+              'User-Agent':
+                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            };
+            if (authHdr) {
+              headers.Authorization = authHdr;
+              headers.Accept = 'application/json';
+              headers['app-platform'] = 'WebPlayer';
+              headers.Origin = 'https://open.spotify.com';
+              headers.Referer = 'https://open.spotify.com/';
+            }
+            if (method === 'POST' && bodyParam) {
+              headers['Content-Type'] = 'application/json';
+            }
+            const up = await fetchFn(targetUrl, {
+              method: method === 'POST' ? 'POST' : 'GET',
+              headers,
+              ...(method === 'POST' && bodyParam ? { body: bodyParam } : {}),
+            });
+            const body = await up.text();
+            res.statusCode = up.status;
+            res.setHeader(
+              'Content-Type',
+              targetUrl.includes('api-partner.spotify.com')
+                ? 'application/json; charset=utf-8'
+                : 'text/html; charset=utf-8'
+            );
+            res.end(body);
+            return true;
+          } catch {
+            // fall through
+          }
+        }
+        sendJson(res, 404, { error: 'Not found' });
         return true;
       }
 

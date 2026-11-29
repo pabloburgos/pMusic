@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="76"
-    android:versionName="0.24.15">
+    android:versionCode="77"
+    android:versionName="0.24.16">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2297,7 +2297,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.24.15";
+    private static final String NATIVE_APP_VERSION = "0.24.16";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3232,6 +3232,8 @@ public class MainActivity extends Activity {
                     if ("/api/radar-proxy".equals(path)) {
                         String targetUrl = uri.getQueryParameter("url");
                         String authHdr = uri.getQueryParameter("auth");
+                        String methodParam = uri.getQueryParameter("method");
+                        String bodyParam = uri.getQueryParameter("body");
                         if (targetUrl != null && (targetUrl.startsWith("https://open.spotify.com/embed/")
                                 || targetUrl.startsWith("https://api-partner.spotify.com/pathfinder/")
                                 || targetUrl.startsWith("https://www.lahiguera.net/musicalia/"))) {
@@ -3239,13 +3241,26 @@ public class MainActivity extends Activity {
                             try {
                                 URL u = new URL(targetUrl);
                                 conn = (HttpURLConnection) u.openConnection();
-                                conn.setConnectTimeout(4500);
-                                conn.setReadTimeout(5500);
+                                conn.setConnectTimeout(6000);
+                                conn.setReadTimeout(10000);
                                 conn.setInstanceFollowRedirects(true);
                                 conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
                                 if (authHdr != null && !authHdr.isEmpty()) {
                                     conn.setRequestProperty("Authorization", authHdr);
                                     conn.setRequestProperty("Accept", "application/json");
+                                    conn.setRequestProperty("app-platform", "WebPlayer");
+                                    conn.setRequestProperty("Origin", "https://open.spotify.com");
+                                    conn.setRequestProperty("Referer", "https://open.spotify.com/");
+                                }
+                                if ("POST".equalsIgnoreCase(methodParam) && bodyParam != null && !bodyParam.isEmpty()) {
+                                    conn.setRequestMethod("POST");
+                                    conn.setDoOutput(true);
+                                    conn.setRequestProperty("Content-Type", "application/json");
+                                    byte[] payloadBytes = bodyParam.getBytes(StandardCharsets.UTF_8);
+                                    java.io.OutputStream os = conn.getOutputStream();
+                                    os.write(payloadBytes);
+                                    os.flush();
+                                    os.close();
                                 }
                                 if (conn.getResponseCode() >= 200 && conn.getResponseCode() < 300) {
                                     InputStream in = conn.getInputStream();
@@ -6129,7 +6144,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.15");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.16");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -6153,7 +6168,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.15");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.16");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();

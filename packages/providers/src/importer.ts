@@ -35,9 +35,38 @@ export interface PlaylistImporterOptions {
 const SPOTIFY_URI_RE = /^spotify:(playlist|album):([A-Za-z0-9]{10,40})$/i;
 const SPOTIFY_WEB_RE =
   /^https?:\/\/(?:open\.spotify\.com|play\.spotify\.com)\/(?:intl-[a-z]{2}(?:-[a-z]{2})?\/)?(?:embed\/)?(playlist|album)\/([A-Za-z0-9]{8,40})/i;
+const SPOTIFY_SHORT_LINK_RE = /^https?:\/\/(?:spotify\.link|spoti\.fi)\/[A-Za-z0-9_-]+/i;
 const NEXT_DATA_SCRIPT_RE = /<script[^>]+id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i;
 const SPOTIFY_PATHFINDER_PLAYLIST_HASH =
   'b39f62e9b566aa849b1780927de1450f47e02c54abf1e66e513f96e849591e41';
+const SPOTIFY_ANONYMOUS_TOKEN_EMBED_URL =
+  'https://open.spotify.com/embed/track/4cOdK2wGLETKBW3PvgPWqT';
+
+/**
+ * Fetches an anonymous Spotify WebPlayer access token from a minimal track embed page
+ * whenever a playlist embed fails or omits `session.accessToken`.
+ */
+export async function fetchAnonymousSpotifyAccessToken(
+  fetchFn: typeof fetch = globalThis.fetch.bind(globalThis),
+  signal?: AbortSignal
+): Promise<string | null> {
+  try {
+    const res = await fetchFn(SPOTIFY_ANONYMOUS_TOKEN_EMBED_URL, {
+      method: 'GET',
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml',
+      },
+      signal,
+    });
+    if (!res.ok) return null;
+    const html = await res.text();
+    return extractSpotifyEmbedAccessToken(html);
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Extracts Spotify's anonymous web-player access token embedded inside `__NEXT_DATA__`.
@@ -86,7 +115,7 @@ export async function fetchSpotifyPathfinderPlaylist(
   }
 ): Promise<SpotifyEmbedExtraction | null> {
   const fetchFn = options?.fetchFn ?? globalThis.fetch.bind(globalThis);
-  const maxTracks = Math.max(50, Math.min(1500, options?.maxTracks ?? 500));
+  const maxTracks = Math.max(50, Math.min(1500, options?.maxTracks ?? 1000));
   const cleanId = playlistId.trim();
   if (!cleanId || !accessToken.trim()) return null;
 
@@ -96,39 +125,63 @@ export async function fetchSpotifyPathfinderPlaylist(
   let totalCount = 0;
   const collected: ImportedSourceTrack[] = [];
 
-  for (let offset = 0; offset < maxTracks; offset += 100) {
+  let offset = 0;
+  while (offset < maxTracks) {
     if (options?.signal?.aborted) break;
     const limit = Math.min(100, maxTracks - offset);
-    const variables = JSON.stringify({
+    const variablesObj = {
       uri: `spotify:playlist:${cleanId}`,
       offset,
       limit,
-    });
-    const extensions = JSON.stringify({
+      enableWatchFeedEntrypoint: false,
+    };
+    const extensionsObj = {
       persistedQuery: {
         version: 1,
         sha256Hash: SPOTIFY_PATHFINDER_PLAYLIST_HASH,
       },
-    });
-    const endpoint =
+    };
+    const endpointV1 =
       `https://api-partner.spotify.com/pathfinder/v1/query?operationName=fetchPlaylist` +
-      `&variables=${encodeURIComponent(variables)}&extensions=${encodeURIComponent(extensions)}`;
+      `&variables=${encodeURIComponent(JSON.stringify(variablesObj))}&extensions=${encodeURIComponent(JSON.stringify(extensionsObj))}`;
 
-    let res: Response;
+    const pfHeaders: Record<string, string> = {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json',
+      'app-platform': 'WebPlayer',
+      Origin: 'https://open.spotify.com',
+      Referer: 'https://open.spotify.com/',
+    };
+
+    let res: Response | null = null;
     try {
-      res = await fetchFn(endpoint, {
+      res = await fetchFn(endpointV1, {
         method: 'GET',
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          Accept: 'application/json',
-        },
+        headers: pfHeaders,
         signal: options?.signal,
       });
     } catch {
-      break;
+      res = null;
     }
 
-    if (!res.ok) {
+    if (!res || !res.ok) {
+      try {
+        res = await fetchFn('https://api-partner.spotify.com/pathfinder/v2/query', {
+          method: 'POST',
+          headers: { ...pfHeaders, 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            operationName: 'fetchPlaylist',
+            variables: variablesObj,
+            extensions: extensionsObj,
+          }),
+          signal: options?.signal,
+        });
+      } catch {
+        res = null;
+      }
+    }
+
+    if (!res || !res.ok) {
       if (offset === 0) return null;
       break;
     }
@@ -212,8 +265,9 @@ export async function fetchSpotifyPathfinderPlaylist(
       });
     }
 
-    if (items.length < limit) break;
-    if (totalCount > 0 && collected.length >= totalCount) break;
+    offset += items.length;
+    if (totalCount > 0 && offset >= totalCount) break;
+    if (totalCount === 0 && items.length < limit) break;
   }
 
   if (collected.length === 0) return null;
@@ -546,6 +600,15 @@ export class PlaylistImporter implements IPlaylistImporter {
       };
     }
 
+    if (SPOTIFY_SHORT_LINK_RE.test(trimmed)) {
+      return {
+        platform: 'spotify',
+        kind: 'playlist',
+        id: trimmed,
+        canonicalUrl: trimmed,
+      };
+    }
+
     try {
       const parsedUrl = new URL(trimmed);
       const host = parsedUrl.hostname.toLowerCase();
@@ -679,9 +742,47 @@ export class PlaylistImporter implements IPlaylistImporter {
     let matchedCount = 0;
     let unmatchedCount = 0;
 
+    const searchCache = new Map<string, Awaited<ReturnType<typeof this.musicProvider.search>>>();
+
+    const searchWithRetry = async (query: string) => {
+      const cacheKey = query.toLowerCase();
+      const cached = searchCache.get(cacheKey);
+      if (cached) return cached;
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (signal?.aborted) {
+          throw new DomainError('ABORTED', 'Importación cancelada por el usuario.');
+        }
+        try {
+          const res = await this.musicProvider.search(query, 'song', signal);
+          searchCache.set(cacheKey, res);
+          return res;
+        } catch (err) {
+          if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            throw err;
+          }
+          lastErr = err;
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('Search failed');
+    };
+
     const matchSingle = async (sourceTrack: ImportedSourceTrack): Promise<MatchedImportTrack> => {
       const query = `${sourceTrack.title} ${sourceTrack.artists[0] ?? ''}`.trim();
-      const searchBundle = await this.musicProvider.search(query, 'song', signal);
+      let searchBundle: Awaited<ReturnType<typeof this.musicProvider.search>>;
+      try {
+        searchBundle = await searchWithRetry(query);
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        return {
+          source: sourceTrack,
+          confidence: 0,
+          status: 'unmatched',
+        };
+      }
       const candidates = searchBundle.songs.length > 0 ? searchBundle.songs : searchBundle.videos;
 
       let bestMatch: Track | undefined;
@@ -718,7 +819,7 @@ export class PlaylistImporter implements IPlaylistImporter {
       };
     };
 
-    const BATCH_SIZE = 6;
+    const BATCH_SIZE = 8;
     for (let start = 0; start < total; start += BATCH_SIZE) {
       if (signal?.aborted) {
         throw new DomainError('ABORTED', 'Importación cancelada por el usuario.');
@@ -767,6 +868,60 @@ export class PlaylistImporter implements IPlaylistImporter {
     };
   }
 
+  private async extractViaRadarProxy(
+    parsed: ParsedPlaylistUrl,
+    signal?: AbortSignal
+  ): Promise<SpotifyEmbedExtraction | null> {
+    const proxiedFetch: typeof fetch = (input, init) => {
+      const rawTarget = String(input);
+      const hdrs = (init?.headers as Record<string, string> | undefined) ?? {};
+      const authHeader =
+        typeof hdrs.Authorization === 'string' ? hdrs.Authorization : '';
+      const method = (init?.method ?? 'GET').toUpperCase();
+      const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      const proxyUrl = `${this.apiBaseUrl}/api/radar-proxy?url=${encodeURIComponent(rawTarget)}${
+        authHeader ? `&auth=${encodeURIComponent(authHeader)}` : ''
+      }${method === 'POST' && bodyStr ? `&method=POST&body=${encodeURIComponent(bodyStr)}` : ''}`;
+      return this.fetchFn(proxyUrl, { method: 'GET', signal: init?.signal ?? signal });
+    };
+
+    try {
+      const embedTarget = `https://open.spotify.com/embed/${parsed.kind}/${parsed.id}`;
+      const proxyEmbedRes = await this.fetchFn(
+        `${this.apiBaseUrl}/api/radar-proxy?url=${encodeURIComponent(embedTarget)}`,
+        { method: 'GET', signal }
+      ).catch(() => null);
+      const html = proxyEmbedRes && proxyEmbedRes.ok ? await proxyEmbedRes.text() : '';
+      const embedExtracted = html ? parseSpotifyEmbedHtml(html, parsed) : null;
+      const token =
+        (html ? extractSpotifyEmbedAccessToken(html) : null) ||
+        (await fetchAnonymousSpotifyAccessToken(proxiedFetch, signal));
+      if (parsed.kind === 'playlist' && token) {
+        const pf = await fetchSpotifyPathfinderPlaylist(parsed.id, token, {
+          maxTracks: 1000,
+          fetchFn: proxiedFetch,
+          signal,
+          fallbackMeta: {
+            name: embedExtracted?.name,
+            author: embedExtracted?.author,
+            coverUrl: embedExtracted?.coverUrl,
+            sourceUrl: parsed.canonicalUrl,
+          },
+        });
+        if (pf && pf.tracks.length > (embedExtracted?.tracks.length ?? 0)) {
+          return pf;
+        }
+        if (pf && pf.tracks.length > 0 && !embedExtracted?.tracks.length) {
+          return pf;
+        }
+      }
+      if (embedExtracted && embedExtracted.tracks.length > 0) return embedExtracted;
+    } catch {
+      // ignore proxy failure
+    }
+    return null;
+  }
+
   private async extractSpotifySource(
     parsed: ParsedPlaylistUrl,
     signal?: AbortSignal
@@ -775,51 +930,21 @@ export class PlaylistImporter implements IPlaylistImporter {
       return this.spotifyExtractor(parsed, signal);
     }
 
-    const endpoint = `${this.apiBaseUrl}/api/import/spotify?url=${encodeURIComponent(parsed.canonicalUrl)}`;
+    const endpoint = `${this.apiBaseUrl}/api/import/spotify?url=${encodeURIComponent(parsed.canonicalUrl)}&max=1000`;
     const response = await this.fetchFn(endpoint, {
       method: 'GET',
       headers: { Accept: 'application/json' },
       signal,
-    });
+    }).catch(() => null);
 
-    if (response.status === 404 && this.apiBaseUrl === '') {
-      // Android WebView offline/asset interceptor does not implement /api/import/spotify directly,
-      // so use /api/radar-proxy + Spotify Pathfinder pagination directly from the client.
-      const embedTarget = `https://open.spotify.com/embed/${parsed.kind}/${parsed.id}`;
-      const proxyEmbedRes = await this.fetchFn(
-        `/api/radar-proxy?url=${encodeURIComponent(embedTarget)}`,
-        { method: 'GET', signal }
-      ).catch(() => null);
-      if (proxyEmbedRes && proxyEmbedRes.ok) {
-        const html = await proxyEmbedRes.text();
-        const embedExtracted = parseSpotifyEmbedHtml(html, parsed);
-        const token = extractSpotifyEmbedAccessToken(html);
-        if (parsed.kind === 'playlist' && token) {
-          const proxiedFetch: typeof fetch = (input, init) => {
-            const rawTarget = String(input);
-            const authHeader =
-              init?.headers && typeof (init.headers as Record<string, string>).Authorization === 'string'
-                ? (init.headers as Record<string, string>).Authorization
-                : '';
-            const proxyUrl = `/api/radar-proxy?url=${encodeURIComponent(rawTarget)}${
-              authHeader ? `&auth=${encodeURIComponent(authHeader)}` : ''
-            }`;
-            return this.fetchFn(proxyUrl, { method: 'GET', signal: init?.signal });
-          };
-          const pf = await fetchSpotifyPathfinderPlaylist(parsed.id, token, {
-            maxTracks: 500,
-            fetchFn: proxiedFetch,
-            signal,
-            fallbackMeta: {
-              name: embedExtracted?.name,
-              author: embedExtracted?.author,
-              coverUrl: embedExtracted?.coverUrl,
-              sourceUrl: parsed.canonicalUrl,
-            },
-          });
-          if (pf && pf.tracks.length > 0) return pf;
-        }
-        if (embedExtracted && embedExtracted.tracks.length > 0) return embedExtracted;
+    if (!response || response.status === 404) {
+      const proxied = await this.extractViaRadarProxy(parsed, signal);
+      if (proxied && proxied.tracks.length > 0) return proxied;
+      if (!response) {
+        throw new DomainError(
+          'SPOTIFY_EXTRACT_FAILED',
+          'No se pudo extraer la playlist de Spotify.'
+        );
       }
     }
 
@@ -838,6 +963,17 @@ export class PlaylistImporter implements IPlaylistImporter {
     }
 
     const data = (await response.json()) as SpotifyEmbedExtraction;
+    if (
+      data &&
+      parsed.kind === 'playlist' &&
+      (data.truncated || (Array.isArray(data.tracks) && data.tracks.length === 100))
+    ) {
+      const fuller = await this.extractViaRadarProxy(parsed, signal);
+      if (fuller && fuller.tracks.length > (data.tracks?.length ?? 0)) {
+        return fuller;
+      }
+    }
+
     if (!data || !Array.isArray(data.tracks) || data.tracks.length === 0) {
       throw new DomainError(
         'PLAYLIST_PRIVATE_OR_NOT_FOUND',

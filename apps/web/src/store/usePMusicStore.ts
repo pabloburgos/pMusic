@@ -627,9 +627,17 @@ export const JAM_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
 let jamRealtimeChannel: any = null;
 let jamFallbackPollTimer: ReturnType<typeof setInterval> | null = null;
 let jamHostPushTimer: ReturnType<typeof setTimeout> | null = null;
+let jamHeartbeatTimer: ReturnType<typeof setInterval> | null = null;
+let jamClockPingTimer: ReturnType<typeof setInterval> | null = null;
 let jamIdleSinceMs: number | null = null;
 let jamIdleCheckTimer: ReturnType<typeof setInterval> | null = null;
+let jamClockOffsetMs = 0;
+let jamBroadcastSeq = 0;
+let lastAppliedJamSeq = -1;
+let guestPendingOpGuard: { expectedPlaying?: boolean; expectedSeekSec?: number; untilMs: number } | null = null;
+const jamClientId = `jc_${Math.random().toString(36).slice(2, 10)}`;
 const processedJamRequestIds = new Set<string>();
+const processedJamCmdIds = new Set<string>();
 const decodedAudioAnalyzedIds = new Set<string>();
 const decodedAudioInFlightIds = new Set<string>();
 const hydratedContributorIds = new Set<string>();
@@ -1158,6 +1166,19 @@ function parseFanCountText(txt?: string): number {
   return Math.round(cleanNum);
 }
 
+export interface RemoteDeviceSnapshotItem {
+  deviceId: string;
+  deviceName: string;
+  trackTitle: string;
+  trackArtist: string;
+  thumbnailUrl?: string;
+  isPlaying: boolean;
+  positionMs: number;
+  durationMs: number;
+  volume: number;
+  receivedAtMs?: number;
+}
+
 export interface PMusicStoreState {
   // Navigation & Sheets
   activeTab: MainNavTab;
@@ -1312,17 +1333,8 @@ export interface PMusicStoreState {
   onlineDevices: DevicePresenceState[];
   lastTransferBanner: string | null;
   remoteControlledDeviceId: string | null;
-  remoteDeviceSnapshot: {
-    deviceId: string;
-    deviceName: string;
-    trackTitle: string;
-    trackArtist: string;
-    thumbnailUrl?: string;
-    isPlaying: boolean;
-    positionMs: number;
-    durationMs: number;
-    volume: number;
-  } | null;
+  remoteDeviceSnapshot: RemoteDeviceSnapshotItem | null;
+  remoteDeviceSnapshotsById: Record<string, RemoteDeviceSnapshotItem>;
 
   // Onboarding, Profile, Social & Wrapped
   authOnboardingOpen: boolean;
@@ -1669,8 +1681,18 @@ export interface PMusicStoreState {
   pairDemoCompanionDevice: () => void;
   sendRemoteDeviceCommand: (
     targetDeviceId: string,
-    action: 'play' | 'pause' | 'toggle' | 'next' | 'prev' | 'request_state' | 'pull_transfer',
-    volume01?: number
+    action:
+      | 'play'
+      | 'pause'
+      | 'toggle'
+      | 'next'
+      | 'prev'
+      | 'seek'
+      | 'volume'
+      | 'request_state'
+      | 'pull_transfer',
+    volume01?: number,
+    positionMs?: number
   ) => Promise<void>;
   transferPlaybackToDevice: (targetDeviceId: string) => Promise<void>;
   pullPlaybackFromDevice: (sourceDeviceId: string) => Promise<void>;
@@ -2136,45 +2158,73 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
     syncEngine.onRemoteCommand((cmd) => {
       const st = get();
-      if (cmd.type === 'play' && !st.isPlaying) void st.togglePlayPause();
-      else if (cmd.type === 'pause' && st.isPlaying) void st.togglePlayPause();
-      else if (cmd.type === 'toggle') void st.togglePlayPause();
-      else if (cmd.type === 'next') void st.nextTrack();
-      else if (cmd.type === 'prev') void st.prevTrack();
-      else if (cmd.type === 'seek') st.seekTo(cmd.positionMs / 1000);
-      else if (cmd.type === 'volume') st.setVolume(cmd.volume01);
-      else if (cmd.type === 'set_dj_mode') {
+      const sendPulseBack = () => {
+        const cur = get();
+        const livePos = getLivePlaybackPosition();
+        const durSec = audioEngine.getState().durationSec || cur.durationSec || cur.currentTrack.durationSec || 0;
+        void syncEngine.sendRemoteCommand({
+          targetDeviceId: cmd.originDeviceId,
+          type: 'state_pulse',
+          deviceName: cur.deviceName,
+          trackTitle: cur.currentTrack.title,
+          trackArtist: cur.currentTrack.artists.map((a) => a.name).join(', '),
+          thumbnailUrl: cur.currentTrack.thumbnailUrl,
+          isPlaying: cur.isPlaying,
+          positionMs: Math.round(Math.max(0, livePos.positionSec) * 1000),
+          durationMs: Math.round(Math.max(0, durSec) * 1000),
+          volume: cur.volume,
+        });
+      };
+
+      if (cmd.type === 'play' && !st.isPlaying) {
+        void st.togglePlayPause().then(sendPulseBack);
+      } else if (cmd.type === 'pause' && st.isPlaying) {
+        void st.togglePlayPause().then(sendPulseBack);
+      } else if (cmd.type === 'toggle') {
+        void st.togglePlayPause().then(sendPulseBack);
+      } else if (cmd.type === 'next') {
+        void st.nextTrack().then(() => {
+          sendPulseBack();
+          setTimeout(sendPulseBack, 180);
+        });
+      } else if (cmd.type === 'prev') {
+        void st.prevTrack().then(() => {
+          sendPulseBack();
+          setTimeout(sendPulseBack, 180);
+        });
+      } else if (cmd.type === 'seek') {
+        st.seekTo(cmd.positionMs / 1000);
+        sendPulseBack();
+      } else if (cmd.type === 'volume') {
+        st.setVolume(cmd.volume01);
+        sendPulseBack();
+      } else if (cmd.type === 'set_dj_mode') {
         void st.toggleDjMode(cmd.enabled);
         void st.setDjSessionStyle(cmd.style);
       } else if (cmd.type === 'pull_transfer') {
         void st.transferPlaybackToDevice(cmd.originDeviceId);
       } else if (cmd.type === 'request_state') {
-        void syncEngine.sendRemoteCommand({
-          targetDeviceId: cmd.originDeviceId,
-          type: 'state_pulse',
-          deviceName: st.deviceName,
-          trackTitle: st.currentTrack.title,
-          trackArtist: st.currentTrack.artists.map((a) => a.name).join(', '),
-          thumbnailUrl: st.currentTrack.thumbnailUrl,
-          isPlaying: st.isPlaying,
-          positionMs: Math.round(st.positionSec * 1000),
-          durationMs: Math.round(st.durationSec * 1000),
-          volume: st.volume,
-        });
+        sendPulseBack();
       } else if (cmd.type === 'state_pulse') {
-        set({
-          remoteDeviceSnapshot: {
-            deviceId: cmd.originDeviceId,
-            deviceName: cmd.deviceName,
-            trackTitle: cmd.trackTitle,
-            trackArtist: cmd.trackArtist,
-            thumbnailUrl: cmd.thumbnailUrl,
-            isPlaying: cmd.isPlaying,
-            positionMs: cmd.positionMs,
-            durationMs: cmd.durationMs,
-            volume: cmd.volume,
+        const snapItem = {
+          deviceId: cmd.originDeviceId,
+          deviceName: cmd.deviceName,
+          trackTitle: cmd.trackTitle,
+          trackArtist: cmd.trackArtist,
+          thumbnailUrl: cmd.thumbnailUrl,
+          isPlaying: cmd.isPlaying,
+          positionMs: cmd.positionMs,
+          durationMs: cmd.durationMs,
+          volume: cmd.volume,
+          receivedAtMs: Date.now(),
+        };
+        set((prev) => ({
+          remoteDeviceSnapshot: snapItem,
+          remoteDeviceSnapshotsById: {
+            ...prev.remoteDeviceSnapshotsById,
+            [cmd.originDeviceId]: snapItem,
           },
-        });
+        }));
       } else if (cmd.type === 'transfer') {
         const snap = cmd.snapshot;
         set({
@@ -2841,6 +2891,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       clearTimeout(jamHostPushTimer);
       jamHostPushTimer = null;
     }
+    if (jamHeartbeatTimer) {
+      clearInterval(jamHeartbeatTimer);
+      jamHeartbeatTimer = null;
+    }
+    if (jamClockPingTimer) {
+      clearInterval(jamClockPingTimer);
+      jamClockPingTimer = null;
+    }
     if (jamFallbackPollTimer) {
       clearInterval(jamFallbackPollTimer);
       jamFallbackPollTimer = null;
@@ -2850,6 +2908,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       jamIdleCheckTimer = null;
     }
     jamIdleSinceMs = null;
+    jamClockOffsetMs = 0;
+    jamBroadcastSeq = 0;
+    lastAppliedJamSeq = -1;
+    guestPendingOpGuard = null;
     if (jamRealtimeChannel) {
       try {
         void jamRealtimeChannel.unsubscribe?.();
@@ -2861,6 +2923,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       jamRealtimeChannel = null;
     }
     processedJamRequestIds.clear();
+    processedJamCmdIds.clear();
   }
 
   function syncOwnListeningPresence(): void {
@@ -2941,7 +3004,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     cleanTrack: Track,
     syncedPos: number,
     hostPlaying: boolean,
-    forceTrackReload: boolean
+    forceTrackReload: boolean,
+    forceSeek = false
   ): Promise<void> {
     const cur = get();
     if (cur.activeJamRole !== 'guest' || !cur.activeJamSession?.active) return;
@@ -2975,10 +3039,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         await audioEngine.loadAndPlay(cleanTrack, syncedPos);
         return;
       }
-      if (!cur.isPlaying) {
+      if (!audioEngine.getState().isPlaying || !cur.isPlaying) {
         await audioEngine.play();
       }
-      if (Math.abs((engineLive || cur.positionSec) - syncedPos) > 1.8) {
+      const driftSec = Math.abs((engineLive || cur.positionSec) - syncedPos);
+      if ((forceSeek && driftSec > 0.15) || driftSec > 0.65) {
         audioEngine.seek(syncedPos);
       }
     } catch {
@@ -3037,6 +3102,116 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         allowGuestPlaybackControls: cur.jamAllowGuestPlaybackControls,
       },
     } as Track;
+  }
+
+  function broadcastHostJamState(options?: { forceSeek?: boolean }): void {
+    const cur = get();
+    if (!cur.activeJamSession?.active || cur.activeJamRole !== 'host') return;
+    if (jamRealtimeChannel?.send) {
+      const cleanTrack = { ...cur.currentTrack } as Track & { __jamSync?: unknown };
+      delete cleanTrack.__jamSync;
+      const livePos = getLivePlaybackPosition();
+      const liveQueue = cur.queue.slice(Math.max(0, cur.queueIndex));
+      try {
+        void jamRealtimeChannel.send({
+          type: 'broadcast',
+          event: 'jam_state',
+          payload: {
+            seq: ++jamBroadcastSeq,
+            code: cur.activeJamSession.code,
+            track: cleanTrack,
+            queue: liveQueue,
+            isPlaying: cur.isPlaying,
+            positionSec: Number(Math.max(0, livePos.positionSec).toFixed(3)),
+            hostSentAtMs: Date.now(),
+            forceSeek: Boolean(options?.forceSeek),
+            allowGuestPlaybackControls: cur.jamAllowGuestPlaybackControls,
+          },
+        });
+      } catch {
+        // ignore broadcast errors
+      }
+    }
+    pushHostJamStateSoon();
+  }
+
+  function sendGuestJamBroadcastCmd(
+    op: 'play' | 'pause' | 'toggle_play' | 'next' | 'prev' | 'seek',
+    seekSec?: number,
+    cmdId?: string
+  ): string {
+    const id = cmdId ?? `${jamClientId}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    const cur = get();
+    if (jamRealtimeChannel?.send && cur.activeJamSession?.active) {
+      try {
+        void jamRealtimeChannel.send({
+          type: 'broadcast',
+          event: 'jam_cmd',
+          payload: {
+            cmdId: id,
+            originId: jamClientId,
+            guestName: getOwnAdderIdentity().displayName,
+            op,
+            ...(typeof seekSec === 'number' ? { seekSec } : {}),
+            sentAtMs: Date.now(),
+          },
+        });
+      } catch {
+        // ignore broadcast send error
+      }
+    }
+    return id;
+  }
+
+  function applyHostJamPlaybackCommand(
+    cmd: {
+      cmdId?: string;
+      guestName?: string;
+      op: 'play' | 'pause' | 'toggle_play' | 'next' | 'prev' | 'seek';
+      seekSec?: number;
+    }
+  ): void {
+    const cur = get();
+    if (cur.activeJamRole !== 'host' || !cur.activeJamSession?.active) return;
+    if (!cur.jamAllowGuestPlaybackControls) return;
+    if (cmd.cmdId) {
+      if (processedJamCmdIds.has(cmd.cmdId)) return;
+      processedJamCmdIds.add(cmd.cmdId);
+      if (processedJamCmdIds.size > 200) {
+        const first = processedJamCmdIds.values().next().value;
+        if (first) processedJamCmdIds.delete(first);
+      }
+    }
+    const myNameLow = getOwnAdderIdentity().displayName.trim().toLowerCase();
+    const guestLabel = cmd.guestName || 'Invitado';
+    const isOwnOp = guestLabel.trim().toLowerCase() === myNameLow;
+
+    if (cmd.op === 'play') {
+      if (!cur.isPlaying) {
+        void cur.togglePlayPause();
+        if (!isOwnOp) cur.showToast(`${guestLabel} reanudó la Jam`);
+      } else {
+        broadcastHostJamState();
+      }
+    } else if (cmd.op === 'pause') {
+      if (cur.isPlaying) {
+        void cur.togglePlayPause();
+        if (!isOwnOp) cur.showToast(`${guestLabel} pausó la Jam`);
+      } else {
+        broadcastHostJamState();
+      }
+    } else if (cmd.op === 'toggle_play') {
+      void cur.togglePlayPause();
+      if (!isOwnOp) cur.showToast(`${guestLabel} ${cur.isPlaying ? 'pausó' : 'reanudó'} la Jam`);
+    } else if (cmd.op === 'next') {
+      void cur.nextTrack();
+      if (!isOwnOp) cur.showToast(`${guestLabel} pasó a la siguiente canción`);
+    } else if (cmd.op === 'prev') {
+      void cur.prevTrack();
+      if (!isOwnOp) cur.showToast(`${guestLabel} volvió a la canción anterior`);
+    } else if (cmd.op === 'seek' && typeof cmd.seekSec === 'number' && Number.isFinite(cmd.seekSec)) {
+      cur.seekTo(cmd.seekSec);
+    }
   }
 
   function pushHostJamStateSoon(): void {
@@ -3156,23 +3331,23 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             }
           } else if (
             cur.jamAllowGuestPlaybackControls &&
-            (op.__jamOp === 'toggle_play' ||
+            (op.__jamOp === 'play' ||
+              op.__jamOp === 'pause' ||
+              op.__jamOp === 'toggle_play' ||
               op.__jamOp === 'next' ||
               op.__jamOp === 'prev' ||
               op.__jamOp === 'seek')
           ) {
-            if (op.__jamOp === 'toggle_play') {
-              void cur.togglePlayPause();
-              if (!isOwnOp) cur.showToast(`${req.guestName} ${cur.isPlaying ? 'pausó' : 'reanudó'} la Jam`);
-            } else if (op.__jamOp === 'next') {
-              void cur.nextTrack();
-              if (!isOwnOp) cur.showToast(`${req.guestName} pasó a la siguiente canción`);
-            } else if (op.__jamOp === 'prev') {
-              void cur.prevTrack();
-              if (!isOwnOp) cur.showToast(`${req.guestName} volvió a la canción anterior`);
-            } else if (op.__jamOp === 'seek' && typeof op.seekSec === 'number' && Number.isFinite(op.seekSec)) {
-              cur.seekTo(op.seekSec);
-            }
+            const extractedCmdId =
+              typeof op.targetTrackId === 'string' && op.targetTrackId.startsWith('__cmd__')
+                ? op.targetTrackId.slice('__cmd__'.length)
+                : req.id;
+            applyHostJamPlaybackCommand({
+              cmdId: extractedCmdId,
+              guestName: req.guestName,
+              op: op.__jamOp,
+              seekSec: op.seekSec,
+            });
           }
           continue;
         }
@@ -3224,20 +3399,34 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
       if (cur.activeJamRole === 'guest') {
         const syncMeta = extractJamSyncMeta(sess);
+        const nowMs = Date.now();
+        const activeGuard =
+          guestPendingOpGuard && nowMs < guestPendingOpGuard.untilMs ? guestPendingOpGuard : null;
+        if (guestPendingOpGuard && nowMs >= guestPendingOpGuard.untilMs) {
+          guestPendingOpGuard = null;
+        }
+        const effectivePlaying =
+          activeGuard && typeof activeGuard.expectedPlaying === 'boolean'
+            ? activeGuard.expectedPlaying
+            : sess.isPlaying;
         const guestPatch: Partial<PMusicStoreState> = {
-          activeJamSession: sess,
+          activeJamSession: { ...sess, isPlaying: effectivePlaying },
           activeJamRequests: reqs,
         };
         if (sess.currentTrack) {
           const cleanTrack = { ...sess.currentTrack } as Track & { __jamSync?: unknown };
           delete cleanTrack.__jamSync;
           const elapsedSec =
-            syncMeta && syncMeta.isPlaying
-              ? Math.max(0, (Date.now() - syncMeta.updatedAtMs) / 1000)
+            syncMeta && effectivePlaying
+              ? Math.max(0, (nowMs + jamClockOffsetMs - syncMeta.updatedAtMs) / 1000)
               : 0;
-          const syncedPos = syncMeta
+          const rawSyncedPos = syncMeta
             ? Math.min(cleanTrack.durationSec || 9999, syncMeta.positionSec + elapsedSec)
             : cur.positionSec;
+          const syncedPos =
+            activeGuard && typeof activeGuard.expectedSeekSec === 'number'
+              ? activeGuard.expectedSeekSec
+              : rawSyncedPos;
           const syncedQueue = sess.queue.length > 0 ? sess.queue : [cleanTrack];
           const idx = Math.max(
             0,
@@ -3246,7 +3435,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           const trackChanged = cleanTrack.id !== cur.currentTrack.id;
           guestPatch.currentTrack = cleanTrack;
           guestPatch.durationSec = cleanTrack.durationSec || cur.durationSec;
-          guestPatch.isPlaying = cur.jamGuestAudioMode === 'host_only' ? false : sess.isPlaying;
+          guestPatch.isPlaying = cur.jamGuestAudioMode === 'host_only' ? false : effectivePlaying;
           guestPatch.positionSec = syncedPos;
           guestPatch.queue = syncedQueue;
           guestPatch.queueIndex = idx;
@@ -3255,7 +3444,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             applyAmbientPaletteForTrack(cleanTrack);
             void get().loadLyricsForTrack(cleanTrack);
           }
-          void syncGuestAudioToHost(cleanTrack, syncedPos, sess.isPlaying, trackChanged);
+          void syncGuestAudioToHost(cleanTrack, syncedPos, effectivePlaying, trackChanged, false);
         } else {
           set(guestPatch);
         }
@@ -3271,9 +3460,99 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
     };
 
+    const applyBroadcastJamState = (payload: any) => {
+      const cur = get();
+      if (cur.activeJamRole !== 'guest' || !cur.activeJamSession?.active) return;
+      if (!payload || payload.code !== cleanCode || !payload.track) return;
+      const seq = Number(payload.seq ?? 0);
+      if (Number.isFinite(seq) && seq > 0 && seq <= lastAppliedJamSeq) return;
+      if (Number.isFinite(seq) && seq > 0) lastAppliedJamSeq = seq;
+
+      const nowMs = Date.now();
+      const activeGuard =
+        guestPendingOpGuard && nowMs < guestPendingOpGuard.untilMs ? guestPendingOpGuard : null;
+      if (
+        activeGuard &&
+        typeof activeGuard.expectedPlaying === 'boolean' &&
+        payload.isPlaying !== activeGuard.expectedPlaying
+      ) {
+        // Stale pre-click host frame: ignore until guard settles
+        return;
+      }
+      if (
+        activeGuard &&
+        typeof activeGuard.expectedPlaying === 'boolean' &&
+        payload.isPlaying === activeGuard.expectedPlaying
+      ) {
+        guestPendingOpGuard = null;
+      }
+
+      const cleanTrack = { ...payload.track } as Track & { __jamSync?: unknown };
+      delete cleanTrack.__jamSync;
+      const hostPlaying = Boolean(payload.isPlaying);
+      const elapsedSec = hostPlaying
+        ? Math.max(0, (nowMs + jamClockOffsetMs - Number(payload.hostSentAtMs || nowMs)) / 1000)
+        : 0;
+      const syncedPos = Math.min(
+        cleanTrack.durationSec || 9999,
+        Math.max(0, Number(payload.positionSec || 0) + elapsedSec)
+      );
+      const syncedQueue =
+        Array.isArray(payload.queue) && payload.queue.length > 0 ? payload.queue : [cleanTrack];
+      const idx = Math.max(
+        0,
+        syncedQueue.findIndex((q: Track) => q.id === cleanTrack.id)
+      );
+      const trackChanged = cleanTrack.id !== cur.currentTrack.id;
+      const nextSession: JamSessionRecord = {
+        ...cur.activeJamSession,
+        currentTrack: cleanTrack,
+        queue: syncedQueue,
+        isPlaying: hostPlaying,
+        ...(typeof payload.allowGuestPlaybackControls === 'boolean'
+          ? { allowGuestPlaybackControls: payload.allowGuestPlaybackControls }
+          : {}),
+      };
+      set({
+        activeJamSession: nextSession,
+        currentTrack: cleanTrack,
+        durationSec: cleanTrack.durationSec || cur.durationSec,
+        isPlaying: cur.jamGuestAudioMode === 'host_only' ? false : hostPlaying,
+        positionSec: syncedPos,
+        queue: syncedQueue,
+        queueIndex: idx,
+      });
+      if (trackChanged) {
+        applyAmbientPaletteForTrack(cleanTrack);
+        void get().loadLyricsForTrack(cleanTrack);
+      }
+      void syncGuestAudioToHost(
+        cleanTrack,
+        syncedPos,
+        hostPlaying,
+        trackChanged,
+        Boolean(payload.forceSeek)
+      );
+    };
+
+    const sendClockPing = () => {
+      if (get().activeJamRole !== 'guest' || !jamRealtimeChannel?.send) return;
+      try {
+        void jamRealtimeChannel.send({
+          type: 'broadcast',
+          event: 'jam_ping',
+          payload: { toId: jamClientId, t0: Date.now() },
+        });
+      } catch {
+        // ignore
+      }
+    };
+
     try {
       jamRealtimeChannel = sb
-        .channel(`pmusic-jam-rt:${cleanCode}:${Date.now()}`)
+        .channel(`pmusic-jam-room:${cleanCode}`, {
+          config: { broadcast: { self: false, ack: false } },
+        })
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'jam_sessions', filter: `code=eq.${cleanCode}` },
@@ -3288,10 +3567,57 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             void refreshJamSnapshot();
           }
         )
-        .subscribe();
+        .on('broadcast', { event: 'jam_state' }, ({ payload }: { payload: any }) => {
+          applyBroadcastJamState(payload);
+        })
+        .on('broadcast', { event: 'jam_cmd' }, ({ payload }: { payload: any }) => {
+          if (payload && payload.op) {
+            applyHostJamPlaybackCommand(payload);
+          }
+        })
+        .on('broadcast', { event: 'jam_ping' }, ({ payload }: { payload: any }) => {
+          if (get().activeJamRole !== 'host' || !payload?.t0 || !jamRealtimeChannel?.send) return;
+          try {
+            void jamRealtimeChannel.send({
+              type: 'broadcast',
+              event: 'jam_pong',
+              payload: { toId: payload.toId, t0: payload.t0, hostNow: Date.now() },
+            });
+            broadcastHostJamState();
+          } catch {
+            // ignore
+          }
+        })
+        .on('broadcast', { event: 'jam_pong' }, ({ payload }: { payload: any }) => {
+          if (get().activeJamRole !== 'guest' || !payload || payload.toId !== jamClientId) return;
+          const t1 = Date.now();
+          const t0 = Number(payload.t0 || t1);
+          const hostNow = Number(payload.hostNow || t1);
+          jamClockOffsetMs = hostNow - (t0 + t1) / 2;
+        })
+        .subscribe((status: string) => {
+          if (status === 'SUBSCRIBED') {
+            if (get().activeJamRole === 'host') {
+              broadcastHostJamState();
+            } else {
+              sendClockPing();
+            }
+          }
+        });
     } catch {
       // ignore realtime init error, fallback poll keeps syncing
     }
+
+    jamHeartbeatTimer = setInterval(() => {
+      const cur = get();
+      if (cur.activeJamRole === 'host' && cur.activeJamSession?.active && cur.isPlaying) {
+        broadcastHostJamState();
+      }
+    }, 2500);
+
+    jamClockPingTimer = setInterval(() => {
+      sendClockPing();
+    }, 15_000);
 
     jamFallbackPollTimer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
@@ -4179,6 +4505,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   lastTransferBanner: null,
   remoteControlledDeviceId: null,
   remoteDeviceSnapshot: null,
+  remoteDeviceSnapshotsById: {},
 
   authOnboardingOpen: false,
   needsProfileSetup: false,
@@ -5830,7 +6157,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
       syncDiscordPresenceState();
       syncAndroidWidgetRecents();
-      pushHostJamStateSoon();
+      broadcastHostJamState({ forceSeek: true });
 
       if (
         isLiveRuntime() &&
@@ -5899,13 +6226,36 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (preSt.activeJamRole === 'guest' && preSt.activeJamSession?.active) {
       if (preSt.activeJamSession.allowGuestPlaybackControls) {
         const guestNick = getOwnAdderIdentity().displayName;
-        void submitPublicJamPlaybackOp(preSt.activeJamSession.code, guestNick, 'toggle_play').catch(() => {});
         const nextPlaying = !preSt.isPlaying;
-        set({ isPlaying: nextPlaying });
+        const op: 'play' | 'pause' = nextPlaying ? 'play' : 'pause';
+        guestPendingOpGuard = { expectedPlaying: nextPlaying, untilMs: Date.now() + 2600 };
+        const cmdId = sendGuestJamBroadcastCmd(op);
+        void submitPublicJamPlaybackOp(
+          preSt.activeJamSession.code,
+          guestNick,
+          op,
+          undefined,
+          `__cmd__${cmdId}`
+        ).catch(() => {});
+        set({
+          isPlaying: preSt.jamGuestAudioMode === 'host_only' ? false : nextPlaying,
+          activeJamSession: { ...preSt.activeJamSession, isPlaying: nextPlaying },
+        });
         if (preSt.jamGuestAudioMode === 'local_and_host') {
           try {
-            if (nextPlaying) await audioEngine.play();
-            else audioEngine.pause();
+            ensureAudioEngineBindings();
+            const hasLoadedSrc =
+              typeof document !== 'undefined' &&
+              Array.from(document.querySelectorAll('audio')).some((a) => Boolean(a.src));
+            if (nextPlaying) {
+              if (!hasLoadedSrc && typeof document !== 'undefined') {
+                await audioEngine.loadAndPlay(preSt.currentTrack, preSt.positionSec);
+              } else {
+                await audioEngine.play();
+              }
+            } else {
+              audioEngine.pause();
+            }
           } catch {
             // ignore
           }
@@ -5937,7 +6287,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       void syncEngine.updatePresence({ is_playing: false });
       syncDiscordPresenceState();
       syncAndroidWidgetRecents();
-      pushHostJamStateSoon();
+      broadcastHostJamState();
     } else {
       const snapshots =
         typeof document !== 'undefined'
@@ -5951,7 +6301,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         set({ isPlaying: true });
         void syncEngine.updatePresence({ is_playing: true });
         syncDiscordPresenceState();
-        pushHostJamStateSoon();
+        broadcastHostJamState();
       }
     }
   },
@@ -5962,7 +6312,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (isAutoAdvance) return;
       if (preSt.activeJamSession.allowGuestPlaybackControls) {
         const guestNick = getOwnAdderIdentity().displayName;
-        void submitPublicJamPlaybackOp(preSt.activeJamSession.code, guestNick, 'next').catch(() => {});
+        const cmdId = sendGuestJamBroadcastCmd('next');
+        void submitPublicJamPlaybackOp(
+          preSt.activeJamSession.code,
+          guestNick,
+          'next',
+          undefined,
+          `__cmd__${cmdId}`
+        ).catch(() => {});
         preSt.showToast('Siguiente canción en la Jam');
         return;
       }
@@ -6088,7 +6445,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (st.activeJamRole === 'guest' && st.activeJamSession?.active) {
       if (st.activeJamSession.allowGuestPlaybackControls) {
         const guestNick = getOwnAdderIdentity().displayName;
-        void submitPublicJamPlaybackOp(st.activeJamSession.code, guestNick, 'prev').catch(() => {});
+        const cmdId = sendGuestJamBroadcastCmd('prev');
+        void submitPublicJamPlaybackOp(
+          st.activeJamSession.code,
+          guestNick,
+          'prev',
+          undefined,
+          `__cmd__${cmdId}`
+        ).catch(() => {});
         st.showToast('Canción anterior en la Jam');
         return;
       }
@@ -6199,7 +6563,15 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (preSt.activeJamSession.allowGuestPlaybackControls) {
         const guestNick = getOwnAdderIdentity().displayName;
         const clamped = Math.max(0, positionSec);
-        void submitPublicJamPlaybackOp(preSt.activeJamSession.code, guestNick, 'seek', clamped).catch(() => {});
+        guestPendingOpGuard = { expectedSeekSec: clamped, untilMs: Date.now() + 2600 };
+        const cmdId = sendGuestJamBroadcastCmd('seek', clamped);
+        void submitPublicJamPlaybackOp(
+          preSt.activeJamSession.code,
+          guestNick,
+          'seek',
+          clamped,
+          `__cmd__${cmdId}`
+        ).catch(() => {});
         set({ positionSec: clamped });
         if (preSt.jamGuestAudioMode === 'local_and_host') {
           try {
@@ -6295,6 +6667,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       suppressedAutoTransitionTrackId = null;
     }
     syncDiscordPresenceState();
+    broadcastHostJamState({ forceSeek: true });
   },
 
   setVolume: (volume01) => {
@@ -10505,14 +10878,66 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     set({ onlineDevices: syncEngine.getOnlineDevices() });
   },
 
-  sendRemoteDeviceCommand: async (targetDeviceId, action, volume01) => {
-    if (volume01 !== undefined) {
+  sendRemoteDeviceCommand: async (targetDeviceId, action, volume01, positionMs) => {
+    const patchSnap = (patch: Partial<{ positionMs: number; isPlaying: boolean; volume: number }>) => {
+      set((prev) => {
+        const existing =
+          prev.remoteDeviceSnapshotsById[targetDeviceId] ??
+          (prev.remoteDeviceSnapshot?.deviceId === targetDeviceId ? prev.remoteDeviceSnapshot : null);
+        if (!existing) return {};
+        const nextItem = {
+          ...existing,
+          ...patch,
+          receivedAtMs: Date.now(),
+        };
+        return {
+          ...(prev.remoteDeviceSnapshot?.deviceId === targetDeviceId
+            ? { remoteDeviceSnapshot: nextItem }
+            : {}),
+          remoteDeviceSnapshotsById: {
+            ...prev.remoteDeviceSnapshotsById,
+            [targetDeviceId]: nextItem,
+          },
+        };
+      });
+    };
+
+    if (action === 'volume' || volume01 !== undefined) {
+      const vol = Math.max(0, Math.min(1, volume01 ?? 0.85));
+      patchSnap({ volume: vol });
       await syncEngine.sendRemoteCommand({
         targetDeviceId,
         type: 'volume',
-        volume01,
+        volume01: vol,
       });
       return;
+    }
+    if (action === 'seek') {
+      const targetMs = Math.max(0, Math.round(positionMs ?? 0));
+      patchSnap({ positionMs: targetMs });
+      await syncEngine.sendRemoteCommand({
+        targetDeviceId,
+        type: 'seek',
+        positionMs: targetMs,
+      });
+      return;
+    }
+    if (action === 'play' || action === 'pause' || action === 'toggle') {
+      const curSnap =
+        get().remoteDeviceSnapshotsById[targetDeviceId] ??
+        (get().remoteDeviceSnapshot?.deviceId === targetDeviceId ? get().remoteDeviceSnapshot : null);
+      if (curSnap) {
+        const nextPlaying =
+          action === 'play' ? true : action === 'pause' ? false : !curSnap.isPlaying;
+        const elapsed =
+          curSnap.isPlaying && typeof curSnap.receivedAtMs === 'number'
+            ? Math.max(0, Date.now() - curSnap.receivedAtMs)
+            : 0;
+        patchSnap({
+          isPlaying: nextPlaying,
+          positionMs: Math.min(curSnap.durationMs || 9999999, curSnap.positionMs + elapsed),
+        });
+      }
     }
     await syncEngine.sendRemoteCommand({
       targetDeviceId,
@@ -10542,25 +10967,31 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
 
     const targetDev = st.onlineDevices.find((d) => d.device_id === targetDeviceId);
-    set({
+    const snapItem = {
+      deviceId: targetDeviceId,
+      deviceName: targetDev?.device_name ?? targetDeviceId,
+      trackTitle: st.currentTrack.title,
+      trackArtist: st.currentTrack.artists.map((a) => a.name).join(', '),
+      thumbnailUrl: st.currentTrack.thumbnailUrl,
+      isPlaying: true,
+      positionMs: snapshot.positionMs,
+      durationMs: Math.round(st.durationSec * 1000),
+      volume: st.volume,
+      receivedAtMs: Date.now(),
+    };
+    set((prev) => ({
       isPlaying: false,
       remoteControlledDeviceId: targetDeviceId,
-      remoteDeviceSnapshot: {
-        deviceId: targetDeviceId,
-        deviceName: targetDev?.device_name ?? targetDeviceId,
-        trackTitle: st.currentTrack.title,
-        trackArtist: st.currentTrack.artists.map((a) => a.name).join(', '),
-        thumbnailUrl: st.currentTrack.thumbnailUrl,
-        isPlaying: true,
-        positionMs: snapshot.positionMs,
-        durationMs: Math.round(st.durationSec * 1000),
-        volume: st.volume,
+      remoteDeviceSnapshot: snapItem,
+      remoteDeviceSnapshotsById: {
+        ...prev.remoteDeviceSnapshotsById,
+        [targetDeviceId]: snapItem,
       },
       onlineDevices: syncEngine.getOnlineDevices(),
       lastTransferBanner: res.acked
         ? `Transferido a ${targetDev?.device_name ?? targetDeviceId} en ${Math.round(st.positionSec)}s`
         : `Enviado a ${targetDev?.device_name ?? targetDeviceId}`,
-    });
+    }));
   },
 
   pullPlaybackFromDevice: async (sourceDeviceId) => {
@@ -10793,6 +11224,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (status) set({ discordRpcStatus: status });
     }
     syncDiscordPresenceState();
+    broadcastHostJamState({ forceSeek: true });
   },
 
   reconnectDiscordRpc: async () => {
@@ -10800,6 +11232,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const status = await defaultPlatformBridge.configureDiscordRpc?.(cid);
     if (status) set({ discordRpcStatus: status });
     syncDiscordPresenceState();
+    broadcastHostJamState({ forceSeek: true });
   },
 
   refreshDiscordRpcStatus: async () => {
