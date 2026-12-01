@@ -1198,7 +1198,7 @@ const SettingsModalInner: React.FC = () => {
                   <div className="border-t pm-border pt-3">
                     <SwitchRow
                       title="Normalización automática de volumen (LUFS)"
-                      description="Iguala el nivel sonoro entre álbumes antiguos y lanzamientos actuales"
+                      description="Mantiene un volumen constante durante toda la canción y equilibra el nivel entre temas sin saturar"
                       checked={audioNormalization}
                       onToggle={() => setAudioNormalization(!audioNormalization)}
                     />

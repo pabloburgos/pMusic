@@ -118,12 +118,13 @@ mkdirSync(outDir, { recursive: true });
 const zipBuf = createZipBuffer(webDistDir);
 writeFileSync(zipPath, zipBuf);
 
+const minNativeVersion = '0.25.4';
 const manifest = {
   version,
-  minNativeVersion: '0.25.4',
+  minNativeVersion,
   bundleUrl: 'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/pMusic-web-bundle.zip',
-  apkUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${version}/pMusic-Android.apk`,
-  exeUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${version}/pMusic-Setup-${version}.exe`,
+  apkUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${minNativeVersion}/pMusic-Android.apk`,
+  exeUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${minNativeVersion}/pMusic-Setup-${minNativeVersion}.exe`,
   sizeBytes: zipBuf.length,
   publishedAt: new Date().toISOString(),
 };

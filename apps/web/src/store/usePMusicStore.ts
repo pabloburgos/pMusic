@@ -991,8 +991,8 @@ let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
 let seekAutoTriggerTimer: ReturnType<typeof setTimeout> | null = null;
 
 function normTargetToDb(target: 'quiet' | 'normal' | 'loud'): number {
-  if (target === 'quiet') return -20;
-  if (target === 'loud') return -8;
+  if (target === 'quiet') return -19;
+  if (target === 'loud') return -11;
   return -14;
 }
 
