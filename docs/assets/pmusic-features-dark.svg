@@ -1,127 +1,127 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="516" viewBox="0 0 1200 516" role="img" aria-labelledby="featTitle featDesc">
   <title id="featTitle">Funciones principales de pMusic</title>
-  <desc id="featDesc">Cuadrícula de 6 burbujas con las capacidades principales de pMusic: audio FLAC, interfaz adaptativa, radar de estrenos, Connect, Waze y actualizaciones OTA.</desc>
-  <rect x="2" y="2" width="1196" height="512" rx="34" fill="#1D213D" stroke="#FFFFFF" stroke-opacity="0.14" stroke-width="1.8" />
+  <desc id="featDesc">Cuadrícula monocromo en burbujas Liquid Glass con las 6 capacidades principales de pMusic.</desc>
+  <rect x="2" y="2" width="1196" height="512" rx="34" fill="#1A1A22" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.8" />
   
   <g transform="translate(22 22)">
     <defs>
-      <linearGradient id="feat-g-0-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#60A5FA" />
-        <stop offset="100%" stop-color="#3B82F6" />
+      <linearGradient id="mono-badge-0-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#FFFFFF" />
+        <stop offset="100%" stop-color="#D2D2DC" />
       </linearGradient>
     </defs>
-    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.09" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.8" />
-    <circle cx="58" cy="58" r="44" fill="#60A5FA" fill-opacity="0.18" />
+    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.8" />
+    <circle cx="58" cy="58" r="42" fill="#FFFFFF" fill-opacity="0.06" />
     <g transform="translate(26 26)">
-      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#feat-g-0-dark)" />
-      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2.5" stroke-linecap="round" />
-      <rect x="20" y="25" width="6" height="15" rx="3" fill="#FFFFFF" />
-           <rect x="29" y="17" width="6" height="31" rx="3" fill="#FFFFFF" />
-           <rect x="38" y="21" width="6" height="23" rx="3" fill="#FFFFFF" />
+      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#mono-badge-0-dark)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" />
+      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.2" stroke-linecap="round" />
+      <rect x="20" y="25" width="6" height="15" rx="3" fill="#141419" />
+           <rect x="29" y="17" width="6" height="31" rx="3" fill="#141419" />
+           <rect x="38" y="21" width="6" height="23" rx="3" fill="#141419" />
     </g>
-    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Audio FLAC &amp; Hi-Res</text>
-    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">Calidad instantánea,</text>
-    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">crossfade y nivel RMS real.</text>
+    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Audio FLAC &amp; Hi-Res</text>
+    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">Calidad instantánea,</text>
+    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">crossfade y nivel RMS real.</text>
   </g>
 
   <g transform="translate(414 22)">
     <defs>
-      <linearGradient id="feat-g-1-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#F472B6" />
-        <stop offset="100%" stop-color="#EC4899" />
+      <linearGradient id="mono-badge-1-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#FFFFFF" />
+        <stop offset="100%" stop-color="#D2D2DC" />
       </linearGradient>
     </defs>
-    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.09" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.8" />
-    <circle cx="58" cy="58" r="44" fill="#F472B6" fill-opacity="0.18" />
+    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.8" />
+    <circle cx="58" cy="58" r="42" fill="#FFFFFF" fill-opacity="0.06" />
     <g transform="translate(26 26)">
-      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#feat-g-1-dark)" />
-      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2.5" stroke-linecap="round" />
-      <circle cx="27" cy="36" r="10" fill="#FFFFFF" fill-opacity="0.94" />
-           <circle cx="40" cy="23" r="6" fill="#FFFFFF" fill-opacity="0.86" />
+      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#mono-badge-1-dark)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" />
+      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.2" stroke-linecap="round" />
+      <circle cx="27" cy="36" r="10" fill="#141419" fill-opacity="0.94" />
+           <circle cx="40" cy="23" r="6" fill="#141419" fill-opacity="0.82" />
     </g>
-    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Estética con Burbujas</text>
-    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">Liquid Glass, Frosted o</text>
-    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">Normal con selección múltiple.</text>
+    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Estética Liquid Glass</text>
+    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">Modos Liquid, Frosted o</text>
+    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">Normal con selección múltiple.</text>
   </g>
 
   <g transform="translate(806 22)">
     <defs>
-      <linearGradient id="feat-g-2-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#FBBF24" />
-        <stop offset="100%" stop-color="#F59E0B" />
+      <linearGradient id="mono-badge-2-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#FFFFFF" />
+        <stop offset="100%" stop-color="#D2D2DC" />
       </linearGradient>
     </defs>
-    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.09" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.8" />
-    <circle cx="58" cy="58" r="44" fill="#FBBF24" fill-opacity="0.18" />
+    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.8" />
+    <circle cx="58" cy="58" r="42" fill="#FFFFFF" fill-opacity="0.06" />
     <g transform="translate(26 26)">
-      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#feat-g-2-dark)" />
-      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2.5" stroke-linecap="round" />
-      <circle cx="32" cy="32" r="12" fill="none" stroke="#FFFFFF" stroke-width="3.6" />
-           <circle cx="32" cy="32" r="4.6" fill="#FFFFFF" />
+      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#mono-badge-2-dark)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" />
+      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.2" stroke-linecap="round" />
+      <circle cx="32" cy="32" r="12" fill="none" stroke="#141419" stroke-width="3.6" />
+           <circle cx="32" cy="32" r="4.6" fill="#141419" />
     </g>
-    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Radar 15 Días y Mixes</text>
-    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">Daily Mix y Discover de 100</text>
-    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">temas más últimos estrenos.</text>
+    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Radar 15 Días y Mixes</text>
+    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">Daily Mix y Discover de 100</text>
+    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">temas más últimos estrenos.</text>
   </g>
 
   <g transform="translate(22 268)">
     <defs>
-      <linearGradient id="feat-g-3-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#A78BFA" />
-        <stop offset="100%" stop-color="#7C3AED" />
+      <linearGradient id="mono-badge-3-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#FFFFFF" />
+        <stop offset="100%" stop-color="#D2D2DC" />
       </linearGradient>
     </defs>
-    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.09" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.8" />
-    <circle cx="58" cy="58" r="44" fill="#A78BFA" fill-opacity="0.18" />
+    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.8" />
+    <circle cx="58" cy="58" r="42" fill="#FFFFFF" fill-opacity="0.06" />
     <g transform="translate(26 26)">
-      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#feat-g-3-dark)" />
-      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2.5" stroke-linecap="round" />
-      <circle cx="24" cy="32" r="7" fill="#FFFFFF" />
-           <circle cx="41" cy="24" r="5" fill="#FFFFFF" fill-opacity="0.92" />
-           <circle cx="41" cy="40" r="5" fill="#FFFFFF" fill-opacity="0.92" />
+      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#mono-badge-3-dark)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" />
+      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.2" stroke-linecap="round" />
+      <circle cx="24" cy="32" r="7" fill="#141419" />
+           <circle cx="41" cy="24" r="5" fill="#141419" fill-opacity="0.92" />
+           <circle cx="41" cy="40" r="5" fill="#141419" fill-opacity="0.92" />
     </g>
-    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">pMusic Connect y Jams</text>
-    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">Control remoto en vivo y</text>
-    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">Jams con amigos y letras.</text>
+    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">pMusic Connect y Jams</text>
+    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">Control remoto en vivo y</text>
+    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">Jams con amigos y letras.</text>
   </g>
 
   <g transform="translate(414 268)">
     <defs>
-      <linearGradient id="feat-g-4-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#34D399" />
-        <stop offset="100%" stop-color="#10B981" />
+      <linearGradient id="mono-badge-4-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#FFFFFF" />
+        <stop offset="100%" stop-color="#D2D2DC" />
       </linearGradient>
     </defs>
-    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.09" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.8" />
-    <circle cx="58" cy="58" r="44" fill="#34D399" fill-opacity="0.18" />
+    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.8" />
+    <circle cx="58" cy="58" r="42" fill="#FFFFFF" fill-opacity="0.06" />
     <g transform="translate(26 26)">
-      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#feat-g-4-dark)" />
-      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2.5" stroke-linecap="round" />
-      <rect x="18" y="22" width="28" height="19" rx="7" fill="none" stroke="#FFFFFF" stroke-width="3.2" />
-           <circle cx="26" cy="31.5" r="2.8" fill="#FFFFFF" />
-           <circle cx="38" cy="31.5" r="2.8" fill="#FFFFFF" />
+      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#mono-badge-4-dark)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" />
+      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.2" stroke-linecap="round" />
+      <rect x="18" y="22" width="28" height="19" rx="7" fill="none" stroke="#141419" stroke-width="3.2" />
+           <circle cx="26" cy="31.5" r="2.8" fill="#141419" />
+           <circle cx="38" cy="31.5" r="2.8" fill="#141419" />
     </g>
-    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Waze y Android Auto</text>
-    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">MediaBrowserService nativo</text>
-    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">con cola, carátulas y listas.</text>
+    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Waze y Android Auto</text>
+    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">MediaBrowserService nativo</text>
+    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">con cola, carátulas y listas.</text>
   </g>
 
   <g transform="translate(806 268)">
     <defs>
-      <linearGradient id="feat-g-5-dark" x1="0%" y1="0%" x2="100%" y2="100%">
-        <stop offset="0%" stop-color="#38BDF8" />
-        <stop offset="100%" stop-color="#0284C7" />
+      <linearGradient id="mono-badge-5-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#FFFFFF" />
+        <stop offset="100%" stop-color="#D2D2DC" />
       </linearGradient>
     </defs>
-    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.09" stroke="#FFFFFF" stroke-opacity="0.20" stroke-width="1.8" />
-    <circle cx="58" cy="58" r="44" fill="#38BDF8" fill-opacity="0.18" />
+    <rect x="0" y="0" width="372" height="224" rx="30" fill="#FFFFFF" fill-opacity="0.07" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1.8" />
+    <circle cx="58" cy="58" r="42" fill="#FFFFFF" fill-opacity="0.06" />
     <g transform="translate(26 26)">
-      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#feat-g-5-dark)" />
-      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.55" stroke-width="2.5" stroke-linecap="round" />
-      <path d="M32 19 L32 37 M24 30 L32 38 L40 30 M21 43 L43 43" fill="none" stroke="#FFFFFF" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
+      <rect x="0" y="0" width="64" height="64" rx="22" fill="url(#mono-badge-5-dark)" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="1.2" />
+      <path d="M10 9 Q32 4 54 9" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2.2" stroke-linecap="round" />
+      <path d="M32 19 L32 37 M24 30 L32 38 L40 30 M21 43 L43 43" fill="none" stroke="#141419" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" />
     </g>
-    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Caché Offline y OTA</text>
-    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">Descargas paralelas y</text>
-    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#D7DCF8">mejoras OTA sin reinstalar.</text>
+    <text x="26" y="130" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="23" font-weight="800" fill="#FFFFFF">Caché Offline y OTA</text>
+    <text x="26" y="165" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">Descargas paralelas y</text>
+    <text x="26" y="194" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="20" font-weight="600" fill="#B9B9C6">mejoras OTA sin reinstalar.</text>
   </g>
 </svg>

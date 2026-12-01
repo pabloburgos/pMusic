@@ -1,14 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="276" height="58" viewBox="0 0 276 58" role="img" aria-labelledby="ctaTitle-web">
   <title id="ctaTitle-web">Abrir Web Player</title>
   <defs>
-    <linearGradient id="ctaGrad-web" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#EC4899" />
-      <stop offset="100%" stop-color="#8B5CF6" />
+    <linearGradient id="ctaGrad-web" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#262630" />
+      <stop offset="100%" stop-color="#16161C" />
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="272" height="54" rx="27" fill="url(#ctaGrad-web)" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="1.5" />
-  <path d="M30 11 Q138 6 246 11" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round" />
+  <rect x="2" y="2" width="272" height="54" rx="27" fill="url(#ctaGrad-web)" stroke="#FFFFFF" stroke-opacity="0.26" stroke-width="1.6" />
+  <path d="M30 11 Q138 6 246 11" fill="none" stroke="#FFFFFF" stroke-opacity="0.32" stroke-width="2" stroke-linecap="round" />
   <circle cx="35" cy="29" r="10" fill="none" stroke="#FFFFFF" stroke-width="2.4" />
            <polygon points="33,25 40,29 33,33" fill="#FFFFFF" />
-  <text x="154" y="36" text-anchor="middle" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="800" fill="#FFFFFF">Abrir Web Player</text>
+  <text x="154" y="36" text-anchor="middle" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="800" fill="#FFFFFF">Abrir Web Player</text>
 </svg>

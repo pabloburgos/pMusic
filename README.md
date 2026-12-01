@@ -1,10 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pmusic-hero-dark.svg" />
-  <source media="(prefers-color-scheme: light)" srcset="docs/assets/pmusic-hero-light.svg" />
-  <img src="docs/assets/pmusic-hero-light.svg" alt="pMusic — Reproductor de música multiplataforma estilo burbujas Liquid Glass para Windows, Android y Web" width="100%" />
-</picture>
+<img src="docs/assets/pmusic-hero.png" alt="pMusic — Reproductor de música multiplataforma monocromo Liquid Glass para Windows, Android y Web" width="100%" />
 
 <br />
 <br />
@@ -24,12 +20,12 @@
 <br />
 <br />
 
-[![Release](https://img.shields.io/github/v/release/pabloburgos/pMusic?label=Release&color=6366F1&style=for-the-badge)](https://github.com/pabloburgos/pMusic/releases/latest)
-[![Plataformas](https://img.shields.io/badge/Plataformas-Windows_%C2%B7_Android_%C2%B7_Web-10B981?style=for-the-badge)](#descargas-v0254)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-38BDF8?style=for-the-badge&logo=typescript&logoColor=white)](tsconfig.base.json)
-[![License: MIT](https://img.shields.io/badge/Licencia-MIT-EC4899?style=for-the-badge)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/pabloburgos/pMusic?label=Release&color=E4E4EC&labelColor=1F1F27&style=for-the-badge)](https://github.com/pabloburgos/pMusic/releases/latest)
+[![Plataformas](https://img.shields.io/badge/Plataformas-Windows_%C2%B7_Android_%C2%B7_Web-1E1E26?labelColor=2A2A35&style=for-the-badge)](#descargas-v0254)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-1E1E26?labelColor=2A2A35&logo=typescript&logoColor=white&style=for-the-badge)](tsconfig.base.json)
+[![License: MIT](https://img.shields.io/badge/Licencia-MIT-1E1E26?labelColor=2A2A35&style=for-the-badge)](LICENSE)
 
-**Reproductor de música multiplataforma con audio FLAC Lossless, estética adaptativa *Liquid Glass* en estilo burbujas, sincronización en vivo con amigos y soporte nativo para Waze y Android Auto.**
+**Reproductor de música multiplataforma con audio FLAC Lossless, interfaz *Liquid Glass* monocromo, sincronización en vivo con amigos y soporte nativo para Waze y Android Auto.**
 
 [Descargas](#descargas-v0254) · [Funciones](#funciones-principales) · [Capturas](#capturas) · [Detalles técnicos](#detalles-técnicos) · [Guías](#guías-y-documentación)
 
@@ -58,7 +54,7 @@ Los binarios listos para instalar están disponibles en [**GitHub Releases (`v0.
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pmusic-features-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/pmusic-features-light.svg" />
-    <img src="docs/assets/pmusic-features-light.svg" alt="Cuadrícula de 6 burbujas con las funciones principales de pMusic: audio FLAC, estética adaptativa, radar de 15 días, Connect y Jams, Waze y Android Auto, y caché offline con OTA" width="100%" />
+    <img src="docs/assets/pmusic-features-light.svg" alt="Cuadrícula monocromo con las 6 funciones principales de pMusic: audio FLAC, estética Liquid Glass, radar de 15 días, Connect y Jams, Waze y Android Auto, y caché offline con OTA" width="100%" />
   </picture>
 </p>
 
@@ -73,14 +69,14 @@ Los binarios listos para instalar están disponibles en [**GitHub Releases (`v0.
 ## Capturas
 
 ### Windows Desktop — Inicio personalizado y Reproducción con letras sincronizadas
-| Inicio y mixes editoriales | Reproduciendo ahora |
-| :---: | :---: |
-| <img src="docs/assets/desktop-home.png" alt="Pantalla de inicio de pMusic en Windows Desktop" width="100%" /> | <img src="docs/assets/desktop-now-playing.png" alt="Vista Reproduciendo ahora en pMusic Desktop con fondo ambiental y controles" width="100%" /> |
+<p align="center">
+  <img src="docs/assets/pmusic-showcase-desktop.png" alt="Capturas de pMusic Desktop en Windows: inicio personalizado con Daily Mix y vista Reproduciendo ahora" width="100%" />
+</p>
 
-### Android — Navegación flotante y reproductor compacto
-| Inicio móvil y mini-reproductor | Vista Reproduciendo en Android |
-| :---: | :---: |
-| <img src="docs/assets/mobile-home.png" alt="Pantalla de inicio de pMusic en Android" width="310" /> | <img src="docs/assets/mobile-now-playing.png" alt="Reproductor a pantalla completa de pMusic en Android" width="310" /> |
+### Android — Navegación flotante, caché offline y reproductor compacto
+<p align="center">
+  <img src="docs/assets/pmusic-showcase-mobile.png" alt="Capturas de pMusic Android: inicio móvil con navegación flotante y vista Reproduciendo ahora" width="100%" />
+</p>
 
 ---
 
@@ -101,7 +97,7 @@ pMusic/
 │   ├── web/              # Interfaz compartida (React 19 + TypeScript + Tailwind CSS v4 + Zustand)
 │   ├── desktop/          # Host Electron 45 (proxy loopback 127.0.0.1, Discord RPC, OTA e instalador Windows)
 │   └── mobile/           # Contenedor Android nativo (WebView, MediaBrowserService para Waze/Auto y pipeline aapt2/d8)
-├── scripts/              # Generación de bundles OTA, assets SVG y utilidades de release
+├── scripts/              # Generación de bundles OTA, composiciones visuales y utilidades de release
 ├── supabase/             # Esquema PostgreSQL, RLS y publicaciones Realtime
 └── ota/                  # Manifiesto latest.json y paquete web comprimido OTA
 ```

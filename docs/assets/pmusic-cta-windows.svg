@@ -1,16 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="276" height="58" viewBox="0 0 276 58" role="img" aria-labelledby="ctaTitle-win">
   <title id="ctaTitle-win">Windows · Setup .exe</title>
   <defs>
-    <linearGradient id="ctaGrad-win" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#6366F1" />
-      <stop offset="100%" stop-color="#3B82F6" />
+    <linearGradient id="ctaGrad-win" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FFFFFF" />
+      <stop offset="100%" stop-color="#E6E6EE" />
     </linearGradient>
   </defs>
-  <rect x="2" y="2" width="272" height="54" rx="27" fill="url(#ctaGrad-win)" stroke="#FFFFFF" stroke-opacity="0.48" stroke-width="1.5" />
-  <path d="M30 11 Q138 6 246 11" fill="none" stroke="#FFFFFF" stroke-opacity="0.45" stroke-width="2" stroke-linecap="round" />
-  <rect x="26" y="20" width="8" height="8" rx="2" fill="#FFFFFF" />
-           <rect x="36" y="20" width="8" height="8" rx="2" fill="#FFFFFF" />
-           <rect x="26" y="30" width="8" height="8" rx="2" fill="#FFFFFF" />
-           <rect x="36" y="30" width="8" height="8" rx="2" fill="#FFFFFF" />
-  <text x="154" y="36" text-anchor="middle" font-family="'Bricolage Grotesque', 'Arial Rounded MT Bold', 'Nunito', 'Quicksand', 'SF Pro Rounded', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="800" fill="#FFFFFF">Windows · Setup .exe</text>
+  <rect x="2" y="2" width="272" height="54" rx="27" fill="url(#ctaGrad-win)" stroke="#D0D0DC" stroke-opacity="0.95" stroke-width="1.6" />
+  <path d="M30 11 Q138 6 246 11" fill="none" stroke="#FFFFFF" stroke-opacity="0.85" stroke-width="2" stroke-linecap="round" />
+  <rect x="26" y="20" width="8" height="8" rx="2" fill="#111116" />
+           <rect x="36" y="20" width="8" height="8" rx="2" fill="#111116" />
+           <rect x="26" y="30" width="8" height="8" rx="2" fill="#111116" />
+           <rect x="36" y="30" width="8" height="8" rx="2" fill="#111116" />
+  <text x="154" y="36" text-anchor="middle" font-family="'Bricolage Grotesque', 'Plus Jakarta Sans', 'Arial Rounded MT Bold', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="18" font-weight="800" fill="#111116">Windows · Setup .exe</text>
 </svg>
