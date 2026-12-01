@@ -93,6 +93,7 @@ export function setDraggedPlaylistId(e: React.DragEvent, playlistId: string): vo
   try {
     e.dataTransfer.effectAllowed = 'move';
     e.dataTransfer.setData(PLAYLIST_DRAG_MIME, playlistId);
+    e.dataTransfer.setData('text/plain', playlistId);
   } catch {
     // Ignore
   }

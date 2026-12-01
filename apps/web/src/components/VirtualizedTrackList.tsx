@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 
 export interface VirtualizedTrackListProps<T> {
   items: readonly T[];
+  listKey?: string;
   rowHeight?: number;
   overscan?: number;
   initialChunk?: number;
@@ -44,9 +45,10 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
 
 export function VirtualizedTrackList<T>({
   items,
+  listKey,
   rowHeight = 66,
-  overscan = 6,
-  initialChunk = 24,
+  overscan = 5,
+  initialChunk = 12,
   getKey,
   renderRow,
   className = '',
@@ -56,6 +58,17 @@ export function VirtualizedTrackList<T>({
   const rafIdRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef<number>(0);
+
+  const [hydratedKey, setHydratedKey] = useState<string | undefined>(listKey);
+  const isHydrating = listKey !== undefined && hydratedKey !== listKey;
+
+  useEffect(() => {
+    if (listKey === undefined || hydratedKey === listKey) return;
+    const raf = window.requestAnimationFrame(() => {
+      setHydratedKey(listKey);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [listKey, hydratedKey]);
 
   const count = items.length;
   const maxIdx = Math.max(0, count - 1);
@@ -208,6 +221,17 @@ export function VirtualizedTrackList<T>({
 
   if (items.length === 0) {
     return <div ref={containerRef} data-testid={testId} className={className} />;
+  }
+
+  if (isHydrating) {
+    const skCount = Math.min(items.length, 10);
+    return (
+      <div ref={containerRef} data-testid={testId} className={className}>
+        {Array.from({ length: skCount }).map((_, idx) => (
+          <TrackRowSkeleton key={`hyd-${idx}`} />
+        ))}
+      </div>
+    );
   }
 
   const clampedStart = Math.max(0, Math.min(items.length - 1, windowState.start));

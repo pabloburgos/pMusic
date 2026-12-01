@@ -577,6 +577,10 @@ function sortPlaylistsWithSavedOrder(list: PlaylistRecord[]): PlaylistRecord[] {
   });
 }
 
+function getOrderedPlaylists(): PlaylistRecord[] {
+  return sortPlaylistsWithSavedOrder(libraryStore.getPlaylists());
+}
+
 const DETAIL_CLIENT_CACHE_TTL_MS = 15 * 60_000;
 const artistClientCache = new Map<string, { at: number; data: ArtistDetail }>();
 const albumClientCache = new Map<string, { at: number; data: AlbumDetail }>();
@@ -1871,6 +1875,7 @@ export interface PMusicStoreState {
     opts?: { ctrl?: boolean; shift?: boolean; playlistId?: string | null }
   ) => void;
   selectAllTracks: (pool: Track[], playlistId?: string | null) => void;
+  setTrackSelectionBatch: (tracks: Track[], playlistId?: string | null) => void;
   clearTrackSelection: () => void;
   addTracksToPlaylistBatch: (playlistId: string, tracks: Track[]) => Promise<number>;
   reorderPlaylists: (fromId: string, toId: string) => void;
@@ -2618,7 +2623,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
     syncEngine.onLibraryChanged((table) => {
       if (table === 'playlists' || table === 'playlist_tracks') {
-        set({ playlists: libraryStore.getPlaylists() });
+        set({ playlists: getOrderedPlaylists() });
       } else if (table === 'liked_tracks') {
         set({ likedTracks: libraryStore.getLikedTracks() });
       }
@@ -2712,7 +2717,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           syncEngine.loadAccountPreferences?.(),
         ]).then(([, cloudPrefs]) => {
           set((prev) => ({
-            playlists: libraryStore.getPlaylists(),
+            playlists: getOrderedPlaylists(),
             likedTracks: libraryStore.getLikedTracks(),
             playHistory: libraryStore.getPlayHistory(),
             ...(cloudPrefs?.playlistAppearances &&
@@ -3298,7 +3303,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           ...prev.searchResults,
           songs: prev.searchResults.songs.map(patchArtists),
         },
-        ...(playlistMutated ? { playlists: libraryStore.getPlaylists() } : {}),
+        ...(playlistMutated ? { playlists: getOrderedPlaylists() } : {}),
       }));
       syncDiscordPresenceState();
     } catch {
@@ -3768,7 +3773,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
     }
     if (mutated) {
-      set({ playlists: libraryStore.getPlaylists() });
+      set({ playlists: getOrderedPlaylists() });
       syncUserLibraryContextToEngine();
     }
   }
@@ -5561,7 +5566,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           syncEngine.loadAccountPreferences?.(),
         ]).then(([, cloudPrefs]) => {
           set((prev) => ({
-            playlists: libraryStore.getPlaylists().map((pl) => ({
+            playlists: getOrderedPlaylists().map((pl) => ({
               ...pl,
               tracks: pl.tracks.map(canonicalizeTrackArtists),
             })),
@@ -5757,7 +5762,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           syncEngine.syncNow().then(() => {
             syncUserLibraryContextToEngine();
             set({
-              playlists: libraryStore.getPlaylists().map((pl) => ({
+              playlists: getOrderedPlaylists().map((pl) => ({
                 ...pl,
                 tracks: pl.tracks.map(canonicalizeTrackArtists),
               })),
@@ -6804,6 +6809,29 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       selectedTrackItems: unique,
       lastSelectedAnchorId: unique[0]?.id ?? null,
       selectedPlaylistId: playlistId ?? null,
+    });
+  },
+  setTrackSelectionBatch: (tracks, playlistId) => {
+    const seen = new Set<string>();
+    const unique: Track[] = [];
+    for (const tr of tracks) {
+      if (!tr?.id || seen.has(tr.id)) continue;
+      seen.add(tr.id);
+      unique.push(tr);
+    }
+    const curIds = get().selectedTrackIds;
+    if (
+      curIds.length === unique.length &&
+      unique.every((t, idx) => curIds[idx] === t.id)
+    ) {
+      return;
+    }
+    set({
+      selectedTrackIds: unique.map((t) => t.id),
+      selectedTrackItems: unique,
+      lastSelectedAnchorId: unique[0]?.id ?? null,
+      selectedPlaylistId:
+        playlistId !== undefined ? playlistId : get().selectedPlaylistId ?? null,
     });
   },
   clearTrackSelection: () => {
@@ -8711,7 +8739,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
   setPlaylistShareMetadata: async (playlistId, patch) => {
     await libraryStore.updatePlaylist(playlistId, patch);
-    set({ playlists: libraryStore.getPlaylists() });
+    set({ playlists: getOrderedPlaylists() });
     scheduleLibraryCloudSync();
   },
 
@@ -9999,7 +10027,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       ...(initialCollage && initialCollage.length > 0 ? { collageUrls: initialCollage } : {}),
     });
     set((prev) => ({
-      playlists: libraryStore.getPlaylists(),
+      playlists: getOrderedPlaylists(),
       ...(initialCollage && initialCollage.length > 0
         ? {
             playlistAppearances: {
@@ -10019,7 +10047,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
   renamePlaylist: async (playlistId, name) => {
     await libraryStore.updatePlaylist(playlistId, { name });
-    set({ playlists: libraryStore.getPlaylists() });
+    set({ playlists: getOrderedPlaylists() });
     scheduleLibraryCloudSync();
   },
 
@@ -10054,7 +10082,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
       return {
         ...(isMobileHardwareVolumeRuntime() ? { volume: 1.0 } : {}),
-        playlists: libraryStore.getPlaylists(),
+        playlists: getOrderedPlaylists(),
         sharedPlaylists: linkedShared
           ? prev.sharedPlaylists.filter((s) => s.id !== linkedShared.id)
           : prev.sharedPlaylists,
@@ -10111,7 +10139,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           prev.activeDetailView.playlistId === mirroredLocal!.id);
       return {
         sharedPlaylists: prev.sharedPlaylists.filter((s) => s.id !== sharedId),
-        playlists: libraryStore.getPlaylists(),
+        playlists: getOrderedPlaylists(),
         playlistAppearances: nextApps,
         activeDetailView: isViewingDeleted ? null : prev.activeDetailView,
         detailViewHistory: prev.detailViewHistory.filter(
@@ -10163,7 +10191,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         ...(patch.coverStyleSeed !== undefined ? { coverStyleSeed: patch.coverStyleSeed } : {}),
       });
       set((prev) => ({
-        playlists: libraryStore.getPlaylists(),
+        playlists: getOrderedPlaylists(),
         playlistAppearances: {
           ...prev.playlistAppearances,
           [playlistId]: nextApp,
@@ -10282,7 +10310,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       description: src.description,
       tracks: [...src.tracks],
     });
-    set({ playlists: libraryStore.getPlaylists() });
+    set({ playlists: getOrderedPlaylists() });
     scheduleLibraryCloudSync();
     get().showToast(`Playlist «${created.name}» creada`);
     return created;
@@ -10299,7 +10327,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         added++;
       }
     }
-    set({ playlists: libraryStore.getPlaylists() });
+    set({ playlists: getOrderedPlaylists() });
     if (added > 0) scheduleLibraryCloudSync();
     get().showToast(
       added > 0
@@ -10376,7 +10404,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
     }
     set((prev) => ({
-      playlists: libraryStore.getPlaylists(),
+      playlists: getOrderedPlaylists(),
       affinityProfile: recommendationEngine.getAffinityProfile(),
       ...(updatedCollage
         ? {
@@ -10411,7 +10439,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return 0;
     }
     await libraryStore.replacePlaylistTracks(playlistId, uniqueTracks);
-    set({ playlists: libraryStore.getPlaylists() });
+    set({ playlists: getOrderedPlaylists() });
     syncUserLibraryContextToEngine();
     scheduleLibraryCloudSync();
     get().showToast(
@@ -10425,7 +10453,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   removeTrackFromPlaylist: async (playlistId, trackId) => {
     const existing = get().playlists.find((p) => p.id === playlistId);
     await libraryStore.removeTrackFromPlaylist(playlistId, trackId);
-    set({ playlists: libraryStore.getPlaylists() });
+    set({ playlists: getOrderedPlaylists() });
     syncUserLibraryContextToEngine();
     scheduleLibraryCloudSync();
     const sb = getSyncSupabaseClient();
@@ -11013,7 +11041,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
 
     set({
-      playlists: libraryStore.getPlaylists(),
+      playlists: getOrderedPlaylists(),
       importModalOpen: false,
       importResult: null,
       importProgress: null,
@@ -11086,7 +11114,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       needsProfileSetup: !profile,
       onlineDevices: syncEngine.getOnlineDevices(),
       likedTracks: libraryStore.getLikedTracks(),
-      playlists: libraryStore.getPlaylists(),
+      playlists: getOrderedPlaylists(),
       playHistory: libraryStore.getPlayHistory(),
     });
     if (profile) void writeCachedProfile(profile.userId, profile);
@@ -11129,7 +11157,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       needsProfileSetup: auth.connected && !profile,
       onlineDevices: syncEngine.getOnlineDevices(),
       likedTracks: libraryStore.getLikedTracks(),
-      playlists: libraryStore.getPlaylists(),
+      playlists: getOrderedPlaylists(),
       playHistory: libraryStore.getPlayHistory(),
     });
     if (profile) void writeCachedProfile(profile.userId, profile);
@@ -11291,7 +11319,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         ]).then(() => {
           set({
             likedTracks: libraryStore.getLikedTracks(),
-            playlists: libraryStore.getPlaylists(),
+            playlists: getOrderedPlaylists(),
             playHistory: libraryStore.getPlayHistory(),
             homeFeedReady: true,
           });
@@ -11484,7 +11512,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       needsProfileSetup: !profile,
       mobileHubOpen: false,
       onlineDevices: syncEngine.getOnlineDevices(),
-      playlists: libraryStore.getPlaylists().map((pl) => ({
+      playlists: getOrderedPlaylists().map((pl) => ({
         ...pl,
         tracks: pl.tracks.map(canonicalizeTrackArtists),
       })),
@@ -12171,6 +12199,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   setStreamQuality: (quality) => {
     currentStreamQualityPref = quality;
     djPreloadedKey = '';
+    resolvedTrackQualityById.clear();
     setDataSaverMode(quality === 'low');
     set({ streamQuality: quality });
     persistPrefsFromStore(true);
@@ -12554,7 +12583,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
     }
     set({
-      playlists: libraryStore.getPlaylists(),
+      playlists: getOrderedPlaylists(),
       likedTracks: libraryStore.getLikedTracks(),
     });
     scheduleLibraryCloudSync();

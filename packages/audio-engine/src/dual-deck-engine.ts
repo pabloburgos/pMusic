@@ -1081,6 +1081,21 @@ export class DualDeckAudioEngine implements IAudioEngine {
     const oldDeck = this.getDeck(oldDeckId);
     const newDeck = this.getDeck(newDeckId);
 
+    // Purge any stale preloaded next-track buffer on the inactive deck before loading
+    try {
+      newDeck.audio.pause();
+    } catch {
+      // ignore
+    }
+    newDeck.track = null;
+    this.resetDeckDsp(newDeck, 0);
+    newDeck.audio.removeAttribute('src');
+    try {
+      newDeck.audio.load();
+    } catch {
+      // ignore
+    }
+
     const streamUrl = await this.resolveStreamUrlFn(track);
     if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
 
@@ -1109,30 +1124,28 @@ export class DualDeckAudioEngine implements IAudioEngine {
         resolveReady();
       };
       const safety = setTimeout(done, 4500);
-      const applyPosAndFinish = () => {
+      const applyPos = () => {
         try {
           const liveNow =
             resumePlaying && oldDeck.audio.currentTime > 0
               ? oldDeck.audio.currentTime
               : targetPos;
-          newDeck.audio.currentTime = Math.max(0, liveNow);
+          if (liveNow > 0.1) {
+            newDeck.audio.currentTime = Math.max(0, liveNow);
+          }
         } catch {
           // ignore
         }
       };
-      if (newDeck.audio.readyState >= 2) {
-        applyPosAndFinish();
-        done();
-        return;
-      }
+      newDeck.audio.addEventListener('loadedmetadata', applyPos, { once: true });
       newDeck.audio.addEventListener(
-        'loadedmetadata',
+        'canplay',
         () => {
-          applyPosAndFinish();
+          applyPos();
+          done();
         },
         { once: true }
       );
-      newDeck.audio.addEventListener('canplay', done, { once: true });
       newDeck.audio.addEventListener('error', done, { once: true });
       try {
         newDeck.audio.load();
@@ -1146,7 +1159,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
     const finalPos =
       resumePlaying && oldDeck.audio.currentTime > 0 ? oldDeck.audio.currentTime : targetPos;
     try {
-      newDeck.audio.currentTime = Math.max(0, finalPos);
+      if (Math.abs((newDeck.audio.currentTime || 0) - finalPos) > 0.35) {
+        newDeck.audio.currentTime = Math.max(0, finalPos);
+      }
     } catch {
       // ignore
     }
@@ -1179,6 +1194,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     setTimeout(() => {
       if (this.activeDeck === newDeckId) {
         oldDeck.audio.pause();
+        oldDeck.track = null;
         this.resetDeckDsp(oldDeck, 0);
       }
     }, 160);

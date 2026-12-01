@@ -78,6 +78,7 @@ import {
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
 import { VirtualizedTrackList } from './VirtualizedTrackList.tsx';
+import { registerVisibleTrack } from './TrackMarqueeSelector.tsx';
 import { FriendProfileView } from './FriendProfileView.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { SwipeableTrackRow } from './SwipeableTrackRow.tsx';
@@ -384,6 +385,7 @@ export const TrackListRow: React.FC<{
     setAddToPlaylistModalTrack,
     recordPlaylistPlay,
     selectTrackExplorer,
+    clearTrackSelection,
   } = usePMusicStore(
     useShallow((s) => {
       const cur = s.currentTrack?.id === track.id;
@@ -405,10 +407,12 @@ export const TrackListRow: React.FC<{
         setAddToPlaylistModalTrack: s.setAddToPlaylistModalTrack,
         recordPlaylistPlay: s.recordPlaylistPlay,
         selectTrackExplorer: s.selectTrackExplorer,
+        clearTrackSelection: s.clearTrackSelection,
       };
     })
   );
 
+  registerVisibleTrack(track);
   const [dragOver, setDragOver] = useState(false);
 
   const isUnavailableOffline = isOfflineNetwork && dlStatus !== 'downloaded';
@@ -434,8 +438,11 @@ export const TrackListRow: React.FC<{
       role="row"
       aria-selected={isSelected}
       data-surface="content"
-      draggable
+      data-track-row-id={track.id}
+      data-track-selected={isSelected ? 'true' : undefined}
+      draggable={isSelected}
       onDragStart={(e) => {
+        if (!isSelected) return;
         e.stopPropagation();
         const stNow = usePMusicStore.getState();
         if (stNow.selectedTrackIds.includes(track.id) && stNow.selectedTrackItems.length > 1) {
@@ -478,12 +485,12 @@ export const TrackListRow: React.FC<{
         e.preventDefault();
         openTrackMenu(track, e.clientX, e.clientY, playlistId);
       }}
-      className={`pm-hover group flex h-16 items-center justify-between gap-3 overflow-hidden rounded-[10px] px-2.5 transition-colors ${
+      className={`group flex h-16 select-none items-center justify-between gap-3 overflow-hidden rounded-[10px] px-2.5 transition-colors ${
         isSelected
-          ? 'bg-white/[0.12] ring-1 ring-[var(--pm-accent-primary)]/55'
+          ? 'bg-[#3b82f6]/20 hover:bg-[#3b82f6]/30 ring-1 ring-[#3b82f6]/55'
           : isCurrent
-            ? 'pm-active-row'
-            : ''
+            ? 'pm-hover pm-active-row'
+            : 'pm-hover'
       } ${isUnavailableOffline ? 'opacity-45' : ''} ${dragOver ? 'border-t-2 border-[var(--pm-accent-primary)] pm-active-row' : ''}`}
     >
       <div
@@ -501,41 +508,36 @@ export const TrackListRow: React.FC<{
           const el = e.target as HTMLElement | null;
           if (el?.closest('button, a, [role="link"]')) return;
           if (hasAnySelection) {
-            selectTrackExplorer(track, queueContext ?? [track], {
-              ctrl: true,
-              playlistId,
-            });
+            clearTrackSelection();
             return;
           }
           handleRowPlay();
         }}
       >
-        <button
-          type="button"
-          aria-label={isSelected ? `Deseleccionar ${track.title}` : `Seleccionar ${track.title}`}
-          title="Seleccionar (Ctrl+clic / Shift+clic)"
-          onClick={(e) => {
-            e.stopPropagation();
-            selectTrackExplorer(track, queueContext ?? [track], {
-              ctrl: !e.shiftKey,
-              shift: e.shiftKey,
-              playlistId,
-            });
-          }}
-          className={`hidden h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-opacity md:inline-flex ${
-            isSelected
-              ? 'border-[var(--pm-accent-primary)] bg-[var(--pm-accent-primary)] text-[#070709] opacity-100'
-              : hasAnySelection
-                ? 'border-white/35 bg-white/[0.04] opacity-85 hover:border-white/70'
-                : 'border-white/30 bg-white/[0.04] opacity-0 group-hover:opacity-100 hover:border-white/70'
-          }`}
-        >
-          {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
-        </button>
-
         <span
+          data-drag-handle="true"
+          draggable
+          onDragStart={(e) => {
+            e.stopPropagation();
+            const stNow = usePMusicStore.getState();
+            if (stNow.selectedTrackIds.includes(track.id) && stNow.selectedTrackItems.length > 1) {
+              setDraggedTracks(e, stNow.selectedTrackItems);
+              return;
+            }
+            setDraggedTrack(
+              e,
+              track,
+              playlistId && typeof index === 'number'
+                ? { playlistId, index }
+                : undefined
+            );
+          }}
+          onDragEnd={() => {
+            setDragOver(false);
+            clearDraggedTrack();
+          }}
           aria-hidden="true"
-          className="hidden cursor-grab pm-text-tertiary opacity-0 transition-opacity group-hover:opacity-100 md:inline-flex"
+          className="hidden cursor-grab pm-text-tertiary opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing md:inline-flex"
         >
           <GripVertical className="h-3.5 w-3.5" />
         </span>
@@ -2476,16 +2478,19 @@ const activeArtistLatestAppearanceCandidate = (() => {
             ))}
           </div>
         ) : (
-          <div className="space-y-0.5">
-            {tracks.map((t, idx) => (
+          <VirtualizedTrackList
+            listKey={`album-${album.id}`}
+            items={tracks}
+            getKey={(t, idx) => `${t.id}-${idx}`}
+            className="space-y-0.5"
+            renderRow={(t, idx) => (
               <TrackListRow
-                key={t.id}
                 track={t}
                 index={idx}
-                queueContext={[t]}
+                queueContext={tracks}
               />
-            ))}
-          </div>
+            )}
+          />
         )}
         <HeroMorePortalMenu
           menu={heroMoreMenu}
@@ -2671,6 +2676,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
         </section>
 
         <VirtualizedTrackList
+          listKey={`editorial-${playlist.id}`}
           items={tracks}
           getKey={(t, idx) => `${t.id}-${idx}`}
           className="space-y-0.5"
@@ -2886,6 +2892,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
           </div>
         ) : (
           <VirtualizedTrackList
+            listKey={`friend-${fp.id}`}
             items={visibleFpTracks}
             getKey={(t, idx) => `${t.id}-${idx}`}
             className="space-y-0.5"
@@ -3477,6 +3484,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   </div>
                 ) : (
                   <VirtualizedTrackList
+                    listKey={`shared-${sharedPl.id}`}
                     items={sharedViewRows}
                     getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
                     className="space-y-0.5"
@@ -3955,6 +3963,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 </div>
               ) : (
                 <VirtualizedTrackList
+                  listKey={`local-${localPl.id}`}
                   items={localViewRows}
                   getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
                   className="space-y-0.5"
@@ -7045,10 +7054,11 @@ export const LibraryScreen: React.FC = React.memo(() => {
           </h2>
           {filteredLikes.length > 0 ? (
             <VirtualizedTrackList
+              listKey="liked-tracks"
               items={filteredLikes}
               rowHeight={66}
-              initialChunk={28}
-              overscan={8}
+              initialChunk={12}
+              overscan={6}
               getKey={(item) => item.trackId}
               renderRow={(item, idx) => (
                 <TrackListRow
