@@ -2224,25 +2224,39 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       mediaController = new MediaSessionController({
         platformBridge: defaultPlatformBridge,
         onAction: (action) => {
-          const playing = get().isPlaying;
-          if (action.type === 'toggle') {
-            void get().togglePlayPause();
-          } else if (action.type === 'play') {
-            if (!playing) void get().togglePlayPause();
+          const stNow = get();
+          const playing = stNow.isPlaying;
+          if (action.type === 'toggle' || action.type === 'play') {
+            if (action.type === 'play' && playing) return;
+            if (!playing && !stNow.currentTrack?.id) {
+              const fallback =
+                stNow.queue[0] ??
+                stNow.playHistory[0]?.track ??
+                stNow.likedTracks[0]?.track ??
+                stNow.homeShelves.flatMap((s) => s.tracks ?? [])[0];
+              if (fallback) {
+                void stNow.playTrack(
+                  fallback,
+                  stNow.queue.length > 0 ? stNow.queue : [fallback]
+                );
+                return;
+              }
+            }
+            void stNow.togglePlayPause();
           } else if (action.type === 'pause') {
-            if (playing) void get().togglePlayPause();
+            if (playing) void stNow.togglePlayPause();
           } else if (action.type === 'stop') {
-            if (playing) void get().togglePlayPause();
+            if (playing) void stNow.togglePlayPause();
           } else if (action.type === 'nexttrack') {
-            void get().nextTrack();
+            void stNow.nextTrack();
           } else if (action.type === 'previoustrack') {
-            void get().prevTrack();
+            void stNow.prevTrack();
           } else if (action.type === 'seekto' && typeof action.seekTimeSec === 'number') {
-            get().seekTo(action.seekTimeSec);
+            stNow.seekTo(action.seekTimeSec);
           } else if (action.type === 'shuffle') {
-            get().toggleShuffle();
+            stNow.toggleShuffle();
           } else if (action.type === 'repeat') {
-            get().cycleRepeatMode();
+            stNow.cycleRepeatMode();
           }
         },
       });
@@ -4699,6 +4713,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         if (recentTracks.length >= 18) break;
       }
       const payload = {
+        queue: st.queue.slice(0, 25).map(mapMiniTrack),
         recents: recentTracks.map(mapMiniTrack),
         liked: st.likedTracks.slice(0, 20).map((l) => mapMiniTrack(l.track)),
         playlists: st.playlists.slice(0, 14).map((p) => ({
@@ -4709,6 +4724,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         })),
       };
       native.syncCarLibrary(JSON.stringify(payload));
+      const queuedId = (window as any).__pmusicQueuedPlayFromMediaId;
+      if (typeof queuedId === 'string' && queuedId && typeof (window as any).__pmusicPlayFromMediaId === 'function') {
+        (window as any).__pmusicQueuedPlayFromMediaId = null;
+        (window as any).__pmusicPlayFromMediaId(queuedId);
+      }
     } catch {
       // ignore Android Auto bridge failures
     }
@@ -6011,6 +6031,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         }
       };
 
+      // Eagerly register native media action listeners (__pmusicNativeMediaAction) at boot
+      getMediaController();
       (window as any).__pmusicSetCarMode = (active: boolean) => {
         get().setCarModeOpen(Boolean(active));
       };
@@ -6025,12 +6047,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           const pl = stCur.playlists.find((p) => p.id === plId);
           if (pl && pl.tracks[0]) {
             void stCur.playTrack(pl.tracks[0], pl.tracks);
+            return;
+          }
+          if (!pl) {
+            (window as any).__pmusicQueuedPlayFromMediaId = mediaId;
           }
           return;
         }
         const trackId = mediaId.startsWith('track:') ? mediaId.slice('track:'.length) : mediaId;
+        const inQueue = stCur.queue.find((t) => t.id === trackId);
+        if (inQueue) {
+          void stCur.playTrack(inQueue, stCur.queue);
+          return;
+        }
         const pools: Track[] = [
-          ...stCur.queue,
           ...stCur.likedTracks.map((l) => l.track),
           ...stCur.playHistory.map((h) => h.track),
           ...stCur.homeShelves.flatMap((s) => s.tracks ?? []),
@@ -6043,8 +6073,26 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             found,
             matchingPl ? matchingPl.tracks : stCur.homeShelves[0]?.tracks ?? pools.slice(0, 15)
           );
+        } else {
+          (window as any).__pmusicQueuedPlayFromMediaId = mediaId;
         }
       };
+
+      const queuedMedia = (window as any).__pmusicQueuedMediaAction;
+      if (queuedMedia && typeof (window as any).__pmusicNativeMediaAction === 'function') {
+        (window as any).__pmusicQueuedMediaAction = null;
+        (window as any).__pmusicNativeMediaAction(queuedMedia.action, queuedMedia.seek);
+      }
+      const queuedSearch = (window as any).__pmusicQueuedPlayFromSearch;
+      if (typeof queuedSearch === 'string' && queuedSearch) {
+        (window as any).__pmusicQueuedPlayFromSearch = null;
+        (window as any).__pmusicPlayFromSearch(queuedSearch);
+      }
+      const queuedMediaId = (window as any).__pmusicQueuedPlayFromMediaId;
+      if (typeof queuedMediaId === 'string' && queuedMediaId) {
+        (window as any).__pmusicQueuedPlayFromMediaId = null;
+        (window as any).__pmusicPlayFromMediaId(queuedMediaId);
+      }
     }
 
     // Check initial URL query for web OAuth redirect (native listeners stay singleton at module scope)
@@ -12989,6 +13037,7 @@ if (typeof window !== 'undefined') {
   let prevHome = usePMusicStore.getState().homeShelves;
   let prevPl = usePMusicStore.getState().playlists;
   let prevLiked = usePMusicStore.getState().likedTracks;
+  let prevQueue = usePMusicStore.getState().queue;
   let prevPresenceTrackId = usePMusicStore.getState().currentTrack?.id;
   let prevPresencePlaying = usePMusicStore.getState().isPlaying;
   let prevPresenceShare = usePMusicStore.getState().shareListeningActivity;
@@ -13009,10 +13058,16 @@ if (typeof window !== 'undefined') {
         triggerPresenceSync?.();
       }, 300);
     }
-    if (st.homeShelves !== prevHome || st.playlists !== prevPl || st.likedTracks !== prevLiked) {
+    if (
+      st.homeShelves !== prevHome ||
+      st.playlists !== prevPl ||
+      st.likedTracks !== prevLiked ||
+      st.queue !== prevQueue
+    ) {
       prevHome = st.homeShelves;
       prevPl = st.playlists;
       prevLiked = st.likedTracks;
+      prevQueue = st.queue;
       if (carSyncTimer) clearTimeout(carSyncTimer);
       carSyncTimer = setTimeout(() => {
         carSyncTimer = null;
@@ -13050,6 +13105,7 @@ if (typeof window !== 'undefined') {
           }
           nativeBridge.syncCarLibrary(
             JSON.stringify({
+              queue: cur.queue.slice(0, 25).map(mapMini),
               recents,
               liked: cur.likedTracks.slice(0, 20).map((l) => mapMini(l.track)),
               playlists: cur.playlists.slice(0, 14).map((p) => ({

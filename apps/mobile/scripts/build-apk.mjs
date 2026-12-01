@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="88"
-    android:versionName="0.25.3">
+    android:versionCode="89"
+    android:versionName="0.25.4">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -1424,6 +1424,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
@@ -1433,17 +1434,20 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.media.AudioManager;
+import android.media.MediaDescription;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
+import android.net.Uri;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.IBinder;
 import android.os.PowerManager;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
@@ -1452,7 +1456,10 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -1460,6 +1467,20 @@ import java.util.concurrent.Executors;
 public class PMusicPlaybackService extends Service {
     private static final String CHANNEL_ID = "pmusic_playback_channel";
     private static final int NOTIFICATION_ID = 1001;
+    private static final String PREFS_MEDIA_STATE = "pmusic_media_state";
+    private static final long BASE_PLAYBACK_ACTIONS = PlaybackState.ACTION_PLAY
+            | PlaybackState.ACTION_PAUSE
+            | PlaybackState.ACTION_PLAY_PAUSE
+            | PlaybackState.ACTION_SKIP_TO_NEXT
+            | PlaybackState.ACTION_SKIP_TO_PREVIOUS
+            | PlaybackState.ACTION_SEEK_TO
+            | PlaybackState.ACTION_STOP
+            | PlaybackState.ACTION_PLAY_FROM_MEDIA_ID
+            | PlaybackState.ACTION_PLAY_FROM_SEARCH
+            | PlaybackState.ACTION_PREPARE
+            | PlaybackState.ACTION_PREPARE_FROM_MEDIA_ID
+            | PlaybackState.ACTION_PREPARE_FROM_SEARCH
+            | PlaybackState.ACTION_SKIP_TO_QUEUE_ITEM;
     public static final String ACTION_SHUFFLE = "es.pmusic.app.ACTION_SHUFFLE";
     public static final String ACTION_PREV = "es.pmusic.app.ACTION_PREV";
     public static final String ACTION_TOGGLE = "es.pmusic.app.ACTION_TOGGLE";
@@ -1471,6 +1492,7 @@ public class PMusicPlaybackService extends Service {
 
     private static volatile MediaSession sMediaSession;
     private static volatile PMusicPlaybackService sServiceInstance;
+    private static final Map<Long, String> sQueueIdToMediaId = new HashMap<Long, String>();
     private static final ExecutorService ART_EXECUTOR = Executors.newSingleThreadExecutor();
     private static final Map<String, Bitmap> ART_CACHE = new LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
         @Override
@@ -1522,11 +1544,56 @@ public class PMusicPlaybackService extends Service {
         return sMediaSession.getSessionToken();
     }
 
+    private static PendingIntent buildSessionActivityPendingIntent(Context ctx) {
+        Intent launchIntent = new Intent(ctx, MainActivity.class);
+        launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        int piFlags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        return PendingIntent.getActivity(ctx, 0, launchIntent, piFlags);
+    }
+
     private static synchronized void ensureMediaSessionStatic(final Context appCtx) {
         if (sMediaSession != null) return;
+        try {
+            if (sTrackId.isEmpty() && "pMusic".equals(sTitle)) {
+                SharedPreferences sp = appCtx.getSharedPreferences(PREFS_MEDIA_STATE, Context.MODE_PRIVATE);
+                String savedId = sp.getString("trackId", "");
+                String savedTitle = sp.getString("title", "");
+                if (savedTitle != null && !savedTitle.isEmpty()) {
+                    sTrackId = savedId != null ? savedId : "";
+                    sTitle = savedTitle;
+                    sArtist = sp.getString("artist", "Listo para reproducir");
+                    sAlbum = sp.getString("album", "pMusic");
+                    sArtworkUrl = sp.getString("artworkUrl", "");
+                    long dur = sp.getLong("durationMs", 200000L);
+                    if (dur > 0L) sDurationMs = dur;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         MediaSession session = new MediaSession(appCtx, "pMusicMediaSession");
         session.setFlags(MediaSession.FLAG_HANDLES_MEDIA_BUTTONS | MediaSession.FLAG_HANDLES_TRANSPORT_CONTROLS);
+        try {
+            session.setSessionActivity(buildSessionActivityPendingIntent(appCtx));
+        } catch (Throwable ignored) {
+        }
         session.setCallback(new MediaSession.Callback() {
+            @Override
+            public void onPrepare() {
+                MainActivity.ensureLaunchedForMedia(appCtx);
+            }
+
+            @Override
+            public void onPrepareFromMediaId(String mediaId, Bundle extras) {
+                MainActivity.dispatchCarPlayFromMediaId(appCtx, mediaId != null ? mediaId : "");
+            }
+
+            @Override
+            public void onPrepareFromSearch(String query, Bundle extras) {
+                MainActivity.dispatchCarPlayFromSearch(appCtx, query != null ? query : "");
+            }
+
             @Override
             public void onPlay() {
                 MainActivity.dispatchMediaAction(appCtx, "play", -1);
@@ -1548,8 +1615,19 @@ public class PMusicPlaybackService extends Service {
             }
 
             @Override
+            public void onSkipToQueueItem(long id) {
+                String mediaId;
+                synchronized (sQueueIdToMediaId) {
+                    mediaId = sQueueIdToMediaId.get(id);
+                }
+                if (mediaId != null && !mediaId.isEmpty()) {
+                    MainActivity.dispatchCarPlayFromMediaId(appCtx, mediaId);
+                }
+            }
+
+            @Override
             public void onStop() {
-                MainActivity.dispatchMediaAction(appCtx, "pause", -1);
+                MainActivity.dispatchMediaAction(appCtx, "stop", -1);
             }
 
             @Override
@@ -1574,18 +1652,143 @@ public class PMusicPlaybackService extends Service {
                     MainActivity.dispatchMediaAction(appCtx, "shuffle", -1);
                     if (sServiceInstance != null) {
                         sServiceInstance.syncMediaSessionAndNotification(true);
+                    } else {
+                        pushSessionStateAndMetadata(appCtx, false);
                     }
                 } else if (CUSTOM_ACTION_REPEAT.equals(action)) {
                     sRepeatMode = "off".equals(sRepeatMode) ? "all" : "all".equals(sRepeatMode) ? "one" : "off";
                     MainActivity.dispatchMediaAction(appCtx, "repeat", -1);
                     if (sServiceInstance != null) {
                         sServiceInstance.syncMediaSessionAndNotification(true);
+                    } else {
+                        pushSessionStateAndMetadata(appCtx, false);
                     }
                 }
             }
         });
         session.setActive(true);
         sMediaSession = session;
+        pushSessionStateAndMetadata(appCtx, true);
+        updateQueueFromCarLibrary(appCtx, null);
+    }
+
+    private static Bitmap resolveArtBitmap(Context ctx) {
+        Bitmap artBmp = !sArtworkUrl.isEmpty() ? getCachedBitmap(sArtworkUrl) : null;
+        if (artBmp == null && !sTrackId.isEmpty()) {
+            artBmp = loadOfflineCoverBitmap(ctx, sTrackId);
+        }
+        if (artBmp == null && ((!sArtworkFailedUrl.isEmpty() && sArtworkFailedUrl.equals(sArtworkUrl)) || !isNetworkConnected(ctx))) {
+            artBmp = buildMissingCoverBitmap();
+        }
+        if (artBmp == null) {
+            try {
+                artBmp = BitmapFactory.decodeResource(ctx.getResources(), R.drawable.ic_launcher);
+            } catch (Throwable ignored) {
+            }
+        }
+        return artBmp;
+    }
+
+    public static void pushSessionStateAndMetadata(Context ctx, boolean includeMetadata) {
+        if (ctx == null || sMediaSession == null) return;
+        try {
+            int pbState = sIsPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+            int shuffleIconRes = sShuffleEnabled ? R.drawable.ic_media_shuffle_on : R.drawable.ic_media_shuffle_off;
+            String shuffleLabel = sShuffleEnabled ? "Aleatorio activado" : "Aleatorio";
+            int repeatIconRes = "one".equals(sRepeatMode)
+                    ? R.drawable.ic_media_repeat_one
+                    : "all".equals(sRepeatMode)
+                            ? R.drawable.ic_media_repeat_all
+                            : R.drawable.ic_media_repeat_off;
+            String repeatLabel = "one".equals(sRepeatMode)
+                    ? "Repetir una"
+                    : "all".equals(sRepeatMode)
+                            ? "Repetir lista"
+                            : "No repetir";
+
+            PlaybackState state = new PlaybackState.Builder()
+                    .setActions(BASE_PLAYBACK_ACTIONS)
+                    .setState(pbState, sPositionMs, sIsPlaying ? 1.0f : 0.0f)
+                    .addCustomAction(new PlaybackState.CustomAction.Builder(CUSTOM_ACTION_SHUFFLE, shuffleLabel, shuffleIconRes).build())
+                    .addCustomAction(new PlaybackState.CustomAction.Builder(CUSTOM_ACTION_REPEAT, repeatLabel, repeatIconRes).build())
+                    .build();
+            sMediaSession.setPlaybackState(state);
+
+            if (!includeMetadata) return;
+
+            String safeTitle = sTitle != null && !sTitle.isEmpty() ? sTitle : "pMusic";
+            String safeArtist = sArtist != null ? sArtist : "";
+            String safeAlbum = sAlbum != null && !sAlbum.isEmpty() ? sAlbum : "pMusic";
+            String safeMediaId = (sTrackId != null && !sTrackId.isEmpty()) ? ("track:" + sTrackId) : "pmusic_idle";
+            Bitmap artBmp = resolveArtBitmap(ctx);
+
+            MediaMetadata.Builder meta = new MediaMetadata.Builder()
+                    .putString(MediaMetadata.METADATA_KEY_MEDIA_ID, safeMediaId)
+                    .putString(MediaMetadata.METADATA_KEY_TITLE, safeTitle)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE, safeTitle)
+                    .putString(MediaMetadata.METADATA_KEY_ARTIST, safeArtist)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, safeArtist)
+                    .putString(MediaMetadata.METADATA_KEY_ALBUM, safeAlbum)
+                    .putString(MediaMetadata.METADATA_KEY_DISPLAY_DESCRIPTION, safeAlbum)
+                    .putLong(MediaMetadata.METADATA_KEY_DURATION, sDurationMs);
+            if (sArtworkUrl != null && (sArtworkUrl.startsWith("https://") || sArtworkUrl.startsWith("http://"))) {
+                meta.putString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI, sArtworkUrl);
+                meta.putString(MediaMetadata.METADATA_KEY_ART_URI, sArtworkUrl);
+                meta.putString(MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI, sArtworkUrl);
+            }
+            if (artBmp != null) {
+                meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artBmp);
+                meta.putBitmap(MediaMetadata.METADATA_KEY_ART, artBmp);
+                meta.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artBmp);
+            }
+            sMediaSession.setMetadata(meta.build());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void updateQueueFromCarLibrary(Context ctx, String jsonOverride) {
+        if (ctx == null || sMediaSession == null) return;
+        try {
+            String raw = jsonOverride;
+            if (raw == null) {
+                raw = ctx.getSharedPreferences("pmusic_car_lib", Context.MODE_PRIVATE).getString("json", "{}");
+            }
+            JSONObject root = new JSONObject(raw != null ? raw : "{}");
+            JSONArray arr = root.optJSONArray("queue");
+            if (arr == null || arr.length() == 0) {
+                arr = root.optJSONArray("recents");
+            }
+            List<MediaSession.QueueItem> queueItems = new ArrayList<MediaSession.QueueItem>();
+            synchronized (sQueueIdToMediaId) {
+                sQueueIdToMediaId.clear();
+                if (arr != null) {
+                    int limit = Math.min(25, arr.length());
+                    for (int i = 0; i < limit; i++) {
+                        JSONObject t = arr.optJSONObject(i);
+                        if (t == null) continue;
+                        String tid = t.optString("id", "");
+                        if (tid.isEmpty()) continue;
+                        String mediaId = "track:" + tid;
+                        String title = t.optString("title", "Canci\\u00f3n");
+                        String artist = t.optString("artist", "pMusic");
+                        String art = t.optString("art", "");
+                        MediaDescription.Builder db = new MediaDescription.Builder()
+                                .setMediaId(mediaId)
+                                .setTitle(title)
+                                .setSubtitle(artist);
+                        if (!art.isEmpty()) {
+                            db.setIconUri(Uri.parse(art));
+                        }
+                        long qid = i + 1L;
+                        sQueueIdToMediaId.put(qid, mediaId);
+                        queueItems.add(new MediaSession.QueueItem(db.build(), qid));
+                    }
+                }
+            }
+            sMediaSession.setQueue(queueItems);
+            sMediaSession.setQueueTitle("Cola actual");
+        } catch (Throwable ignored) {
+        }
     }
 
     public static String sanitizeCoverFileId(String raw) {
@@ -1729,7 +1932,25 @@ public class PMusicPlaybackService extends Service {
             sPositionMs = Math.max(0L, obj.optLong("positionMs", 0L));
             sDurationMs = Math.max(1000L, obj.optLong("durationMs", 200000L));
 
+            Context appCtxStatic = ctx.getApplicationContext();
+            if (metaChanged) {
+                try {
+                    appCtxStatic.getSharedPreferences(PREFS_MEDIA_STATE, Context.MODE_PRIVATE)
+                            .edit()
+                            .putString("trackId", sTrackId)
+                            .putString("title", sTitle)
+                            .putString("artist", sArtist)
+                            .putString("album", sAlbum)
+                            .putString("artworkUrl", sArtworkUrl)
+                            .putLong("durationMs", sDurationMs)
+                            .apply();
+                } catch (Throwable ignored) {
+                }
+            }
+
+            ensureMediaSessionStatic(appCtxStatic);
             if (sServiceInstance == null) {
+                pushSessionStateAndMetadata(appCtxStatic, metaChanged);
                 Intent svc = new Intent(ctx, PMusicPlaybackService.class);
                 try {
                     if (Build.VERSION.SDK_INT >= 26) {
@@ -1752,6 +1973,8 @@ public class PMusicPlaybackService extends Service {
                         putCachedBitmap(nextArt, offlineBmp);
                         if (sServiceInstance != null) {
                             sServiceInstance.syncMediaSessionAndNotification(true);
+                        } else {
+                            pushSessionStateAndMetadata(appCtxStatic, true);
                         }
                     } else {
                         final String targetUrl = nextArt;
@@ -1778,8 +2001,12 @@ public class PMusicPlaybackService extends Service {
                                 } else {
                                     sArtworkFailedUrl = targetUrl;
                                 }
-                                if (targetUrl.equals(sArtworkUrl) && sServiceInstance != null) {
-                                    sServiceInstance.syncMediaSessionAndNotification(true);
+                                if (targetUrl.equals(sArtworkUrl)) {
+                                    if (sServiceInstance != null) {
+                                        sServiceInstance.syncMediaSessionAndNotification(true);
+                                    } else {
+                                        pushSessionStateAndMetadata(appCtx, true);
+                                    }
                                 }
                             }
                         });
@@ -1841,15 +2068,12 @@ public class PMusicPlaybackService extends Service {
     public void syncMediaSessionAndNotification(boolean refreshNotification) {
         try {
             ensureMediaSessionStatic(getApplicationContext());
+            pushSessionStateAndMetadata(this, refreshNotification);
 
-            long actions = PlaybackState.ACTION_PLAY
-                    | PlaybackState.ACTION_PAUSE
-                    | PlaybackState.ACTION_PLAY_PAUSE
-                    | PlaybackState.ACTION_SKIP_TO_NEXT
-                    | PlaybackState.ACTION_SKIP_TO_PREVIOUS
-                    | PlaybackState.ACTION_SEEK_TO
-                    | PlaybackState.ACTION_STOP;
-            int pbState = sIsPlaying ? PlaybackState.STATE_PLAYING : PlaybackState.STATE_PAUSED;
+            if (!refreshNotification) {
+                return;
+            }
+
             int shuffleIconRes = sShuffleEnabled ? R.drawable.ic_media_shuffle_on : R.drawable.ic_media_shuffle_off;
             String shuffleLabel = sShuffleEnabled ? "Aleatorio activado" : "Aleatorio";
             int repeatIconRes = "one".equals(sRepeatMode)
@@ -1862,43 +2086,7 @@ public class PMusicPlaybackService extends Service {
                     : "all".equals(sRepeatMode)
                             ? "Repetir lista"
                             : "No repetir";
-
-            PlaybackState state = new PlaybackState.Builder()
-                    .setActions(actions)
-                    .setState(pbState, sPositionMs, sIsPlaying ? 1.0f : 0.0f)
-                    .addCustomAction(new PlaybackState.CustomAction.Builder(CUSTOM_ACTION_SHUFFLE, shuffleLabel, shuffleIconRes).build())
-                    .addCustomAction(new PlaybackState.CustomAction.Builder(CUSTOM_ACTION_REPEAT, repeatLabel, repeatIconRes).build())
-                    .build();
-            sMediaSession.setPlaybackState(state);
-
-            if (!refreshNotification) {
-                return;
-            }
-
-            Bitmap artBmp = !sArtworkUrl.isEmpty() ? getCachedBitmap(sArtworkUrl) : null;
-            if (artBmp == null && !sTrackId.isEmpty()) {
-                artBmp = loadOfflineCoverBitmap(this, sTrackId);
-            }
-            if (artBmp == null && (!sArtworkFailedUrl.isEmpty() && sArtworkFailedUrl.equals(sArtworkUrl) || !isNetworkConnected(this))) {
-                artBmp = buildMissingCoverBitmap();
-            }
-            if (artBmp == null) {
-                try {
-                    artBmp = BitmapFactory.decodeResource(getResources(), R.drawable.ic_launcher);
-                } catch (Throwable ignored) {
-                }
-            }
-            MediaMetadata.Builder meta = new MediaMetadata.Builder()
-                    .putString(MediaMetadata.METADATA_KEY_TITLE, sTitle != null && !sTitle.isEmpty() ? sTitle : "pMusic")
-                    .putString(MediaMetadata.METADATA_KEY_ARTIST, sArtist != null ? sArtist : "")
-                    .putString(MediaMetadata.METADATA_KEY_ALBUM, sAlbum != null && !sAlbum.isEmpty() ? sAlbum : "pMusic")
-                    .putLong(MediaMetadata.METADATA_KEY_DURATION, sDurationMs);
-            if (artBmp != null) {
-                meta.putBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART, artBmp);
-                meta.putBitmap(MediaMetadata.METADATA_KEY_ART, artBmp);
-                meta.putBitmap(MediaMetadata.METADATA_KEY_DISPLAY_ICON, artBmp);
-            }
-            sMediaSession.setMetadata(meta.build());
+            Bitmap artBmp = resolveArtBitmap(this);
 
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (Build.VERSION.SDK_INT >= 26 && nm != null) {
@@ -2105,6 +2293,7 @@ import java.util.List;
 
 public class PMusicMediaBrowserService extends MediaBrowserService {
     private static final String ROOT_ID = "pmusic_root";
+    private static final String NODE_QUEUE = "folder_queue";
     private static final String NODE_RECENTS = "folder_recents";
     private static final String NODE_PLAYLISTS = "folder_playlists";
     private static final String NODE_LIKED = "folder_liked";
@@ -2115,6 +2304,7 @@ public class PMusicMediaBrowserService extends MediaBrowserService {
         if (inst != null) {
             try {
                 inst.notifyChildrenChanged(ROOT_ID);
+                inst.notifyChildrenChanged(NODE_QUEUE);
                 inst.notifyChildrenChanged(NODE_RECENTS);
                 inst.notifyChildrenChanged(NODE_PLAYLISTS);
                 inst.notifyChildrenChanged(NODE_LIKED);
@@ -2144,6 +2334,7 @@ public class PMusicMediaBrowserService extends MediaBrowserService {
         extras.putBoolean("android.media.browse.CONTENT_STYLE_SUPPORTED", true);
         extras.putInt("android.media.browse.CONTENT_STYLE_BROWSABLE_HINT", 1);
         extras.putInt("android.media.browse.CONTENT_STYLE_PLAYABLE_HINT", 1);
+        extras.putBoolean("android.media.browse.SEARCH_SUPPORTED", true);
         return new BrowserRoot(ROOT_ID, extras);
     }
 
@@ -2151,6 +2342,7 @@ public class PMusicMediaBrowserService extends MediaBrowserService {
     public void onLoadChildren(String parentId, Result<List<MediaBrowser.MediaItem>> result) {
         List<MediaBrowser.MediaItem> items = new ArrayList<MediaBrowser.MediaItem>();
         if (ROOT_ID.equals(parentId)) {
+            items.add(makeFolder(NODE_QUEUE, "Cola actual", "A continuaci\\u00f3n"));
             items.add(makeFolder(NODE_RECENTS, "Para ti y recientes", "Reproducci\\u00f3n r\\u00e1pida"));
             items.add(makeFolder(NODE_PLAYLISTS, "Tus playlists", "Toca para reproducir"));
             items.add(makeFolder(NODE_LIKED, "Me gusta", "Tus canciones favoritas"));
@@ -2162,7 +2354,9 @@ public class PMusicMediaBrowserService extends MediaBrowserService {
         String raw = sp.getString("json", "{}");
         try {
             JSONObject root = new JSONObject(raw);
-            if (NODE_RECENTS.equals(parentId)) {
+            if (NODE_QUEUE.equals(parentId)) {
+                appendTracks(items, root.optJSONArray("queue"));
+            } else if (NODE_RECENTS.equals(parentId)) {
                 appendTracks(items, root.optJSONArray("recents"));
             } else if (NODE_LIKED.equals(parentId)) {
                 appendTracks(items, root.optJSONArray("liked"));
@@ -2299,7 +2493,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.25.3";
+    private static final String NATIVE_APP_VERSION = "0.25.4";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2885,8 +3079,10 @@ public class MainActivity extends Activity {
             @android.webkit.JavascriptInterface
             public void syncCarLibrary(final String json) {
                 try {
+                    String safeJson = json != null ? json : "{}";
                     SharedPreferences prefs = getSharedPreferences("pmusic_car_lib", Context.MODE_PRIVATE);
-                    prefs.edit().putString("json", json != null ? json : "{}").apply();
+                    prefs.edit().putString("json", safeJson).apply();
+                    PMusicPlaybackService.updateQueueFromCarLibrary(getApplicationContext(), safeJson);
                     PMusicMediaBrowserService.notifyDataChanged();
                 } catch (Exception ignored) {
                 }
@@ -3550,11 +3746,24 @@ public class MainActivity extends Activity {
         }
     }
 
+    public static void ensureLaunchedForMedia(Context ctx) {
+        if (sInstance != null || ctx == null) return;
+        try {
+            Intent launchIntent = new Intent(ctx, MainActivity.class);
+            launchIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            ctx.startActivity(launchIntent);
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void dispatchMediaAction(Context ctx, final String action, final double seekSec) {
         MainActivity inst = sInstance;
         if (inst == null || inst.webView == null) {
             sPendingMediaAction = action;
             sPendingMediaSeek = seekSec;
+            if ("play".equals(action) || "toggle".equals(action) || "nexttrack".equals(action) || "previoustrack".equals(action)) {
+                ensureLaunchedForMedia(ctx);
+            }
             return;
         }
         inst.dispatchMediaActionToJs(action, seekSec);
@@ -3562,7 +3771,8 @@ public class MainActivity extends Activity {
 
     private void dispatchMediaActionToJs(final String action, final double seekSec) {
         if (webView == null || Build.VERSION.SDK_INT < 19 || action == null) return;
-        final String js = "window.__pmusicNativeMediaAction && window.__pmusicNativeMediaAction(" + JSONObject.quote(action) + "," + seekSec + ");";
+        final String qAct = JSONObject.quote(action);
+        final String js = "if(window.__pmusicNativeMediaAction){window.__pmusicNativeMediaAction(" + qAct + "," + seekSec + ");}else{window.__pmusicQueuedMediaAction={action:" + qAct + ",seek:" + seekSec + "};}";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -3575,6 +3785,7 @@ public class MainActivity extends Activity {
         MainActivity inst = sInstance;
         if (inst == null || inst.webView == null) {
             sPendingCarSearch = query;
+            ensureLaunchedForMedia(ctx);
             return;
         }
         inst.dispatchCarPlaySearchToJs(query);
@@ -3582,7 +3793,8 @@ public class MainActivity extends Activity {
 
     private void dispatchCarPlaySearchToJs(final String query) {
         if (webView == null || Build.VERSION.SDK_INT < 19 || query == null) return;
-        final String js = "window.__pmusicPlayFromSearch && window.__pmusicPlayFromSearch(" + JSONObject.quote(query) + ");";
+        final String qStr = JSONObject.quote(query);
+        final String js = "if(window.__pmusicPlayFromSearch){window.__pmusicPlayFromSearch(" + qStr + ");}else{window.__pmusicQueuedPlayFromSearch=" + qStr + ";}";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -3595,6 +3807,7 @@ public class MainActivity extends Activity {
         MainActivity inst = sInstance;
         if (inst == null || inst.webView == null) {
             sPendingCarMediaId = mediaId;
+            ensureLaunchedForMedia(ctx);
             return;
         }
         inst.dispatchCarPlayMediaIdToJs(mediaId);
@@ -3602,7 +3815,8 @@ public class MainActivity extends Activity {
 
     private void dispatchCarPlayMediaIdToJs(final String mediaId) {
         if (webView == null || Build.VERSION.SDK_INT < 19 || mediaId == null) return;
-        final String js = "window.__pmusicPlayFromMediaId && window.__pmusicPlayFromMediaId(" + JSONObject.quote(mediaId) + ");";
+        final String qMid = JSONObject.quote(mediaId);
+        final String js = "if(window.__pmusicPlayFromMediaId){window.__pmusicPlayFromMediaId(" + qMid + ");}else{window.__pmusicQueuedPlayFromMediaId=" + qMid + ";}";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -6476,7 +6690,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             String remoteVer = obj.optString("version", "").trim();
             if (remoteVer.isEmpty()) return;
 
-            String installedVer = "0.25.3";
+            String installedVer = "0.25.4";
             try {
                 String pVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (pVer != null && !pVer.trim().isEmpty()) installedVer = pVer.trim();
@@ -6603,7 +6817,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.3");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.4");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -6627,7 +6841,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.3");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.4");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
