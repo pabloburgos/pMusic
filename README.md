@@ -1,146 +1,161 @@
 <div align="center">
 
-<img src="docs/assets/pmusic-cover.jpg" alt="pMusic — Cross-Platform OLED Liquid Glass Music Player for Windows and Android" width="100%" />
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pmusic-hero-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/pmusic-hero-light.svg" />
+  <img src="docs/assets/pmusic-hero-light.svg" alt="pMusic — Reproductor de música multiplataforma estilo burbujas Liquid Glass para Windows, Android y Web" width="100%" />
+</picture>
 
-# pMusic
+<br />
+<br />
 
-**Cross-platform OLED Liquid Glass music player for Windows & Android featuring a Dual-Deck Web Audio DJ AutoMix engine, multi-source 15-day release radar, in-splash OTA updates, and zero-cost real-time Supabase sync.**
+<a href="https://github.com/pabloburgos/pMusic/releases/latest">
+  <img src="docs/assets/pmusic-cta-windows.svg" width="232" alt="Descargar pMusic para Windows (Setup .exe)" />
+</a>
+&nbsp;&nbsp;
+<a href="https://github.com/pabloburgos/pMusic/releases/latest">
+  <img src="docs/assets/pmusic-cta-android.svg" width="232" alt="Descargar pMusic para Android (APK v0.25.4)" />
+</a>
+&nbsp;&nbsp;
+<a href="https://pmusic-olive.vercel.app">
+  <img src="docs/assets/pmusic-cta-web.svg" width="232" alt="Abrir pMusic Web Player" />
+</a>
 
-[![Release v0.23.13](https://img.shields.io/badge/Release-v0.23.13-0A84FF?style=for-the-badge)](https://github.com/pabloburgos/pMusic/releases/latest)
-[![Windows x64](https://img.shields.io/badge/Windows-x64_Setup_.exe-0051D5?style=for-the-badge&logo=windows)](https://github.com/pabloburgos/pMusic/releases/latest)
-[![Android APK](https://img.shields.io/badge/Android-Native_APK-30D158?style=for-the-badge&logo=android)](https://github.com/pabloburgos/pMusic/releases/latest)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5.9_Strict-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](tsconfig.base.json)
-[![License: MIT](https://img.shields.io/badge/License-MIT-BF5AF2?style=for-the-badge)](LICENSE)
+<br />
+<br />
 
-[**Latest Release (Windows & Android)**](https://github.com/pabloburgos/pMusic/releases/latest) · [**Web Player**](https://pmusic-olive.vercel.app) · [**Supabase Sync Guide**](docs/GUIA_SUPABASE.md) · [**Windows Guide**](docs/GUIA_WINDOWS.md) · [**Android Guide**](docs/GUIA_ANDROID.md)
+[![Release](https://img.shields.io/github/v/release/pabloburgos/pMusic?label=Release&color=6366F1&style=for-the-badge)](https://github.com/pabloburgos/pMusic/releases/latest)
+[![Plataformas](https://img.shields.io/badge/Plataformas-Windows_%C2%B7_Android_%C2%B7_Web-10B981?style=for-the-badge)](#descargas-v0254)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5.9-38BDF8?style=for-the-badge&logo=typescript&logoColor=white)](tsconfig.base.json)
+[![License: MIT](https://img.shields.io/badge/Licencia-MIT-EC4899?style=for-the-badge)](LICENSE)
+
+**Reproductor de música multiplataforma con audio FLAC Lossless, estética adaptativa *Liquid Glass* en estilo burbujas, sincronización en vivo con amigos y soporte nativo para Waze y Android Auto.**
+
+[Descargas](#descargas-v0254) · [Funciones](#funciones-principales) · [Capturas](#capturas) · [Detalles técnicos](#detalles-técnicos) · [Guías](#guías-y-documentación)
 
 </div>
 
 ---
 
-## Downloads (`v0.23.13`)
+## Descargas (`v0.25.4`)
 
-Ready-to-install binaries are published under [**GitHub Releases (`v0.23.13`)**](https://github.com/pabloburgos/pMusic/releases/latest):
+Los binarios listos para instalar están disponibles en [**GitHub Releases (`v0.25.4`)**](https://github.com/pabloburgos/pMusic/releases/latest):
 
-| Platform | Asset | Notes |
+| Plataforma | Archivo | Qué incluye |
 | :--- | :--- | :--- |
-| **Windows (64-bit)** | **`pMusic-Setup-0.23.13.exe`** | Custom standalone installer bundling Electron 45, Discord Rich Presence, loopback stream server, and automatic **in-splash OTA web updates**. |
-| **Android** | **`pMusic-Android.apk`** | Signed APK built with native foreground playback service, notification transport controls, offline audio/cover vault, and **in-splash OTA bundle updater**. |
-| **Database Schema** | **`supabase-schema.sql`** | Idempotent PostgreSQL schema with RLS policies and Realtime publications for free cross-device cloud sync (`$0/month` on Supabase Free Tier). |
+| **Windows (64 bits)** | **`pMusic-Setup-0.25.4.exe`** | Instalador autónomo con Electron 45, servidor HTTP Range local para FLAC, Discord Rich Presence y actualizaciones OTA en la pantalla de inicio. |
+| **Android (API 24+)** | **`pMusic-Android.apk`** | APK nativa firmada con servicio foreground, `MediaBrowserService` para **Waze y Android Auto**, caché offline de audio/portadas y notificaciones de nueva versión. |
+| **Base de datos** | **`supabase-schema.sql`** | Esquema PostgreSQL idempotente con políticas RLS y Realtime para sincronizar biblioteca, historial, amigos y Jams en el plan gratuito de Supabase. |
 
-> **Zero-Reinstall OTA Updates:** Once you install Desktop `v0.23.2+` or Android `v0.23.2+`, UI and engine releases ship automatically via `ota/latest.json` directly inside the startup splash screen without requiring manual installer downloads.
+> [!TIP]
+> **Actualizaciones OTA sin reinstalar:** a partir de `v0.23.2+`, las mejoras de interfaz y motor se descargan automáticamente al abrir la app mediante [`ota/latest.json`](ota/latest.json). Cuando hay un binario nativo nuevo en Android, la app te avisa con una notificación.
 
 ---
 
-## Screenshots
+## Funciones principales
 
-### Windows Desktop — OLED Liquid Glass & Personalized Home
-<img src="docs/assets/desktop-home.png" alt="pMusic Windows Desktop Home" width="100%" />
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pmusic-features-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/pmusic-features-light.svg" />
+    <img src="docs/assets/pmusic-features-light.svg" alt="Cuadrícula de 6 burbujas con las funciones principales de pMusic: audio FLAC, estética adaptativa, radar de 15 días, Connect y Jams, Waze y Android Auto, y caché offline con OTA" width="100%" />
+  </picture>
+</p>
 
-### Now Playing (Dynamic Ambient Mesh + Synced Lyrics) & Live Queue / DJ AutoMix
-| Now Playing & Synced Lyrics | Fullscreen Queue & DJ AutoMix Studio |
+- **Streaming optimizado en FLAC y cambio instantáneo de calidad:** conmuta en tiempo real entre **Máxima (FLAC / Hi-Res)**, **Alta** y **Ahorro** sin reiniciar el tema, con precarga de rangos HTTP, crossfade configurable y normalización real por RMS.
+- **Estética adaptativa (*Liquid Glass*, *Frosted Glass* y *Normal*):** menús y popovers translúcidos coherentes con tu modo visual, selección múltiple por recuadro desde márgenes + clic derecho por lote en escritorio, y hojas deslizantes desde abajo en móvil.
+- **Radar de estrenos y mixes diarios:** *Descubre lo Nuevo* (últimos 15 días), *Daily Mix* y *Daily Discover* de 100 pistas con caché instantánea y esqueletos desde el primer fotograma.
+- **pMusic Connect y Jams en vivo:** transfiere la reproducción entre Windows, Android y Web con latencia mínima o escucha junto a amigos en salas sincronizadas con letras mediante LRCLIB.
+- **Waze y Android Auto nativos:** `es.pmusic.app.PMusicMediaBrowserService` expone la cola actual, recientes, playlists y *Me gusta* con carátulas y arranque en frío directo desde el coche.
+
+---
+
+## Capturas
+
+### Windows Desktop — Inicio personalizado y Reproducción con letras sincronizadas
+| Inicio y mixes editoriales | Reproduciendo ahora |
 | :---: | :---: |
-| <img src="docs/assets/desktop-now-playing.png" alt="pMusic Now Playing" width="100%" /> | <img src="docs/assets/desktop-dj-mode.png" alt="pMusic DJ AutoMix Studio" width="100%" /> |
+| <img src="docs/assets/desktop-home.png" alt="Pantalla de inicio de pMusic en Windows Desktop" width="100%" /> | <img src="docs/assets/desktop-now-playing.png" alt="Vista Reproduciendo ahora en pMusic Desktop con fondo ambiental y controles" width="100%" /> |
 
-### Android Mobile — Floating Liquid Glass Shell & Compact Now Playing
-| Editorial Home & Floating Navigation | Compact Now Playing Player |
+### Android — Navegación flotante y reproductor compacto
+| Inicio móvil y mini-reproductor | Vista Reproduciendo en Android |
 | :---: | :---: |
-| <img src="docs/assets/mobile-home.png" alt="pMusic Android Mobile Home" width="320" /> | <img src="docs/assets/mobile-now-playing.png" alt="pMusic Android Mobile Now Playing" width="320" /> |
+| <img src="docs/assets/mobile-home.png" alt="Pantalla de inicio de pMusic en Android" width="310" /> | <img src="docs/assets/mobile-now-playing.png" alt="Reproductor a pantalla completa de pMusic en Android" width="310" /> |
 
 ---
 
-## Core Engineering Features
+## Detalles técnicos
 
-### 1. OLED Liquid Glass Design System
-- **True Obsidian Canvas (`#06060A`)** paired with hardware-accelerated translucent glass chrome (`backdrop-filter: blur(24px) saturate(180%)`), adaptive scrim contrast guards (`>= 4.5:1`), and zero layout-thrashing marquee/backdrop animations.
-- **Responsive Across Form Factors:**
-  - **Windows PC:** collapsible left sidebar, smooth GPU-composited Now Playing queue with drag-and-drop reordering, Spotlight search (`Ctrl+K`), global media shortcuts, and native **Discord Rich Presence**.
-  - **Android Mobile:** native foreground `MediaStyle` notification controls with custom vector transport icons, lock-screen metadata, swipeable mini-player, and edge-to-edge full-screen overlays.
-
-### 2. Dual-Deck Web Audio DJ Engine (`AutoMix`)
-- **Two Independent Playback Decks (`Deck A` & `Deck B`)** powered by Web Audio API DSP analysis:
-  - Automatic **BPM detection (65–175 BPM)**, RMS energy envelopes, and structural transition markers (*intro*, *drop*, *outro*).
-  - **2-opt harmonic queue ordering** to minimize BPM and energy jumps between consecutive tracks.
-  - **Three Real-Time Transition Choreographies:** `EQ Swap (200 Hz)` bass cross-modulation, resonant `HPF/LPF` filter sweeps, and BPM-synced `Echo Out` tails.
-  - **5-Band Parametric Graphic EQ** (`60 Hz`, `230 Hz`, `910 Hz`, `3.6 kHz`, `14 kHz`) + configurable safe crossfade (`0–12 s`).
-
-### 3. Multi-Source 15-Day Release Radar & Taste Engine (`@pmusic/recommendations`)
-- **15-Day Rolling New Releases (`Descubre lo Nuevo`):** aggregates live release signals across **Spotify** (*Novedades Viernes España*, *PEGAO*, *New Music Friday*), **LaHiguera** (*Novedades* & *Canciones*), **iTunes Search ES**, and artist discographies/guest appearances — strictly filtered through your library, liked artists, collaborators, and scene affinity.
-- **Deliberate Deluxe-Date Resolution:** preserves single/track-level release dates even when later packaged into deluxe albums or compilations, and surfaces recent guest collaborations on **Última aparición** inside artist profiles.
-- **Daily Editorial Mixes:** daily 100-track **Daily Mix** (familiar + fresh balance) and 100-track **Daily Discover** (strictly unheard discoveries).
-- **14-Day Half-Life Implicit Learning:** weights early skips (`-1.0`), full listens (`+2.0`), loops (`+3.5`), and explicit likes/library additions (`+5.0`).
-
-### 4. Real-Time Cloud Sync, Social & Offline Mode
-- **`pMusic Connect` (`@pmusic/sync`):** millisecond-accurate remote playback transfer and live device control via Supabase Realtime Presence & Broadcast.
-- **Social Features:** live **Jam Sessions**, shared collaborative playlists, friend profiles, and yearly **Wrapped** listening stories.
-- **Offline Vault & Synced Lyrics:** offline audio + cover caching in IndexedDB / Android Storage and word/line-synced lyrics via **LRCLIB** with Musixmatch fallback.
-- **No-Key Playlist Importer:** paste public **Spotify** or **YouTube Music** playlist/album links to import tracks straight into your library.
-
----
-
-## Monorepo Architecture
+<details>
+<summary><b>Arquitectura del monorepo y paquetes</b></summary>
 
 ```text
 pMusic/
 ├── packages/
-│   ├── core/               # Domain models, provider/platform contracts, normalization utilities & design tokens
-│   ├── providers/          # Deezer/YouTube catalog adapters, multi-source release radar, HTTP stream Range proxy, LRCLIB & Spotify importer
-│   ├── audio-engine/       # Dual-deck Web Audio DJ AutoMix engine, DSP analyzer, transitions & 5-band EQ
-│   ├── recommendations/    # 15-day release radar scoring, implicit taste decay, Daily Mix/Discover & search reranking
-│   └── sync/               # Supabase Auth + Realtime Connect + offline-first IndexedDB outbox store
+│   ├── core/             # Modelos de dominio, contratos de plataforma y tokens de diseño
+│   ├── providers/        # Adaptadores de catálogo, radar de estrenos 15d, proxy Range y letras LRCLIB
+│   ├── audio-engine/     # Motor dual-deck Web Audio, crossfade, EQ de 5 bandas y normalización RMS
+│   ├── recommendations/  # Algoritmo de afinidad, Daily Mix / Daily Discover y reordenación de búsqueda
+│   └── sync/             # Autenticación Supabase, pMusic Connect, Jams y caché offline IndexedDB
 ├── apps/
-│   ├── web/                # Shared React 19 + TypeScript + Tailwind CSS v4 + Zustand UI
-│   ├── desktop/            # Windows Electron 45 host (127.0.0.1 loopback server, Discord RPC, OTA updater, custom NSIS/C# setup)
-│   └── mobile/             # Android native container (WebView asset loader, foreground service, Gradle/d8/apksigner pipeline & OTA)
-├── scripts/                # Cross-platform OTA bundle builder & release automation
-├── supabase/               # PostgreSQL schema with RLS policies & Realtime setup
-└── ota/                    # Latest web OTA manifest (latest.json) & compressed web bundle
+│   ├── web/              # Interfaz compartida (React 19 + TypeScript + Tailwind CSS v4 + Zustand)
+│   ├── desktop/          # Host Electron 45 (proxy loopback 127.0.0.1, Discord RPC, OTA e instalador Windows)
+│   └── mobile/           # Contenedor Android nativo (WebView, MediaBrowserService para Waze/Auto y pipeline aapt2/d8)
+├── scripts/              # Generación de bundles OTA, assets SVG y utilidades de release
+├── supabase/             # Esquema PostgreSQL, RLS y publicaciones Realtime
+└── ota/                  # Manifiesto latest.json y paquete web comprimido OTA
 ```
 
----
+</details>
 
-## Tech Stack
+<details>
+<summary><b>Stack tecnológico</b></summary>
 
-- **Frontend:** React 19, TypeScript 5.9, Vite 7, Tailwind CSS v4, Zustand, Lucide Icons
-- **Desktop:** Electron 45, `@xhayper/discord-rpc`, Node HTTP loopback Range server
-- **Mobile:** Native Android WebView + `MediaSession` foreground playback service
-- **Backend / Sync:** Supabase (Auth, PostgreSQL + RLS, Realtime Presence/Broadcast/Postgres Changes), Vercel Serverless API
-- **Testing:** Vitest 4 + React Testing Library (`15` suites, `150+` unit/component tests), Playwright E2E
+- **Interfaz compartida:** React 19, TypeScript 5.9, Vite 7, Tailwind CSS v4, Zustand y Lucide Icons.
+- **Escritorio (Windows):** Electron 45, servidor HTTP local en `127.0.0.1` con soporte `206 Partial Content` y Discord Rich Presence.
+- **Móvil (Android):** Java nativo sobre SDK de Android (`aapt2` + `javac` + `d8` + `apksigner`), `WebViewAssetLoader`, `PMusicPlaybackService` y `PMusicMediaBrowserService` para Waze y Android Auto.
+- **Sincronización y nube:** Supabase (Auth, PostgreSQL con RLS, Realtime Presence/Broadcast) y funciones serverless en Vercel.
 
----
+</details>
 
-## Local Development & Build
+<details>
+<summary><b>Compilación y desarrollo local (Node &gt;= 22.12)</b></summary>
 
 ```bash
-# 1. Install workspace dependencies (Node >= 22.12 required)
+# 1. Instalar dependencias del monorepo
 npm install
 
-# 2. Type-check all workspaces and run full unit test suite
+# 2. Verificar tipos en todos los workspaces
 npm run typecheck
-npm run test
 
-# 3. Build shared web UI & generate OTA bundle
+# 3. Compilar la interfaz web y el paquete OTA
 npm run build:web
 npm run build:ota
 
-# 4. Build Windows Desktop app & standalone Setup .exe
-npm run build:desktop
+# 4. Generar aplicación de escritorio e instalador .exe (Windows)
 npm run dist:win
 
-# 5. Build signed Android APK (requires Android SDK Build-Tools)
-node apps/mobile/scripts/build-apk.mjs
+# 5. Compilar y firmar la APK de Android (requiere Android SDK Build-Tools + JDK 11+)
+npm run build:apk
 ```
+
+</details>
 
 ---
 
-## Documentation & Community
+## Guías y documentación
 
-- [**Contributing Guide**](CONTRIBUTING.md)
-- [**Security Policy**](SECURITY.md)
-- [**Supabase Setup Guide**](docs/GUIA_SUPABASE.md)
-- [**Windows Build Guide**](docs/GUIA_WINDOWS.md)
-- [**Android Build Guide**](docs/GUIA_ANDROID.md)
+- [**Guía de compilación en Windows**](docs/GUIA_WINDOWS.md) — Requisitos e instrucciones para Electron y el instalador.
+- [**Guía de compilación en Android**](docs/GUIA_ANDROID.md) — Pipeline nativo `aapt2`/`d8`/`apksigner` sin Gradle.
+- [**Guía de Supabase Sync y Jams**](docs/GUIA_SUPABASE.md) — Configuración de sincronización gratuita entre dispositivos.
+- [**Guía de contribución**](CONTRIBUTING.md) · [**Política de seguridad**](SECURITY.md) · [**Licencia MIT**](LICENSE)
 
-## License
+<br />
 
-Released under the [**MIT License**](LICENSE). Copyright © 2026 Pablo Burgos & pMusic Contributors.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/pmusic-footer-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/pmusic-footer-light.svg" />
+    <img src="docs/assets/pmusic-footer-light.svg" alt="pMusic v0.25.4 — Reproductor multiplataforma para Windows, Android y Web bajo licencia MIT" width="100%" />
+  </picture>
+</p>

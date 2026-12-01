@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Only the latest minor release line (`0.23.x`) receives security updates and OTA patches.
+Only the latest minor release line (`0.25.x`) receives security updates and OTA patches.
 
 | Version | Supported |
 | :--- | :--- |
-| `0.23.x` | Yes |
-| `< 0.23.0` | No |
+| `0.25.x` | Yes |
+| `< 0.25.0` | No |
 
 ## Reporting a Vulnerability
 
