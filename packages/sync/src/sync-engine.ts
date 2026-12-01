@@ -570,7 +570,6 @@ export class SyncEngine implements ISyncEngine {
           : {
               access_type: 'offline',
               prompt: options?.promptConsent ? 'consent select_account' : 'select_account',
-              max_age: '0',
             },
       },
     });
@@ -613,10 +612,11 @@ export class SyncEngine implements ISyncEngine {
           await this.setGoogleProviderToken(extSess.provider_token);
         }
         if (data.session?.user) {
-          await this.ensureLocalLibraryOwner(data.session.user.id);
           this.updateAuthState(this.extractAuthMeta(data.session.user));
-          await this.connectRealtime();
-          await this.syncNow();
+          const uid = data.session.user.id;
+          void this.ensureLocalLibraryOwner(uid)
+            .then(() => Promise.allSettled([this.connectRealtime(), this.syncNow()]))
+            .catch(() => {});
           return this.getAuthState();
         }
       }
@@ -645,10 +645,11 @@ export class SyncEngine implements ISyncEngine {
           await this.setGoogleProviderToken(extSess.provider_token);
         }
         if (data.session?.user) {
-          await this.ensureLocalLibraryOwner(data.session.user.id);
           this.updateAuthState(this.extractAuthMeta(data.session.user));
-          await this.connectRealtime();
-          await this.syncNow();
+          const uid = data.session.user.id;
+          void this.ensureLocalLibraryOwner(uid)
+            .then(() => Promise.allSettled([this.connectRealtime(), this.syncNow()]))
+            .catch(() => {});
           return this.getAuthState();
         }
       }

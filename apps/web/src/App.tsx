@@ -1,9 +1,11 @@
-import React, { Suspense, lazy, useEffect, useRef, useState, useTransition } from 'react';
+import React, { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
   Bell,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Compass,
   Disc3,
   Download,
@@ -112,10 +114,16 @@ const SharedPlaylistLinkModal = lazy(() =>
   }))
 );
 import {
+  clearDraggedPlaylistId,
   clearDraggedTrack,
-  readTrackFromDropEvent,
+  getDraggedPlaylistId,
+  PLAYLIST_DRAG_MIME,
+  readDraggedPlaylistId,
+  readTracksFromDropEvent,
+  setDraggedPlaylistId,
   setDraggedTrack,
 } from './utils/track-dnd.ts';
+import { MultiSelectFloatingBar } from './components/MultiSelectFloatingBar.tsx';
 import {
   DetailViewPanel,
   ExploreScreen,
@@ -256,6 +264,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     rightPanelOpen,
     socialSubTab,
     activeDetailView,
+    canGoBack,
+    canGoForward,
     currentTrack,
     queue,
     queueIndex,
@@ -330,6 +340,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     openSharedPlaylistDetail,
     openPlaylistContextMenu,
     closeDetailView,
+    navigateBack,
+    navigateForward,
+    selectAllTracks,
+    clearTrackSelection,
+    addTracksToPlaylistBatch,
+    reorderPlaylists,
     playTrack,
     togglePlayPause,
     nextTrack,
@@ -367,6 +383,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       rightPanelOpen: s.rightPanelOpen,
       socialSubTab: s.socialSubTab,
       activeDetailView: s.activeDetailView,
+      canGoBack: s.canGoBack,
+      canGoForward: s.canGoForward,
       currentTrack: s.currentTrack,
       queue: s.queue,
       queueIndex: s.queueIndex,
@@ -441,6 +459,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       openSharedPlaylistDetail: s.openSharedPlaylistDetail,
       openPlaylistContextMenu: s.openPlaylistContextMenu,
       closeDetailView: s.closeDetailView,
+      navigateBack: s.navigateBack,
+      navigateForward: s.navigateForward,
+      selectAllTracks: s.selectAllTracks,
+      clearTrackSelection: s.clearTrackSelection,
+      addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
+      reorderPlaylists: s.reorderPlaylists,
       playTrack: s.playTrack,
       togglePlayPause: s.togglePlayPause,
       nextTrack: s.nextTrack,
@@ -486,8 +510,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     storedSidebarCollapsed || (autoCollapseLeftSidebar && !manualSidebarExpandedBelow1260);
   const wasBelow1260Ref = useRef(autoCollapseLeftSidebar);
   const topSearchPlaceholder = useRotatingSearchPlaceholder({ paused: spotlightOpen });
-  const [isNavPending, startNavTransition] = useTransition();
   const [sidebarDropTargetId, setSidebarDropTargetId] = useState<string | null>(null);
+  const [sidebarReorderTargetId, setSidebarReorderTargetId] = useState<string | null>(null);
   const [dockHoverVisible, setDockHoverVisible] = useState<boolean>(false);
   const [heartBurst, setHeartBurst] = useState(false);
   const [dockHeartBurstKey, setDockHeartBurstKey] = useState(0);
@@ -1181,17 +1205,18 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       !Boolean((import.meta as any).vitest) &&
       (import.meta as any).env?.MODE !== 'test'
     ) {
-      void runSplashAutoUpdateCheck((stUp) => {
-        if (stUp.updating) setSplashUpdating(true);
-      }).then((res) => {
-        if (!res.updating) setSplashUpdating(false);
-      });
+      const timer = setTimeout(() => {
+        void runSplashAutoUpdateCheck((stUp) => {
+          if (stUp.updating) setSplashUpdating(true);
+        }).then((res) => {
+          if (!res.updating) setSplashUpdating(false);
+        });
+      }, 1500);
+      return () => clearTimeout(timer);
     }
   }, [initApp]);
 
-  const bootMountMsRef = useRef<number>(
-    typeof performance !== 'undefined' ? performance.now() : Date.now()
-  );
+  const panelMountKey = activeDetailView ? 'detail-panel' : `tab:${activeTab}`;
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -1203,11 +1228,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       const el = document.getElementById('pm-boot-splash');
       if (!el || el.classList.contains('pm-splash-hide')) return;
       el.classList.add('pm-splash-hide');
-      setTimeout(() => el.remove(), 420);
+      setTimeout(() => el.remove(), 160);
     };
     const isOfflineStart = typeof navigator !== 'undefined' && navigator.onLine === false;
     const isJamBoot = Boolean(initialJamCode);
-    const maxCapMs = isTestEnv ? 0 : isJamBoot ? 1500 : isOfflineStart ? 1000 : 6200;
+    const maxCapMs = isTestEnv ? 0 : isJamBoot ? 900 : isOfflineStart ? 400 : 1800;
     const safetyTimer = splashUpdating ? null : setTimeout(dismissSplash, maxCapMs);
     if (!appReady || (!homeFeedReady && !isJamBoot) || splashUpdating) {
       return () => {
@@ -1243,29 +1268,21 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         img.addEventListener('error', done, { once: true });
       });
 
-    let hideTimer: ReturnType<typeof setTimeout> | null = null;
     const fontsReady =
       (document as unknown as { fonts?: { ready?: Promise<unknown> } }).fonts?.ready ??
       Promise.resolve();
 
     const rafId = requestAnimationFrame(() => {
       const imgs = Array.from(document.querySelectorAll('img')).slice(0, 6) as HTMLImageElement[];
-      const elapsed =
-        (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
-        bootMountMsRef.current;
-      const minWaitMs = Math.max(0, 220 - elapsed);
-      const minPromise = new Promise<void>((r) => {
-        hideTimer = setTimeout(r, minWaitMs);
-      });
       const visualPromise = isOfflineStart
         ? Promise.resolve()
         : Promise.race([
             Promise.all([fontsReady.catch(() => undefined), ...imgs.map(waitImageReady)]).then(
               () => undefined
             ),
-            new Promise<void>((resolveCap) => setTimeout(resolveCap, 600)),
+            new Promise<void>((resolveCap) => setTimeout(resolveCap, 120)),
           ]);
-      void Promise.all([minPromise, visualPromise]).then(() => {
+      void visualPromise.then(() => {
         dismissSplash();
       });
     });
@@ -1274,7 +1291,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       cancelled = true;
       cancelAnimationFrame(rafId);
       if (safetyTimer) clearTimeout(safetyTimer);
-      if (hideTimer) clearTimeout(hideTimer);
     };
   }, [appReady, homeFeedReady, splashUpdating]);
 
@@ -1407,11 +1423,50 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         else if (mobileHubOpen) setMobileHubOpen(false);
         else if (usePMusicStore.getState().notificationsPanelOpen) {
           setNotificationsPanelOpen(false);
+        } else if (usePMusicStore.getState().selectedTrackIds.length > 0) {
+          clearTrackSelection();
         }
         return;
       }
 
       if (isTextInput) return;
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+        const stNow = usePMusicStore.getState();
+        const dv = stNow.activeDetailView;
+        let pool: Track[] = [];
+        let plId: string | null = null;
+        if (dv?.kind === 'local_playlist') {
+          plId = dv.playlistId;
+          pool = stNow.playlists.find((p) => p.id === dv.playlistId)?.tracks ?? [];
+        } else if (dv?.kind === 'shared_playlist') {
+          pool = stNow.sharedPlaylists.find((p) => p.id === dv.sharedId)?.tracks ?? [];
+        } else if (dv?.kind === 'playlist') {
+          pool = dv.data.tracks ?? [];
+        } else if (dv?.kind === 'album') {
+          pool = dv.data.tracks ?? [];
+        } else if (dv?.kind === 'artist') {
+          pool = dv.data.topSongs ?? [];
+        } else if (stNow.activeTab === 'Biblioteca') {
+          pool = stNow.likedTracks.map((l) => l.track);
+        }
+        if (pool.length > 0) {
+          e.preventDefault();
+          selectAllTracks(pool, plId);
+        }
+        return;
+      }
+
+      if (e.altKey && e.key === 'ArrowLeft') {
+        e.preventDefault();
+        navigateBack();
+        return;
+      }
+      if (e.altKey && e.key === 'ArrowRight') {
+        e.preventDefault();
+        navigateForward();
+        return;
+      }
 
       if (e.key === ' ' || e.code === 'Space') {
         e.preventDefault();
@@ -1452,9 +1507,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         e.preventDefault();
         setNowPlayingOpen(true);
         setNowPlayingTab('Cola');
-      } else if (e.key.toLowerCase() === 'd') {
-        e.preventDefault();
-        void toggleDjMode();
       } else if (e.key.toLowerCase() === 's') {
         e.preventDefault();
         triggerDockTransportAnim('shuffle');
@@ -1470,7 +1522,28 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     };
 
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    const handleMouseNav = (e: MouseEvent) => {
+      if (e.button === 3) {
+        e.preventDefault();
+        navigateBack();
+      } else if (e.button === 4) {
+        e.preventDefault();
+        navigateForward();
+      }
+    };
+    window.addEventListener('mouseup', handleMouseNav);
+    const desktopNavUnsub =
+      typeof window !== 'undefined' && (window as any).pmusicDesktop?.onNavCommand
+        ? (window as any).pmusicDesktop.onNavCommand((dir: 'back' | 'forward') => {
+            if (dir === 'back') navigateBack();
+            else navigateForward();
+          })
+        : null;
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('mouseup', handleMouseNav);
+      if (typeof desktopNavUnsub === 'function') desktopNavUnsub();
+    };
   }, [
     spotlightOpen,
     nowPlayingOpen,
@@ -1528,30 +1601,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   const activeFillPct = dockRecedeRef.current ? lastRenderedPctRef.current : progressPct;
   const volumePct = Math.round(volume * 100);
   const upNextQueue = queue.slice(queueIndex + 1, queueIndex + 25);
-  const cueStartPct =
-    djMode.enabled && activeTransitionPlan && durationSec > 10
-      ? Math.max(0, Math.min(96, (activeTransitionPlan.cueOutSec / durationSec) * 100))
-      : null;
-  const cueWidthPct =
-    djMode.enabled && activeTransitionPlan && durationSec > 10
-      ? Math.max(
-          2.5,
-          Math.min(
-            100 - (cueStartPct ?? 0),
-            (activeTransitionPlan.transitionDurationSec / durationSec) * 100
-          )
-        )
-      : 0;
-  const unplayedDockCueStartPct =
-    cueStartPct !== null ? Math.max(cueStartPct, progressPct) : null;
-  const unplayedDockCueWidthPct =
-    cueStartPct !== null && unplayedDockCueStartPct !== null
-      ? Math.max(0, cueStartPct + cueWidthPct - unplayedDockCueStartPct)
-      : 0;
-  const djCueCountdownSec =
-    djMode.enabled && activeTransitionPlan
-      ? Math.max(0, Math.round(activeTransitionPlan.cueOutSec - liveDockPosSec))
-      : null;
+  const cueStartPct: number | null = null;
+  const cueWidthPct = 0;
+  const unplayedDockCueStartPct = null;
+  const unplayedDockCueWidthPct = 0;
   const crossfadePairActive = Boolean(
     !isAppHidden &&
       !nowPlayingOpen &&
@@ -1784,28 +1837,41 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             isElectronDesktop && !isRealFullscreen ? 'pr-[144px]' : ''
           } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
         >
-          <div className="pm-no-drag relative z-20 flex shrink-0 items-center gap-2">
+          <div className="pm-no-drag relative z-20 flex shrink-0 items-center gap-1.5">
             <button
               type="button"
               aria-label="Ir al inicio"
+              title="Inicio"
               onClick={() => setActiveTab('Inicio')}
               className="pm-no-drag pm-hover pointer-events-auto relative z-20 flex items-center rounded-[10px] px-1.5 py-1"
             >
               <PMusicLogo size={26} variant="wordmark-only" />
             </button>
 
-            {activeDetailView && (
+            <div className="pm-no-drag flex items-center gap-1">
               <button
                 type="button"
-                aria-label="Volver"
+                aria-label="Atrás"
+                title="Atrás (Alt+← o botón lateral)"
                 data-testid="back-detail-btn"
-                onClick={() => closeDetailView()}
-                className="pm-no-drag pm-btn-secondary pm-pressable pointer-events-auto relative z-20 inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold sm:px-3"
+                disabled={!canGoBack && !activeDetailView}
+                onClick={() => navigateBack()}
+                className="pm-no-drag pm-btn-secondary pm-pressable pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full disabled:cursor-default disabled:opacity-35"
               >
-                <ArrowLeft className="pointer-events-none h-3.5 w-3.5" />
-                <span className="pointer-events-none hidden sm:inline">Volver</span>
+                <ChevronLeft className="h-4 w-4" />
               </button>
-            )}
+              <button
+                type="button"
+                aria-label="Adelante"
+                title="Adelante (Alt+→ o botón lateral)"
+                data-testid="forward-nav-btn"
+                disabled={!canGoForward}
+                onClick={() => navigateForward()}
+                className="pm-no-drag pm-btn-secondary pm-pressable pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full disabled:cursor-default disabled:opacity-35"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
 
           <div className="pm-drag-region flex min-w-0 flex-1 items-center justify-center px-1 lg:px-3">
@@ -1866,28 +1932,32 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               <button
                 type="button"
                 data-testid="desktop-profile-btn"
+                aria-label={userProfile?.username ? `@${userProfile.username}` : 'Tu cuenta'}
                 onClick={() => setSettingsOpen(true)}
-                className="pm-no-drag pm-btn-secondary pm-pressable inline-flex h-8 items-center gap-2 rounded-full pl-1.5 pr-1.5 text-xs font-semibold lg:pr-3"
-                title={authState.email ?? 'Tu cuenta pMusic'}
+                className="pm-no-drag pm-btn-secondary pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full"
+                title={
+                  userProfile?.username
+                    ? `@${userProfile.username} · Ajustes`
+                    : authState.email ?? 'Tu cuenta pMusic'
+                }
               >
                 <UserAvatar
                   src={userProfile?.avatarUrl || authState.avatarUrl}
                   name={userProfile?.displayName || authState.email || 'P'}
                   size="sm"
-                  className="!h-5 !w-5 !text-[10px]"
+                  className="!h-6 !w-6 !text-[10px]"
                 />
-                <span className="hidden max-w-[110px] truncate lg:inline">
-                  {userProfile?.username ? `@${userProfile.username}` : authState.email?.split('@')[0] ?? 'Cuenta'}
-                </span>
               </button>
             ) : (
               <button
                 type="button"
                 data-testid="desktop-signin-btn"
+                aria-label="Iniciar sesión"
+                title="Iniciar sesión"
                 onClick={() => setAuthOnboardingOpen(true)}
-                className="pm-no-drag pm-btn-primary pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold shadow-sm lg:px-3.5"
+                className="pm-no-drag pm-btn-primary pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full shadow-sm"
               >
-                <span>Iniciar sesión</span>
+                <UserAvatar name="?" size="sm" className="!h-6 !w-6 !text-[11px]" />
               </button>
             )}
           </div>
@@ -2058,7 +2128,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         if (item.id === 'Buscar') {
                           setSpotlightOpen(true);
                         } else {
-                          startNavTransition(() => setActiveTab(item.id));
+                          setActiveTab(item.id);
                         }
                       }}
                       className={
@@ -2120,33 +2190,57 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   {playlists.map((pl) => {
                     const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
                     const isDropActive = sidebarDropTargetId === pl.id;
+                    const isReorderTarget = sidebarReorderTargetId === pl.id;
                     return (
                       <button
                         key={pl.id}
                         type="button"
+                        draggable
                         data-testid={`sidebar-collapsed-playlist-${pl.id}`}
                         title={pl.name}
                         aria-label={`Playlist ${pl.name}`}
+                        onDragStart={(e) => {
+                          if (e.dataTransfer.types.includes('application/x-pmusic-track')) return;
+                          setDraggedPlaylistId(e, pl.id);
+                        }}
+                        onDragEnd={() => {
+                          setSidebarReorderTargetId(null);
+                          clearDraggedPlaylistId();
+                        }}
                         onDragOver={(e) => {
                           e.preventDefault();
-                          e.dataTransfer.dropEffect = 'copy';
-                          setSidebarDropTargetId(pl.id);
+                          if (getDraggedPlaylistId() || e.dataTransfer.types.includes(PLAYLIST_DRAG_MIME)) {
+                            e.dataTransfer.dropEffect = 'move';
+                            setSidebarReorderTargetId(pl.id);
+                            if (sidebarDropTargetId === pl.id) setSidebarDropTargetId(null);
+                          } else {
+                            e.dataTransfer.dropEffect = 'copy';
+                            setSidebarDropTargetId(pl.id);
+                          }
                         }}
                         onDragLeave={() => {
                           if (sidebarDropTargetId === pl.id) setSidebarDropTargetId(null);
+                          if (sidebarReorderTargetId === pl.id) setSidebarReorderTargetId(null);
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
                           setSidebarDropTargetId(null);
-                          const dropped = readTrackFromDropEvent(e);
-                          if (dropped) void addTrackToPlaylist(pl.id, dropped);
+                          setSidebarReorderTargetId(null);
+                          const srcPlId = readDraggedPlaylistId(e);
+                          if (srcPlId) {
+                            clearDraggedPlaylistId();
+                            if (srcPlId !== pl.id) reorderPlaylists(srcPlId, pl.id);
+                            return;
+                          }
+                          const dropped = readTracksFromDropEvent(e);
+                          if (dropped.length > 0) void addTracksToPlaylistBatch(pl.id, dropped);
                         }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
-                        onClick={() => startNavTransition(() => openLocalPlaylistDetail(pl.id))}
+                        onClick={() => openLocalPlaylistDetail(pl.id)}
                         className={`relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] transition-all hover:scale-105 ${
                           isDropActive ? 'ring-2 ring-[var(--pm-accent-primary)]' : ''
                         }`}
@@ -2184,7 +2278,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             e.stopPropagation();
                             openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                           }}
-                          onClick={() => startNavTransition(() => openSharedPlaylistDetail(sp.id))}
+                          onClick={() => openSharedPlaylistDetail(sp.id)}
                           className="relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] transition-all hover:scale-105"
                         >
                           <PlaylistCoverArt
@@ -2211,11 +2305,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     onDragLeave={() => {
                       if (sidebarDropTargetId === 'liked') setSidebarDropTargetId(null);
                     }}
-                    onDrop={(e) => {
+                    onDrop={async (e) => {
                       e.preventDefault();
                       setSidebarDropTargetId(null);
-                      const dropped = readTrackFromDropEvent(e);
-                      if (dropped) void likeTrackIfNeeded(dropped);
+                      const dropped = readTracksFromDropEvent(e);
+                      for (const tr of dropped) {
+                        await likeTrackIfNeeded(tr);
+                      }
                     }}
                     onClick={() => {
                       setActiveTab('Biblioteca');
@@ -2274,38 +2370,64 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     </div>
                   </div>
 
-                  {playlists.slice(0, 12).map((pl) => {
+                  {playlists.map((pl) => {
                     const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
                     const isDropActive = sidebarDropTargetId === pl.id;
+                    const isReorderTarget = sidebarReorderTargetId === pl.id;
                     return (
                       <button
                         key={pl.id}
                         type="button"
+                        draggable
                         data-testid={`sidebar-playlist-${pl.id}`}
+                        onDragStart={(e) => {
+                          if (e.dataTransfer.types.includes('application/x-pmusic-track')) return;
+                          setDraggedPlaylistId(e, pl.id);
+                        }}
+                        onDragEnd={() => {
+                          setSidebarReorderTargetId(null);
+                          clearDraggedPlaylistId();
+                        }}
                         onDragOver={(e) => {
                           e.preventDefault();
-                          e.dataTransfer.dropEffect = 'copy';
-                          setSidebarDropTargetId(pl.id);
+                          if (getDraggedPlaylistId() || e.dataTransfer.types.includes(PLAYLIST_DRAG_MIME)) {
+                            e.dataTransfer.dropEffect = 'move';
+                            setSidebarReorderTargetId(pl.id);
+                            if (sidebarDropTargetId === pl.id) setSidebarDropTargetId(null);
+                          } else {
+                            e.dataTransfer.dropEffect = 'copy';
+                            setSidebarDropTargetId(pl.id);
+                          }
                         }}
                         onDragLeave={() => {
                           if (sidebarDropTargetId === pl.id) setSidebarDropTargetId(null);
+                          if (sidebarReorderTargetId === pl.id) setSidebarReorderTargetId(null);
                         }}
                         onDrop={(e) => {
                           e.preventDefault();
                           setSidebarDropTargetId(null);
-                          const dropped = readTrackFromDropEvent(e);
-                          if (dropped) void addTrackToPlaylist(pl.id, dropped);
+                          setSidebarReorderTargetId(null);
+                          const srcPlId = readDraggedPlaylistId(e);
+                          if (srcPlId) {
+                            clearDraggedPlaylistId();
+                            if (srcPlId !== pl.id) reorderPlaylists(srcPlId, pl.id);
+                            return;
+                          }
+                          const dropped = readTracksFromDropEvent(e);
+                          if (dropped.length > 0) void addTracksToPlaylistBatch(pl.id, dropped);
                         }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           e.stopPropagation();
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
-                        onClick={() => startNavTransition(() => openLocalPlaylistDetail(pl.id))}
+                        onClick={() => openLocalPlaylistDetail(pl.id)}
                         className={`flex w-full items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-all ${
-                          isDropActive
-                            ? 'pm-active-row ring-2 ring-[var(--pm-accent-primary)]'
-                            : 'pm-hover'
+                          isReorderTarget
+                            ? 'border-t-2 border-[var(--pm-accent-primary)] pm-hover'
+                            : isDropActive
+                              ? 'pm-active-row ring-2 ring-[var(--pm-accent-primary)]'
+                              : 'pm-hover'
                         }`}
                       >
                         <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-[7px]">
@@ -2355,7 +2477,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           e.stopPropagation();
                           openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                         }}
-                        onClick={() => startNavTransition(() => openSharedPlaylistDetail(sp.id))}
+                        onClick={() => openSharedPlaylistDetail(sp.id)}
                         className="pm-hover flex w-full items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-all"
                       >
                         <div className="relative h-8 w-8 shrink-0 overflow-hidden rounded-[7px]">
@@ -2391,11 +2513,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     onDragLeave={() => {
                       if (sidebarDropTargetId === 'liked') setSidebarDropTargetId(null);
                     }}
-                    onDrop={(e) => {
+                    onDrop={async (e) => {
                       e.preventDefault();
                       setSidebarDropTargetId(null);
-                      const dropped = readTrackFromDropEvent(e);
-                      if (dropped) void likeTrackIfNeeded(dropped);
+                      const dropped = readTracksFromDropEvent(e);
+                      for (const tr of dropped) {
+                        await likeTrackIfNeeded(tr);
+                      }
                     }}
                     onClick={() => {
                       setActiveTab('Biblioteca');
@@ -2512,7 +2636,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               isFullBleedHeroView ? 'pt-0' : 'pt-3'
             }`}
           >
-            <div key={viewTransitionKey} className="pm-view-transition">
+            <div key={panelMountKey} className="pm-view-transition">
               {activeDetailView ? (
                 <DetailViewPanel />
               ) : (
@@ -2535,13 +2659,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             data-testid="main-content-frame"
             className="pm-canvas relative h-full min-w-0 flex-1 overflow-hidden rounded-[20px]"
           >
-            {isNavPending && (
-              <div
-                aria-hidden="true"
-                data-testid="nav-pending-bar"
-                className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] animate-pulse bg-white/55"
-              />
-            )}
             <main
               ref={mainScrollRef}
               data-surface="content"
@@ -2554,7 +2671,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               }
             >
               <div
-                key={viewTransitionKey}
+                key={panelMountKey}
                 className={
                   isDesktopChatView
                     ? 'pm-view-transition flex h-full min-h-0 flex-col'
@@ -2815,32 +2932,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   </button>
                 </div>
               </>
-            )}
-
-            {/* DJ Live Transition Preview Card */}
-            {djMode.enabled && activeTransitionPlan && (
-              <div className="pm-surface-card rounded-[12px] border border-white/15 p-3 text-xs">
-                <div className="flex items-center justify-between font-bold pm-text-primary">
-                  <span className="flex items-center gap-1.5">
-                    <Radio className="h-3.5 w-3.5 text-emerald-400" />
-                    <span>
-                      {isTransitioning
-                        ? 'Mezclando en vivo…'
-                        : djCueCountdownSec !== null && djCueCountdownSec > 0
-                          ? `Mezcla DJ en ${djCueCountdownSec}s`
-                          : 'Mezcla lista'}
-                    </span>
-                  </span>
-                  <span className="tabular-nums text-[11px] pm-text-secondary">
-                    {currentBpm ?? 120} BPM
-                  </span>
-                </div>
-                <div className="mt-1 text-[11px] pm-text-secondary">
-                  {activeTransitionPlan.choreography?.summary ??
-                    `${activeTransitionPlan.transitionBars} compases (${activeTransitionPlan.transitionDurationSec}s) · ${Math.round(activeTransitionPlan.compatibilityScore * 100)}% fit`}
-                </div>
-                {isTransitioning && <SidebarDjTransitionBar />}
-              </div>
             )}
 
             {/* Next in Queue Preview with Spotify-style Live Jam Queue + Drag Reorder + Quick Song Search */}
@@ -3883,22 +3974,20 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   aria-expanded={islandMenuOpen}
                   onClick={() => setIslandMenuOpen((v) => !v)}
                   className={`pm-pressable relative inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
-                    islandMenuOpen || djMode.enabled || eqSheetOpen || Boolean(remoteControlledDeviceId)
+                    islandMenuOpen || eqSheetOpen || Boolean(remoteControlledDeviceId)
                       ? 'bg-white/[0.16] pm-text-primary'
                       : 'pm-text-secondary hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)]'
                   }`}
                 >
                   <MoreHorizontal className="h-4 w-4" />
-                  {(djMode.enabled || eqSheetOpen || Boolean(remoteControlledDeviceId)) && (
+                  {(eqSheetOpen || Boolean(remoteControlledDeviceId)) && (
                     <span
                       aria-hidden="true"
                       className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full"
                       style={{
                         backgroundColor: remoteControlledDeviceId
                           ? '#34D399'
-                          : djMode.enabled
-                            ? '#C084FC'
-                            : 'var(--pm-accent-primary)',
+                          : 'var(--pm-accent-primary)',
                       }}
                     />
                   )}
@@ -3924,33 +4013,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       <span className="text-[11px] font-bold uppercase tracking-wider pm-text-tertiary">
                         Efectos y controles
                       </span>
-                      {djMode.enabled && (
-                        <span className="rounded-full bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold text-purple-300">
-                          DJ Activo
-                        </span>
-                      )}
                     </div>
                     <div className="grid grid-cols-2 gap-1.5">
-                      <button
-                        type="button"
-                        data-testid="island-effect-dj"
-                        onClick={() => {
-                          setIslandMenuOpen(false);
-                          setDjPopoverOpen(!djPopoverOpen);
-                        }}
-                        className={`pm-pressable flex flex-col items-start gap-1 rounded-[14px] px-3 py-2.5 text-left transition-colors ${
-                          djMode.enabled || djPopoverOpen
-                            ? 'bg-purple-500/20 text-purple-200 ring-1 ring-purple-400/35'
-                            : 'bg-white/[0.06] pm-text-secondary hover:bg-white/[0.12] hover:text-[var(--pm-text-primary)]'
-                        }`}
-                      >
-                        <Disc3 className={`h-4 w-4 ${djMode.enabled ? 'text-purple-400' : ''}`} />
-                        <span className="text-[12px] font-semibold pm-text-primary">Sesión DJ</span>
-                        <span className="text-[10px] pm-text-tertiary">
-                          {djMode.enabled ? 'Mezcla automática' : 'AutoMix'}
-                        </span>
-                      </button>
-
                       <button
                         type="button"
                         data-testid="island-effect-eq"
@@ -4051,7 +4115,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               <button
                 type="button"
                 data-testid="dock-eq-btn"
-                title="Estudio de audio, EQ y DJ"
+                title="Estudio de audio y EQ"
                 aria-label="Estudio de audio y ecualizador"
                 aria-pressed={eqSheetOpen || djPopoverOpen}
                 onClick={() => setEqSheetOpen(!(eqSheetOpen || djPopoverOpen))}
@@ -4386,7 +4450,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  onClick={() => startNavTransition(() => setActiveTab(item.id))}
+                  onClick={() => setActiveTab(item.id)}
                   className={`pm-pressable flex flex-col items-center justify-center rounded-[16px] py-1.5 text-xs font-bold transition-all duration-200 ${
                     active
                       ? 'pm-btn-primary scale-[1.03] shadow-sm'
@@ -4472,6 +4536,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         </Suspense>
       )}
       <AppToast />
+      <MultiSelectFloatingBar />
     </div>
   );
 };

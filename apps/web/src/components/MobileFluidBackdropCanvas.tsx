@@ -6,6 +6,7 @@ import {
   prebakeMobileBackdrop,
   registerBackdropCleanupHook,
 } from '../utils/cover-color.ts';
+import { getLiveAnalyserData } from '../store/usePMusicStore.ts';
 
 interface MobileFluidBackdropCanvasProps {
   coverUrl: string;
@@ -591,11 +592,21 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
         }
       };
 
+      let smoothedEnergy = 0;
       const drawFrame = (now: number) => {
         const dt = Math.min(0.08, Math.max(0, (now - lastTick) / 1000));
         lastTick = now;
         if (motionRef.current) {
-          phaseRef.current += dt;
+          let rawRms = 0;
+          try {
+            rawRms = getLiveAnalyserData()?.rmsLevel ?? 0;
+          } catch {
+            rawRms = 0;
+          }
+          smoothedEnergy = smoothedEnergy * 0.94 + Math.min(1, rawRms * 1.4) * 0.06;
+          // Much calmer ambient drift synced softly to song energy (0.22 idle -> ~0.58 on beat)
+          const speedMult = 0.22 + smoothedEnergy * 0.36;
+          phaseRef.current += dt * speedMult;
         }
         const t = phaseRef.current;
 

@@ -153,6 +153,7 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
   const guestChannelRef = useRef<any>(null);
   const guestClockOffsetMsRef = useRef<number>(0);
   const guestLastSeqRef = useRef<number>(-1);
+  const guestLastBroadcastMsRef = useRef<number>(0);
   const guestPendingGuardRef = useRef<{ expectedPlaying?: boolean; untilMs: number } | null>(null);
   const guestClientIdRef = useRef<string>(`pg_${Math.random().toString(36).slice(2, 10)}`);
 
@@ -185,6 +186,13 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           fetchPublicJamRequests(cleanCode),
         ]);
         if (!active) return;
+        if (s && guestLastBroadcastMsRef.current > 0) {
+          const dbTs = Date.parse(s.updatedAt || '');
+          if (Number.isFinite(dbTs) && dbTs + 1200 < guestLastBroadcastMsRef.current) {
+            setRequests(r);
+            return;
+          }
+        }
         const guard = guestPendingGuardRef.current;
         const nowMs = Date.now();
         if (s && guard && nowMs < guard.untilMs && typeof guard.expectedPlaying === 'boolean') {
@@ -195,6 +203,7 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
         }
         setRequests(r);
       } catch {
+        // Keep current active Jam session alive across transient network errors
         if (!active) return;
       } finally {
         if (active) setLoading(false);
@@ -221,7 +230,7 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
       sb = getAnonSupabaseClient();
       channel = sb
         .channel(`pmusic-jam-room:${cleanCode}`, {
-          config: { broadcast: { self: false, ack: false } },
+          config: { broadcast: { self: false, ack: true } },
         })
         .on(
           'postgres_changes',
@@ -239,6 +248,7 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           if (Number.isFinite(seq) && seq > 0 && seq <= guestLastSeqRef.current) return;
           if (Number.isFinite(seq) && seq > 0) guestLastSeqRef.current = seq;
           const nowMs = Date.now();
+          guestLastBroadcastMsRef.current = nowMs;
           const guard = guestPendingGuardRef.current;
           if (
             guard &&
@@ -336,15 +346,25 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
     const nextSrc = `/api/stream/${encodeURIComponent(tr.id)}?title=${encodeURIComponent(tr.title)}&artist=${encodeURIComponent(artist)}&durationSec=${Math.max(30, Math.round(tr.durationSec || 180))}`;
     if (audio.dataset.trackId !== tr.id) {
       audio.dataset.trackId = tr.id;
+      const loadStartWall = Date.now();
+      const targetAtLoadStart = syncedPosSec;
       audio.src = nextSrc;
-      try {
-        audio.currentTime = syncedPosSec;
-      } catch {
-        // ignore
-      }
+      const syncInitialPos = () => {
+        const loadLagSec = session.isPlaying ? Math.max(0, (Date.now() - loadStartWall) / 1000) : 0;
+        const compensated = Math.min(Math.max(1, tr.durationSec || 9999), targetAtLoadStart + loadLagSec);
+        try {
+          audio.currentTime = compensated;
+        } catch {
+          // ignore
+        }
+        if (session.isPlaying) {
+          void audio.play?.().catch(() => {});
+        }
+      };
+      audio.addEventListener('loadedmetadata', syncInitialPos, { once: true });
     }
     if (session.isPlaying) {
-      if (Math.abs((audio.currentTime || 0) - syncedPosSec) > 0.65) {
+      if (audio.readyState >= 1 && Math.abs((audio.currentTime || 0) - syncedPosSec) > 0.28) {
         try {
           audio.currentTime = syncedPosSec;
         } catch {
@@ -1006,7 +1026,21 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           aria-label={allowGuestPlayback ? 'Canción anterior' : 'Anterior bloqueado'}
           onClick={() => {
             if (!allowGuestPlayback) return;
-            void submitPublicJamPlaybackOp(cleanCode, guestName.trim() || 'Invitado', 'prev');
+            const cmdId = `${guestClientIdRef.current}_${Date.now()}`;
+            try {
+              void guestChannelRef.current?.send?.({
+                type: 'broadcast',
+                event: 'jam_cmd',
+                payload: {
+                  cmdId,
+                  guestName: guestName.trim() || 'Invitado',
+                  op: 'prev',
+                },
+              });
+            } catch {
+              // ignore
+            }
+            void submitPublicJamPlaybackOp(cleanCode, guestName.trim() || 'Invitado', 'prev', undefined, `__cmd__${cmdId}`);
             setFeedback('Anterior solicitada en la Jam');
           }}
           className={`flex h-11 w-11 items-center justify-center ${
@@ -1700,19 +1734,6 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
                       </div>
                     ))}
                   </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-white/10 pt-2.5">
-                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold">
-                    <Disc3 className="h-3.5 w-3.5" /> Modo Sesión DJ
-                  </div>
-                  <PMusicSwitch
-                    variant="hud"
-                    checked={Boolean(syncMeta?.djEnabled)}
-                    disabled
-                    ariaLabel="Modo Sesión DJ (solo el jefe de la Jam)"
-                    onChange={() => {}}
-                  />
                 </div>
               </div>
             </section>

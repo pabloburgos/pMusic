@@ -1,5 +1,8 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
+import { Check } from 'lucide-react';
 import type { AudioPlaybackQualityInfo } from '@pmusic/core';
+import { useShallow } from 'zustand/react/shallow';
+import { usePMusicStore } from '../store/usePMusicStore.ts';
 
 export interface AudioQualityBadgeProps {
   quality: AudioPlaybackQualityInfo | null;
@@ -13,13 +16,43 @@ function formatSampleRateKhz(hz?: number): string {
   return Number.isInteger(khz) ? `${khz} kHz` : `${khz.toFixed(1)} kHz`;
 }
 
+const QUALITY_OPTIONS: ReadonlyArray<{
+  id: 'high' | 'medium' | 'low';
+  short: string;
+  label: string;
+  desc: string;
+}> = [
+  { id: 'high', short: 'MAX / FLAC', label: 'Máxima / FLAC', desc: 'Hi-Res o mejor calidad' },
+  { id: 'medium', short: 'Alta', label: 'Alta (Estándar)', desc: 'Balance perfecto' },
+  { id: 'low', short: 'Ahorro', label: 'Ahorro de datos', desc: 'Bajo consumo móvil' },
+];
+
 /**
- * Tidal-style quality tag: tiny outlined rounded tag showing only "MAX" (Hi-Res FLAC),
- * "HiFi" (Lossless FLAC) or "HQ" (lossy). All details live in the hover tooltip.
+ * Pro frameless quality indicator (MAX / HiFi / HQ) with hover/click details & instant quality switcher.
  */
 export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
   ({ quality, align = 'left' }) => {
-    const [hovered, setHovered] = useState(false);
+    const [open, setOpen] = useState(false);
+    const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const { streamQuality, setStreamQuality } = usePMusicStore(
+      useShallow((s) => ({
+        streamQuality: s.streamQuality,
+        setStreamQuality: s.setStreamQuality,
+      }))
+    );
+
+    const openMenu = () => {
+      if (closeTimerRef.current) {
+        clearTimeout(closeTimerRef.current);
+        closeTimerRef.current = null;
+      }
+      setOpen(true);
+    };
+
+    const scheduleClose = () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = setTimeout(() => setOpen(false), 160);
+    };
 
     const eff: AudioPlaybackQualityInfo = quality ?? {
       tier: 'high',
@@ -35,7 +68,7 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
     const isFlac = isHires || isLossless;
 
     const tag = isHires ? 'MAX' : isLossless ? 'HiFi' : 'HQ';
-    const accent = isHires ? '#FFD432' : isLossless ? '#33FFEE' : '#A1A1AA';
+    const accent = isHires ? '#FFD432' : isLossless ? '#33FFEE' : '#B4B4BE';
 
     const headline = isHires
       ? 'FLAC Hi-Res · Sin pérdida'
@@ -70,31 +103,53 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
     return (
       <div
         className="pm-dock-interactive relative inline-flex shrink-0 items-center"
-        onMouseEnter={() => setHovered(true)}
-        onMouseLeave={() => setHovered(false)}
+        onMouseEnter={openMenu}
+        onMouseLeave={scheduleClose}
       >
         <button
           type="button"
           data-testid="audio-quality-badge"
           aria-label={`${headline}. ${specsLine}`}
-          onFocus={() => setHovered(true)}
-          onBlur={() => setHovered(false)}
-          style={{ color: accent, borderColor: accent }}
-          className="inline-flex h-[18px] items-center justify-center rounded-[4px] border px-1 text-[9.5px] font-black leading-none tracking-[0.02em] transition-transform duration-150 hover:scale-110 active:scale-95"
+          aria-expanded={open}
+          onClick={() => setOpen((v) => !v)}
+          style={{
+            color: accent,
+            textShadow: isHires
+              ? '0 0 12px rgba(255, 212, 50, 0.4)'
+              : isLossless
+                ? '0 0 10px rgba(51, 255, 238, 0.35)'
+                : undefined,
+          }}
+          className="inline-flex h-6 items-center gap-1 px-1.5 text-[10.5px] font-black uppercase leading-none tracking-[0.06em] opacity-90 transition-all duration-150 hover:scale-105 hover:opacity-100 active:scale-95"
         >
-          {tag}
+          <span aria-hidden="true" className="inline-flex items-end gap-[1.5px] h-2.5">
+            <span
+              className="w-[1.5px] rounded-full"
+              style={{ height: '4px', background: accent, opacity: 0.7 }}
+            />
+            <span
+              className="w-[1.5px] rounded-full"
+              style={{ height: '7px', background: accent, opacity: 0.88 }}
+            />
+            <span
+              className="w-[1.5px] rounded-full"
+              style={{ height: isFlac ? '10px' : '6px', background: accent }}
+            />
+          </span>
+          <span>{tag}</span>
         </button>
 
-        <div
-          role="tooltip"
-          data-testid={hovered ? 'audio-quality-tooltip' : undefined}
-          aria-hidden={!hovered}
-          className={`pm-glass-frosted-neutral pm-hud-dark pointer-events-none absolute bottom-[calc(100%+12px)] z-50 w-60 origin-bottom rounded-[14px] border border-white/15 p-3 text-left shadow-[0_18px_48px_rgba(0,0,0,0.82)] transition-all duration-200 ${
-            align === 'right' ? 'right-0' : 'left-0'
-          } ${hovered ? 'translate-y-0 scale-100 opacity-100' : 'translate-y-1.5 scale-95 opacity-0'}`}
-        >
-          {hovered && (
-            <>
+        {open && (
+          <div
+            role="dialog"
+            data-testid="audio-quality-tooltip"
+            onMouseEnter={openMenu}
+            onMouseLeave={scheduleClose}
+            className={`pm-glass-frosted-neutral pm-hud-dark absolute bottom-full pb-2 z-50 w-64 origin-bottom ${
+              align === 'right' ? 'right-0' : 'left-0'
+            }`}
+          >
+            <div className="pm-modal-pop rounded-[14px] border border-white/15 bg-[#0e0e13]/95 p-3 text-left shadow-[0_18px_48px_rgba(0,0,0,0.86)] backdrop-blur-xl">
               <div className="flex items-center gap-2 text-[12px] font-bold text-white">
                 <span
                   className="h-2 w-2 shrink-0 rounded-full"
@@ -102,10 +157,10 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
                 />
                 <span className="truncate">{headline}</span>
               </div>
-              <div className="mt-1.5 text-[11.5px] font-semibold tabular-nums text-white/85">
+              <div className="mt-1 text-[11px] font-semibold tabular-nums text-white/80">
                 {specsLine}
               </div>
-              <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[10.5px] text-white/60">
+              <div className="mt-2 flex items-center justify-between gap-2 border-t border-white/10 pt-2 text-[10.5px] text-white/55">
                 <span>{sourceLabel}</span>
                 {eff.fileName && (
                   <span className="max-w-[90px] truncate font-mono text-[9.5px] text-white/45">
@@ -113,9 +168,42 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
                   </span>
                 )}
               </div>
-            </>
-          )}
-        </div>
+
+              <div className="mt-2.5 border-t border-white/10 pt-2">
+                <div className="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-white/45">
+                  Cambiar calidad al instante
+                </div>
+                <div className="space-y-1">
+                  {QUALITY_OPTIONS.map((opt) => {
+                    const active =
+                      streamQuality === opt.id || (streamQuality === 'auto' && opt.id === 'high');
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setStreamQuality(opt.id);
+                          setOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg px-2 py-1.5 text-left transition-colors ${
+                          active
+                            ? 'bg-white/15 text-white'
+                            : 'text-white/75 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        <div>
+                          <div className="text-[11.5px] font-semibold leading-tight">{opt.label}</div>
+                          <div className="text-[10px] text-white/45">{opt.desc}</div>
+                        </div>
+                        {active && <Check className="h-3.5 w-3.5 shrink-0 text-emerald-400" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

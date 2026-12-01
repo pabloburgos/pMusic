@@ -492,13 +492,24 @@ export async function listFriendships(
   client: SupabaseClient,
   myUserId: string
 ): Promise<FriendRecord[]> {
+  try {
+    const sessRes = await client.auth.getSession();
+    if (!sessRes.data?.session?.access_token) {
+      await client.auth.refreshSession().catch(() => {});
+    }
+  } catch {
+    // proceed to query
+  }
   const { data, error } = await client
     .from('friendships')
     .select('id,requester_id,addressee_id,status')
     .or(`requester_id.eq.${myUserId},addressee_id.eq.${myUserId}`)
     .neq('status', 'declined')
     .order('updated_at', { ascending: false });
-  if (error || !Array.isArray(data) || data.length === 0) return [];
+  if (error) {
+    throw new Error(formatSocialError(error, 'Error cargando amigos'));
+  }
+  if (!Array.isArray(data) || data.length === 0) return [];
 
   const otherIds = Array.from(
     new Set(
@@ -1220,6 +1231,7 @@ export async function createJamSession(
     queue: Track[];
     isPlaying: boolean;
     allowGuestDirectAdd: boolean;
+    allowGuestPlaybackControls?: boolean;
     maxRequestsPerGuest: number;
   }
 ): Promise<JamSessionRecord> {
@@ -1234,6 +1246,7 @@ export async function createJamSession(
       queue: input.queue.slice(0, 40),
       is_playing: input.isPlaying,
       allow_guest_direct_add: input.allowGuestDirectAdd,
+      allow_guest_playback_controls: input.allowGuestPlaybackControls ?? false,
       max_requests_per_guest: input.maxRequestsPerGuest,
       active: true,
     })
@@ -1269,6 +1282,7 @@ export async function updateJamSessionState(
     queue: Track[];
     isPlaying: boolean;
     allowGuestDirectAdd: boolean;
+    allowGuestPlaybackControls: boolean;
     maxRequestsPerGuest: number;
     active: boolean;
   }>
@@ -1279,6 +1293,9 @@ export async function updateJamSessionState(
   if (patch.isPlaying !== undefined) payload.is_playing = patch.isPlaying;
   if (patch.allowGuestDirectAdd !== undefined) {
     payload.allow_guest_direct_add = patch.allowGuestDirectAdd;
+  }
+  if (patch.allowGuestPlaybackControls !== undefined) {
+    payload.allow_guest_playback_controls = patch.allowGuestPlaybackControls;
   }
   if (patch.maxRequestsPerGuest !== undefined) {
     payload.max_requests_per_guest = patch.maxRequestsPerGuest;
@@ -1318,7 +1335,10 @@ export async function fetchPublicJamSession(code: string): Promise<JamSessionRec
     .eq('code', code.toUpperCase())
     .eq('active', true)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) {
+    throw new Error(formatSocialError(error, 'Error de red al consultar la Jam'));
+  }
+  if (!data) return null;
   return mapJamRow(data);
 }
 

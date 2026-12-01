@@ -1063,6 +1063,127 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
   }
 
+  /**
+   * Seamlessly reloads the current track (e.g. after switching audio quality)
+   * on the inactive deck at the exact playback position and swaps with a quick fade.
+   */
+  public async reloadCurrentTrackSeamless(
+    track: Track,
+    startSec: number,
+    resumePlaying: boolean
+  ): Promise<void> {
+    this.unlockAudioContext();
+    await this.init();
+    this.cancelActiveTransition();
+    const loadGen = ++this.loadGeneration;
+    const oldDeckId = this.activeDeck;
+    const newDeckId = this.getInactiveDeckId();
+    const oldDeck = this.getDeck(oldDeckId);
+    const newDeck = this.getDeck(newDeckId);
+
+    const streamUrl = await this.resolveStreamUrlFn(track);
+    if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+
+    const targetPos = Math.max(
+      0,
+      Number.isFinite(startSec)
+        ? startSec
+        : Number.isFinite(oldDeck.audio.currentTime)
+          ? oldDeck.audio.currentTime
+          : this.positionSec
+    );
+
+    newDeck.track = track;
+    this.resetDeckDsp(newDeck, 0);
+    newDeck.audio.crossOrigin = 'anonymous';
+    newDeck.audio.src = streamUrl;
+    newDeck.audio.playbackRate = this.playbackRate;
+    newDeck.audio.preservesPitch = this.preservesPitch;
+
+    await new Promise<void>((resolveReady) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(safety);
+        resolveReady();
+      };
+      const safety = setTimeout(done, 4500);
+      const applyPosAndFinish = () => {
+        try {
+          const liveNow =
+            resumePlaying && oldDeck.audio.currentTime > 0
+              ? oldDeck.audio.currentTime
+              : targetPos;
+          newDeck.audio.currentTime = Math.max(0, liveNow);
+        } catch {
+          // ignore
+        }
+      };
+      if (newDeck.audio.readyState >= 2) {
+        applyPosAndFinish();
+        done();
+        return;
+      }
+      newDeck.audio.addEventListener(
+        'loadedmetadata',
+        () => {
+          applyPosAndFinish();
+        },
+        { once: true }
+      );
+      newDeck.audio.addEventListener('canplay', done, { once: true });
+      newDeck.audio.addEventListener('error', done, { once: true });
+      try {
+        newDeck.audio.load();
+      } catch {
+        done();
+      }
+    });
+
+    if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+
+    const finalPos =
+      resumePlaying && oldDeck.audio.currentTime > 0 ? oldDeck.audio.currentTime : targetPos;
+    try {
+      newDeck.audio.currentTime = Math.max(0, finalPos);
+    } catch {
+      // ignore
+    }
+
+    if (resumePlaying) {
+      try {
+        await newDeck.audio.play();
+      } catch {
+        // ignore autoplay errors
+      }
+    }
+
+    // Quick 140ms gain handoff so switching quality is seamless
+    const nowCtx = this.audioCtx?.currentTime ?? 0;
+    if (this.audioCtx && newDeck.gainNode && oldDeck.gainNode) {
+      newDeck.gainNode.gain.setValueAtTime(0, nowCtx);
+      newDeck.gainNode.gain.linearRampToValueAtTime(1, nowCtx + 0.14);
+      oldDeck.gainNode.gain.setValueAtTime(oldDeck.gainNode.gain.value, nowCtx);
+      oldDeck.gainNode.gain.linearRampToValueAtTime(0, nowCtx + 0.14);
+    } else {
+      newDeck.audio.volume = this.volume;
+    }
+
+    this.activeDeck = newDeckId;
+    this.positionSec = Math.max(0, finalPos);
+    this.isPlaying = resumePlaying && !newDeck.audio.paused;
+    this.isBuffering = false;
+    this.emitState();
+
+    setTimeout(() => {
+      if (this.activeDeck === newDeckId) {
+        oldDeck.audio.pause();
+        this.resetDeckDsp(oldDeck, 0);
+      }
+    }, 160);
+  }
+
   public async preloadNextDeck(track: Track, startSec = 0): Promise<void> {
     await this.init();
     const nextDeck = this.getDeck(this.getInactiveDeckId());

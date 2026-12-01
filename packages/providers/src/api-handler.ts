@@ -48,6 +48,54 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
   const deezerCatalog = new DeezerCatalog();
   const streamResolver = new AudioStreamResolver(deezerCatalog);
   const importer = new PlaylistImporter({ musicProvider: provider });
+
+  // Fast Drive FLAC redirect + progressive disk LRU cache (eliminates ~2s load & seek stalls)
+  const driveRedirectCache = new Map<
+    string,
+    { finalUrl: string; contentType: string; totalSize: number; expiresAt: number }
+  >();
+  const driveDiskCache = new Map<
+    string,
+    { filePath: string; totalSize: number; contentType: string; lastAccessAt: number; sizeBytes: number }
+  >();
+  const driveCacheInFlight = new Set<string>();
+  const DRIVE_DISK_CACHE_MAX_BYTES = 300 * 1024 * 1024;
+  let driveCacheDirResolved: string | null = null;
+
+  const getDriveCacheDir = async (): Promise<string> => {
+    if (driveCacheDirResolved) return driveCacheDirResolved;
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+    const { mkdirSync } = await import('node:fs');
+    const dir = join(tmpdir(), 'pmusic-flac-cache');
+    try {
+      mkdirSync(dir, { recursive: true });
+    } catch {
+      // ignore if already exists
+    }
+    driveCacheDirResolved = dir;
+    return dir;
+  };
+
+  const pruneDriveDiskCache = async (): Promise<void> => {
+    const { unlinkSync } = await import('node:fs');
+    let total = 0;
+    for (const item of driveDiskCache.values()) total += item.sizeBytes;
+    if (total <= DRIVE_DISK_CACHE_MAX_BYTES) return;
+    const entries = Array.from(driveDiskCache.entries()).sort(
+      (a, b) => a[1].lastAccessAt - b[1].lastAccessAt
+    );
+    for (const [k, item] of entries) {
+      if (total <= DRIVE_DISK_CACHE_MAX_BYTES * 0.75) break;
+      driveDiskCache.delete(k);
+      total -= item.sizeBytes;
+      try {
+        unlinkSync(item.filePath);
+      } catch {
+        // ignore
+      }
+    }
+  };
   const fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
 
   let mxmToken: string | null = null;
@@ -785,43 +833,254 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         }
         const accessToken = (urlObj.searchParams.get('accessToken') ?? '').trim();
         const apiKey = (urlObj.searchParams.get('apiKey') ?? '').trim();
-        const driveUrl = accessToken || apiKey
-          ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media` +
-            (apiKey && !accessToken ? `&key=${encodeURIComponent(apiKey)}` : '')
-          : `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
-        const upstreamHeaders: Record<string, string> = {
-          Accept: '*/*',
-          'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-        };
-        if (accessToken) {
-          upstreamHeaders.Authorization = `Bearer ${accessToken}`;
-        }
         const rangeHeader =
           typeof req.headers.range === 'string' && req.headers.range.trim()
             ? req.headers.range.trim()
             : undefined;
-        if (rangeHeader) {
-          upstreamHeaders.Range = rangeHeader;
-        }
         const isHead = (req.method ?? 'GET').toUpperCase() === 'HEAD';
-        const up = await fetchFn(driveUrl, {
-          method: isHead ? 'HEAD' : 'GET',
-          headers: upstreamHeaders,
-          redirect: 'follow',
-        });
+
+        // 1. Instant local disk cache hit (0-2ms load & instant seeks!)
+        const { createReadStream, createWriteStream, existsSync, renameSync, statSync, unlinkSync } =
+          await import('node:fs');
+        const { join } = await import('node:path');
+        const cachedDisk = driveDiskCache.get(fileId);
+        if (cachedDisk && existsSync(cachedDisk.filePath)) {
+          const fileStat = statSync(cachedDisk.filePath);
+          const total = fileStat.size;
+          if (total > 0) {
+            cachedDisk.lastAccessAt = Date.now();
+            let start = 0;
+            let end = total - 1;
+            let isPartial = false;
+            if (rangeHeader) {
+              const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader);
+              if (m) {
+                isPartial = true;
+                start = m[1] ? Math.min(total - 1, Math.max(0, parseInt(m[1], 10))) : 0;
+                end = m[2] ? Math.min(total - 1, Math.max(start, parseInt(m[2], 10))) : total - 1;
+              }
+            }
+            const chunkLen = Math.max(0, end - start + 1);
+            res.statusCode = isPartial ? 206 : 200;
+            res.setHeader('Content-Type', cachedDisk.contentType || 'audio/flac');
+            res.setHeader('Accept-Ranges', 'bytes');
+            res.setHeader('Cache-Control', 'private, max-age=3600');
+            if (isPartial) {
+              res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+            }
+            res.setHeader('Content-Length', chunkLen);
+            if (isHead) {
+              res.end();
+              return true;
+            }
+            const rs = createReadStream(cachedDisk.filePath, { start, end });
+            req.once('close', () => rs.destroy());
+            res.once('close', () => rs.destroy());
+            rs.pipe(res);
+            return true;
+          }
+        }
+
+        // 2. Resolve signed CDN URL using 10-min redirect cache (avoids 1-2s Drive redirect on seeks)
+        const baseDriveUrl =
+          accessToken || apiKey
+            ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media` +
+              (apiKey && !accessToken ? `&key=${encodeURIComponent(apiKey)}` : '')
+            : `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+
+        const ua =
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+        const redirectKey = `${fileId}:${apiKey ? apiKey.slice(-6) : accessToken ? 'tok' : 'pub'}`;
+        const cachedRedirect = driveRedirectCache.get(redirectKey);
+        let targetUrl =
+          cachedRedirect && cachedRedirect.expiresAt > Date.now()
+            ? cachedRedirect.finalUrl
+            : baseDriveUrl;
+
+        const buildHeadersForUrl = (urlStr: string, reqRange?: string): Record<string, string> => {
+          const h: Record<string, string> = { Accept: '*/*', 'User-Agent': ua };
+          if (accessToken && urlStr.includes('googleapis.com')) {
+            h.Authorization = `Bearer ${accessToken}`;
+          }
+          if (reqRange) h.Range = reqRange;
+          return h;
+        };
+
+        const ac = new AbortController();
+        const abortUpstream = () => {
+          try {
+            ac.abort();
+          } catch {
+            // ignore
+          }
+        };
+        req.once('close', abortUpstream);
+        res.once('close', abortUpstream);
+
+        const fetchFollowingAndCachingRedirect = async (
+          startUrl: string,
+          method: 'HEAD' | 'GET',
+          reqRange?: string
+        ): Promise<Response> => {
+          let currentUrl = startUrl;
+          for (let hop = 0; hop < 5; hop++) {
+            const resp = await fetchFn(currentUrl, {
+              method,
+              headers: buildHeadersForUrl(currentUrl, reqRange),
+              redirect: 'manual',
+              signal: ac.signal,
+            });
+            if (
+              (resp.status === 301 ||
+                resp.status === 302 ||
+                resp.status === 303 ||
+                resp.status === 307 ||
+                resp.status === 308) &&
+              resp.headers.get('location')
+            ) {
+              const loc = new URL(resp.headers.get('location')!, currentUrl).toString();
+              try {
+                await resp.body?.cancel();
+              } catch {
+                // ignore
+              }
+              currentUrl = loc;
+              if (!loc.includes('googleapis.com') && !loc.includes('accounts.google.com')) {
+                driveRedirectCache.set(redirectKey, {
+                  finalUrl: loc,
+                  contentType: 'audio/flac',
+                  totalSize: 0,
+                  expiresAt: Date.now() + 10 * 60 * 1000,
+                });
+              }
+              continue;
+            }
+            return resp;
+          }
+          return fetchFn(currentUrl, {
+            method,
+            headers: buildHeadersForUrl(currentUrl, reqRange),
+            redirect: 'follow',
+            signal: ac.signal,
+          });
+        };
+
+        let up: Response;
+        try {
+          up = await fetchFollowingAndCachingRedirect(
+            targetUrl,
+            isHead ? 'HEAD' : 'GET',
+            rangeHeader
+          );
+          if ((up.status === 401 || up.status === 403 || up.status === 410) && targetUrl !== baseDriveUrl) {
+            driveRedirectCache.delete(redirectKey);
+            targetUrl = baseDriveUrl;
+            up = await fetchFollowingAndCachingRedirect(
+              baseDriveUrl,
+              isHead ? 'HEAD' : 'GET',
+              rangeHeader
+            );
+          }
+        } catch (err) {
+          if (ac.signal.aborted) return true;
+          sendJson(res, 502, { error: err instanceof Error ? err.message : 'Error Google Drive' });
+          return true;
+        }
+
         if (!up.ok && up.status !== 206) {
           const errStatus = up.status === 401 || up.status === 403 || up.status === 404 ? up.status : 502;
           sendJson(res, errStatus, { error: `Google Drive HTTP ${up.status}` });
           return true;
         }
-        res.statusCode = up.status === 206 ? 206 : 200;
-        const cType = up.headers.get('content-type') || 'audio/flac';
+
+        const cTypeRaw = up.headers.get('content-type') || 'audio/flac';
+        const cType = cTypeRaw.startsWith('application/') ? 'audio/flac' : cTypeRaw;
         const cRange = up.headers.get('content-range');
         const cLen = up.headers.get('content-length');
-        res.setHeader('Content-Type', cType.startsWith('application/') ? 'audio/flac' : cType);
+
+        // Start background full-file cache so subsequent seeks & replays are 0ms from disk
+        const finalCachedUrl = driveRedirectCache.get(redirectKey)?.finalUrl ?? baseDriveUrl;
+        if (!driveCacheInFlight.has(fileId) && !driveDiskCache.has(fileId)) {
+          driveCacheInFlight.add(fileId);
+          void (async () => {
+            try {
+              const dir = await getDriveCacheDir();
+              const finalPath = join(dir, `${fileId}.flac`);
+              const tmpPath = join(dir, `${fileId}.${Date.now()}.part`);
+              if (existsSync(finalPath) && statSync(finalPath).size > 32_768) {
+                const st = statSync(finalPath);
+                driveDiskCache.set(fileId, {
+                  filePath: finalPath,
+                  totalSize: st.size,
+                  contentType: cType,
+                  lastAccessAt: Date.now(),
+                  sizeBytes: st.size,
+                });
+                return;
+              }
+              const bgRes = await fetchFn(finalCachedUrl, {
+                method: 'GET',
+                headers: buildHeadersForUrl(finalCachedUrl),
+                redirect: 'follow',
+              });
+              if (!bgRes.ok || !bgRes.body) return;
+              const ws = createWriteStream(tmpPath);
+              const bgReader = bgRes.body.getReader();
+              let written = 0;
+              try {
+                while (true) {
+                  const { done, value } = await bgReader.read();
+                  if (done) break;
+                  if (value) {
+                    written += value.byteLength;
+                    if (!ws.write(value)) {
+                      await new Promise<void>((r) => ws.once('drain', r));
+                    }
+                  }
+                }
+                await new Promise<void>((r, rej) => ws.end((e?: Error | null) => (e ? rej(e) : r())));
+                if (written > 32_768) {
+                  try {
+                    if (existsSync(finalPath)) unlinkSync(finalPath);
+                  } catch {
+                    // ignore
+                  }
+                  renameSync(tmpPath, finalPath);
+                  driveDiskCache.set(fileId, {
+                    filePath: finalPath,
+                    totalSize: written,
+                    contentType: cType,
+                    lastAccessAt: Date.now(),
+                    sizeBytes: written,
+                  });
+                  await pruneDriveDiskCache();
+                } else {
+                  try {
+                    unlinkSync(tmpPath);
+                  } catch {
+                    // ignore
+                  }
+                }
+              } catch {
+                ws.destroy();
+                try {
+                  unlinkSync(tmpPath);
+                } catch {
+                  // ignore
+                }
+              }
+            } catch {
+              // ignore background cache error
+            } finally {
+              driveCacheInFlight.delete(fileId);
+            }
+          })();
+        }
+
+        res.statusCode = up.status === 206 ? 206 : 200;
+        res.setHeader('Content-Type', cType);
         res.setHeader('Accept-Ranges', 'bytes');
-        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Cache-Control', 'private, max-age=3600');
         if (cRange) res.setHeader('Content-Range', cRange);
         if (cLen) res.setHeader('Content-Length', cLen);
         if (isHead || !up.body) {
@@ -830,14 +1089,32 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         }
         const reader = up.body.getReader();
         try {
-          while (true) {
+          while (!ac.signal.aborted) {
             const { done, value } = await reader.read();
             if (done) break;
-            if (value) res.write(value);
+            if (value && !ac.signal.aborted) {
+              if (!res.write(value)) {
+                await new Promise<void>((resolveDrain) => {
+                  const cleanup = () => {
+                    res.removeListener('drain', onDrain);
+                    res.removeListener('close', onDrain);
+                    resolveDrain();
+                  };
+                  const onDrain = () => cleanup();
+                  res.once('drain', onDrain);
+                  res.once('close', onDrain);
+                });
+              }
+            }
           }
-          res.end();
+          if (!res.writableEnded) res.end();
         } catch {
-          res.end();
+          try {
+            await reader.cancel();
+          } catch {
+            // ignore
+          }
+          if (!res.writableEnded) res.end();
         }
         return true;
       }

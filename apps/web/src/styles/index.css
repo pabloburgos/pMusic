@@ -1307,7 +1307,7 @@ input[type="range"].pm-eq-vertical {
 }
 
 .pm-page-enter {
-  animation: pmPageEnter 220ms var(--ease-out) both;
+  animation: pmPageEnter 90ms var(--ease-out) both;
 }
 
 @keyframes pmTabEnter {
@@ -1322,7 +1322,7 @@ input[type="range"].pm-eq-vertical {
 }
 
 .pm-tab-enter {
-  animation: pmTabEnter 210ms var(--ease-out) both;
+  animation: pmTabEnter 90ms var(--ease-out) both;
 }
 
 @keyframes pmModalPop {
@@ -2427,17 +2427,15 @@ html.pm-solid-modern .pm-mobile-glass-header {
 /* Smooth Page & Modal Spring Transitions */
 @keyframes pmViewTransitionIn {
   from {
-    opacity: 0;
-    transform: translate3d(0, 12px, 0) scale(0.992);
+    opacity: 0.72;
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 
 .pm-view-transition {
-  animation: pmViewTransitionIn 280ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: pmViewTransitionIn 90ms ease-out forwards;
 }
 
 @keyframes pmSheetSpringIn {

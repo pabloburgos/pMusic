@@ -449,12 +449,6 @@ const MobileHubPageInner: React.FC = () => {
                       icon: <Sliders className="h-4 w-4 text-amber-400" />,
                     },
                     {
-                      id: 'dj',
-                      title: 'Sesión DJ AutoMix',
-                      sub: 'Transiciones, beats y stems automáticos',
-                      icon: <Disc3 className="h-4 w-4 text-purple-400" />,
-                    },
-                    {
                       id: 'reproduccion',
                       title: 'Reproducción y Temporizador',
                       sub: 'Autoplay, velocidad y temporizador de apagado',
@@ -627,7 +621,7 @@ const MobileHubPageInner: React.FC = () => {
               type="button"
               onClick={() => {
                 handleClose();
-                void startJam();
+                void startJam().catch(() => {});
               }}
               className="pm-btn-primary pm-pressable flex w-full items-center justify-center gap-2 rounded-[16px] py-3 text-sm font-bold"
             >

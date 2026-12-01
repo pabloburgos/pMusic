@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDownAZ,
@@ -70,8 +71,9 @@ import { extractCharacteristicImageColor, type RgbTriple } from '../utils/cover-
 import {
   clearDraggedTrack,
   getDraggedSource,
-  readTrackFromDropEvent,
+  readTracksFromDropEvent,
   setDraggedTrack,
+  setDraggedTracks,
 } from '../utils/track-dnd.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
@@ -368,6 +370,8 @@ export const TrackListRow: React.FC<{
     isCurrent,
     isPlaying,
     isLiked,
+    isSelected,
+    hasAnySelection,
     dlStatus,
     isOfflineNetwork,
     playTrack,
@@ -379,6 +383,7 @@ export const TrackListRow: React.FC<{
     openTrackMenu,
     setAddToPlaylistModalTrack,
     recordPlaylistPlay,
+    selectTrackExplorer,
   } = usePMusicStore(
     useShallow((s) => {
       const cur = s.currentTrack?.id === track.id;
@@ -386,6 +391,8 @@ export const TrackListRow: React.FC<{
         isCurrent: cur,
         isPlaying: cur ? s.isPlaying : false,
         isLiked: getLikedTrackIdSet(s.likedTracks).has(track.id),
+        isSelected: s.selectedTrackIds.includes(track.id),
+        hasAnySelection: s.selectedTrackIds.length > 0,
         dlStatus: s.offlineDownloads[track.id] ?? 'idle',
         isOfflineNetwork: s.isOfflineNetwork,
         playTrack: s.playTrack,
@@ -397,6 +404,7 @@ export const TrackListRow: React.FC<{
         openTrackMenu: s.openTrackMenu,
         setAddToPlaylistModalTrack: s.setAddToPlaylistModalTrack,
         recordPlaylistPlay: s.recordPlaylistPlay,
+        selectTrackExplorer: s.selectTrackExplorer,
       };
     })
   );
@@ -424,10 +432,16 @@ export const TrackListRow: React.FC<{
     >
       <div
       role="row"
+      aria-selected={isSelected}
       data-surface="content"
       draggable
       onDragStart={(e) => {
         e.stopPropagation();
+        const stNow = usePMusicStore.getState();
+        if (stNow.selectedTrackIds.includes(track.id) && stNow.selectedTrackItems.length > 1) {
+          setDraggedTracks(e, stNow.selectedTrackItems);
+          return;
+        }
         setDraggedTrack(
           e,
           track,
@@ -465,17 +479,60 @@ export const TrackListRow: React.FC<{
         openTrackMenu(track, e.clientX, e.clientY, playlistId);
       }}
       className={`pm-hover group flex h-16 items-center justify-between gap-3 overflow-hidden rounded-[10px] px-2.5 transition-colors ${
-        isCurrent ? 'pm-active-row' : ''
+        isSelected
+          ? 'bg-white/[0.12] ring-1 ring-[var(--pm-accent-primary)]/55'
+          : isCurrent
+            ? 'pm-active-row'
+            : ''
       } ${isUnavailableOffline ? 'opacity-45' : ''} ${dragOver ? 'border-t-2 border-[var(--pm-accent-primary)] pm-active-row' : ''}`}
     >
       <div
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
         onClick={(e) => {
+          if (e.ctrlKey || e.metaKey || e.shiftKey) {
+            e.preventDefault();
+            selectTrackExplorer(track, queueContext ?? [track], {
+              ctrl: e.ctrlKey || e.metaKey,
+              shift: e.shiftKey,
+              playlistId,
+            });
+            return;
+          }
           const el = e.target as HTMLElement | null;
           if (el?.closest('button, a, [role="link"]')) return;
+          if (hasAnySelection) {
+            selectTrackExplorer(track, queueContext ?? [track], {
+              ctrl: true,
+              playlistId,
+            });
+            return;
+          }
           handleRowPlay();
         }}
       >
+        <button
+          type="button"
+          aria-label={isSelected ? `Deseleccionar ${track.title}` : `Seleccionar ${track.title}`}
+          title="Seleccionar (Ctrl+clic / Shift+clic)"
+          onClick={(e) => {
+            e.stopPropagation();
+            selectTrackExplorer(track, queueContext ?? [track], {
+              ctrl: !e.shiftKey,
+              shift: e.shiftKey,
+              playlistId,
+            });
+          }}
+          className={`hidden h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border transition-opacity md:inline-flex ${
+            isSelected
+              ? 'border-[var(--pm-accent-primary)] bg-[var(--pm-accent-primary)] text-[#070709] opacity-100'
+              : hasAnySelection
+                ? 'border-white/35 bg-white/[0.04] opacity-85 hover:border-white/70'
+                : 'border-white/30 bg-white/[0.04] opacity-0 group-hover:opacity-100 hover:border-white/70'
+          }`}
+        >
+          {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+        </button>
+
         <span
           aria-hidden="true"
           className="hidden cursor-grab pm-text-tertiary opacity-0 transition-opacity group-hover:opacity-100 md:inline-flex"
@@ -834,6 +891,113 @@ const CarouselSection: React.FC<{
   );
 };
 
+interface HeroMoreMenuState {
+  id: string;
+  top: number;
+  right: number;
+  tracks: Track[];
+  title: string;
+  playlistId: string;
+}
+
+const HeroMorePortalMenu: React.FC<{
+  menu: HeroMoreMenuState | null;
+  onClose: () => void;
+  onShufflePlay: (tracks: Track[]) => void;
+  onAddToQueue: (tracks: Track[]) => void;
+  onSaveAsPlaylist: (title: string, tracks: Track[]) => void;
+  onDownloadAll: (playlistId: string, tracks: Track[], title: string) => void;
+}> = ({ menu, onClose, onShufflePlay, onAddToQueue, onSaveAsPlaylist, onDownloadAll }) => {
+  useEffect(() => {
+    if (!menu) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menu, onClose]);
+
+  if (!menu || typeof document === 'undefined') return null;
+
+  return createPortal(
+    <>
+      <div
+        aria-hidden="true"
+        onClick={onClose}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onClose();
+        }}
+        className="fixed inset-0 z-[9998]"
+      />
+      <div
+        role="menu"
+        aria-label={`Opciones de ${menu.title}`}
+        style={{
+          top: menu.top,
+          right: menu.right,
+          width: 248,
+          background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
+        }}
+        className="pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[9999] space-y-0.5 rounded-[16px] border border-white/15 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+      >
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            if (menu.tracks.length > 0) onShufflePlay(menu.tracks);
+          }}
+          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+        >
+          <Shuffle className="h-4 w-4 text-white/75" />
+          <span>Reproducir en aleatorio</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            if (menu.tracks.length > 0) onAddToQueue(menu.tracks);
+          }}
+          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+        >
+          <ListPlus className="h-4 w-4 text-white/75" />
+          <span>Añadir a la cola</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            if (menu.tracks.length > 0) onSaveAsPlaylist(menu.title, menu.tracks);
+          }}
+          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+        >
+          <Plus className="h-4 w-4 text-emerald-400" />
+          <span>Guardar como playlist propia</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => {
+            onClose();
+            if (menu.tracks.length > 0) onDownloadAll(menu.playlistId, menu.tracks, menu.title);
+          }}
+          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+        >
+          <Download className="h-4 w-4 text-white/75" />
+          <span>Descargar offline</span>
+        </button>
+      </div>
+    </>,
+    document.body
+  );
+};
+
 export const DetailViewPanel: React.FC = React.memo(() => {
   const {
     activeDetailView,
@@ -876,6 +1040,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     cancelPlaylistDownload,
     createPlaylist,
     addTrackToPlaylist,
+    addTracksToPlaylistBatch,
+    addToQueue,
     removePlaylistDuplicates,
     reorderPlaylistTrack,
     searchTracksForPlaylist,
@@ -928,6 +1094,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       cancelPlaylistDownload: s.cancelPlaylistDownload,
       createPlaylist: s.createPlaylist,
       addTrackToPlaylist: s.addTrackToPlaylist,
+      addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
+      addToQueue: s.addToQueue,
       removePlaylistDuplicates: s.removePlaylistDuplicates,
       reorderPlaylistTrack: s.reorderPlaylistTrack,
       searchTracksForPlaylist: s.searchTracksForPlaylist,
@@ -948,7 +1116,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const [collabUserHits, setCollabUserHits] = useState<UserProfile[]>([]);
   const [searchingCollabUsers, setSearchingCollabUsers] = useState(false);
   const [addFinderOverride, setAddFinderOverride] = useState<boolean | null>(null);
-  const [heroMoreMenuId, setHeroMoreMenuId] = useState<string | null>(null);
+  const [heroMoreMenu, setHeroMoreMenu] = useState<HeroMoreMenuState | null>(null);
   const [playlistDropActive, setPlaylistDropActive] = useState(false);
   const [playlistFilterQuery, setPlaylistFilterQuery] = useState('');
   const [playlistSortMode, setPlaylistSortMode] = useState<PlaylistSortMode>('custom');
@@ -1060,25 +1228,29 @@ export const DetailViewPanel: React.FC = React.memo(() => {
 
     if (!activeHeroImageForBars) return;
     let cancelled = false;
-    void extractCharacteristicImageColor([optimizeArtworkUrl(activeHeroImageForBars, 'row')]).then(
-      (rgb) => {
-        if (cancelled || !rgb) return;
-        const luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
-        const isLightHero = luma >= 0.54;
-        setHeroBarIsLight(isLightHero);
-        if (!nowPlayingOpen) {
-          syncNativeSystemBars({
-            nowPlayingOpen: false,
-            isLightBackdrop: false,
-            transparentStatusBar: true,
-            isLightStatusBar: isLightHero,
-            themeId,
-          });
+    const colorTimer = setTimeout(() => {
+      if (cancelled) return;
+      void extractCharacteristicImageColor([optimizeArtworkUrl(activeHeroImageForBars, 'row')]).then(
+        (rgb) => {
+          if (cancelled || !rgb) return;
+          const luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+          const isLightHero = luma >= 0.54;
+          setHeroBarIsLight(isLightHero);
+          if (!nowPlayingOpen) {
+            syncNativeSystemBars({
+              nowPlayingOpen: false,
+              isLightBackdrop: false,
+              transparentStatusBar: true,
+              isLightStatusBar: isLightHero,
+              themeId,
+            });
+          }
         }
-      }
-    );
+      );
+    }, 60);
     return () => {
       cancelled = true;
+      clearTimeout(colorTimer);
     };
   }, [activeDetailView?.kind, activeHeroImageForBars, nowPlayingOpen, themeId]);
 
@@ -1182,8 +1354,28 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     setIsEditingName(false);
     setSessionSkippedIds([]);
     setRecPool([]);
-    setHeroMoreMenuId(null);
+    setHeroMoreMenu(null);
   }, [activeLocalPlaylistId, activeSharedPlaylistId]);
+
+  const openHeroMoreDropdown = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    id: string,
+    title: string,
+    tracks: Track[],
+    playlistId: string
+  ) => {
+    if (heroMoreMenu?.id === id) {
+      setHeroMoreMenu(null);
+      return;
+    }
+    const r = e.currentTarget.getBoundingClientRect();
+    const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const estH = 186;
+    const top = r.bottom + estH + 12 > winH ? Math.max(12, r.top - estH - 8) : r.bottom + 8;
+    const right = Math.max(12, Math.min(winW - 260, winW - r.right));
+    setHeroMoreMenu({ id, top, right, tracks, title, playlistId });
+  };
 
   useEffect(() => {
     if (!activeLocalPlaylistId || !activeLocalPlaylist) {
@@ -1217,30 +1409,34 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     const seedTrack =
       addedTracks.length > 0 ? addedTracks[addedTracks.length - 1] : undefined;
 
-    void fetchPlaylistRecommendations(activeLocalPlaylistId, {
-      ...(seedTrack ? { seedTrack } : {}),
-    }).then((fresh) => {
+    const recTimer = setTimeout(() => {
       if (cancelled) return;
-      if (seedTrack && isSamePlaylist && !crossedThreshold) {
-        setRecPool((prev) => {
-          const freshIds = new Set(fresh.map((f) => f.id));
-          const keptPrev = prev
-            .filter(
-              (p) =>
-                !currentIds.has(p.id) &&
-                !freshIds.has(p.id)
-            )
-            .slice(0, 2);
-          return [...fresh.slice(0, 4), ...keptPrev, ...fresh.slice(4)];
-        });
-      } else {
-        setRecPool(fresh);
-      }
-      setIsLoadingRecs(false);
-    });
+      void fetchPlaylistRecommendations(activeLocalPlaylistId, {
+        ...(seedTrack ? { seedTrack } : {}),
+      }).then((fresh) => {
+        if (cancelled) return;
+        if (seedTrack && isSamePlaylist && !crossedThreshold) {
+          setRecPool((prev) => {
+            const freshIds = new Set(fresh.map((f) => f.id));
+            const keptPrev = prev
+              .filter(
+                (p) =>
+                  !currentIds.has(p.id) &&
+                  !freshIds.has(p.id)
+              )
+              .slice(0, 2);
+            return [...fresh.slice(0, 4), ...keptPrev, ...fresh.slice(4)];
+          });
+        } else {
+          setRecPool(fresh);
+        }
+        setIsLoadingRecs(false);
+      });
+    }, 110);
 
     return () => {
       cancelled = true;
+      clearTimeout(recTimer);
     };
   }, [
     activeLocalPlaylistId,
@@ -2223,49 +2419,21 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 <HeroIconAction
                   dataTestId="album-more-options-btn"
                   label="Más opciones de álbum"
-                  tooltip="Más opciones (Sesión DJ)"
+                  tooltip="Más opciones"
                   disabled={isAlbumLoading && tracks.length === 0}
-                  onClick={() =>
-                    setHeroMoreMenuId((cur) => (cur === `album:${album.id}` ? null : `album:${album.id}`))
+                  onClick={(e) =>
+                    openHeroMoreDropdown(
+                      e,
+                      `album:${album.id}`,
+                      album.title,
+                      tracks,
+                      album.id
+                    )
                   }
                   className="text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] hover:text-white"
                 >
                   <MoreHorizontal className="h-6 w-6 sm:h-7 sm:w-7" />
                 </HeroIconAction>
-
-                {heroMoreMenuId === `album:${album.id}` && (
-                  <div
-                    role="menu"
-                    className="pm-menu-glass pm-modal-pop absolute left-0 top-14 z-40 w-60 space-y-0.5 rounded-[14px] p-1.5 md:left-auto md:right-0"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="hero-menu-dj-btn"
-                      onClick={async () => {
-                        setHeroMoreMenuId(null);
-                        await toggleDjMode(true);
-                        if (tracks[0]) await playTrack(tracks[0], tracks);
-                      }}
-                      className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
-                    >
-                      <Disc3 className="h-4 w-4 text-purple-300" />
-                      <span>Iniciar Sesión DJ AutoMix</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setHeroMoreMenuId(null);
-                        if (tracks.length > 0) void playCollection(tracks, { isPlaylist: true, forceShuffle: true });
-                      }}
-                      className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
-                    >
-                      <Shuffle className="h-4 w-4 text-white/75" />
-                      <span>Reproducir en aleatorio</span>
-                    </button>
-                  </div>
-                )}
               </div>
 
               <button
@@ -2319,6 +2487,21 @@ const activeArtistLatestAppearanceCandidate = (() => {
             ))}
           </div>
         )}
+        <HeroMorePortalMenu
+          menu={heroMoreMenu}
+          onClose={() => setHeroMoreMenu(null)}
+          onShufflePlay={(tr) => void playCollection(tr, { isPlaylist: true, forceShuffle: true })}
+          onAddToQueue={(tr) => {
+            tr.forEach((t) => addToQueue(t));
+            showToast(`${tr.length} canciones añadidas a la cola`);
+          }}
+          onSaveAsPlaylist={(title, tr) => {
+            void createPlaylist(title, 'Guardada desde pMusic', tr).then((pl) =>
+              showToast(`Playlist «${pl.name}» guardada`)
+            );
+          }}
+          onDownloadAll={(pid, tr, title) => void downloadPlaylistOffline(pid, tr, title)}
+        />
       </div>
     );
   }
@@ -2438,50 +2621,20 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 <HeroIconAction
                   dataTestId="editorial-more-options-btn"
                   label="Más opciones de playlist"
-                  tooltip="Más opciones (Sesión DJ)"
-                  onClick={() =>
-                    setHeroMoreMenuId((cur) =>
-                      cur === `ed:${playlist.id}` ? null : `ed:${playlist.id}`
+                  tooltip="Más opciones"
+                  onClick={(e) =>
+                    openHeroMoreDropdown(
+                      e,
+                      `ed:${playlist.id}`,
+                      playlist.title,
+                      tracks,
+                      playlist.id
                     )
                   }
                   className="text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] hover:text-white"
                 >
                   <MoreHorizontal className="h-6 w-6 sm:h-7 sm:w-7" />
                 </HeroIconAction>
-
-                {heroMoreMenuId === `ed:${playlist.id}` && (
-                  <div
-                    role="menu"
-                    className="pm-menu-glass pm-modal-pop absolute left-0 top-14 z-40 w-60 space-y-0.5 rounded-[14px] p-1.5 md:left-auto md:right-0"
-                  >
-                    <button
-                      type="button"
-                      role="menuitem"
-                      data-testid="hero-menu-dj-btn"
-                      onClick={async () => {
-                        setHeroMoreMenuId(null);
-                        await toggleDjMode(true);
-                        if (tracks.length > 0) await playCollection(tracks, { isPlaylist: true });
-                      }}
-                      className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
-                    >
-                      <Disc3 className="h-4 w-4 text-purple-300" />
-                      <span>Iniciar Sesión DJ AutoMix</span>
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setHeroMoreMenuId(null);
-                        if (tracks.length > 0) void playCollection(tracks, { isPlaylist: true, forceShuffle: true });
-                      }}
-                      className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
-                    >
-                      <Shuffle className="h-4 w-4 text-white/75" />
-                      <span>Reproducir en aleatorio</span>
-                    </button>
-                  </div>
-                )}
               </div>
 
               <button
@@ -2528,6 +2681,21 @@ const activeArtistLatestAppearanceCandidate = (() => {
               queueContext={tracks}
             />
           )}
+        />
+        <HeroMorePortalMenu
+          menu={heroMoreMenu}
+          onClose={() => setHeroMoreMenu(null)}
+          onShufflePlay={(tr) => void playCollection(tr, { isPlaylist: true, forceShuffle: true })}
+          onAddToQueue={(tr) => {
+            tr.forEach((t) => addToQueue(t));
+            showToast(`${tr.length} canciones añadidas a la cola`);
+          }}
+          onSaveAsPlaylist={(title, tr) => {
+            void createPlaylist(title, 'Guardada desde pMusic', tr).then((pl) =>
+              showToast(`Playlist «${pl.name}» guardada`)
+            );
+          }}
+          onDownloadAll={(pid, tr, title) => void downloadPlaylistOffline(pid, tr, title)}
         />
       </div>
     );
@@ -3765,10 +3933,10 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 setPlaylistDropActive(false);
                 const src = getDraggedSource();
                 if (src?.playlistId === localPl.id) return;
-                const dropped = readTrackFromDropEvent(e);
-                if (dropped) {
+                const dropped = readTracksFromDropEvent(e);
+                if (dropped.length > 0) {
                   e.preventDefault();
-                  void addTrackToPlaylist(localPl.id, dropped);
+                  void addTracksToPlaylistBatch(localPl.id, dropped);
                 }
               }}
               className={`space-y-0.5 rounded-[14px] transition-colors ${
@@ -5912,7 +6080,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
     setLibraryCategory,
     setLibraryFilterQuery,
     setCreatePlaylistModalOpen,
-    addTrackToPlaylist,
+    addTracksToPlaylistBatch,
     openLocalPlaylistDetail,
     openSharedPlaylistDetail,
     openPlaylistContextMenu,
@@ -5945,7 +6113,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
       setLibraryCategory: s.setLibraryCategory,
       setLibraryFilterQuery: s.setLibraryFilterQuery,
       setCreatePlaylistModalOpen: s.setCreatePlaylistModalOpen,
-      addTrackToPlaylist: s.addTrackToPlaylist,
+      addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openSharedPlaylistDetail: s.openSharedPlaylistDetail,
       openPlaylistContextMenu: s.openPlaylistContextMenu,
@@ -6008,29 +6176,42 @@ export const LibraryScreen: React.FC = React.memo(() => {
   const filterNorm = libraryFilterQuery.trim().toLowerCase();
 
   // Build O(1) track metadata lookup covering cached offline snapshots, playlists, likes, history & queues
-  const trackMetaLookup = new Map<string, Track>();
-  const registerTrackMeta = (tr?: Track | null) => {
-    if (!tr?.id) return;
-    const prev = trackMetaLookup.get(tr.id);
-    if (!prev || (!prev.thumbnailUrl && (tr.thumbnailHighUrl || tr.thumbnailUrl))) {
-      trackMetaLookup.set(tr.id, tr);
+  const trackMetaLookup = useMemo(() => {
+    const map = new Map<string, Track>();
+    const registerTrackMeta = (tr?: Track | null) => {
+      if (!tr?.id) return;
+      const prev = map.get(tr.id);
+      if (!prev || (!prev.thumbnailUrl && (tr.thumbnailHighUrl || tr.thumbnailUrl))) {
+        map.set(tr.id, tr);
+      }
+    };
+    for (const meta of Object.values(offlineTrackMeta)) registerTrackMeta(meta);
+    registerTrackMeta(currentTrack);
+    for (const tr of queue) registerTrackMeta(tr);
+    for (const pl of playlists) {
+      for (const tr of pl.tracks) registerTrackMeta(tr);
     }
-  };
-  for (const meta of Object.values(offlineTrackMeta)) registerTrackMeta(meta);
-  registerTrackMeta(currentTrack);
-  for (const tr of queue) registerTrackMeta(tr);
-  for (const pl of playlists) {
-    for (const tr of pl.tracks) registerTrackMeta(tr);
-  }
-  for (const spl of sharedPlaylists) {
-    for (const tr of spl.tracks) registerTrackMeta(tr);
-  }
-  for (const l of likedTracks) registerTrackMeta(l.track);
-  for (const h of playHistory) registerTrackMeta(h.track);
-  for (const tr of searchResults.songs) registerTrackMeta(tr);
-  for (const shelf of homeShelves) {
-    for (const tr of shelf.tracks ?? []) registerTrackMeta(tr);
-  }
+    for (const spl of sharedPlaylists) {
+      for (const tr of spl.tracks) registerTrackMeta(tr);
+    }
+    for (const l of likedTracks) registerTrackMeta(l.track);
+    for (const h of playHistory) registerTrackMeta(h.track);
+    for (const tr of searchResults.songs) registerTrackMeta(tr);
+    for (const shelf of homeShelves) {
+      for (const tr of shelf.tracks ?? []) registerTrackMeta(tr);
+    }
+    return map;
+  }, [
+    offlineTrackMeta,
+    currentTrack,
+    queue,
+    playlists,
+    sharedPlaylists,
+    likedTracks,
+    playHistory,
+    searchResults.songs,
+    homeShelves,
+  ]);
 
   const resolvedOfflineItems = offlineEntries
     .map((entry) => {
@@ -6087,11 +6268,19 @@ export const LibraryScreen: React.FC = React.memo(() => {
     });
   const totalUnifiedPlaylistCount = filteredPlaylists.length + filteredSharedPlaylists.length;
 
-  const filteredLikes = likedTracks.filter(
-    (l) =>
-      !filterNorm ||
-      l.track.title.toLowerCase().includes(filterNorm) ||
-      l.track.artists.some((a) => a.name.toLowerCase().includes(filterNorm))
+  const filteredLikes = useMemo(
+    () =>
+      likedTracks.filter(
+        (l) =>
+          !filterNorm ||
+          l.track.title.toLowerCase().includes(filterNorm) ||
+          l.track.artists.some((a) => a.name.toLowerCase().includes(filterNorm))
+      ),
+    [likedTracks, filterNorm]
+  );
+  const likedQueueContext = useMemo(
+    () => filteredLikes.map((l) => l.track),
+    [filteredLikes]
   );
 
   const filteredArtists = favoriteArtists
@@ -6549,9 +6738,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       onDrop={(e) => {
                         e.preventDefault();
                         setDragOverPlaylistId(null);
-                        const dropped = readTrackFromDropEvent(e);
-                        if (dropped) {
-                          void addTrackToPlaylist(pl.id, dropped);
+                        const dropped = readTracksFromDropEvent(e);
+                        if (dropped.length > 0) {
+                          void addTracksToPlaylistBatch(pl.id, dropped);
                         }
                       }}
                       onContextMenu={(e) => {
@@ -6628,9 +6817,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     onDrop={(e) => {
                       e.preventDefault();
                       setDragOverPlaylistId(null);
-                      const dropped = readTrackFromDropEvent(e);
-                      if (dropped) {
-                        void addTrackToPlaylist(pl.id, dropped);
+                      const dropped = readTracksFromDropEvent(e);
+                      if (dropped.length > 0) {
+                        void addTracksToPlaylistBatch(pl.id, dropped);
                       }
                     }}
                     onContextMenu={(e) => {
@@ -6855,16 +7044,22 @@ export const LibraryScreen: React.FC = React.memo(() => {
             Canciones que te gustan ({filteredLikes.length})
           </h2>
           {filteredLikes.length > 0 ? (
-            <div className="space-y-0.5">
-              {filteredLikes.map((item, idx) => (
+            <VirtualizedTrackList
+              items={filteredLikes}
+              rowHeight={66}
+              initialChunk={28}
+              overscan={8}
+              getKey={(item) => item.trackId}
+              renderRow={(item, idx) => (
                 <TrackListRow
                   key={item.trackId}
                   track={item.track}
                   index={idx}
-                  queueContext={filteredLikes.map((l) => l.track)}
+                  queueContext={likedQueueContext}
                 />
-              ))}
-            </div>
+              )}
+              className="space-y-0.5"
+            />
           ) : (
             <p className="text-xs pm-text-tertiary">
               Pulsa el icono del corazón en cualquier canción para guardarla aquí.

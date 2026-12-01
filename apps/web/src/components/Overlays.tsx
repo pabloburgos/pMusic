@@ -1207,26 +1207,10 @@ const NowPlayingSheetInner: React.FC = () => {
     ? lastSheetBarPctRef.current
     : progressPct;
   const volumePct = Math.round(volume * 100);
-  const cueStartPct =
-    djMode.enabled && activeTransitionPlan && activeSheetDurSec > 10
-      ? Math.max(0, Math.min(96, (activeTransitionPlan.cueOutSec / activeSheetDurSec) * 100))
-      : null;
-  const cueWidthPct =
-    djMode.enabled && activeTransitionPlan && activeSheetDurSec > 10
-      ? Math.max(
-          2.5,
-          Math.min(
-            100 - (cueStartPct ?? 0),
-            (activeTransitionPlan.transitionDurationSec / activeSheetDurSec) * 100
-          )
-        )
-      : 0;
-  const unplayedCueStartPct =
-    cueStartPct !== null ? Math.max(cueStartPct, progressPct) : null;
-  const unplayedCueWidthPct =
-    cueStartPct !== null && unplayedCueStartPct !== null
-      ? Math.max(0, cueStartPct + cueWidthPct - unplayedCueStartPct)
-      : 0;
+  const cueStartPct: number | null = null;
+  const cueWidthPct = 0;
+  const unplayedCueStartPct = null;
+  const unplayedCueWidthPct = 0;
   const repeatLabel =
     repeatMode === 'one'
       ? 'Repetir esta canción (siguiente: desactivar)'
@@ -1762,11 +1746,6 @@ const NowPlayingSheetInner: React.FC = () => {
         </div>
         <div className="tabular-nums flex items-center justify-between text-[11px] font-medium text-white/60">
           <span ref={progressTimeRef}>{formatDurationSec(liveRenderPosSec)}</span>
-          {djMode.enabled && isTransitioning ? (
-            <span className="font-sans text-[10px] font-semibold tracking-[0.14em] text-purple-300/90 animate-pulse">
-              MEZCLANDO · DJ
-            </span>
-          ) : null}
           <button
             type="button"
             aria-label="Alternar tiempo restante y duración total"
@@ -2025,7 +2004,7 @@ const NowPlayingSheetInner: React.FC = () => {
             <MobileFluidBackdropCanvas
               desktopMode={!isMobileBackdrop}
               coverUrl={targetBackdropUrl}
-              crossfadeMs={cfActiveBackdrop ? Math.round(cfDurBackdropSec * 1000) : 950}
+              crossfadeMs={cfActiveBackdrop ? Math.max(2200, Math.round(cfDurBackdropSec * 1000)) : 2600}
               crossfadeLinear={cfActiveBackdrop}
               ambientMotionEnabled={ambientMotionEnabled}
               reducedMotionPref={reducedMotionPref}
@@ -2842,7 +2821,7 @@ const NowPlayingSheetInner: React.FC = () => {
           <button
             type="button"
             data-testid="nowplaying-dj-btn"
-            aria-label="Ajustes de audio, DJ y calidad"
+            aria-label="Ajustes de audio, EQ y calidad"
             aria-pressed={djPopoverOpen || eqSheetOpen}
             onClick={() => {
               if (djPopoverOpen || eqSheetOpen) {
@@ -2851,26 +2830,19 @@ const NowPlayingSheetInner: React.FC = () => {
               } else if (audioPanelTab === 'display') {
                 setEqSheetOpen(true);
                 setAudioPanelTab('display');
-              } else if (audioPanelTab === 'eq') {
-                setEqSheetOpen(true);
               } else {
-                setDjPopoverOpen(true);
+                setAudioPanelTab('eq');
+                setEqSheetOpen(true);
               }
             }}
             className={`pm-pressable inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-full transition-colors md:h-9 md:w-auto md:px-3.5 md:text-xs md:font-semibold ${
-              djMode.enabled || djPopoverOpen || eqSheetOpen
+              djPopoverOpen || eqSheetOpen
                 ? 'bg-white/[0.2] text-white'
                 : 'text-white/70 hover:bg-white/[0.10] hover:text-white'
             }`}
           >
-            <SlidersHorizontal
-              className={`h-5 w-5 md:h-3.5 md:w-3.5 ${
-                djMode.enabled ? 'text-purple-300' : ''
-              }`}
-            />
-            <span className="hidden md:inline">
-              {djMode.enabled ? 'Opciones · DJ' : 'Opciones'}
-            </span>
+            <SlidersHorizontal className="h-5 w-5 md:h-3.5 md:w-3.5" />
+            <span className="hidden md:inline">Opciones</span>
           </button>
         </div>
       </nav>
@@ -3155,15 +3127,13 @@ const AudioStudioSheetInner: React.FC = () => {
         role="dialog"
         aria-modal={isMobileViewport ? 'true' : 'false'}
         aria-label={
-          audioPanelTab === 'dj'
-            ? 'Modo Sesión DJ y Efectos'
-            : audioPanelTab === 'display'
-              ? nowPlayingOpen
-                ? 'Ajustes de pantalla completa'
-                : 'Estilo de barra de reproducción'
-              : 'Ecualizador y Crossfade'
+          audioPanelTab === 'display'
+            ? nowPlayingOpen
+              ? 'Ajustes de pantalla completa'
+              : 'Estilo de barra de reproducción'
+            : 'Ecualizador y Crossfade'
         }
-        data-testid={audioPanelTab === 'dj' ? 'dj-popover' : 'eq-sheet'}
+        data-testid="eq-sheet"
         className={
           isMobileViewport
             ? 'pm-canvas pm-page-enter fixed inset-0 z-[95] flex flex-col overflow-y-auto px-4 pb-[max(2.25rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
@@ -3186,11 +3156,7 @@ const AudioStudioSheetInner: React.FC = () => {
             >
               <ArrowLeft className="h-5 w-5" />
               <span>
-                {audioPanelTab === 'dj'
-                  ? 'Sesión DJ'
-                  : audioPanelTab === 'display'
-                    ? 'Pantalla y Barra'
-                    : 'Audio y Ecualizador'}
+                {audioPanelTab === 'display' ? 'Pantalla y Barra' : 'Audio y Ecualizador'}
               </span>
             </button>
           </header>
@@ -3209,30 +3175,17 @@ const AudioStudioSheetInner: React.FC = () => {
           </div>
         )}
 
-        {/* Frosted Segmented Switcher: Sesión DJ | Audio y EQ | Barra / Pantalla */}
+        {/* Frosted Segmented Switcher: Audio y EQ | Barra / Pantalla */}
         <div
           data-testid="audio-studio-sheet"
           className="mb-4 flex items-center justify-between gap-1 rounded-full bg-white/[0.08] p-1"
         >
           <button
             type="button"
-            data-testid="audio-panel-tab-dj"
-            onClick={() => setAudioPanelTab('dj')}
-            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11.5px] font-bold transition-colors ${
-              audioPanelTab === 'dj'
-                ? 'bg-white text-[#070709] shadow-sm'
-                : 'text-white/75 hover:text-white'
-            }`}
-          >
-            <Disc3 className={`h-3.5 w-3.5 ${djMode.enabled && audioPanelTab !== 'dj' ? 'text-purple-300' : ''}`} />
-            <span>Sesión DJ</span>
-          </button>
-          <button
-            type="button"
             data-testid="audio-panel-tab-eq"
             onClick={() => setAudioPanelTab('eq')}
             className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11.5px] font-bold transition-colors ${
-              audioPanelTab === 'eq'
+              audioPanelTab !== 'display'
                 ? 'bg-white text-[#070709] shadow-sm'
                 : 'text-white/75 hover:text-white'
             }`}
@@ -3255,170 +3208,7 @@ const AudioStudioSheetInner: React.FC = () => {
           </button>
         </div>
 
-        {audioPanelTab === 'dj' ? (
-          <div>
-            {isGuestInJam && (
-              <div
-                data-testid="studio-jam-dj-locked"
-                className="mb-3 flex items-center gap-2 rounded-[12px] border border-amber-400/30 bg-amber-500/12 px-3 py-2 text-[11px] font-semibold text-amber-200"
-              >
-                <Lock className="h-3.5 w-3.5 shrink-0" />
-                <span>Solo el jefe de la Jam puede cambiar esto</span>
-              </div>
-            )}
-            <div
-              aria-disabled={isGuestInJam || undefined}
-              className={isGuestInJam ? 'pointer-events-none select-none opacity-45' : ''}
-            >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 className="text-[15px] font-bold leading-tight">
-                  AutoMix Pro DJ
-                </h2>
-                <p className="mt-0.5 text-[11.5px] opacity-70">
-                  {ana
-                    ? `${Math.round(ana.bpm)} BPM${ana.camelotKey ? ` · ${ana.camelotKey}` : ''} · Stems & Bucles`
-                    : 'Algoritmo inteligente por pista'}
-                </p>
-              </div>
-              <PMusicSwitch
-                variant="hud"
-                testId="dj-mode-toggle"
-                checked={djMode.enabled}
-                ariaLabel="Activar Modo Sesión DJ"
-                onChange={() => void toggleDjMode()}
-              />
-            </div>
-
-            {/* Curated Radio Full DJ Button */}
-            <button
-              type="button"
-              data-testid="start-full-dj-radio-btn"
-              onClick={() => {
-                void startFullDjRadio();
-                setDjPopoverOpen(false);
-                setEqSheetOpen(false);
-              }}
-              className="pm-pressable mt-3 flex w-full items-center justify-between gap-2 rounded-[14px] border border-white/15 bg-white/[0.08] px-3.5 py-2.5 text-left transition-colors hover:bg-white/[0.15]"
-            >
-              <div className="flex items-center gap-2.5">
-                <Radio className="h-4 w-4 shrink-0 text-white" />
-                <div>
-                  <div className="text-xs font-bold">Radio Full DJ</div>
-                  <div className="text-[11px] opacity-70">
-                    Selecciona y ordena tus gustos para mezclas perfectas
-                  </div>
-                </div>
-              </div>
-              <Play className="h-3.5 w-3.5 shrink-0 fill-current opacity-80" />
-            </button>
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                data-testid="dj-style-quick"
-                aria-pressed={djMode.enabled && djMode.style === 'quick'}
-                onClick={() => void setDjSessionStyle('quick')}
-                className={`pm-pressable flex flex-col items-start gap-1 rounded-[14px] border p-2.5 text-left transition-all ${
-                  djMode.enabled && djMode.style === 'quick'
-                    ? 'border-white/70 bg-white/[0.18] shadow-sm'
-                    : 'border-white/10 bg-white/[0.06] opacity-80 hover:bg-white/[0.12]'
-                }`}
-              >
-                <span className="text-xs font-bold">Rápida</span>
-                <span className="text-[11px] leading-snug opacity-75">
-                  Directo al drop y mezcla ágil
-                </span>
-              </button>
-
-              <button
-                type="button"
-                data-testid="dj-style-full"
-                aria-pressed={djMode.enabled && djMode.style === 'full'}
-                onClick={() => void setDjSessionStyle('full')}
-                className={`pm-pressable flex flex-col items-start gap-1 rounded-[14px] border p-2.5 text-left transition-all ${
-                  djMode.enabled && djMode.style === 'full'
-                    ? 'border-white/70 bg-white/[0.18] shadow-sm'
-                    : 'border-white/10 bg-white/[0.06] opacity-80 hover:bg-white/[0.12]'
-                }`}
-              >
-                <span className="text-xs font-bold">Completa</span>
-                <span className="text-[11px] leading-snug opacity-75">
-                  Duración adaptativa 2–12 compases
-                </span>
-              </button>
-            </div>
-
-            {/* FX Choreography Toggles */}
-            <div className="mt-3">
-              <div className="mb-1.5 text-[10.5px] font-semibold uppercase tracking-wider opacity-60">
-                Efectos y stems permitidos
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {DJ_FX_ITEMS.map((fx) => {
-                  const active = djMode.enabledTransitions?.[fx.key] ?? true;
-                  return (
-                    <button
-                      key={fx.key}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => toggleDjFx(fx.key)}
-                      className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                        active
-                          ? 'border-white/55 bg-white/[0.18] text-white'
-                          : 'border-white/10 bg-white/[0.05] text-white/55 hover:bg-white/[0.12]'
-                      }`}
-                    >
-                      {fx.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {djMode.enabled && (
-              <div className="mt-3 space-y-2 border-t border-white/10 pt-3">
-                {activeTransitionPlan?.choreography?.activeLayers &&
-                  activeTransitionPlan.choreography.activeLayers.length > 0 && (
-                    <div className="flex flex-wrap gap-1" data-testid="dj-active-layers">
-                      {activeTransitionPlan.choreography.activeLayers.map((layerLabel) => (
-                        <span
-                          key={layerLabel}
-                          className="rounded-full border border-white/15 bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-white/85"
-                        >
-                          {layerLabel}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                {activeTransitionPlan?.choreography?.summary && (
-                  <p className="text-[11px] opacity-75">
-                    {activeTransitionPlan.choreography.summary}
-                  </p>
-                )}
-                <div className="flex items-center justify-between gap-2">
-                  <span className="tabular-nums text-[11px] opacity-80">
-                    {isTransitioning
-                      ? 'Mezclando pistas ahora…'
-                      : activeTransitionPlan && countdownSec !== null
-                        ? `Cruce auto en ${countdownSec}s (${formatDurationSec(activeTransitionPlan.cueOutSec)})`
-                        : 'Preparando siguiente cruce…'}
-                  </span>
-                  <button
-                    type="button"
-                    data-testid="dj-mix-now-btn"
-                    disabled={isTransitioning}
-                    onClick={() => void triggerDjMixNow()}
-                    className="pm-pressable rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#070709] shadow-sm transition-opacity hover:opacity-90 disabled:opacity-50"
-                  >
-                    Mezclar ahora
-                  </button>
-                </div>
-              </div>
-            )}
-            </div>
-          </div>
-        ) : audioPanelTab === 'eq' ? (
+        {audioPanelTab !== 'display' ? (
           <div>
             {isGuestInJam && (
               <div
@@ -3517,17 +3307,16 @@ const AudioStudioSheetInner: React.FC = () => {
                 <div>
                   <span className="text-xs font-bold">Crossfade</span>
                   <span className="ml-2 text-[11px] opacity-70">
-                    {djMode.enabled ? 'En pausa con DJ' : `${safeCrossfade.durationSec} s`}
+                    {`${safeCrossfade.durationSec} s`}
                   </span>
                 </div>
                 <PMusicSwitch
                   variant="hud"
-                  checked={safeCrossfade.enabled && !djMode.enabled}
+                  checked={safeCrossfade.enabled}
                   ariaLabel="Activar Crossfade seguro"
-                  disabled={djMode.enabled}
                   onChange={() =>
                     setSafeCrossfade({
-                      enabled: djMode.enabled ? true : !safeCrossfade.enabled,
+                      enabled: !safeCrossfade.enabled,
                       durationSec:
                         safeCrossfade.durationSec > 0 ? safeCrossfade.durationSec : 4,
                     })
@@ -4124,7 +3913,7 @@ const DevicesConnectSheetInner: React.FC = () => {
                 setNowPlayingTab('Cola');
                 setJamInviteModalOpen(true);
               } else {
-                void startJam({ openSheet: true });
+                void startJam({ openSheet: true }).catch(() => {});
               }
             }}
             className="shrink-0 rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#070709] shadow-sm transition-opacity hover:opacity-90"

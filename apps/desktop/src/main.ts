@@ -1,5 +1,5 @@
+import { spawn } from 'node:child_process';
 import { createWriteStream, existsSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
-import { execFileSync, spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { randomBytes } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -49,8 +49,8 @@ process.on('unhandledRejection', (reason) => {
   console.warn('[pMusic] Unhandled rejection:', reason);
 });
 
-app.commandLine.appendSwitch('js-flags', '--max-old-space-size=160');
-app.commandLine.appendSwitch('disk-cache-size', String(24 * 1024 * 1024));
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('disk-cache-size', String(512 * 1024 * 1024));
 app.commandLine.appendSwitch('gpu-program-cache-size-kb', '12288');
 app.commandLine.appendSwitch('disable-features', 'MediaRouter,OptimizationHints');
 
@@ -133,8 +133,7 @@ function showAndFocusMainWindow(): void {
 function dispatchAuthCallbackUrl(url: string): void {
   if (!url || !url.toLowerCase().startsWith('pmusic://')) return;
   if (mainWindow && !mainWindow.isDestroyed()) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
+    showAndFocusMainWindow();
     mainWindow.webContents.send('pmusic:auth-callback', url);
     pendingAuthCallbackUrl = null;
   } else {
@@ -634,6 +633,7 @@ async function createMainWindow(): Promise<void> {
     height: 860,
     minWidth: 840,
     minHeight: 640,
+    show: false,
     backgroundColor: '#000000',
     title: 'pMusic',
     titleBarStyle: 'hidden',
@@ -679,6 +679,14 @@ async function createMainWindow(): Promise<void> {
   ]);
   Menu.setApplicationMenu(menu);
 
+  const showMainWindowOnceReady = () => {
+    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.isVisible()) {
+      mainWindow.show();
+    }
+  };
+  mainWindow.once('ready-to-show', showMainWindowOnceReady);
+  setTimeout(showMainWindowOnceReady, 600);
+
   const devUrl = process.env.PMUSIC_DEV_URL;
   if (devUrl) {
     await mainWindow.loadURL(devUrl);
@@ -716,6 +724,13 @@ async function createMainWindow(): Promise<void> {
   });
   mainWindow.on('leave-full-screen', () => {
     mainWindow?.webContents.send('pmusic:fullscreen-changed', false);
+  });
+  mainWindow.on('app-command', (_event, cmd) => {
+    if (cmd === 'browser-backward') {
+      mainWindow?.webContents.send('pmusic:nav-command', 'back');
+    } else if (cmd === 'browser-forward') {
+      mainWindow?.webContents.send('pmusic:nav-command', 'forward');
+    }
   });
 }
 
@@ -815,54 +830,6 @@ ipcMain.handle(
 );
 
 async function openUrlInNewBrowserWindow(url: string): Promise<void> {
-  if (process.platform === 'win32') {
-    try {
-      const candidates: string[] = [];
-      try {
-        const regOut = execFileSync(
-          'reg',
-          ['query', 'HKCU\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\https\\UserChoice', '/v', 'ProgId'],
-          { encoding: 'utf8', timeout: 1500, windowsHide: true }
-        );
-        const progId = regOut.match(/ProgId\s+REG_SZ\s+(\S+)/i)?.[1];
-        if (progId) {
-          const cmdOut = execFileSync(
-            'reg',
-            ['query', `HKCR\\${progId}\\shell\\open\\command`, '/ve'],
-            { encoding: 'utf8', timeout: 1500, windowsHide: true }
-          );
-          const exePath = cmdOut.match(/"([^"]+\.exe)"/i)?.[1];
-          if (exePath && existsSync(exePath)) candidates.push(exePath);
-        }
-      } catch {
-        // fallback below
-      }
-      for (const root of [process.env.PROGRAMFILES, process.env['PROGRAMFILES(X86)'], process.env.LOCALAPPDATA]) {
-        if (!root) continue;
-        for (const rel of [
-          'Google\\Chrome\\Application\\chrome.exe',
-          'Microsoft\\Edge\\Application\\msedge.exe',
-          'BraveSoftware\\Brave-Browser\\Application\\brave.exe',
-          'Vivaldi\\Application\\vivaldi.exe',
-          'Mozilla Firefox\\firefox.exe',
-        ]) {
-          const p = join(root, rel);
-          if (existsSync(p) && !candidates.includes(p)) candidates.push(p);
-        }
-      }
-      const exe = candidates[0];
-      if (exe) {
-        const args = /firefox\.exe$/i.test(exe)
-          ? ['-new-window', url]
-          : ['--new-window', '--window-size=520,720', url];
-        const child = spawn(exe, args, { detached: true, stdio: 'ignore', windowsHide: false });
-        child.unref();
-        return;
-      }
-    } catch {
-      // fall back to shell.openExternal
-    }
-  }
   await shell.openExternal(url);
 }
 
@@ -1056,7 +1023,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
         return (r[i] ?? 0) > (l[i] ?? 0);
       });
     };
-    const nativeVer = app.getVersion() || '0.24.23';
+    const nativeVer = app.getVersion() || '0.25.0';
     const webVer = typeof currentWebVersion === 'string' && currentWebVersion.trim() ? currentWebVersion.trim() : '0.0.0';
     const effectiveLocalVer = isGreater(webVer, nativeVer) ? webVer : nativeVer;
     if (!latestVer || !isGreater(latestVer, effectiveLocalVer)) {

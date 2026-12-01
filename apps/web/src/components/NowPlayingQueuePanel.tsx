@@ -766,7 +766,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
               <button
                 type="button"
                 data-testid="queue-create-jam-btn"
-                onClick={() => void startJam({ openSheet: true })}
+                onClick={() => void startJam({ openSheet: true }).catch(() => {})}
                 className="pm-pressable pm-jam-trigger-btn inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-[11px] font-bold transition-all"
               >
                 <Radio className="h-3.5 w-3.5" />
@@ -1081,23 +1081,6 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
         </div>
       )}
 
-      {/* Subtle 1-line Live Choreography Telemetry when DJ Mode is active */}
-      {djMode.enabled && activeTransitionPlan && (
-        <div className="space-y-1 border-b border-white/[0.08] pb-2 text-[11px] text-[#E5E5EA]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-semibold text-white/85">
-              {activeTransitionPlan.choreography?.summary ??
-                `AutoMix ${activeTransitionPlan.transitionBars} compases (${activeTransitionPlan.transitionDurationSec}s) · ${Math.round(activeTransitionPlan.compatibilityScore * 100)}% fit`}
-            </span>
-            <span className="tabular-nums text-[#D4D4E0]">
-              {formatDurationSec(activeTransitionPlan.cueOutSec)} →{' '}
-              {formatDurationSec(activeTransitionPlan.cueInSec)}
-            </span>
-          </div>
-          <DjTransitionProgressBar />
-        </div>
-      )}
-
       {/* GPU-Isolated Scrollable Borderless Two-Tier Queue */}
       <div
         ref={listContainerRef}
@@ -1180,11 +1163,6 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
             </div>
 
             <div className="flex shrink-0 items-center gap-1">
-              {djMode.enabled && (
-                <span className="tabular-nums hidden rounded-full bg-white/[0.10] px-2 py-0.5 text-[11px] font-semibold text-white/85 sm:inline">
-                  {activeAna?.bpm ?? 120} BPM
-                </span>
-              )}
               <span className="tabular-nums hidden px-1.5 text-xs font-medium text-[#D4D4E0] sm:inline">
                 {formatDurationSec(activeQueueTrack.durationSec)}
               </span>
@@ -1267,7 +1245,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
                     prevRowKey={prevRowKey}
                     queueLength={queue.length}
                     trackLiked={likedIdSet.has(track.id)}
-                    djEnabled={djMode.enabled}
+                    djEnabled={false}
                     bpm={trackAnalyses[track.id]?.bpm ?? 120}
                     isDragOver={dragOverQueueIdx === realIdx}
                     isPointerDragging={pointerDragIdx === realIdx}

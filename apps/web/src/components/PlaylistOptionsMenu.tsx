@@ -1,10 +1,9 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   Check,
   ChevronRight,
   Copy,
-  Disc3,
   Download,
   ListPlus,
   Loader2,
@@ -42,7 +41,6 @@ const PlaylistOptionsMenuInner: React.FC = () => {
     closePlaylistContextMenu,
     openPlaylistAppearanceModal,
     playCollection,
-    toggleDjMode,
     recordPlaylistPlay,
     renamePlaylist,
     duplicatePlaylist,
@@ -59,15 +57,25 @@ const PlaylistOptionsMenuInner: React.FC = () => {
 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showCopyMenu, setShowCopyMenu] = useState(false);
+  const [copyFlyoutRect, setCopyFlyoutRect] = useState<{ top: number; left: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
+  const copyTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setConfirmDelete(false);
     setShowCopyMenu(false);
+    setCopyFlyoutRect(null);
     setRenaming(false);
     setRenameValue('');
   }, [playlistContextMenu?.playlistId, playlistContextMenu?.kind]);
+
+  useEffect(() => {
+    return () => {
+      if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!playlistContextMenu) return;
@@ -112,6 +120,38 @@ const PlaylistOptionsMenuInner: React.FC = () => {
   const estH = 440;
   const left = Math.max(12, Math.min(playlistContextMenu.x, winW - menuW - 12));
   const top = Math.max(12, Math.min(playlistContextMenu.y, winH - estH - 12));
+  const isMobileTouch = winW < 640;
+
+  const openCopyFlyout = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+    if (!isMobileTouch && copyTriggerRef.current) {
+      const r = copyTriggerRef.current.getBoundingClientRect();
+      const flyW = 230;
+      const flyH = Math.min(240, 28 + Math.max(1, otherPlaylists.length) * 34);
+      const openLeft = r.right + flyW + 14 > winW;
+      setCopyFlyoutRect({
+        left: openLeft ? Math.max(12, r.left - flyW - 6) : r.right + 6,
+        top: Math.max(12, Math.min(r.top - 4, winH - flyH - 12)),
+      });
+    }
+    setShowCopyMenu(true);
+  };
+
+  const scheduleCloseCopyFlyout = () => {
+    if (isMobileTouch) return;
+    if (hoverTimerRef.current) clearTimeout(hoverTimerRef.current);
+    hoverTimerRef.current = setTimeout(() => setShowCopyMenu(false), 150);
+  };
+
+  const cancelCloseCopyFlyout = () => {
+    if (hoverTimerRef.current) {
+      clearTimeout(hoverTimerRef.current);
+      hoverTimerRef.current = null;
+    }
+  };
 
   const copyShareUrl = async (shareCode?: string | null) => {
     const sb = getSyncSupabaseClient();
@@ -154,6 +194,30 @@ const PlaylistOptionsMenuInner: React.FC = () => {
       .catch(() => {});
     showToast('Lista copiada al portapapeles');
   };
+
+  const copyListContent =
+    localPl && otherPlaylists.length > 0 ? (
+      otherPlaylists.map((dst) => (
+        <button
+          key={dst.id}
+          type="button"
+          onClick={async () => {
+            await copyPlaylistTracksTo(localPl.id, dst.id);
+            closePlaylistContextMenu();
+          }}
+          className="pm-hover flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-white"
+        >
+          <span className="truncate">{dst.name}</span>
+          <span className="ml-2 shrink-0 text-[10.5px] text-white/55">
+            {dst.tracks.length}
+          </span>
+        </button>
+      ))
+    ) : (
+      <div className="px-2.5 py-1.5 text-[11px] text-white/55">
+        Crea otra playlist primero
+      </div>
+    );
 
   return createPortal(
     <>
@@ -198,6 +262,7 @@ const PlaylistOptionsMenuInner: React.FC = () => {
           </div>
         </div>
 
+        {/* 1. Playback & Quick Actions */}
         <button
           type="button"
           role="menuitem"
@@ -232,35 +297,36 @@ const PlaylistOptionsMenuInner: React.FC = () => {
           <span>Reproducir en aleatorio</span>
         </button>
 
-        <button
-          type="button"
-          role="menuitem"
-          data-testid="playlist-menu-dj-btn"
-          disabled={tracks.length === 0}
-          onClick={() => {
-            closePlaylistContextMenu();
-            if (tracks.length > 0) {
-              if (localPl) recordPlaylistPlay(localPl);
-              void playCollection(tracks, { isPlaylist: true }).then(() => {
-                void toggleDjMode(true);
-              });
-            }
-          }}
-          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white disabled:opacity-40"
-        >
-          <Disc3 className="h-4 w-4 text-purple-300" />
-          <span>Iniciar Sesión DJ AutoMix</span>
-        </button>
+        {isLocal && localPl && (
+          <>
+            <button
+              ref={copyTriggerRef}
+              type="button"
+              role="menuitem"
+              onMouseEnter={openCopyFlyout}
+              onMouseLeave={scheduleCloseCopyFlyout}
+              onClick={() => {
+                if (isMobileTouch) setShowCopyMenu((v) => !v);
+                else openCopyFlyout();
+              }}
+              className={`flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white transition-colors ${
+                showCopyMenu ? 'bg-white/12' : 'pm-hover'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <ListPlus className="h-4 w-4 text-white/75" />
+                <span>Añadir a otra playlist</span>
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 text-white/55" />
+            </button>
 
-        <button
-          type="button"
-          role="menuitem"
-          onClick={() => openPlaylistAppearanceModal(playlistContextMenu.kind, target.id)}
-          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
-        >
-          <Palette className="h-4 w-4 text-purple-300" />
-          <span>Personalizar portada y banner</span>
-        </button>
+            {isMobileTouch && showCopyMenu && (
+              <div className="mx-1.5 my-1 max-h-36 space-y-0.5 overflow-y-auto rounded-[10px] border border-white/10 bg-black/30 p-1">
+                {copyListContent}
+              </div>
+            )}
+          </>
+        )}
 
         <button
           type="button"
@@ -290,89 +356,64 @@ const PlaylistOptionsMenuInner: React.FC = () => {
           </span>
         </button>
 
-        {isLocal && localPl && (
-          <>
-            {renaming ? (
-              <form
-                onSubmit={async (e) => {
-                  e.preventDefault();
-                  if (renameValue.trim()) {
-                    await renamePlaylist(localPl.id, renameValue.trim());
-                    showToast('Nombre actualizado');
-                  }
-                  closePlaylistContextMenu();
-                }}
-                className="mx-1 my-1 flex items-center gap-1.5 rounded-[10px] bg-white/[0.06] p-1.5"
-              >
-                <input
-                  type="text"
-                  autoFocus
-                  value={renameValue}
-                  onChange={(e) => setRenameValue(e.target.value)}
-                  className="pm-input min-w-0 flex-1 rounded-full px-2.5 py-1 text-xs text-white"
-                />
-                <button
-                  type="submit"
-                  className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#070709]"
-                >
-                  OK
-                </button>
-              </form>
-            ) : (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  setRenameValue(localPl.name);
-                  setRenaming(true);
-                }}
-                className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
-              >
-                <Pencil className="h-4 w-4 text-white/75" />
-                <span>Renombrar playlist</span>
-              </button>
-            )}
+        <div className="my-1 border-t border-white/10" />
 
+        {/* 2. Customization & Sharing */}
+        {isLocal && localPl && (
+          renaming ? (
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (renameValue.trim()) {
+                  await renamePlaylist(localPl.id, renameValue.trim());
+                  showToast('Nombre actualizado');
+                }
+                closePlaylistContextMenu();
+              }}
+              className="mx-1 my-1 flex items-center gap-1.5 rounded-[10px] bg-white/[0.06] p-1.5"
+            >
+              <input
+                type="text"
+                autoFocus
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                className="pm-input min-w-0 flex-1 rounded-full px-2.5 py-1 text-xs text-white"
+              />
+              <button
+                type="submit"
+                className="rounded-full bg-white px-2.5 py-1 text-[11px] font-bold text-[#070709]"
+              >
+                OK
+              </button>
+            </form>
+          ) : (
             <button
               type="button"
               role="menuitem"
-              onClick={() => setShowCopyMenu((v) => !v)}
-              className="pm-hover flex w-full items-center justify-between rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+              onClick={() => {
+                setRenameValue(localPl.name);
+                setRenaming(true);
+              }}
+              className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
             >
-              <span className="flex items-center gap-2.5">
-                <ListPlus className="h-4 w-4 text-white/75" />
-                <span>Añadir a otra playlist</span>
-              </span>
-              <ChevronRight className="h-3.5 w-3.5 text-white/55" />
+              <Pencil className="h-4 w-4 text-white/75" />
+              <span>Renombrar playlist</span>
             </button>
+          )
+        )}
 
-            {showCopyMenu && (
-              <div className="mx-1.5 my-1 max-h-36 space-y-0.5 overflow-y-auto rounded-[10px] border border-white/10 bg-black/30 p-1">
-                {otherPlaylists.length > 0 ? (
-                  otherPlaylists.map((dst) => (
-                    <button
-                      key={dst.id}
-                      type="button"
-                      onClick={async () => {
-                        await copyPlaylistTracksTo(localPl.id, dst.id);
-                        closePlaylistContextMenu();
-                      }}
-                      className="pm-hover flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[11.5px] font-medium text-white"
-                    >
-                      <span className="truncate">{dst.name}</span>
-                      <span className="ml-2 shrink-0 text-[10.5px] text-white/55">
-                        {dst.tracks.length}
-                      </span>
-                    </button>
-                  ))
-                ) : (
-                  <div className="px-2.5 py-1.5 text-[11px] text-white/55">
-                    Crea otra playlist primero
-                  </div>
-                )}
-              </div>
-            )}
+        <button
+          type="button"
+          role="menuitem"
+          onClick={() => openPlaylistAppearanceModal(playlistContextMenu.kind, target.id)}
+          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+        >
+          <Palette className="h-4 w-4 text-purple-300" />
+          <span>Personalizar portada y banner</span>
+        </button>
 
+        {isLocal && localPl && (
+          <>
             <button
               type="button"
               role="menuitem"
@@ -454,6 +495,7 @@ const PlaylistOptionsMenuInner: React.FC = () => {
           <span>Compartir lista</span>
         </button>
 
+        {/* 3. Delete Always At Bottom */}
         <div className="my-1 border-t border-white/10" />
 
         {confirmDelete ? (
@@ -499,6 +541,31 @@ const PlaylistOptionsMenuInner: React.FC = () => {
           </button>
         )}
       </div>
+
+      {/* Desktop Hover Flyout Portal for "Añadir a otra playlist" */}
+      {!isMobileTouch &&
+        showCopyMenu &&
+        copyFlyoutRect &&
+        isLocal &&
+        localPl &&
+        createPortal(
+          <div
+            role="menu"
+            aria-label="Copiar a otra playlist"
+            onMouseEnter={cancelCloseCopyFlyout}
+            onMouseLeave={scheduleCloseCopyFlyout}
+            style={{
+              left: copyFlyoutRect.left,
+              top: copyFlyoutRect.top,
+              width: 230,
+              background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
+            }}
+            className="pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[10000] max-h-64 space-y-0.5 overflow-y-auto rounded-[16px] border border-white/15 p-1.5 shadow-[0_20px_54px_rgba(0,0,0,0.78)]"
+          >
+            {copyListContent}
+          </div>,
+          document.body
+        )}
     </>,
     document.body
   );

@@ -40,7 +40,6 @@ import { UserAvatar } from './UserAvatar.tsx';
 type SettingsCategoryId =
   | 'apariencia'
   | 'audio'
-  | 'dj'
   | 'discord'
   | 'reproduccion'
   | 'cuenta';
@@ -53,7 +52,6 @@ const CATEGORIES: ReadonlyArray<{
 }> = [
   { id: 'apariencia', label: 'Apariencia y Temas', shortLabel: 'Temas', icon: <Palette className="h-4 w-4" /> },
   { id: 'audio', label: 'Audio y EQ', shortLabel: 'Audio', icon: <Sliders className="h-4 w-4" /> },
-  { id: 'dj', label: 'Sesión DJ', shortLabel: 'DJ', icon: <Disc3 className="h-4 w-4" /> },
   { id: 'discord', label: 'Discord RPC', shortLabel: 'Discord', icon: <Gamepad2 className="h-4 w-4" /> },
   { id: 'reproduccion', label: 'Reproducción', shortLabel: 'Reprod.', icon: <Timer className="h-4 w-4" /> },
   { id: 'cuenta', label: 'Cuenta y Datos', shortLabel: 'Cuenta', icon: <Database className="h-4 w-4" /> },
@@ -286,11 +284,13 @@ const SettingsModalInner: React.FC = () => {
   useEffect(() => {
     if (settingsOpen) {
       if (settingsInitialCategory) {
-        setActiveCategory(
-          isMobileViewport && settingsInitialCategory === 'discord'
-            ? 'apariencia'
-            : settingsInitialCategory
-        );
+        const mappedCategory =
+          settingsInitialCategory === 'dj'
+            ? 'audio'
+            : isMobileViewport && settingsInitialCategory === 'discord'
+              ? 'apariencia'
+              : settingsInitialCategory;
+        setActiveCategory(mappedCategory);
       }
       void refreshDiscordRpcStatus();
     }
@@ -1302,13 +1302,8 @@ const SettingsModalInner: React.FC = () => {
                   <div className="border-t pm-border pt-3">
                     <SwitchRow
                       title="Crossfade seguro (0–12 s)"
-                      description={
-                        djMode.enabled
-                          ? 'Pausado automáticamente mientras Sesión DJ está activa'
-                          : 'Encadena canciones suavemente al finalizar cada pista'
-                      }
-                      checked={safeCrossfade.enabled && !djMode.enabled}
-                      disabled={djMode.enabled}
+                      description="Encadena canciones suavemente al finalizar cada pista"
+                      checked={safeCrossfade.enabled}
                       onToggle={() => setSafeCrossfade({ enabled: !safeCrossfade.enabled })}
                     />
                     <div className="mt-2 flex items-center gap-3">
@@ -1418,102 +1413,7 @@ const SettingsModalInner: React.FC = () => {
               </div>
             )}
 
-            {/* 3. SESIÓN DJ */}
-            {activeCategory === 'dj' && (
-              <div className="space-y-5">
-                <div>
-                  <h3 className="text-xl font-bold pm-text-primary">
-                    Motor inteligente DJ AutoMix y 3-Stems
-                  </h3>
-                  <p className="text-xs pm-text-secondary">
-                    Estudia BPM, fase rítmica, energía vocal y curva de graves para esculpir cada mezcla entre 2 temas
-                  </p>
-                </div>
-
-                {isGuestInJam && (
-                  <div
-                    data-testid="settings-jam-dj-locked"
-                    className="flex items-center gap-2.5 rounded-[14px] border border-amber-400/30 bg-amber-500/12 px-4 py-3 text-xs font-semibold text-amber-200"
-                  >
-                    <Lock className="h-4 w-4 shrink-0" />
-                    <span>Solo el jefe de la Jam puede cambiar esto (Sesión DJ y Crossfade)</span>
-                  </div>
-                )}
-
-                <section
-                  data-surface="content"
-                  aria-disabled={isGuestInJam || undefined}
-                  className={`pm-surface-card space-y-4 rounded-[16px] p-4 ${
-                    isGuestInJam ? 'pointer-events-none select-none opacity-45' : ''
-                  }`}
-                >
-                  <SwitchRow
-                    title="Activar Modo Sesión DJ"
-                    description="Mezclas automáticas sincronizadas sin silencios ni cortes bruscos"
-                    checked={djMode.enabled}
-                    onToggle={() => void toggleDjMode()}
-                  />
-
-                  <div className="grid grid-cols-1 gap-2.5 border-t pm-border pt-3 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => void setDjSessionStyle('quick')}
-                      className={`rounded-[14px] p-3.5 text-left ${
-                        djMode.style === 'quick' ? 'pm-btn-primary' : 'pm-btn-secondary'
-                      }`}
-                    >
-                      <div className="text-sm font-bold">Sesión rápida (45–90 s)</div>
-                      <div className="mt-0.5 text-xs opacity-80">
-                        Busca el mejor estribillo/drop y encadena temas con ritmo de set
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void setDjSessionStyle('full')}
-                      className={`rounded-[14px] p-3.5 text-left ${
-                        djMode.style === 'full' ? 'pm-btn-primary' : 'pm-btn-secondary'
-                      }`}
-                    >
-                      <div className="text-sm font-bold">Sesión completa</div>
-                      <div className="mt-0.5 text-xs opacity-80">
-                        Respeta el tema íntegro y busca la ventana limpia al final
-                      </div>
-                    </button>
-                  </div>
-
-                  <div className="divide-y pm-border border-t pm-border pt-2">
-                    <SwitchRow
-                      title="Esculpido inteligente 3-Stems (Bajos / Voces / Agudos)"
-                      description="Intercambia graves, abre platillos y ajusta sonoridad según la pareja de pistas"
-                      checked={djMode.stemSculpting !== false}
-                      onToggle={() => setDjStemSculpting(djMode.stemSculpting === false)}
-                    />
-                    <SwitchRow
-                      title="Protección anti-choque vocal"
-                      description="Recorta la presencia vocal saliente (-8 a -18 dB) cuando dos cantantes coinciden"
-                      checked={djMode.vocalClashProtection !== false}
-                      onToggle={() =>
-                        setDjVocalClashProtection(djMode.vocalClashProtection === false)
-                      }
-                    />
-                    <SwitchRow
-                      title="Beatmatch de tempo (±4%)"
-                      description="Alinea suavemente los BPM de canciones cercanas durante la transición"
-                      checked={djMode.tempoMatching}
-                      onToggle={() => toggleDjFx('eq_swap')}
-                    />
-                    <SwitchRow
-                      title="Reordenación armónica automática"
-                      description="Ordena la cola por compatibilidad Camelot, energía y BPM al activar DJ"
-                      checked={djMode.autoReorderQueue}
-                      onToggle={() => setDjAutoReorder(!djMode.autoReorderQueue)}
-                    />
-                  </div>
-                </section>
-              </div>
-            )}
-
-            {/* 4. DISCORD RICH PRESENCE (solo Escritorio) */}
+            {/* 3. DISCORD RICH PRESENCE (solo Escritorio) */}
             {activeCategory === 'discord' && !isMobileViewport && (
               <div className="space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2438,8 +2338,8 @@ const SettingsModalInner: React.FC = () => {
                         ['Shift + ← / →', 'Retroceder / Avanzar 5 s'],
                         ['↑ / ↓', 'Subir / Bajar volumen'],
                         ['L', 'Abrir Letras Sing'],
-                        ['Q', 'Abrir Cola DJ'],
-                        ['D', 'Activar / Pausar DJ'],
+                        ['Q', 'Abrir Cola'],
+                        ['Alt + ← / →', 'Atrás / Adelante'],
                         ['S / R', 'Aleatorio / Repetir'],
                         ['M', 'Silenciar'],
                       ].map(([key, desc]) => (
@@ -2581,7 +2481,7 @@ const SettingsModalInner: React.FC = () => {
                 Configuración de pMusic
               </h2>
               <p className="hidden text-[11.5px] pm-text-tertiary sm:block">
-                Temas, motor acústico DSP, Sesión DJ, Discord RPC y sincronización
+                Temas, motor acústico DSP, Discord RPC y sincronización
               </p>
             </div>
           </div>

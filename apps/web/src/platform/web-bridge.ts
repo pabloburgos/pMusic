@@ -52,6 +52,7 @@ interface ElectronDesktopWindowBridge {
   getFullscreen?: () => Promise<boolean>;
   onFullscreenChange?: (cb: (isFs: boolean) => void) => Unsubscribe;
   onMediaShortcut?: (cb: (action: NativeMediaAction) => void) => Unsubscribe;
+  onNavCommand?: (cb: (dir: 'back' | 'forward') => void) => Unsubscribe;
   vaultGet?: (key: string) => Promise<string | null>;
   vaultSet?: (key: string, value: string) => Promise<void>;
   vaultRemove?: (key: string) => Promise<void>;

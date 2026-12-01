@@ -77,6 +77,13 @@ contextBridge.exposeInMainWorld('pmusicDesktop', {
       ipcRenderer.removeListener('pmusic:media-action', handler);
     };
   },
+  onNavCommand: (cb: (dir: 'back' | 'forward') => void): (() => void) => {
+    const handler = (_event: unknown, dir: 'back' | 'forward') => cb(dir);
+    ipcRenderer.on('pmusic:nav-command', handler);
+    return () => {
+      ipcRenderer.removeListener('pmusic:nav-command', handler);
+    };
+  },
   vaultGet: (key: string): Promise<string | null> => ipcRenderer.invoke('pmusic:vault-get', key),
   vaultSet: (key: string, value: string): Promise<void> =>
     ipcRenderer.invoke('pmusic:vault-set', key, value),

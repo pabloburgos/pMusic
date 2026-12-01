@@ -546,12 +546,12 @@ export const TrackInfoModal: React.FC = () => {
             onClick={() => {
               const t = track;
               setTrackInfoModalTrack(null);
-              void startTrackRadio(t, true);
+              void startTrackRadio(t, false);
             }}
             className="pm-btn-secondary inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold"
           >
             <Disc3 className="h-3.5 w-3.5 text-[#C084FC]" />
-            <span>Radio DJ del tema</span>
+            <span>Radio del tema</span>
           </button>
           <button
             type="button"

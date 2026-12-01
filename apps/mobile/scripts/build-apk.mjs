@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="84"
-    android:versionName="0.24.23">
+    android:versionCode="85"
+    android:versionName="0.25.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2269,6 +2269,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -2289,6 +2290,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
@@ -2297,7 +2299,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.24.23";
+    private static final String NATIVE_APP_VERSION = "0.25.0";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2605,10 +2607,20 @@ public class MainActivity extends Activity {
                     @Override
                     public void run() {
                         try {
-                            Intent browserIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-                            browserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                            startActivity(browserIntent);
+                            Intent customTabIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                            Bundle ctExtras = new Bundle();
+                            ctExtras.putBinder("android.support.customtabs.extra.SESSION", null);
+                            customTabIntent.putExtras(ctExtras);
+                            customTabIntent.putExtra("android.support.customtabs.extra.TOOLBAR_COLOR", 0xFF0A0A0D);
+                            customTabIntent.putExtra("android.support.customtabs.extra.ENABLE_URLBAR_HIDING", true);
+                            startActivity(customTabIntent);
                         } catch (Exception ignored) {
+                            try {
+                                Intent fallbackIntent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                                fallbackIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                                startActivity(fallbackIntent);
+                            } catch (Exception ignored2) {
+                            }
                         }
                     }
                 });
@@ -3809,6 +3821,111 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static final class DriveRedirectEntry {
+        final String finalUrl;
+        final long expiresAt;
+        DriveRedirectEntry(String finalUrl, long expiresAt) {
+            this.finalUrl = finalUrl;
+            this.expiresAt = expiresAt;
+        }
+    }
+    private static final ConcurrentHashMap<String, DriveRedirectEntry> sDriveRedirectCache = new ConcurrentHashMap<String, DriveRedirectEntry>();
+    private static final ConcurrentHashMap<String, Boolean> sDriveCacheInFlight = new ConcurrentHashMap<String, Boolean>();
+    private static final long DRIVE_CACHE_MAX_BYTES = 150L * 1024L * 1024L;
+
+    private File getDriveFlacCacheDir() {
+        File dir = new File(getCacheDir(), "pmusic-flac-cache");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private void pruneDriveFlacCache(File dir) {
+        try {
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            long total = 0L;
+            List<File> flacs = new ArrayList<File>();
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".flac")) {
+                    total += f.length();
+                    flacs.add(f);
+                }
+            }
+            if (total <= DRIVE_CACHE_MAX_BYTES) return;
+            Collections.sort(flacs, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return Long.compare(a.lastModified(), b.lastModified());
+                }
+            });
+            for (File f : flacs) {
+                if (total <= (long) (DRIVE_CACHE_MAX_BYTES * 0.75)) break;
+                long len = f.length();
+                if (f.delete()) total -= len;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void triggerBackgroundDriveDiskCache(final String driveFileId, final String resolvedUrl, final String driveToken) {
+        if (sDriveCacheInFlight.putIfAbsent(driveFileId, Boolean.TRUE) != null) return;
+        streamExecutor.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection bgConn = null;
+                File tmpFile = null;
+                try {
+                    File dir = getDriveFlacCacheDir();
+                    File finalFile = new File(dir, driveFileId + ".flac");
+                    if (finalFile.exists() && finalFile.length() > 32768L) {
+                        return;
+                    }
+                    tmpFile = new File(dir, driveFileId + "." + System.currentTimeMillis() + ".part");
+                    bgConn = (HttpURLConnection) new URL(resolvedUrl).openConnection();
+                    bgConn.setRequestMethod("GET");
+                    bgConn.setConnectTimeout(10000);
+                    bgConn.setReadTimeout(30000);
+                    bgConn.setInstanceFollowRedirects(true);
+                    bgConn.setRequestProperty("User-Agent", YT_WEB_UA);
+                    if (driveToken != null && !driveToken.trim().isEmpty() && resolvedUrl.contains("googleapis.com")) {
+                        bgConn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
+                    }
+                    int code = bgConn.getResponseCode();
+                    if (code >= 200 && code < 300) {
+                        InputStream is = bgConn.getInputStream();
+                        FileOutputStream fos = new FileOutputStream(tmpFile);
+                        byte[] buf = new byte[65536];
+                        int n;
+                        long written = 0L;
+                        while ((n = is.read(buf)) != -1) {
+                            fos.write(buf, 0, n);
+                            written += n;
+                        }
+                        fos.flush();
+                        fos.close();
+                        is.close();
+                        if (written > 32768L) {
+                            if (finalFile.exists()) finalFile.delete();
+                            tmpFile.renameTo(finalFile);
+                            pruneDriveFlacCache(dir);
+                        } else if (tmpFile.exists()) {
+                            tmpFile.delete();
+                        }
+                    } else if (tmpFile.exists()) {
+                        tmpFile.delete();
+                    }
+                } catch (Throwable ignored) {
+                    if (tmpFile != null && tmpFile.exists()) tmpFile.delete();
+                } finally {
+                    if (bgConn != null) {
+                        try { bgConn.disconnect(); } catch (Throwable ignored) {}
+                    }
+                    sDriveCacheInFlight.remove(driveFileId);
+                }
+            }
+        });
+    }
+
     private void handleLoopbackClient(Socket client) {
         HttpURLConnection conn = null;
         try {
@@ -3853,38 +3970,128 @@ public class MainActivity extends Activity {
                     out.flush();
                     return;
                 }
-                String driveUrl;
-                if (driveToken != null && !driveToken.trim().isEmpty()) {
-                    driveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
-                } else if (driveKey != null && !driveKey.trim().isEmpty()) {
-                    driveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media&key=" + Uri.encode(driveKey.trim());
-                } else {
-                    driveUrl = "https://drive.usercontent.google.com/download?id=" + Uri.encode(driveFileId) + "&export=download&confirm=t";
-                }
                 boolean isHead = "HEAD".equals(method);
                 String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
-                conn = (HttpURLConnection) new URL(driveUrl).openConnection();
-                conn.setRequestMethod(isHead ? "HEAD" : "GET");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(30000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+
+                // 1. Instant local disk cache hit for zero-latency playback & instant seeking
+                File cachedFlac = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
+                if (cachedFlac.exists() && cachedFlac.length() > 32768L) {
+                    cachedFlac.setLastModified(System.currentTimeMillis());
+                    long totalLen = cachedFlac.length();
+                    long start = 0L;
+                    long end = totalLen - 1L;
+                    boolean isPartial = false;
+                    if (clientRange != null && clientRange.toLowerCase(Locale.ROOT).startsWith("bytes=")) {
+                        String spec = clientRange.substring(6).trim();
+                        int dash = spec.indexOf('-');
+                        if (dash >= 0) {
+                            isPartial = true;
+                            String sPart = spec.substring(0, dash).trim();
+                            String ePart = spec.substring(dash + 1).trim();
+                            if (!sPart.isEmpty()) {
+                                try { start = Math.min(totalLen - 1L, Math.max(0L, Long.parseLong(sPart))); } catch (Exception ignored) {}
+                            }
+                            if (!ePart.isEmpty()) {
+                                try { end = Math.min(totalLen - 1L, Math.max(start, Long.parseLong(ePart))); } catch (Exception ignored) {}
+                            }
+                        }
+                    }
+                    long chunkLen = Math.max(0L, end - start + 1L);
+                    StringBuilder dsb = new StringBuilder();
+                    dsb.append("HTTP/1.1 ").append(isPartial ? "206 Partial Content" : "200 OK").append("\\r\\n");
+                    dsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                    dsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                    dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                    dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
+                    dsb.append("Accept-Ranges: bytes\\r\\n");
+                    dsb.append("Cache-Control: private, max-age=3600\\r\\n");
+                    dsb.append("Content-Type: audio/flac\\r\\n");
+                    dsb.append("Content-Length: ").append(chunkLen).append("\\r\\n");
+                    if (isPartial) {
+                        dsb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(totalLen).append("\\r\\n");
+                    }
+                    dsb.append("Connection: close\\r\\n\\r\\n");
+                    out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
+                    if (!isHead && chunkLen > 0L) {
+                        RandomAccessFile raf = new RandomAccessFile(cachedFlac, "r");
+                        try {
+                            raf.seek(start);
+                            byte[] fbuf = new byte[65536];
+                            long rem = chunkLen;
+                            while (rem > 0L) {
+                                int toRead = (int) Math.min((long) fbuf.length, rem);
+                                int n = raf.read(fbuf, 0, toRead);
+                                if (n == -1) break;
+                                out.write(fbuf, 0, n);
+                                rem -= n;
+                            }
+                        } finally {
+                            raf.close();
+                        }
+                    }
+                    out.flush();
+                    return;
+                }
+
+                // 2. Follow redirects manually and cache the final CDN URL for 10 min
+                String baseDriveUrl;
                 if (driveToken != null && !driveToken.trim().isEmpty()) {
-                    conn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
+                    baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
+                } else if (driveKey != null && !driveKey.trim().isEmpty()) {
+                    baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media&key=" + Uri.encode(driveKey.trim());
+                } else {
+                    baseDriveUrl = "https://drive.usercontent.google.com/download?id=" + Uri.encode(driveFileId) + "&export=download&confirm=t";
                 }
-                if (clientRange != null && !clientRange.trim().isEmpty()) {
-                    conn.setRequestProperty("Range", clientRange.trim());
+                String rKey = driveFileId + ":" + (driveKey != null && !driveKey.trim().isEmpty() ? "k" : (driveToken != null && !driveToken.trim().isEmpty() ? "t" : "p"));
+                DriveRedirectEntry cachedRedir = sDriveRedirectCache.get(rKey);
+                String targetDriveUrl = (cachedRedir != null && cachedRedir.expiresAt > System.currentTimeMillis()) ? cachedRedir.finalUrl : baseDriveUrl;
+
+                int dCode = 0;
+                for (int hop = 0; hop < 5; hop++) {
+                    conn = (HttpURLConnection) new URL(targetDriveUrl).openConnection();
+                    conn.setRequestMethod(isHead ? "HEAD" : "GET");
+                    conn.setConnectTimeout(10000);
+                    conn.setReadTimeout(30000);
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setRequestProperty("User-Agent", YT_WEB_UA);
+                    if (driveToken != null && !driveToken.trim().isEmpty() && targetDriveUrl.contains("googleapis.com")) {
+                        conn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
+                    }
+                    if (clientRange != null && !clientRange.trim().isEmpty()) {
+                        conn.setRequestProperty("Range", clientRange.trim());
+                    }
+                    conn.setRequestProperty("Accept", "*/*");
+                    dCode = conn.getResponseCode();
+                    if ((dCode == 301 || dCode == 302 || dCode == 303 || dCode == 307 || dCode == 308)) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        conn = null;
+                        if (loc == null || loc.trim().isEmpty()) break;
+                        String nextUrl = new URL(new URL(targetDriveUrl), loc.trim()).toString();
+                        targetDriveUrl = nextUrl;
+                        if (!nextUrl.contains("googleapis.com") && !nextUrl.contains("accounts.google.com")) {
+                            sDriveRedirectCache.put(rKey, new DriveRedirectEntry(nextUrl, System.currentTimeMillis() + 600000L));
+                        }
+                        continue;
+                    }
+                    if ((dCode == 401 || dCode == 403 || dCode == 410) && !targetDriveUrl.equals(baseDriveUrl)) {
+                        sDriveRedirectCache.remove(rKey);
+                        conn.disconnect();
+                        conn = null;
+                        targetDriveUrl = baseDriveUrl;
+                        continue;
+                    }
+                    break;
                 }
-                conn.setRequestProperty("Accept", "*/*");
-                conn.setRequestProperty("Connection", "close");
-                int dCode = conn.getResponseCode();
-                if (dCode == 200 || dCode == 206) {
+
+                if (conn != null && (dCode == 200 || dCode == 206)) {
                     String upLen = conn.getHeaderField("Content-Length");
                     String upRange = conn.getHeaderField("Content-Range");
                     String upMime = conn.getHeaderField("Content-Type");
                     if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
                         upMime = "audio/flac";
                     }
+                    triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken);
                     String dReason = dCode == 206 ? "Partial Content" : "OK";
                     StringBuilder dsb = new StringBuilder();
                     dsb.append("HTTP/1.1 ").append(dCode).append(' ').append(dReason).append("\\r\\n");
@@ -3893,7 +4100,7 @@ public class MainActivity extends Activity {
                     dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
                     dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
                     dsb.append("Accept-Ranges: bytes\\r\\n");
-                    dsb.append("Cache-Control: no-cache\\r\\n");
+                    dsb.append("Cache-Control: private, max-age=3600\\r\\n");
                     dsb.append("Content-Type: ").append(upMime).append("\\r\\n");
                     if (upLen != null) dsb.append("Content-Length: ").append(upLen).append("\\r\\n");
                     if (dCode == 206 && upRange != null) dsb.append("Content-Range: ").append(upRange).append("\\r\\n");
@@ -3914,8 +4121,10 @@ public class MainActivity extends Activity {
                     return;
                 }
                 int errOut = (dCode == 401 || dCode == 403 || dCode == 404) ? dCode : 502;
-                conn.disconnect();
-                conn = null;
+                if (conn != null) {
+                    conn.disconnect();
+                    conn = null;
+                }
                 out.write(("HTTP/1.1 " + errOut + " Drive Error\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
                 out.flush();
                 return;
@@ -6270,7 +6479,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.23");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.0");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -6294,7 +6503,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.24.23");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.0");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
