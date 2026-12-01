@@ -414,6 +414,15 @@ export const TrackListRow: React.FC<{
 
   registerVisibleTrack(track);
   const [dragOver, setDragOver] = useState(false);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressTouchClickRef = useRef(false);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    };
+  }, []);
 
   const isUnavailableOffline = isOfflineNetwork && dlStatus !== 'downloaded';
 
@@ -485,13 +494,67 @@ export const TrackListRow: React.FC<{
         e.preventDefault();
         openTrackMenu(track, e.clientX, e.clientY, playlistId);
       }}
+      onTouchStart={(e) => {
+        if (typeof window === 'undefined' || window.innerWidth >= 768) return;
+        const touch = e.touches[0];
+        if (!touch) return;
+        touchOriginRef.current = { x: touch.clientX, y: touch.clientY };
+        suppressTouchClickRef.current = false;
+        if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = setTimeout(() => {
+          longPressTimerRef.current = null;
+          suppressTouchClickRef.current = true;
+          try {
+            navigator.vibrate?.(12);
+          } catch {
+            // ignore
+          }
+          openTrackMenu(track, touch.clientX, touch.clientY, playlistId);
+        }, 440);
+      }}
+      onTouchMove={(e) => {
+        if (!longPressTimerRef.current || !touchOriginRef.current) return;
+        const touch = e.touches[0];
+        if (!touch) return;
+        const dx = Math.abs(touch.clientX - touchOriginRef.current.x);
+        const dy = Math.abs(touch.clientY - touchOriginRef.current.y);
+        if (dx > 10 || dy > 10) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+      }}
+      onTouchEnd={() => {
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        if (suppressTouchClickRef.current) {
+          setTimeout(() => {
+            suppressTouchClickRef.current = false;
+          }, 260);
+        }
+      }}
+      onTouchCancel={() => {
+        if (longPressTimerRef.current) {
+          clearTimeout(longPressTimerRef.current);
+          longPressTimerRef.current = null;
+        }
+        suppressTouchClickRef.current = false;
+      }}
+      onClickCapture={(e) => {
+        if (suppressTouchClickRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressTouchClickRef.current = false;
+        }
+      }}
       className={`group flex h-16 select-none items-center justify-between gap-3 overflow-hidden rounded-[10px] px-2.5 transition-colors ${
         isSelected
-          ? 'bg-[#3b82f6]/20 hover:bg-[#3b82f6]/30 ring-1 ring-[#3b82f6]/55'
+          ? 'bg-white/[0.14] hover:bg-white/[0.21] ring-1 ring-inset ring-white/25'
           : isCurrent
             ? 'pm-hover pm-active-row'
             : 'pm-hover'
-      } ${isUnavailableOffline ? 'opacity-45' : ''} ${dragOver ? 'border-t-2 border-[var(--pm-accent-primary)] pm-active-row' : ''}`}
+      } ${isUnavailableOffline ? 'opacity-45' : ''} ${dragOver ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.65)] pm-active-row' : ''}`}
     >
       <div
         className="flex min-w-0 flex-1 cursor-pointer items-center gap-3"
@@ -910,6 +973,17 @@ const HeroMorePortalMenu: React.FC<{
   onSaveAsPlaylist: (title: string, tracks: Track[]) => void;
   onDownloadAll: (playlistId: string, tracks: Track[], title: string) => void;
 }> = ({ menu, onClose, onShufflePlay, onAddToQueue, onSaveAsPlaylist, onDownloadAll }) => {
+  const [isMobileSheet, setIsMobileSheet] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsMobileSheet(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
   useEffect(() => {
     if (!menu) return;
     const onKey = (e: KeyboardEvent) => {
@@ -930,19 +1004,35 @@ const HeroMorePortalMenu: React.FC<{
           e.preventDefault();
           onClose();
         }}
-        className="fixed inset-0 z-[9998]"
+        className={`fixed inset-0 z-[9998] ${isMobileSheet ? 'bg-black/60' : ''}`}
       />
       <div
         role="menu"
         aria-label={`Opciones de ${menu.title}`}
-        style={{
-          top: menu.top,
-          right: menu.right,
-          width: 248,
-          background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
-        }}
-        className="pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[9999] space-y-0.5 rounded-[16px] border border-white/15 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]"
+        style={
+          isMobileSheet
+            ? undefined
+            : {
+                top: menu.top,
+                right: menu.right,
+                width: 248,
+                background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
+              }
+        }
+        className={
+          isMobileSheet
+            ? 'pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] space-y-1 rounded-t-[26px] border-t border-white/15 bg-[#0e0e13]/96 px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl'
+            : 'pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[9999] space-y-0.5 rounded-[16px] border border-white/15 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]'
+        }
       >
+        {isMobileSheet && (
+          <>
+            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-white/30" />
+            <div className="mb-1.5 truncate border-b border-white/10 px-2 pb-2.5 text-sm font-bold text-white">
+              {menu.title}
+            </div>
+          </>
+        )}
         <button
           type="button"
           role="menuitem"
@@ -950,7 +1040,9 @@ const HeroMorePortalMenu: React.FC<{
             onClose();
             if (menu.tracks.length > 0) onShufflePlay(menu.tracks);
           }}
-          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
+            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
+          }`}
         >
           <Shuffle className="h-4 w-4 text-white/75" />
           <span>Reproducir en aleatorio</span>
@@ -963,7 +1055,9 @@ const HeroMorePortalMenu: React.FC<{
             onClose();
             if (menu.tracks.length > 0) onAddToQueue(menu.tracks);
           }}
-          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
+            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
+          }`}
         >
           <ListPlus className="h-4 w-4 text-white/75" />
           <span>Añadir a la cola</span>
@@ -976,7 +1070,9 @@ const HeroMorePortalMenu: React.FC<{
             onClose();
             if (menu.tracks.length > 0) onSaveAsPlaylist(menu.title, menu.tracks);
           }}
-          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
+            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
+          }`}
         >
           <Plus className="h-4 w-4 text-emerald-400" />
           <span>Guardar como playlist propia</span>
@@ -989,7 +1085,9 @@ const HeroMorePortalMenu: React.FC<{
             onClose();
             if (menu.tracks.length > 0) onDownloadAll(menu.playlistId, menu.tracks, menu.title);
           }}
-          className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] px-3 py-2 text-left text-xs font-medium text-white"
+          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
+            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
+          }`}
         >
           <Download className="h-4 w-4 text-white/75" />
           <span>Descargar offline</span>
@@ -3936,7 +4034,11 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 e.dataTransfer.dropEffect = 'copy';
                 setPlaylistDropActive(true);
               }}
-              onDragLeave={() => setPlaylistDropActive(false)}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                  setPlaylistDropActive(false);
+                }
+              }}
               onDrop={(e) => {
                 setPlaylistDropActive(false);
                 const src = getDraggedSource();
@@ -3949,7 +4051,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
               }}
               className={`space-y-0.5 rounded-[14px] transition-colors ${
                 playlistDropActive
-                  ? 'pm-active-row p-2 ring-2 ring-[var(--pm-accent-primary)]'
+                  ? 'bg-white/[0.04] ring-1 ring-inset ring-white/25'
                   : ''
               }`}
             >
@@ -6759,7 +6861,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       }}
                       onClick={() => openLocalPlaylistDetail(pl.id)}
                       className={`pm-pressable group relative cursor-pointer ${
-                        isDropTarget ? 'rounded-[16px] ring-2 ring-[var(--pm-accent-primary)] p-1' : ''
+                        isDropTarget ? 'rounded-[16px] ring-1 ring-inset ring-white/35 bg-white/[0.06]' : ''
                       }`}
                     >
                       <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] ring-1 ring-white/[0.08] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
@@ -6839,7 +6941,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     onClick={() => openLocalPlaylistDetail(pl.id)}
                     className={`pm-hover sm:pm-surface-card relative flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5 ${
                       isDropTarget
-                        ? 'pm-active-row ring-2 ring-[var(--pm-accent-primary)]'
+                        ? 'bg-white/[0.09] ring-1 ring-inset ring-white/35'
                         : ''
                     }`}
                   >

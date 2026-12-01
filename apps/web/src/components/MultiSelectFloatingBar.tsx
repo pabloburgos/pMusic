@@ -44,13 +44,14 @@ const MultiSelectFloatingBarInner: React.FC = () => {
   const [plMenuOpen, setPlMenuOpen] = useState(false);
 
   if (selectedTrackItems.length === 0) return null;
+  if (typeof window !== 'undefined' && window.innerWidth < 768) return null;
 
   return (
     <div
       role="region"
       aria-label="Acciones para canciones seleccionadas"
       data-testid="multi-select-action-bar"
-      className={`pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed left-1/2 z-[78] -translate-x-1/2 rounded-2xl border border-white/15 px-3 py-2 shadow-[0_20px_54px_rgba(0,0,0,0.8)] ${
+      className={`pm-glass-frosted-neutral pm-hud-dark pm-menu-pop hidden md:block fixed left-1/2 z-[78] -translate-x-1/2 rounded-2xl border border-white/15 px-3 py-2 shadow-[0_20px_54px_rgba(0,0,0,0.8)] ${
         nowPlayingOpen ? 'bottom-6' : 'bottom-[152px] md:bottom-[96px]'
       }`}
     >

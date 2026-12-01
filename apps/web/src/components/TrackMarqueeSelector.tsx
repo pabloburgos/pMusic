@@ -211,7 +211,7 @@ export const TrackMarqueeSelector: React.FC<TrackMarqueeSelectorProps> = ({ cont
         width: `${box.width}px`,
         height: `${box.height}px`,
       }}
-      className="pointer-events-none fixed z-[75] rounded-[4px] border border-[#3b82f6]/90 bg-[#3b82f6]/20 shadow-[0_0_0_1px_rgba(59,130,246,0.18)]"
+      className="pointer-events-none fixed z-[75] rounded-[6px] border border-white/35 bg-white/[0.11] shadow-[0_0_0_1px_rgba(255,255,255,0.08)]"
     />
   );
 };

@@ -78,7 +78,7 @@ const TrackContextMenuInner: React.FC = () => {
   useEffect(() => {
     if (!trackMenu || typeof window === 'undefined') return;
     const openedAt = Date.now();
-    const isMobile = window.innerWidth < 640;
+    const isMobile = window.innerWidth < 768;
     const handlePointerDown = (e: MouseEvent) => {
       if (Date.now() - openedAt < 120) return;
       const targetNode = e.target as Node;
@@ -112,7 +112,7 @@ const TrackContextMenuInner: React.FC = () => {
   if (!trackMenu) return null;
 
   const { track, x, y, playlistId } = trackMenu;
-  const isMobileSheet = viewportWidth < 640;
+  const isMobileSheet = viewportWidth < 768;
   const winW = viewportWidth;
   const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
   const left = Math.max(12, Math.min(x, winW - 276));
@@ -215,7 +215,7 @@ const TrackContextMenuInner: React.FC = () => {
         <div
           aria-hidden="true"
           onClick={() => closeTrackMenu()}
-          className="fixed inset-0 z-[74] bg-black/55"
+          className="fixed inset-0 z-[9998] bg-black/60"
         />
       )}
       <div
@@ -226,8 +226,8 @@ const TrackContextMenuInner: React.FC = () => {
         style={isMobileSheet ? undefined : { left, top }}
         className={
           isMobileSheet
-            ? 'pm-glass-frosted-neutral pm-popover-enter fixed inset-x-0 bottom-0 z-[75] max-h-[84dvh] overflow-y-auto rounded-t-[28px] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
-            : 'pm-glass-frosted-neutral pm-menu-pop fixed z-[75] w-66 max-h-[82vh] overflow-y-auto rounded-[18px] p-1.5 pm-no-scrollbar'
+            ? 'pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[26px] border-t border-white/15 bg-[#0e0e13]/96 px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl pm-no-scrollbar'
+            : 'pm-glass-frosted-neutral pm-menu-pop fixed z-[9999] w-66 max-h-[82vh] overflow-y-auto rounded-[18px] p-1.5 pm-no-scrollbar'
         }
       >
         {isMobileSheet && (

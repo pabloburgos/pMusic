@@ -64,15 +64,31 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
     const isHires = eff.tier === 'hires';
     const isLossless = eff.tier === 'lossless';
     const isFlac = isHires || isLossless;
+    const isEco = !isFlac && streamQuality === 'low';
 
-    const tag = isHires ? 'MAX' : isLossless ? 'HiFi' : 'HQ';
-    const accent = isHires ? '#FFD432' : isLossless ? '#33FFEE' : '#B4B4BE';
+    const tag = isHires ? 'MAX' : isLossless ? 'HiFi' : isEco ? 'ECO' : 'ALTA';
+    const accent = isHires
+      ? '#FFD432'
+      : isLossless
+        ? '#33FFEE'
+        : isEco
+          ? '#A1A1AA'
+          : '#C7D2FE';
+    const gradientGlow = isHires
+      ? 'rgba(255, 212, 50, 0.22)'
+      : isLossless
+        ? 'rgba(51, 255, 238, 0.20)'
+        : isEco
+          ? 'rgba(161, 161, 170, 0.15)'
+          : 'rgba(165, 180, 252, 0.18)';
 
     const headline = isHires
       ? 'Hi-Res FLAC'
       : isLossless
         ? 'FLAC Lossless'
-        : 'Audio estándar';
+        : isEco
+          ? 'Ahorro de datos'
+          : 'Alta calidad';
 
     const specsLine = isFlac
       ? [
@@ -84,7 +100,7 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
           .join(' · ')
       : [
           eff.codec || (eff.tier === 'medium' ? 'AAC' : 'Opus'),
-          eff.bitrateKbps ? `~${eff.bitrateKbps} kbps` : eff.tier === 'high' ? '~160 kbps' : '~64 kbps',
+          eff.bitrateKbps ? `~${eff.bitrateKbps} kbps` : isEco ? '~64 kbps' : '~160 kbps',
         ].join(' · ');
 
     return (
@@ -132,23 +148,28 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
             data-testid="audio-quality-tooltip"
             onMouseEnter={openMenu}
             onMouseLeave={scheduleClose}
-            className={`pm-glass-frosted-neutral pm-hud-dark absolute bottom-full pb-2 z-50 w-44 origin-bottom ${
+            className={`absolute bottom-full pb-2.5 z-50 w-56 origin-bottom ${
               align === 'right' ? 'right-0' : 'left-0'
             }`}
           >
-            <div className="pm-modal-pop rounded-[12px] border border-white/15 bg-[#0e0e13]/95 p-2.5 text-left shadow-[0_18px_48px_rgba(0,0,0,0.86)] backdrop-blur-xl">
-              <div className="flex items-center gap-1.5 text-[11.5px] font-bold text-white">
+            <div
+              style={{
+                background: `radial-gradient(125% 85% at 50% 0%, ${gradientGlow} 0%, rgba(14, 14, 19, 0.96) 58%, rgba(10, 10, 14, 0.99) 100%)`,
+              }}
+              className="pm-modal-pop rounded-[18px] border border-white/15 p-3.5 text-left shadow-[0_22px_56px_rgba(0,0,0,0.88)] backdrop-blur-2xl"
+            >
+              <div className="flex items-center gap-2 text-[12.5px] font-bold text-white">
                 <span
-                  className="h-1.5 w-1.5 shrink-0 rounded-full"
-                  style={{ background: accent, boxShadow: `0 0 8px ${accent}` }}
+                  className="h-2 w-2 shrink-0 rounded-full"
+                  style={{ background: accent, boxShadow: `0 0 10px ${accent}` }}
                 />
                 <span className="truncate">{headline}</span>
               </div>
-              <div className="mt-0.5 text-[10.5px] font-medium tabular-nums text-white/60">
+              <div className="mt-1 text-[11px] font-medium tabular-nums text-white/65">
                 {specsLine}
               </div>
 
-              <div className="mt-2 space-y-0.5 border-t border-white/10 pt-1.5">
+              <div className="mt-3 space-y-1 border-t border-white/10 pt-2.5">
                 {QUALITY_OPTIONS.map((opt) => {
                   const active =
                     streamQuality === opt.id || (streamQuality === 'auto' && opt.id === 'high');
@@ -160,14 +181,14 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
                         setStreamQuality(opt.id);
                         setOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] transition-colors ${
+                      className={`flex w-full items-center justify-between rounded-[10px] px-2.5 py-1.5 text-left text-[12px] transition-colors ${
                         active
-                          ? 'bg-white/15 font-semibold text-white'
-                          : 'font-medium text-white/70 hover:bg-white/10 hover:text-white'
+                          ? 'bg-white/14 font-semibold text-white'
+                          : 'font-medium text-white/75 hover:bg-white/10 hover:text-white'
                       }`}
                     >
                       <span>{opt.label}</span>
-                      {active && <Check className="h-3 w-3 shrink-0 text-emerald-400" />}
+                      {active && <Check className="h-3.5 w-3.5 shrink-0" style={{ color: accent }} />}
                     </button>
                   );
                 })}

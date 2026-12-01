@@ -151,6 +151,32 @@ export function dismissBootSplashElement(): void {
   setTimeout(() => el.remove(), 360);
 }
 
+const TabPageSkeleton: React.FC = () => (
+  <div aria-hidden="true" data-testid="tab-page-skeleton" className="space-y-6 py-2">
+    <div className="pm-skeleton-shimmer h-8 w-44 rounded-lg" />
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+      {[0, 1, 2, 3, 4].map((i) => (
+        <div key={i} className="space-y-2">
+          <div className="pm-skeleton-shimmer aspect-square w-full rounded-[14px]" />
+          <div className="pm-skeleton-shimmer h-3.5 w-3/4 rounded" />
+          <div className="pm-skeleton-shimmer h-2.5 w-1/2 rounded" />
+        </div>
+      ))}
+    </div>
+    <div className="space-y-2 pt-2">
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} className="flex h-14 items-center gap-3 rounded-[10px] px-2">
+          <div className="pm-skeleton-shimmer h-10 w-10 shrink-0 rounded-[8px]" />
+          <div className="flex-1 space-y-1.5">
+            <div className="pm-skeleton-shimmer h-3.5 w-48 max-w-[65%] rounded" />
+            <div className="pm-skeleton-shimmer h-2.5 w-28 max-w-[40%] rounded" />
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+);
+
 function resolvePublicJamCodeFromLocation(): string | null {
   if (typeof window === 'undefined') return null;
   const pathMatch = window.location.pathname.match(/^\/jam\/([A-Za-z0-9]{4,12})\/?$/);
@@ -1217,7 +1243,27 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     }
   }, [initApp]);
 
-  const panelMountKey = activeDetailView ? 'detail-panel' : `tab:${activeTab}`;
+  const [visitedTabs, setVisitedTabs] = useState<Record<MainNavTab, boolean>>(() => ({
+    Inicio: true,
+    Explorar: activeTab === 'Explorar',
+    Buscar: activeTab === 'Buscar',
+    Biblioteca: activeTab === 'Biblioteca',
+    Social: activeTab === 'Social',
+  }));
+  const [hydratingTab, setHydratingTab] = useState<MainNavTab | null>(null);
+
+  useEffect(() => {
+    if (visitedTabs[activeTab]) {
+      setHydratingTab(null);
+      return;
+    }
+    setHydratingTab(activeTab);
+    const raf = window.requestAnimationFrame(() => {
+      setVisitedTabs((prev) => (prev[activeTab] ? prev : { ...prev, [activeTab]: true }));
+      setHydratingTab(null);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [activeTab, visitedTabs]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -2232,7 +2278,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             setSidebarDropTargetId(pl.id);
                           }
                         }}
-                        onDragLeave={() => {
+                        onDragLeave={(e) => {
+                          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                           if (sidebarDropTargetId === pl.id) setSidebarDropTargetId(null);
                           if (sidebarReorderTargetId === pl.id) setSidebarReorderTargetId(null);
                         }}
@@ -2255,11 +2302,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
                         onClick={() => openLocalPlaylistDetail(pl.id)}
-                        className={`relative mx-auto flex h-9 w-9 shrink-0 cursor-pointer select-none items-center justify-center overflow-hidden rounded-[10px] transition-all hover:scale-105 ${
+                        className={`relative mx-auto flex h-9 w-9 shrink-0 cursor-pointer select-none items-center justify-center overflow-hidden rounded-[10px] transition-colors ${
                           isReorderTarget
-                            ? 'ring-2 ring-[var(--pm-accent-primary)]'
+                            ? 'ring-1 ring-inset ring-white/45 bg-white/[0.12]'
                             : isDropActive
-                              ? 'ring-2 ring-[var(--pm-accent-primary)]'
+                              ? 'ring-1 ring-inset ring-white/40 bg-white/[0.11]'
                               : ''
                         }`}
                       >
@@ -2337,8 +2384,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Me gusta');
                     }}
-                    className={`mx-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-rose-500/15 text-rose-500 transition-all hover:scale-105 ${
-                      sidebarDropTargetId === 'liked' ? 'ring-2 ring-[var(--pm-accent-primary)]' : ''
+                    className={`mx-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-rose-500/15 text-rose-500 transition-colors ${
+                      sidebarDropTargetId === 'liked' ? 'ring-1 ring-inset ring-white/40 bg-rose-500/25' : ''
                     }`}
                   >
                     <Heart className="h-4 w-4 fill-current" />
@@ -2432,7 +2479,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             setSidebarDropTargetId(pl.id);
                           }
                         }}
-                        onDragLeave={() => {
+                        onDragLeave={(e) => {
+                          if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                           if (sidebarDropTargetId === pl.id) setSidebarDropTargetId(null);
                           if (sidebarReorderTargetId === pl.id) setSidebarReorderTargetId(null);
                         }}
@@ -2455,11 +2503,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
                         onClick={() => openLocalPlaylistDetail(pl.id)}
-                        className={`flex w-full cursor-pointer select-none items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-all ${
+                        className={`flex w-full cursor-pointer select-none items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-colors ${
                           isReorderTarget
-                            ? 'border-t-2 border-[var(--pm-accent-primary)] bg-white/[0.06]'
+                            ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.65)] bg-white/[0.06]'
                             : isDropActive
-                              ? 'pm-active-row ring-2 ring-[var(--pm-accent-primary)]'
+                              ? 'bg-white/[0.11] ring-1 ring-inset ring-white/35'
                               : 'pm-hover'
                         }`}
                       >
@@ -2558,9 +2606,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Me gusta');
                     }}
-                    className={`flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-all ${
+                    className={`flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors ${
                       sidebarDropTargetId === 'liked'
-                        ? 'pm-active-row ring-2 ring-[var(--pm-accent-primary)]'
+                        ? 'bg-white/[0.11] ring-1 ring-inset ring-white/35'
                         : 'pm-hover'
                     }`}
                   >
@@ -2672,22 +2720,36 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
               <HomeScreen />
             </div>
-            {(activeDetailView || activeTab !== 'Inicio') && (
-              <div key={panelMountKey} className="pm-view-transition">
-                {activeDetailView ? (
-                  <DetailViewPanel />
-                ) : (
-                  <>
-                    {activeTab === 'Explorar' && <ExploreScreen />}
-                    {activeTab === 'Buscar' && <SearchScreen />}
-                    {activeTab === 'Biblioteca' && <LibraryScreen />}
-                    {activeTab === 'Social' && (
-                      <Suspense fallback={null}>
-                        <SocialScreen />
-                      </Suspense>
-                    )}
-                  </>
-                )}
+            {visitedTabs.Explorar && (
+              <div className={!activeDetailView && activeTab === 'Explorar' ? 'pm-view-transition' : 'hidden'}>
+                <ExploreScreen />
+              </div>
+            )}
+            {visitedTabs.Buscar && (
+              <div className={!activeDetailView && activeTab === 'Buscar' ? 'pm-view-transition' : 'hidden'}>
+                <SearchScreen />
+              </div>
+            )}
+            {visitedTabs.Biblioteca && (
+              <div className={!activeDetailView && activeTab === 'Biblioteca' ? 'pm-view-transition' : 'hidden'}>
+                <LibraryScreen />
+              </div>
+            )}
+            {visitedTabs.Social && (
+              <div className={!activeDetailView && activeTab === 'Social' ? 'pm-view-transition' : 'hidden'}>
+                <Suspense fallback={<TabPageSkeleton />}>
+                  <SocialScreen />
+                </Suspense>
+              </div>
+            )}
+            {!activeDetailView && hydratingTab === activeTab && !visitedTabs[activeTab] && (
+              <div className="pm-view-transition">
+                <TabPageSkeleton />
+              </div>
+            )}
+            {activeDetailView && (
+              <div className="pm-view-transition">
+                <DetailViewPanel />
               </div>
             )}
           </main>
@@ -2710,29 +2772,44 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
                 <HomeScreen />
               </div>
-              {(activeDetailView || activeTab !== 'Inicio') && (
+              {visitedTabs.Explorar && (
+                <div className={!activeDetailView && activeTab === 'Explorar' ? 'pm-view-transition' : 'hidden'}>
+                  <ExploreScreen />
+                </div>
+              )}
+              {visitedTabs.Buscar && (
+                <div className={!activeDetailView && activeTab === 'Buscar' ? 'pm-view-transition' : 'hidden'}>
+                  <SearchScreen />
+                </div>
+              )}
+              {visitedTabs.Biblioteca && (
+                <div className={!activeDetailView && activeTab === 'Biblioteca' ? 'pm-view-transition' : 'hidden'}>
+                  <LibraryScreen />
+                </div>
+              )}
+              {visitedTabs.Social && (
                 <div
-                  key={panelMountKey}
                   className={
-                    isDesktopChatView
-                      ? 'pm-view-transition flex h-full min-h-0 flex-col'
-                      : 'pm-view-transition'
+                    !activeDetailView && activeTab === 'Social'
+                      ? isDesktopChatView
+                        ? 'pm-view-transition flex h-full min-h-0 flex-col'
+                        : 'pm-view-transition'
+                      : 'hidden'
                   }
                 >
-                  {activeDetailView ? (
-                    <DetailViewPanel />
-                  ) : (
-                    <>
-                      {activeTab === 'Explorar' && <ExploreScreen />}
-                      {activeTab === 'Buscar' && <SearchScreen />}
-                      {activeTab === 'Biblioteca' && <LibraryScreen />}
-                      {activeTab === 'Social' && (
-                        <Suspense fallback={null}>
-                          <SocialScreen />
-                        </Suspense>
-                      )}
-                    </>
-                  )}
+                  <Suspense fallback={<TabPageSkeleton />}>
+                    <SocialScreen />
+                  </Suspense>
+                </div>
+              )}
+              {!activeDetailView && hydratingTab === activeTab && !visitedTabs[activeTab] && (
+                <div className="pm-view-transition">
+                  <TabPageSkeleton />
+                </div>
+              )}
+              {activeDetailView && (
+                <div className="pm-view-transition">
+                  <DetailViewPanel />
                 </div>
               )}
             </main>

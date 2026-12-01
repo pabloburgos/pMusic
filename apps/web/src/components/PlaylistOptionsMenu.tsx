@@ -60,8 +60,20 @@ const PlaylistOptionsMenuInner: React.FC = () => {
   const [copyFlyoutRect, setCopyFlyoutRect] = useState<{ top: number; left: number } | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
+  const [winSize, setWinSize] = useState(() =>
+    typeof window !== 'undefined'
+      ? { w: window.innerWidth, h: window.innerHeight }
+      : { w: 1280, h: 800 }
+  );
   const copyTriggerRef = useRef<HTMLButtonElement | null>(null);
   const hoverTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setWinSize({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     setConfirmDelete(false);
@@ -114,13 +126,13 @@ const PlaylistOptionsMenuInner: React.FC = () => {
   const deleteLabel =
     !isLocal && !isSharedOwner ? 'Salir de la lista' : 'Eliminar playlist';
 
-  const winW = typeof window !== 'undefined' ? window.innerWidth : 1280;
-  const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
+  const winW = winSize.w;
+  const winH = winSize.h;
   const menuW = 268;
   const estH = 440;
   const left = Math.max(12, Math.min(playlistContextMenu.x, winW - menuW - 12));
   const top = Math.max(12, Math.min(playlistContextMenu.y, winH - estH - 12));
-  const isMobileTouch = winW < 640;
+  const isMobileTouch = winW < 768;
 
   const openCopyFlyout = () => {
     if (hoverTimerRef.current) {
@@ -228,21 +240,32 @@ const PlaylistOptionsMenuInner: React.FC = () => {
           e.preventDefault();
           closePlaylistContextMenu();
         }}
-        className="fixed inset-0 z-[9998]"
+        className={`fixed inset-0 z-[9998] ${isMobileTouch ? 'bg-black/60' : ''}`}
       />
       <div
         role="menu"
         aria-label={`Opciones de ${target.name}`}
         data-testid="playlist-actions-menu"
-        style={{
-          left,
-          top,
-          width: menuW,
-          maxHeight: 'calc(100vh - 24px)',
-          background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
-        }}
-        className="pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[9999] overflow-y-auto rounded-[18px] border border-white/15 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.72)]"
+        style={
+          isMobileTouch
+            ? undefined
+            : {
+                left,
+                top,
+                width: menuW,
+                maxHeight: 'calc(100vh - 24px)',
+                background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
+              }
+        }
+        className={
+          isMobileTouch
+            ? 'pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[26px] border-t border-white/15 bg-[#0e0e13]/96 px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl pm-no-scrollbar'
+            : 'pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[9999] overflow-y-auto rounded-[18px] border border-white/15 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.72)]'
+        }
       >
+        {isMobileTouch && (
+          <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/30" />
+        )}
         {/* Header Summary */}
         <div className="mb-1 flex items-center gap-2.5 border-b border-white/10 px-2.5 py-2">
           <div className="relative h-9 w-9 shrink-0 overflow-hidden rounded-[8px]">
