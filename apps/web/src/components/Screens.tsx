@@ -449,9 +449,8 @@ export const TrackListRow: React.FC<{
       data-surface="content"
       data-track-row-id={track.id}
       data-track-selected={isSelected ? 'true' : undefined}
-      draggable={isSelected}
+      draggable
       onDragStart={(e) => {
-        if (!isSelected) return;
         e.stopPropagation();
         const stNow = usePMusicStore.getState();
         if (stNow.selectedTrackIds.includes(track.id) && stNow.selectedTrackItems.length > 1) {
@@ -578,27 +577,6 @@ export const TrackListRow: React.FC<{
         }}
       >
         <span
-          data-drag-handle="true"
-          draggable
-          onDragStart={(e) => {
-            e.stopPropagation();
-            const stNow = usePMusicStore.getState();
-            if (stNow.selectedTrackIds.includes(track.id) && stNow.selectedTrackItems.length > 1) {
-              setDraggedTracks(e, stNow.selectedTrackItems);
-              return;
-            }
-            setDraggedTrack(
-              e,
-              track,
-              playlistId && typeof index === 'number'
-                ? { playlistId, index }
-                : undefined
-            );
-          }}
-          onDragEnd={() => {
-            setDragOver(false);
-            clearDraggedTrack();
-          }}
           aria-hidden="true"
           className="hidden cursor-grab pm-text-tertiary opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing md:inline-flex"
         >
@@ -1150,6 +1128,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     openAlbumDetail,
     openArtistDetail,
     openLocalPlaylistDetail,
+    openEditorialMixDetail,
     recordPlaylistPlay,
     showToast,
   } = usePMusicStore(
@@ -1204,6 +1183,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       openAlbumDetail: s.openAlbumDetail,
       openArtistDetail: s.openArtistDetail,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
+      openEditorialMixDetail: s.openEditorialMixDetail,
       recordPlaylistPlay: s.recordPlaylistPlay,
       showToast: s.showToast,
     }))
@@ -2773,19 +2753,36 @@ const activeArtistLatestAppearanceCandidate = (() => {
           </div>
         </section>
 
-        <VirtualizedTrackList
-          listKey={`editorial-${playlist.id}`}
-          items={tracks}
-          getKey={(t, idx) => `${t.id}-${idx}`}
-          className="space-y-0.5"
-          renderRow={(t, idx) => (
-            <TrackListRow
-              track={t}
-              index={idx}
-              queueContext={tracks}
-            />
-          )}
-        />
+        {activeDetailView.isLoading && tracks.length === 0 ? (
+          <div data-testid="playlist-loading-skeleton" className="space-y-2">
+            {[0, 1, 2, 3, 4, 5, 6, 7].map((i) => (
+              <div
+                key={i}
+                className="flex h-16 items-center gap-3 rounded-[10px] bg-white/[0.03] px-3"
+              >
+                <div className="pm-skeleton-shimmer h-10 w-10 shrink-0 rounded-[8px]" />
+                <div className="flex-1 space-y-1.5">
+                  <div className="pm-skeleton-shimmer h-3.5 w-48 max-w-[65%] rounded" />
+                  <div className="pm-skeleton-shimmer h-2.5 w-28 max-w-[40%] rounded" />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <VirtualizedTrackList
+            listKey={`editorial-${playlist.id}`}
+            items={tracks}
+            getKey={(t, idx) => `${t.id}-${idx}`}
+            className="space-y-0.5"
+            renderRow={(t, idx) => (
+              <TrackListRow
+                track={t}
+                index={idx}
+                queueContext={tracks}
+              />
+            )}
+          />
+        )}
         <HeroMorePortalMenu
           menu={heroMoreMenu}
           onClose={() => setHeroMoreMenu(null)}
@@ -4308,6 +4305,7 @@ export const HomeScreen: React.FC = React.memo(() => {
     openAlbumDetail,
     openArtistDetail,
     openLocalPlaylistDetail,
+    openEditorialMixDetail,
     recordPlaylistPlay,
     openTrackMenu,
     refreshHomeRecommendations,
@@ -4335,6 +4333,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       openAlbumDetail: s.openAlbumDetail,
       openArtistDetail: s.openArtistDetail,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
+      openEditorialMixDetail: s.openEditorialMixDetail,
       recordPlaylistPlay: s.recordPlaylistPlay,
       openTrackMenu: s.openTrackMenu,
       refreshHomeRecommendations: s.refreshHomeRecommendations,
@@ -4832,22 +4831,17 @@ export const HomeScreen: React.FC = React.memo(() => {
               subtitle={mix.subtitle}
               badge={mix.badge}
               onOpen={() => {
-                usePMusicStore.setState({
-                  activeDetailView: {
-                    kind: 'playlist',
-                    data: {
-                      playlist: {
-                        id: mix.id,
-                        title: mix.title,
-                        author: 'pMusic Mixes',
-                        trackCount: mix.tracks.length,
-                        thumbnailUrl: mix.coverUrl,
-                        source: 'mix',
-                      },
-                      tracks: mix.tracks,
-                    },
+                openEditorialMixDetail(
+                  {
+                    id: mix.id,
+                    title: mix.title,
+                    author: 'pMusic Mixes',
+                    trackCount: mix.tracks.length,
+                    thumbnailUrl: mix.coverUrl,
+                    source: 'mix',
                   },
-                });
+                  mix.tracks
+                );
               }}
               onPlay={() => {
                 if (mix.tracks.length > 0) {
@@ -6162,7 +6156,14 @@ export const SearchScreen: React.FC = React.memo(() => {
                 image={pl.thumbnailUrl}
                 title={pl.title}
                 subtitle={`${pl.author ?? 'pMusic'} · ${pl.trackCount ?? 0} canciones`}
-                onOpen={() => void openPlaylistDetail(pl.id)}
+                onOpen={() =>
+                  void openPlaylistDetail(pl.id, {
+                    title: pl.title,
+                    author: pl.author,
+                    thumbnailUrl: pl.thumbnailUrl,
+                    trackCount: pl.trackCount,
+                  })
+                }
               />
             ))}
           </CarouselSection>

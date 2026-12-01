@@ -142,14 +142,31 @@ function setFilterTypeSafe(
   }
 }
 
+export type VolumeNormalizationMode = 'quiet' | 'normal' | 'loud';
+
+export function targetDbToNormalizationMode(targetDb: number): VolumeNormalizationMode {
+  if (targetDb <= -16.5) return 'quiet';
+  if (targetDb >= -9.5) return 'loud';
+  return 'normal';
+}
+
 /**
- * Converts a linear [0..1] UI volume slider value to a perceptual gain multiplier
- * (~-56 dB at 10%, ~-73 dB at 5%, whisper-quiet minimum) matching human hearing.
+ * Converts a linear [0..1] UI volume slider value to a perceptual gain multiplier.
+ * Uses clearly distinct scaling curves for Quiet (whisper-soft low end), Normal, and Loud modes.
  */
-export function volumeToPerceptualGain(volume01: number): number {
+export function volumeToPerceptualGain(
+  volume01: number,
+  mode: VolumeNormalizationMode = 'normal'
+): number {
   const clamped = Math.max(0, Math.min(1, Number.isFinite(volume01) ? volume01 : 0.85));
   if (clamped <= 0) return 0;
-  return Math.pow(clamped, 2.8);
+  if (mode === 'quiet') {
+    return Math.pow(clamped, 3.3) * 0.48;
+  }
+  if (mode === 'loud') {
+    return Math.pow(clamped, 1.55) * 1.45;
+  }
+  return Math.pow(clamped, 2.2) * 1.0;
 }
 
 export async function waitForAudioReady(
@@ -279,6 +296,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private masterGainNode: GainNode | null = null;
   private stereoPannerNode: StereoPannerNode | null = null;
   private limiterNode: DynamicsCompressorNode | null = null;
+  private preMasterAnalyserNode: AnalyserNode | null = null;
   private analyserNode: AnalyserNode | null = null;
 
   private deckA: DeckChannelNodes | null = null;
@@ -296,7 +314,14 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private stereoBalance = 0;
   private monoAudio = false;
   private normalizationEnabled = true;
-  private normalizationTargetDb = -11;
+  private normalizationTargetDb = -14;
+  private normalizationMode: VolumeNormalizationMode = 'normal';
+  private measuredRawDbByTrackId = new Map<string, number>();
+  private hintLoudnessDbByTrackId = new Map<string, number>();
+  private currentAppliedTrimDb = 0;
+  private loudnessTimeDomainBuf = new Float32Array(1024);
+  private loudnessByteBuf = new Uint8Array(1024);
+  private loudnessTimer: ReturnType<typeof setInterval> | null = null;
   private isTransitioning = false;
   private incomingStartedPlaying = false;
   private activeTransitionType?: DjTransitionType;
@@ -409,16 +434,19 @@ export class DualDeckAudioEngine implements IAudioEngine {
           return biquad;
         });
 
-        // Transparent brickwall safety limiter: untouched dynamic range below -0.3 dBFS
+        // Pre-master analyser measures track loudness BEFORE limiter and master volume slider
+        this.preMasterAnalyserNode = ctx.createAnalyser();
+        this.preMasterAnalyserNode.fftSize = 1024;
+
+        // Safety limiter tuned dynamically by volume/normalization mode
         this.limiterNode = ctx.createDynamicsCompressor();
-        this.limiterNode.threshold.value = -0.3;
-        this.limiterNode.knee.value = 0;
-        this.limiterNode.ratio.value = 20;
-        this.limiterNode.attack.value = 0.001;
-        this.limiterNode.release.value = 0.08;
+        this.applyLimiterProfile();
 
         this.masterGainNode = ctx.createGain();
-        this.masterGainNode.gain.value = volumeToPerceptualGain(this.volume);
+        this.masterGainNode.gain.value = volumeToPerceptualGain(
+          this.volume,
+          this.normalizationEnabled ? this.normalizationMode : 'normal'
+        );
         if (this.monoAudio) {
           try {
             this.masterGainNode.channelCountMode = 'explicit';
@@ -442,7 +470,8 @@ export class DualDeckAudioEngine implements IAudioEngine {
         }
         const firstEq = this.userEqNodes[0]!;
         const lastEq = this.userEqNodes[this.userEqNodes.length - 1]!;
-        lastEq.connect(this.limiterNode);
+        lastEq.connect(this.preMasterAnalyserNode);
+        this.preMasterAnalyserNode.connect(this.limiterNode);
         this.limiterNode.connect(this.masterGainNode);
         if (this.stereoPannerNode) {
           this.masterGainNode.connect(this.stereoPannerNode);
@@ -459,9 +488,18 @@ export class DualDeckAudioEngine implements IAudioEngine {
       }
     }
     if (!this.audioCtx) {
-      const initGain = volumeToPerceptualGain(this.volume);
+      const initGain = volumeToPerceptualGain(
+        this.volume,
+        this.normalizationEnabled ? this.normalizationMode : 'normal'
+      );
       this.deckA.audio.volume = initGain;
       this.deckB.audio.volume = initGain;
+    }
+
+    if (!this.loudnessTimer && this.preMasterAnalyserNode) {
+      this.loudnessTimer = setInterval(() => {
+        this.tickLoudnessLeveler();
+      }, 140);
     }
 
     if (!this.watchdogTimer) {
@@ -969,7 +1007,10 @@ export class DualDeckAudioEngine implements IAudioEngine {
     setPlaybackRateIfChanged(deck.audio, this.playbackRate);
     setPreservesPitchIfChanged(deck.audio, this.preservesPitch);
     if (!this.audioCtx || !deck.sourceNode) {
-      deck.audio.volume = volumeToPerceptualGain(this.volume);
+      deck.audio.volume = volumeToPerceptualGain(
+        this.volume,
+        this.normalizationEnabled ? this.normalizationMode : 'normal'
+      );
     }
     setAudioParamSmooth(deck.lowEqNode?.gain, this.audioCtx, 0, 0.025);
     setAudioParamSmooth(deck.midEqNode?.gain, this.audioCtx, 0, 0.025);
@@ -1009,6 +1050,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       this.positionSec = Math.max(0, startSec);
       this.resetEofTracking(this.positionSec);
       this.resetDeckDsp(deck, 1.0);
+      this.applyActiveTrackNormalization();
       this.isBuffering = true;
       this.bufferedPct = 0;
       this.emitState();
@@ -1189,6 +1231,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.positionSec = Math.max(0, finalPos);
     this.isPlaying = resumePlaying && !newDeck.audio.paused;
     this.isBuffering = false;
+    this.applyActiveTrackNormalization();
     this.emitState();
 
     setTimeout(() => {
@@ -1333,23 +1376,140 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.emitState();
   }
 
-  public setVolume(volume01: number): void {
-    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume01) ? volume01 : 0.85));
-    this.volume = clamped;
-    const gain = volumeToPerceptualGain(clamped);
+  private applyLimiterProfile(): void {
+    if (!this.limiterNode) return;
+    if (!this.normalizationEnabled || this.normalizationMode === 'normal') {
+      this.limiterNode.threshold.value = -1.0;
+      this.limiterNode.knee.value = 2;
+      this.limiterNode.ratio.value = 12;
+      this.limiterNode.attack.value = 0.001;
+      this.limiterNode.release.value = 0.08;
+      return;
+    }
+    if (this.normalizationMode === 'quiet') {
+      this.limiterNode.threshold.value = -0.5;
+      this.limiterNode.knee.value = 0;
+      this.limiterNode.ratio.value = 20;
+      this.limiterNode.attack.value = 0.001;
+      this.limiterNode.release.value = 0.08;
+      return;
+    }
+    // 'loud': punchy soft-knee leveling limiter that protects peaks cleanly
+    this.limiterNode.threshold.value = -4.5;
+    this.limiterNode.knee.value = 8;
+    this.limiterNode.ratio.value = 4.5;
+    this.limiterNode.attack.value = 0.002;
+    this.limiterNode.release.value = 0.12;
+  }
+
+  private applyMasterGain(): void {
+    const mode: VolumeNormalizationMode = this.normalizationEnabled
+      ? this.normalizationMode
+      : 'normal';
+    const gain = volumeToPerceptualGain(this.volume, mode);
     if (this.masterGainNode) {
       if (this.audioCtx && typeof this.masterGainNode.gain.setTargetAtTime === 'function') {
-        this.masterGainNode.gain.setTargetAtTime(gain, this.audioCtx.currentTime, 0.015);
+        this.masterGainNode.gain.setTargetAtTime(gain, this.audioCtx.currentTime, 0.02);
       } else {
         this.masterGainNode.gain.value = gain;
       }
     }
     if (this.deckA && (!this.audioCtx || !this.deckA.sourceNode)) {
-      this.deckA.audio.volume = gain;
+      this.deckA.audio.volume = Math.min(1, gain);
     }
     if (this.deckB && (!this.audioCtx || !this.deckB.sourceNode)) {
-      this.deckB.audio.volume = gain;
+      this.deckB.audio.volume = Math.min(1, gain);
     }
+  }
+
+  private applyActiveTrackNormalization(): void {
+    if (!this.deckA || !this.deckB) return;
+    const active = this.getDeck(this.activeDeck);
+    if (!this.normalizationEnabled) {
+      this.currentAppliedTrimDb = 0;
+      setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, 1.0, 0.08);
+      return;
+    }
+    const trackId = active.track?.id;
+    const estRawDb = trackId
+      ? this.measuredRawDbByTrackId.get(trackId) ??
+        this.hintLoudnessDbByTrackId.get(trackId) ??
+        -14
+      : -14;
+    const deltaDb = Math.max(-14, Math.min(11, this.normalizationTargetDb - estRawDb));
+    this.currentAppliedTrimDb = deltaDb;
+    const linear = Math.pow(10, deltaDb / 20);
+    setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, linear, 0.1);
+  }
+
+  private tickLoudnessLeveler(): void {
+    if (
+      !this.normalizationEnabled ||
+      !this.isPlaying ||
+      this.isTransitioning ||
+      !this.preMasterAnalyserNode ||
+      !this.deckA ||
+      !this.deckB
+    ) {
+      return;
+    }
+    const active = this.getDeck(this.activeDeck);
+    const trackId = active.track?.id;
+    if (!trackId) return;
+
+    let sumSq = 0;
+    const pre = this.preMasterAnalyserNode;
+    if (typeof pre.getFloatTimeDomainData === 'function') {
+      if (this.loudnessTimeDomainBuf.length !== pre.fftSize) {
+        this.loudnessTimeDomainBuf = new Float32Array(pre.fftSize);
+      }
+      pre.getFloatTimeDomainData(this.loudnessTimeDomainBuf);
+      for (let i = 0; i < this.loudnessTimeDomainBuf.length; i++) {
+        const s = this.loudnessTimeDomainBuf[i]!;
+        sumSq += s * s;
+      }
+      sumSq /= Math.max(1, this.loudnessTimeDomainBuf.length);
+    } else if (typeof pre.getByteTimeDomainData === 'function') {
+      if (this.loudnessByteBuf.length !== pre.fftSize) {
+        this.loudnessByteBuf = new Uint8Array(pre.fftSize);
+      }
+      pre.getByteTimeDomainData(this.loudnessByteBuf);
+      for (let i = 0; i < this.loudnessByteBuf.length; i++) {
+        const s = (this.loudnessByteBuf[i]! - 128) / 128;
+        sumSq += s * s;
+      }
+      sumSq /= Math.max(1, this.loudnessByteBuf.length);
+    } else {
+      return;
+    }
+
+    const rms = Math.sqrt(sumSq);
+    if (!Number.isFinite(rms) || rms < 0.004) {
+      // Silence / quiet fade-in — skip so gain doesn't pump
+      return;
+    }
+    const postTrimDb = 20 * Math.log10(rms);
+    const estimatedRawDb = Math.max(-42, Math.min(0, postTrimDb - this.currentAppliedTrimDb));
+    const prevRaw = this.measuredRawDbByTrackId.get(trackId);
+    const nextRaw =
+      prevRaw === undefined ? estimatedRawDb : prevRaw * 0.82 + estimatedRawDb * 0.18;
+    this.measuredRawDbByTrackId.set(trackId, nextRaw);
+    if (this.measuredRawDbByTrackId.size > 200) {
+      const oldest = this.measuredRawDbByTrackId.keys().next().value;
+      if (oldest !== undefined) this.measuredRawDbByTrackId.delete(oldest);
+    }
+
+    const targetDeltaDb = Math.max(-14, Math.min(11, this.normalizationTargetDb - nextRaw));
+    const smoothedTrimDb = this.currentAppliedTrimDb + (targetDeltaDb - this.currentAppliedTrimDb) * 0.22;
+    this.currentAppliedTrimDb = smoothedTrimDb;
+    const linear = Math.pow(10, smoothedTrimDb / 20);
+    setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, linear, 0.12);
+  }
+
+  public setVolume(volume01: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(volume01) ? volume01 : 0.85));
+    this.volume = clamped;
+    this.applyMasterGain();
     this.emitState();
   }
 
@@ -1387,19 +1547,17 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
   }
 
-  public setNormalization(enabled: boolean, targetDb = -11, trackLoudnessDb?: number): void {
+  public setNormalization(enabled: boolean, targetDb = -14, trackLoudnessDb?: number): void {
     this.normalizationEnabled = Boolean(enabled);
-    this.normalizationTargetDb = Math.max(-18, Math.min(-6, targetDb));
-    if (!this.deckA || !this.deckB) return;
-    const active = this.getDeck(this.activeDeck);
-    if (!this.normalizationEnabled || typeof trackLoudnessDb !== 'number') {
-      setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, 1.0, 0.08);
-      return;
+    this.normalizationTargetDb = Math.max(-24, Math.min(-6, targetDb));
+    this.normalizationMode = targetDbToNormalizationMode(this.normalizationTargetDb);
+    const active = this.deckA && this.deckB ? this.getDeck(this.activeDeck) : null;
+    if (typeof trackLoudnessDb === 'number' && Number.isFinite(trackLoudnessDb) && active?.track?.id) {
+      this.hintLoudnessDbByTrackId.set(active.track.id, trackLoudnessDb);
     }
-    // Cap upward boost at +3.5 dB so normalized tracks never clip or swell during crossfade overlap
-    const deltaDb = Math.max(-6, Math.min(3.5, this.normalizationTargetDb - trackLoudnessDb));
-    const linear = Math.pow(10, deltaDb / 20);
-    setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, linear, 0.08);
+    this.applyLimiterProfile();
+    this.applyMasterGain();
+    this.applyActiveTrackNormalization();
   }
 
   public setUserEq(config: UserEqConfig): void {
@@ -2367,6 +2525,10 @@ export class DualDeckAudioEngine implements IAudioEngine {
   }
 
   public async dispose(): Promise<void> {
+    if (this.loudnessTimer) {
+      clearInterval(this.loudnessTimer);
+      this.loudnessTimer = null;
+    }
     if (this.watchdogTimer) {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;

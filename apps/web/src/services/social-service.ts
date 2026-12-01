@@ -1236,22 +1236,39 @@ export async function createJamSession(
   }
 ): Promise<JamSessionRecord> {
   const code = generateJamCode();
-  const { data, error } = await client
+  const baseRow = {
+    code,
+    host_user_id: input.hostUserId,
+    host_name: input.hostName.trim().slice(0, 40) || 'pMusic',
+    current_track: input.currentTrack,
+    queue: input.queue.slice(0, 40),
+    is_playing: input.isPlaying,
+    allow_guest_direct_add: input.allowGuestDirectAdd,
+    max_requests_per_guest: input.maxRequestsPerGuest,
+    active: true,
+  };
+  let { data, error } = await client
     .from('jam_sessions')
     .insert({
-      code,
-      host_user_id: input.hostUserId,
-      host_name: input.hostName.trim().slice(0, 40) || 'pMusic',
-      current_track: input.currentTrack,
-      queue: input.queue.slice(0, 40),
-      is_playing: input.isPlaying,
-      allow_guest_direct_add: input.allowGuestDirectAdd,
+      ...baseRow,
       allow_guest_playback_controls: input.allowGuestPlaybackControls ?? false,
-      max_requests_per_guest: input.maxRequestsPerGuest,
-      active: true,
     })
     .select('*')
     .single();
+  if (
+    error &&
+    /allow_guest_playback_controls|PGRST204|schema cache|column/i.test(
+      `${error.code ?? ''} ${error.message ?? ''} ${error.details ?? ''}`
+    )
+  ) {
+    const retry = await client
+      .from('jam_sessions')
+      .insert(baseRow)
+      .select('*')
+      .single();
+    data = retry.data;
+    error = retry.error;
+  }
   if (error || !data) {
     throw new Error(formatSocialError(error, 'No se pudo iniciar la sala Jam'));
   }
@@ -1301,7 +1318,19 @@ export async function updateJamSessionState(
     payload.max_requests_per_guest = patch.maxRequestsPerGuest;
   }
   if (patch.active !== undefined) payload.active = patch.active;
-  await client.from('jam_sessions').update(payload).eq('code', code);
+  const { error } = await client.from('jam_sessions').update(payload).eq('code', code);
+  if (
+    error &&
+    'allow_guest_playback_controls' in payload &&
+    /allow_guest_playback_controls|PGRST204|schema cache|column/i.test(
+      `${error.code ?? ''} ${error.message ?? ''} ${error.details ?? ''}`
+    )
+  ) {
+    const { allow_guest_playback_controls: _omitted, ...fallbackPayload } = payload;
+    if (Object.keys(fallbackPayload).length > 0) {
+      await client.from('jam_sessions').update(fallbackPayload).eq('code', code);
+    }
+  }
 }
 
 export async function fetchJamRequests(

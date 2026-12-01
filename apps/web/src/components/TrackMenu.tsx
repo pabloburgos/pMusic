@@ -31,19 +31,27 @@ const TrackContextMenuInner: React.FC = () => {
     playlists,
     likedTracks,
     offlineDownloads,
+    selectedTrackIds,
+    selectedTrackItems,
+    queue,
+    queueIndex,
     closeTrackMenu,
     playNextInQueue,
     addToQueue,
+    insertTracksIntoQueueAt,
     addTrackToPlaylist,
+    addTracksToPlaylistBatch,
     removeTrackFromPlaylist,
     createPlaylist,
     toggleLike,
+    likeTrackIfNeeded,
     startTrackRadio,
     openArtistDetail,
     openAlbumDetail,
     downloadTrackOffline,
     removeOfflineTrack,
     setTrackInfoModalTrack,
+    clearTrackSelection,
     showToast,
   } = usePMusicStore();
 
@@ -113,6 +121,9 @@ const TrackContextMenuInner: React.FC = () => {
 
   const { track, x, y, playlistId } = trackMenu;
   const isMobileSheet = viewportWidth < 768;
+  const isMultiMode =
+    !isMobileSheet && selectedTrackItems.length > 1 && selectedTrackIds.includes(track.id);
+  const multiTracks = isMultiMode ? selectedTrackItems : [];
   const winW = viewportWidth;
   const winH = typeof window !== 'undefined' ? window.innerHeight : 800;
   const left = Math.max(12, Math.min(x, winW - 276));
@@ -163,6 +174,17 @@ const TrackContextMenuInner: React.FC = () => {
       <button
         type="button"
         onClick={async () => {
+          if (isMultiMode) {
+            const pl = await createPlaylist(
+              `Selección (${multiTracks.length})`,
+              'Creada desde selección múltiple',
+              multiTracks
+            );
+            showToast(`Playlist «${pl.name}» creada con ${multiTracks.length} canciones`);
+            clearTrackSelection();
+            closeTrackMenu();
+            return;
+          }
           const pl = await createPlaylist(
             `${track.title.slice(0, 24)}`,
             'Creada desde menú de canción',
@@ -174,19 +196,30 @@ const TrackContextMenuInner: React.FC = () => {
         className="pm-hover flex w-full items-center gap-2 rounded-[8px] px-2.5 py-2 text-left text-xs font-semibold text-[#C084FC]"
       >
         <Plus className="h-3.5 w-3.5 shrink-0" />
-        <span>Nueva playlist con esta canción</span>
+        <span>
+          {isMultiMode
+            ? `Nueva playlist (${multiTracks.length})`
+            : 'Nueva playlist con esta canción'}
+        </span>
       </button>
 
       {playlists.length > 0 ? (
         <div className="mt-0.5 max-h-60 space-y-0.5 overflow-y-auto border-t border-white/10 pt-1 pm-no-scrollbar">
           {playlists.map((pl) => {
-            const alreadyIn = pl.tracks.some((t) => t.id === track.id);
+            const alreadyIn = isMultiMode
+              ? multiTracks.every((mt) => pl.tracks.some((t) => t.id === mt.id))
+              : pl.tracks.some((t) => t.id === track.id);
             return (
               <button
                 key={pl.id}
                 type="button"
                 onClick={async () => {
-                  await addTrackToPlaylist(pl.id, track);
+                  if (isMultiMode) {
+                    await addTracksToPlaylistBatch(pl.id, multiTracks);
+                    clearTrackSelection();
+                  } else {
+                    await addTrackToPlaylist(pl.id, track);
+                  }
                   closeTrackMenu();
                 }}
                 className="pm-hover flex w-full items-center justify-between gap-2 rounded-[8px] px-2.5 py-1.5 text-left text-xs"
@@ -233,6 +266,149 @@ const TrackContextMenuInner: React.FC = () => {
         {isMobileSheet && (
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-white/30" />
         )}
+        {isMultiMode ? (
+          <>
+            {/* Multi-Selection Header */}
+            <div className="mb-1.5 flex items-center gap-3 border-b border-white/10 px-2.5 py-2.5">
+              <div className="relative flex h-9 w-11 shrink-0 items-center">
+                {multiTracks.slice(0, 3).map((mt, idx) => (
+                  <img
+                    key={mt.id}
+                    src={mt.thumbnailUrl}
+                    alt=""
+                    style={{ left: `${idx * 7}px`, zIndex: 3 - idx }}
+                    className="absolute top-0.5 h-8 w-8 rounded-[6px] object-cover ring-1 ring-black/60"
+                  />
+                ))}
+              </div>
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-[13px] font-bold">
+                  {multiTracks.length} canciones seleccionadas
+                </div>
+                <div className="truncate text-[11px] opacity-65">
+                  Selección múltiple
+                </div>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                insertTracksIntoQueueAt(multiTracks, queueIndex + 1);
+                clearTrackSelection();
+                closeTrackMenu();
+              }}
+              className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+            >
+              <ListStart className="h-4 w-4 pm-text-secondary" />
+              <span>Reproducir a continuación</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                insertTracksIntoQueueAt(multiTracks, queue.length);
+                clearTrackSelection();
+                closeTrackMenu();
+              }}
+              className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+            >
+              <ListPlus className="h-4 w-4 pm-text-secondary" />
+              <span>Añadir a la cola</span>
+            </button>
+
+            <button
+              ref={addTriggerRef}
+              type="button"
+              role="menuitem"
+              aria-expanded={showPlaylistPicker}
+              onMouseEnter={openDesktopFlyout}
+              onMouseLeave={scheduleCloseFlyout}
+              onClick={openDesktopFlyout}
+              className={`pm-text-primary flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
+                showPlaylistPicker ? 'bg-white/12' : 'pm-hover'
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <FolderPlus className="h-4 w-4 pm-text-secondary" />
+                <span>Añadir a playlist</span>
+              </span>
+              <ChevronRight className="h-3.5 w-3.5 pm-text-tertiary" />
+            </button>
+
+            <div className="my-1 border-t pm-border" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={async () => {
+                closeTrackMenu();
+                for (const mt of multiTracks) {
+                  await likeTrackIfNeeded(mt);
+                }
+                clearTrackSelection();
+              }}
+              className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+            >
+              <Heart className="h-4 w-4 pm-text-secondary" />
+              <span>Guardar en Me gusta</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={async () => {
+                closeTrackMenu();
+                for (const mt of multiTracks) {
+                  await downloadTrackOffline(mt);
+                }
+                showToast(`${multiTracks.length} canciones guardadas offline`);
+                clearTrackSelection();
+              }}
+              className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+            >
+              <Download className="h-4 w-4 pm-text-secondary" />
+              <span>Descargar offline</span>
+            </button>
+
+            <div className="my-1 border-t pm-border" />
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                clearTrackSelection();
+                closeTrackMenu();
+              }}
+              className="pm-hover pm-text-secondary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+            >
+              <span>Deseleccionar ({multiTracks.length})</span>
+            </button>
+
+            {playlistId && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={async () => {
+                  const items = [...multiTracks];
+                  clearTrackSelection();
+                  closeTrackMenu();
+                  for (const mt of items) {
+                    await removeTrackFromPlaylist(playlistId, mt.id);
+                  }
+                  showToast(`${items.length} canciones quitadas de la playlist`);
+                }}
+                className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-semibold text-[#F87171] hover:bg-rose-500/15"
+              >
+                <Trash2 className="h-4 w-4" />
+                <span>Quitar de esta playlist</span>
+              </button>
+            )}
+          </>
+        ) : (
+        <>
         {/* Mini Track Header */}
         <div className="mb-1.5 flex items-center gap-3 border-b border-white/10 px-2.5 py-2.5">
           <img
@@ -453,6 +629,8 @@ const TrackContextMenuInner: React.FC = () => {
               <span>Quitar de esta playlist</span>
             </button>
           </>
+        )}
+        </>
         )}
       </div>
 

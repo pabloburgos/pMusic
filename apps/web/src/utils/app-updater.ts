@@ -1,4 +1,4 @@
-export const APP_VERSION = '0.25.2';
+export const APP_VERSION = '0.25.3';
 
 const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json';
@@ -167,6 +167,7 @@ export async function runSplashAutoUpdateCheck(
       getNativeVersion?: () => string;
       downloadAndInstallOtaBundle?: (zipUrl: string, version: string) => boolean;
       downloadAndInstallUpdate?: (apkUrl: string, version: string) => boolean;
+      showAppUpdateNotification?: (version: string) => void;
     };
     __pmusicUpdateProgress?: (percent: number, message: string) => void;
   };
@@ -197,6 +198,12 @@ export async function runSplashAutoUpdateCheck(
   const remote = await fetchLatestReleaseInfo(3200);
   if (!remote || compareSemver(remote.version, APP_VERSION) <= 0) {
     return { updating: false };
+  }
+
+  try {
+    win.PMusicNative?.showAppUpdateNotification?.(remote.version);
+  } catch {
+    // ignore notification errors
   }
 
   // Android WebView OTA bundle (installs right inside splash without APK reinstall)

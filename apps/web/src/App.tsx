@@ -117,13 +117,13 @@ import {
   clearDraggedPlaylistId,
   clearDraggedTrack,
   getDraggedPlaylistId,
+  getDraggedTrack,
   PLAYLIST_DRAG_MIME,
   readDraggedPlaylistId,
   readTracksFromDropEvent,
   setDraggedPlaylistId,
   setDraggedTrack,
 } from './utils/track-dnd.ts';
-import { MultiSelectFloatingBar } from './components/MultiSelectFloatingBar.tsx';
 import { TrackMarqueeSelector } from './components/TrackMarqueeSelector.tsx';
 import {
   DetailViewPanel,
@@ -389,6 +389,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     removeQueueItem,
     addToQueue,
     playNextInQueue,
+    insertTracksIntoQueueAt,
     addTrackToActiveJam,
     modifyJamQueueAsGuest,
     joinJamInApp,
@@ -508,6 +509,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       removeQueueItem: s.removeQueueItem,
       addToQueue: s.addToQueue,
       playNextInQueue: s.playNextInQueue,
+      insertTracksIntoQueueAt: s.insertTracksIntoQueueAt,
       addTrackToActiveJam: s.addTrackToActiveJam,
       modifyJamQueueAsGuest: s.modifyJamQueueAsGuest,
       joinJamInApp: s.joinJamInApp,
@@ -545,6 +547,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   const [dockHeartPhase, setDockHeartPhase] = useState<'idle' | 'fading-in'>('idle');
   const [sidebarDragFromIdx, setSidebarDragFromIdx] = useState<number | null>(null);
   const [sidebarDragOverIdx, setSidebarDragOverIdx] = useState<number | null>(null);
+  const [sidebarQueueDropPos, setSidebarQueueDropPos] = useState<{
+    idx: number;
+    edge: 'top' | 'bottom';
+  } | null>(null);
+  const [sidebarQueueHeaderDrop, setSidebarQueueHeaderDrop] = useState(false);
+  const [sidebarQueueEndDrop, setSidebarQueueEndDrop] = useState(false);
   const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
   const [sidebarSearchResults, setSidebarSearchResults] = useState<Track[]>([]);
   const [sidebarSearchLoading, setSidebarSearchLoading] = useState(false);
@@ -3052,9 +3060,50 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               </>
             )}
 
-            {/* Next in Queue Preview with Spotify-style Live Jam Queue + Drag Reorder + Quick Song Search */}
+            {/* Next in Queue Preview with Spotify-style Live Jam Queue + Drag Reorder + External DnD Drop */}
             <div className="space-y-2.5 border-t pm-border pt-4">
-              <div className="flex items-center justify-between gap-2">
+              <div
+                onDragOver={(e) => {
+                  const hasExtTrack =
+                    sidebarDragFromIdx === null &&
+                    (Boolean(getDraggedTrack()) ||
+                      e.dataTransfer.types.includes('application/x-pmusic-track') ||
+                      e.dataTransfer.types.includes('application/x-pmusic-tracks'));
+                  if (!hasExtTrack) return;
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'copy';
+                  setSidebarQueueHeaderDrop(true);
+                  setSidebarQueueDropPos(null);
+                  setSidebarQueueEndDrop(false);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    setSidebarQueueHeaderDrop(false);
+                  }
+                }}
+                onDrop={(e) => {
+                  setSidebarQueueHeaderDrop(false);
+                  if (sidebarDragFromIdx !== null) return;
+                  const dropped = readTracksFromDropEvent(e);
+                  if (dropped.length === 0) return;
+                  e.preventDefault();
+                  if (isGuestInJam) {
+                    if (!activeJamSession?.allowGuestDirectAdd) {
+                      showToast('Solo el anfitrión permite añadir temas');
+                      return;
+                    }
+                    for (const tr of dropped) void addTrackToActiveJam(tr, true);
+                  } else {
+                    insertTracksIntoQueueAt(dropped, queueIndex + 1);
+                    clearTrackSelection();
+                  }
+                }}
+                className={`flex items-center justify-between gap-2 rounded-[8px] transition-colors ${
+                  sidebarQueueHeaderDrop
+                    ? 'shadow-[inset_0_-2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08] px-1.5 py-1'
+                    : ''
+                }`}
+              >
                 <div className="flex min-w-0 items-center gap-1.5">
                   <span className="truncate text-xs font-bold pm-text-primary">
                     {activeJamSession?.active
@@ -3207,6 +3256,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   const realIdx = queueIndex + 1 + offset;
                   const isDropTarget =
                     sidebarDragOverIdx === realIdx && sidebarDragFromIdx !== realIdx;
+                  const extDropEdge =
+                    sidebarDragFromIdx === null && sidebarQueueDropPos?.idx === realIdx
+                      ? sidebarQueueDropPos.edge
+                      : null;
                   return (
                     <div
                       key={`${track.id}-${realIdx}`}
@@ -3219,12 +3272,40 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       onDragOver={(e) => {
                         if (sidebarDragFromIdx !== null) {
                           e.preventDefault();
+                          e.dataTransfer.dropEffect = 'move';
                           if (sidebarDragOverIdx !== realIdx) {
                             setSidebarDragOverIdx(realIdx);
                           }
+                          return;
                         }
+                        const hasExtTrack =
+                          Boolean(getDraggedTrack()) ||
+                          e.dataTransfer.types.includes('application/x-pmusic-track') ||
+                          e.dataTransfer.types.includes('application/x-pmusic-tracks');
+                        if (!hasExtTrack) return;
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = 'copy';
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const edge: 'top' | 'bottom' =
+                          e.clientY - r.top < r.height * 0.5 ? 'top' : 'bottom';
+                        if (
+                          sidebarQueueDropPos?.idx !== realIdx ||
+                          sidebarQueueDropPos?.edge !== edge
+                        ) {
+                          setSidebarQueueDropPos({ idx: realIdx, edge });
+                        }
+                        if (sidebarQueueHeaderDrop) setSidebarQueueHeaderDrop(false);
+                        if (sidebarQueueEndDrop) setSidebarQueueEndDrop(false);
+                      }}
+                      onDragLeave={(e) => {
+                        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                        if (sidebarDragOverIdx === realIdx) setSidebarDragOverIdx(null);
+                        if (sidebarQueueDropPos?.idx === realIdx) setSidebarQueueDropPos(null);
                       }}
                       onDrop={(e) => {
+                        setSidebarQueueDropPos(null);
+                        setSidebarQueueHeaderDrop(false);
+                        setSidebarQueueEndDrop(false);
                         if (sidebarDragFromIdx !== null) {
                           e.preventDefault();
                           if (isGuestInJam) {
@@ -3238,15 +3319,44 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           }
                           setSidebarDragFromIdx(null);
                           setSidebarDragOverIdx(null);
+                          return;
+                        }
+                        const dropped = readTracksFromDropEvent(e);
+                        if (dropped.length === 0) return;
+                        e.preventDefault();
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const edge: 'top' | 'bottom' =
+                          e.clientY - r.top < r.height * 0.5 ? 'top' : 'bottom';
+                        const targetIdx = edge === 'top' ? realIdx : realIdx + 1;
+                        if (isGuestInJam) {
+                          if (!activeJamSession?.allowGuestDirectAdd) {
+                            showToast('Solo el anfitrión permite añadir temas');
+                            return;
+                          }
+                          for (const tr of dropped) {
+                            void addTrackToActiveJam(tr, offset === 0 && edge === 'top');
+                          }
+                        } else {
+                          insertTracksIntoQueueAt(dropped, targetIdx);
+                          clearTrackSelection();
                         }
                       }}
                       onDragEnd={() => {
                         setSidebarDragFromIdx(null);
                         setSidebarDragOverIdx(null);
+                        setSidebarQueueDropPos(null);
+                        setSidebarQueueHeaderDrop(false);
+                        setSidebarQueueEndDrop(false);
                         clearDraggedTrack();
                       }}
                       className={`pm-hover group/q flex w-full cursor-grab items-center gap-2 rounded-[8px] p-1.5 transition-colors active:cursor-grabbing ${
-                        isDropTarget ? 'border-t-2 border-[var(--pm-accent-primary)] bg-white/[0.06]' : ''
+                        extDropEdge === 'top'
+                          ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
+                          : extDropEdge === 'bottom'
+                            ? 'shadow-[inset_0_-2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
+                            : isDropTarget
+                              ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.8)] bg-white/[0.06]'
+                              : ''
                       } ${sidebarDragFromIdx === realIdx ? 'opacity-50' : ''}`}
                     >
                       <GripVertical
@@ -3330,6 +3440,44 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     </div>
                   );
                 })}
+                <div
+                  onDragOver={(e) => {
+                    const hasExtTrack =
+                      sidebarDragFromIdx === null &&
+                      (Boolean(getDraggedTrack()) ||
+                        e.dataTransfer.types.includes('application/x-pmusic-track') ||
+                        e.dataTransfer.types.includes('application/x-pmusic-tracks'));
+                    if (!hasExtTrack) return;
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = 'copy';
+                    setSidebarQueueEndDrop(true);
+                    setSidebarQueueDropPos(null);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setSidebarQueueEndDrop(false);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    setSidebarQueueEndDrop(false);
+                    const dropped = readTracksFromDropEvent(e);
+                    if (dropped.length === 0) return;
+                    e.preventDefault();
+                    if (isGuestInJam) {
+                      for (const tr of dropped) void addTrackToActiveJam(tr, false);
+                    } else {
+                      insertTracksIntoQueueAt(dropped, queue.length);
+                      clearTrackSelection();
+                    }
+                  }}
+                  className={`rounded-[8px] px-2 py-2 text-center text-[11px] transition-colors ${
+                    sidebarQueueEndDrop
+                      ? 'bg-white/[0.10] ring-1 ring-inset ring-white/35 text-white font-semibold'
+                      : 'text-transparent h-7'
+                  }`}
+                >
+                  {sidebarQueueEndDrop ? '+ Soltar al final de la cola' : ''}
+                </div>
               </div>
             </div>
           </aside>
@@ -4655,7 +4803,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       )}
       <AppToast />
       <TrackMarqueeSelector containerRef={mainScrollRef} />
-      <MultiSelectFloatingBar />
     </div>
   );
 };

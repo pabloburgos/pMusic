@@ -30,7 +30,7 @@ const INTERACTIVE_BLOCK_SELECTOR = [
   '[role="menuitem"]',
   '[role="dialog"]',
   '[data-drag-handle="true"]',
-  '[data-track-selected="true"]',
+  '[data-track-row-id]',
   '[data-no-marquee="true"]',
 ].join(', ');
 

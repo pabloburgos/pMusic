@@ -59,7 +59,7 @@ export function VirtualizedTrackList<T>({
   const settleTimerRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef<number>(0);
 
-  const [hydratedKey, setHydratedKey] = useState<string | undefined>(listKey);
+  const [hydratedKey, setHydratedKey] = useState<string | undefined>(undefined);
   const isHydrating = listKey !== undefined && hydratedKey !== listKey;
 
   useEffect(() => {

@@ -30,7 +30,12 @@ import {
   isJamQueueOpRequest,
 } from '../services/social-service.ts';
 import { openExternalUrl } from '../platform/web-bridge.ts';
-import { clearDraggedTrack, setDraggedTrack } from '../utils/track-dnd.ts';
+import {
+  clearDraggedTrack,
+  getDraggedTrack,
+  readTracksFromDropEvent,
+  setDraggedTrack,
+} from '../utils/track-dnd.ts';
 
 const ROW_PERF_STYLE: React.CSSProperties = {
   contentVisibility: 'auto',
@@ -438,6 +443,8 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const openTrackMenu = usePMusicStore((s) => s.openTrackMenu);
   const moveQueueItem = usePMusicStore((s) => s.moveQueueItem);
   const removeQueueItem = usePMusicStore((s) => s.removeQueueItem);
+  const insertTracksIntoQueueAt = usePMusicStore((s) => s.insertTracksIntoQueueAt);
+  const clearTrackSelection = usePMusicStore((s) => s.clearTrackSelection);
   const replenishRecommendedQueue = usePMusicStore((s) => s.replenishRecommendedQueue);
   const promoteRecommendedTrack = usePMusicStore((s) => s.promoteRecommendedTrack);
   const dismissRecommendedTrack = usePMusicStore((s) => s.dismissRecommendedTrack);
@@ -574,6 +581,17 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
     showToast(`«${rec.title}» subida a Tu cola`);
   };
   const handleDragOverIdx = (e: React.DragEvent<HTMLDivElement>, realIdx: number) => {
+    const isExternalTrackDrag =
+      dragQueueIdx === null &&
+      (Boolean(getDraggedTrack()) ||
+        e.dataTransfer.types.includes('application/x-pmusic-track') ||
+        e.dataTransfer.types.includes('application/x-pmusic-tracks'));
+    if (isExternalTrackDrag) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      if (dragOverQueueIdx !== realIdx) setDragOverQueueIdx(realIdx);
+      return;
+    }
     if (dragQueueIdx === null || dragQueueIdx === realIdx || dragQueueIdx <= queueIndex) {
       return;
     }
@@ -614,6 +632,19 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   };
   const handleDropIdx = (e: React.DragEvent<HTMLDivElement>, realIdx: number, rowKey: string) => {
     e.preventDefault();
+    if (dragQueueIdx === null) {
+      setDragOverQueueIdx(null);
+      const dropped = readTracksFromDropEvent(e);
+      if (dropped.length > 0) {
+        if (isGuestInJam) {
+          for (const tr of dropped) void addTrackToActiveJam(tr, true);
+        } else {
+          insertTracksIntoQueueAt(dropped, realIdx);
+          clearTrackSelection();
+        }
+      }
+      return;
+    }
     const from = dragQueueIdx ?? Number.parseInt(e.dataTransfer.getData('text/plain'), 10);
     setDragQueueIdx(null);
     setDragOverQueueIdx(null);

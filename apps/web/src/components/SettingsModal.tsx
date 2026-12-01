@@ -1206,9 +1206,9 @@ const SettingsModalInner: React.FC = () => {
                       <div className="mt-2 flex flex-wrap gap-1.5">
                         {(
                           [
-                            { id: 'quiet', label: 'Suave (-14 dB)' },
-                            { id: 'normal', label: 'Estándar (-11 dB)' },
-                            { id: 'loud', label: 'Potente (-8 dB)' },
+                            { id: 'quiet', label: 'Suave (Muy bajo)' },
+                            { id: 'normal', label: 'Estándar (Equilibrado)' },
+                            { id: 'loud', label: 'Potente (Alto)' },
                           ] as const
                         ).map((lvl) => (
                           <button

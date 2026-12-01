@@ -476,7 +476,7 @@ function persistRecentSearchItems(items: RecentSearchItem[]): void {
 export type ActiveDetailView =
   | { kind: 'artist'; data: ArtistDetail; isLoading?: boolean; transitionKey?: string }
   | { kind: 'album'; data: AlbumDetail; isLoading?: boolean; transitionKey?: string }
-  | { kind: 'playlist'; data: PlaylistDetail }
+  | { kind: 'playlist'; data: PlaylistDetail; isLoading?: boolean }
   | { kind: 'local_playlist'; playlistId: string }
   | { kind: 'shared_playlist'; sharedId: string }
   | { kind: 'friend_profile'; userId: string }
@@ -584,6 +584,7 @@ function getOrderedPlaylists(): PlaylistRecord[] {
 const DETAIL_CLIENT_CACHE_TTL_MS = 15 * 60_000;
 const artistClientCache = new Map<string, { at: number; data: ArtistDetail }>();
 const albumClientCache = new Map<string, { at: number; data: AlbumDetail }>();
+const playlistClientCache = new Map<string, { at: number; data: PlaylistDetail }>();
 const inFlightArtistPrefetch = new Set<string>();
 let detailRequestSeq = 0;
 
@@ -990,9 +991,9 @@ let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
 let seekAutoTriggerTimer: ReturnType<typeof setTimeout> | null = null;
 
 function normTargetToDb(target: 'quiet' | 'normal' | 'loud'): number {
-  if (target === 'quiet') return -14;
+  if (target === 'quiet') return -20;
   if (target === 'loud') return -8;
-  return -11;
+  return -14;
 }
 
 let importAbortController: AbortController | null = null;
@@ -1857,7 +1858,11 @@ export interface PMusicStoreState {
     albumId: string,
     hint?: { title?: string; artist?: string; thumbnailUrl?: string }
   ) => Promise<void>;
-  openPlaylistDetail: (playlistId: string) => Promise<void>;
+  openPlaylistDetail: (
+    playlistId: string,
+    hint?: { title?: string; author?: string; thumbnailUrl?: string; trackCount?: number }
+  ) => Promise<void>;
+  openEditorialMixDetail: (playlist: PlaylistDetail['playlist'], tracks: Track[]) => void;
   fetchTrackCredits: (track: Track) => Promise<TrackCredits | null>;
   openLocalPlaylistDetail: (playlistId: string) => void;
   openSharedPlaylistDetail: (sharedId: string) => void;
@@ -1911,6 +1916,7 @@ export interface PMusicStoreState {
   clearUpNextQueue: () => void;
   addToQueue: (track: Track) => void;
   playNextInQueue: (track: Track) => void;
+  insertTracksIntoQueueAt: (tracks: Track[], targetRealIndex: number) => void;
   playQueueIndex: (index: number) => Promise<void>;
   replenishRecommendedQueue: (force?: boolean) => Promise<void>;
   promoteRecommendedTrack: (trackId: string) => void;
@@ -6606,14 +6612,88 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
     });
   },
-  openPlaylistDetail: async (playlistId) => {
+  openPlaylistDetail: async (playlistId, hint) => {
+    const cleanId = playlistId.trim();
+    const normKey = `playlist:${cleanId.toLowerCase()}`;
+    const cached = readClientCache(playlistClientCache, normKey);
     const prev = get().activeDetailView;
-    const data = await musicProvider.getPlaylist(playlistId);
+    const seq = ++detailRequestSeq;
+
+    if (cached) {
+      set((s) => {
+        const nextView: ActiveDetailView = { kind: 'playlist', data: cached, isLoading: false };
+        return {
+          detailViewHistory:
+            prev && !(prev.kind === 'playlist' && prev.data.playlist.id === cached.playlist.id)
+              ? [...s.detailViewHistory, prev].slice(-12)
+              : s.detailViewHistory,
+          activeDetailView: nextView,
+          spotlightOpen: false,
+          nowPlayingOpen: false,
+          ...buildNavPatch(s, s.activeTab, nextView),
+        };
+      });
+      return;
+    }
+
+    // Navigate FIRST immediately with lightweight placeholder so click feels instant
+    const placeholder: PlaylistDetail = {
+      playlist: {
+        id: cleanId,
+        title: hint?.title || 'Playlist',
+        author: hint?.author || 'pMusic',
+        trackCount: hint?.trackCount ?? 0,
+        thumbnailUrl: hint?.thumbnailUrl || '',
+        source: 'mix',
+      },
+      tracks: [],
+    };
     set((s) => {
-      const nextView: ActiveDetailView = { kind: 'playlist', data };
+      const nextView: ActiveDetailView = { kind: 'playlist', data: placeholder, isLoading: true };
       return {
         detailViewHistory:
-          prev && !(prev.kind === 'playlist' && prev.data.playlist.id === data.playlist.id)
+          prev && !(prev.kind === 'playlist' && prev.data.playlist.id === cleanId)
+            ? [...s.detailViewHistory, prev].slice(-12)
+            : s.detailViewHistory,
+        activeDetailView: nextView,
+        spotlightOpen: false,
+        nowPlayingOpen: false,
+        ...buildNavPatch(s, s.activeTab, nextView),
+      };
+    });
+
+    try {
+      const data = await musicProvider.getPlaylist(cleanId);
+      writeClientCache(playlistClientCache, normKey, data);
+      if (seq !== detailRequestSeq) return;
+      set((s) => {
+        if (s.activeDetailView?.kind !== 'playlist' || s.activeDetailView.data.playlist.id !== cleanId) {
+          return {};
+        }
+        const nextView: ActiveDetailView = { kind: 'playlist', data, isLoading: false };
+        return {
+          activeDetailView: nextView,
+          ...buildNavPatch(s, s.activeTab, nextView),
+        };
+      });
+    } catch {
+      if (seq !== detailRequestSeq) return;
+      set((s) => {
+        if (s.activeDetailView?.kind !== 'playlist') return {};
+        return {
+          activeDetailView: { ...s.activeDetailView, isLoading: false },
+        };
+      });
+    }
+  },
+  openEditorialMixDetail: (playlist, tracks) => {
+    const prev = get().activeDetailView;
+    const data: PlaylistDetail = { playlist, tracks };
+    set((s) => {
+      const nextView: ActiveDetailView = { kind: 'playlist', data, isLoading: false };
+      return {
+        detailViewHistory:
+          prev && !(prev.kind === 'playlist' && prev.data.playlist.id === playlist.id)
             ? [...s.detailViewHistory, prev].slice(-12)
             : s.detailViewHistory,
         activeDetailView: nextView,
@@ -7686,6 +7766,70 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     djPreloadedKey = '';
     st.showToast('Sonará a continuación');
     void recomputeActiveDjPlan();
+    persistPrefsFromStore();
+    pushHostJamStateSoon();
+  },
+
+  insertTracksIntoQueueAt: (rawTracks, targetRealIndex) => {
+    const cleaned = rawTracks
+      .filter((t) => Boolean(t?.id))
+      .map((t) => canonicalizeTrackArtists(t));
+    if (cleaned.length === 0) return;
+    const st = get();
+    const curId = st.currentTrack?.id;
+    const unique: Track[] = [];
+    const seen = new Set<string>();
+    for (const t of cleaned) {
+      if (t.id === curId && st.queue.length <= 1) continue;
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      unique.push(t);
+    }
+    if (unique.length === 0) {
+      st.showToast('Ya está sonando ahora');
+      return;
+    }
+
+    const userSliceEnd = st.queueIndex + st.userQueueCount;
+    let adjustedUserCount = st.userQueueCount;
+    let removedBeforeTarget = 0;
+    const insertIds = new Set(unique.map((t) => t.id));
+    const filtered = st.queue.filter((t, i) => {
+      if (i > st.queueIndex && insertIds.has(t.id)) {
+        if (i <= userSliceEnd) adjustedUserCount = Math.max(0, adjustedUserCount - 1);
+        if (i < targetRealIndex) removedBeforeTarget++;
+        return false;
+      }
+      return true;
+    });
+    const curIdx = Math.max(
+      0,
+      filtered.findIndex((t) => t.id === st.currentTrack?.id)
+    );
+    const minIdx = curIdx + 1;
+    const adjustedTarget = Math.max(
+      minIdx,
+      Math.min(filtered.length, targetRealIndex - removedBeforeTarget)
+    );
+    filtered.splice(adjustedTarget, 0, ...unique);
+    const nextUserCount = Math.min(
+      Math.max(0, filtered.length - curIdx - 1),
+      adjustedUserCount + unique.length
+    );
+    set({
+      queue: filtered,
+      queueIndex: curIdx,
+      userQueueCount: nextUserCount,
+      recommendedQueue: st.recommendedQueue.filter((t) => !insertIds.has(t.id)),
+    });
+    djPreloadedKey = '';
+    st.showToast(
+      unique.length === 1
+        ? adjustedTarget <= curIdx + 1
+          ? 'Sonará a continuación'
+          : 'Añadida a la cola'
+        : `${unique.length} canciones añadidas a la cola`
+    );
     persistPrefsFromStore();
     pushHostJamStateSoon();
   },
@@ -8994,9 +9138,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       opts?.allowGuestPlaybackControls ?? st.jamAllowGuestPlaybackControls;
 
     const runJamOpenAttempt = async () => {
-      const existing = await fetchActiveHostJamSession(sb, myUserId);
+      try {
+        const { data: sessionData } = await sb.auth.getSession();
+        const expiresAtMs = (sessionData.session?.expires_at ?? 0) * 1000;
+        if (!sessionData.session || (expiresAtMs > 0 && expiresAtMs < Date.now() + 45_000)) {
+          await sb.auth.refreshSession().catch(() => {});
+        }
+      } catch {
+        // ignore preflight session check errors
+      }
+
+      const existing = await fetchActiveHostJamSession(sb, myUserId).catch(() => null);
       if (existing) {
-        const reqs = await fetchJamRequests(sb, existing.code);
+        const reqs = await fetchJamRequests(sb, existing.code).catch(() => []);
         set({
           activeJamSession: { ...existing, allowGuestPlaybackControls: allowPlaybackCtrl },
           activeJamRole: 'host',
@@ -9014,38 +9168,47 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
 
       const identity = getOwnAdderIdentity();
-      await ensureOwnProfileExists(sb, {
-        userId: myUserId,
-        email: st.authState.email,
-        displayName: identity.displayName,
-        avatarUrl: identity.avatarUrl,
-      });
+      await Promise.race([
+        ensureOwnProfileExists(sb, {
+          userId: myUserId,
+          email: st.authState.email,
+          displayName: identity.displayName,
+          avatarUrl: identity.avatarUrl,
+        }),
+        new Promise<null>((res) => setTimeout(() => res(null), 2500)),
+      ]).catch(() => null);
 
-      const baseTrack = st.currentTrack.addedBy?.displayName
-        ? st.currentTrack
-        : stampTrackAddedBy(st.currentTrack, identity);
-      const stampedQueue = st.queue.slice(Math.max(0, st.queueIndex)).map((t) =>
-        t.addedBy?.displayName ? t : stampTrackAddedBy(t, identity)
-      );
+      const curTrackNow = get().currentTrack;
+      const baseTrack = curTrackNow?.id
+        ? curTrackNow.addedBy?.displayName
+          ? curTrackNow
+          : stampTrackAddedBy(curTrackNow, identity)
+        : null;
+      const curStateNow = get();
+      const stampedQueue = curStateNow.queue
+        .slice(Math.max(0, curStateNow.queueIndex))
+        .map((t) => (t.addedBy?.displayName ? t : stampTrackAddedBy(t, identity)));
       const created = await createJamSession(sb, {
         hostUserId: myUserId,
         hostName: identity.displayName,
-        currentTrack: {
-          ...baseTrack,
-          __jamSync: {
-            positionSec: Number(Math.max(0, st.positionSec).toFixed(2)),
-            updatedAtMs: Date.now(),
-            isPlaying: st.isPlaying,
-            djEnabled: false,
-            crossfadeEnabled: st.safeCrossfade.enabled,
-            crossfadeSec: st.safeCrossfade.durationSec,
-            eqEnabled: st.userEq.enabled,
-            eqPreset: st.userEq.preset,
-            allowGuestPlaybackControls: allowPlaybackCtrl,
-          },
-        } as Track,
+        currentTrack: baseTrack
+          ? ({
+              ...baseTrack,
+              __jamSync: {
+                positionSec: Number(Math.max(0, curStateNow.positionSec).toFixed(2)),
+                updatedAtMs: Date.now(),
+                isPlaying: curStateNow.isPlaying,
+                djEnabled: false,
+                crossfadeEnabled: curStateNow.safeCrossfade.enabled,
+                crossfadeSec: curStateNow.safeCrossfade.durationSec,
+                eqEnabled: curStateNow.userEq.enabled,
+                eqPreset: curStateNow.userEq.preset,
+                allowGuestPlaybackControls: allowPlaybackCtrl,
+              },
+            } as Track)
+          : null,
         queue: stampedQueue,
-        isPlaying: st.isPlaying,
+        isPlaying: curStateNow.isPlaying,
         allowGuestDirectAdd: opts?.allowGuestDirectAdd ?? true,
         allowGuestPlaybackControls: allowPlaybackCtrl,
         maxRequestsPerGuest: opts?.maxRequestsPerGuest ?? 0,

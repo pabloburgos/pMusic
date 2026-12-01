@@ -153,10 +153,8 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
             }`}
           >
             <div
-              style={{
-                background: `radial-gradient(125% 85% at 50% 0%, ${gradientGlow} 0%, rgba(14, 14, 19, 0.96) 58%, rgba(10, 10, 14, 0.99) 100%)`,
-              }}
-              className="pm-modal-pop rounded-[18px] border border-white/15 p-3.5 text-left shadow-[0_22px_56px_rgba(0,0,0,0.88)] backdrop-blur-2xl"
+              style={{ '--pm-qual-glow': gradientGlow } as React.CSSProperties}
+              className="pm-modal-pop pm-quality-popover rounded-[18px] p-3.5 text-left"
             >
               <div className="flex items-center gap-2 text-[12.5px] font-bold text-white">
                 <span

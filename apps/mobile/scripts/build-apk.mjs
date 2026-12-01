@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="87"
-    android:versionName="0.25.2">
+    android:versionCode="88"
+    android:versionName="0.25.3">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2299,7 +2299,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.25.2";
+    private static final String NATIVE_APP_VERSION = "0.25.3";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2508,6 +2508,10 @@ public class MainActivity extends Activity {
                 }
             } catch (Exception ignored) {
             }
+        }
+        try {
+            PMusicReleaseCheckJobService.schedulePeriodicCheck(getApplicationContext(), true);
+        } catch (Throwable ignored) {
         }
 
         Window window = getWindow();
@@ -3066,6 +3070,17 @@ public class MainActivity extends Activity {
                             );
                         } catch (Throwable ignored) {
                         }
+                    }
+                });
+            }
+
+            @android.webkit.JavascriptInterface
+            public void showAppUpdateNotification(final String version) {
+                if (version == null || version.trim().isEmpty()) return;
+                streamExecutor.execute(new Runnable() {
+                    @Override
+                    public void run() {
+                        PMusicReleaseCheckJobService.postAppUpdateNotification(getApplicationContext(), version.trim());
                     }
                 });
             }
@@ -6186,6 +6201,8 @@ public class PMusicReleaseCheckJobService extends JobService {
     public static final int JOB_ID = 7401;
     public static final String PREFS_NAME = "pmusic_release_prefs";
     public static final String CHANNEL_ID = "pmusic_releases_channel";
+    public static final String UPDATE_CHANNEL_ID = "pmusic_app_updates_channel";
+    private static final String OTA_LATEST_URL = "https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json";
     private static final ExecutorService JOB_EXECUTOR = Executors.newSingleThreadExecutor();
 
     public static void schedulePeriodicCheck(Context ctx, boolean enabled) {
@@ -6218,6 +6235,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             @Override
             public void run() {
                 try {
+                    checkAppUpdateInBackground();
                     runReleaseScan();
                 } catch (Throwable ignored) {
                 } finally {
@@ -6417,6 +6435,112 @@ public class PMusicReleaseCheckJobService extends JobService {
                 .apply();
     }
 
+    private static int compareSemver(String remoteRaw, String localRaw) {
+        int[] r = parseSemver(remoteRaw);
+        int[] l = parseSemver(localRaw);
+        for (int i = 0; i < 3; i++) {
+            if (r[i] > l[i]) return 1;
+            if (r[i] < l[i]) return -1;
+        }
+        return 0;
+    }
+
+    private static int[] parseSemver(String raw) {
+        int[] out = new int[]{0, 0, 0};
+        if (raw == null) return out;
+        int idx = 0;
+        int cur = 0;
+        boolean inNum = false;
+        for (int i = 0; i < raw.length() && idx < 3; i++) {
+            char c = raw.charAt(i);
+            if (c >= '0' && c <= '9') {
+                cur = cur * 10 + (c - '0');
+                inNum = true;
+            } else if (c == '.' && inNum) {
+                out[idx++] = cur;
+                cur = 0;
+                inNum = false;
+            } else if (c == '-' && idx > 0) {
+                break;
+            }
+        }
+        if (inNum && idx < 3) out[idx] = cur;
+        return out;
+    }
+
+    private void checkAppUpdateInBackground() {
+        try {
+            String raw = httpGetText(OTA_LATEST_URL, 4500);
+            if (raw == null || raw.isEmpty()) return;
+            JSONObject obj = new JSONObject(raw);
+            String remoteVer = obj.optString("version", "").trim();
+            if (remoteVer.isEmpty()) return;
+
+            String installedVer = "0.25.3";
+            try {
+                String pVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+                if (pVer != null && !pVer.trim().isEmpty()) installedVer = pVer.trim();
+            } catch (Throwable ignored) {
+            }
+            try {
+                SharedPreferences otaPrefs = getSharedPreferences("pmusic_ota_prefs", Context.MODE_PRIVATE);
+                String otaVer = otaPrefs.getString("active_ota_version", "");
+                if (otaVer != null && !otaVer.trim().isEmpty() && compareSemver(otaVer, installedVer) > 0) {
+                    installedVer = otaVer.trim();
+                }
+            } catch (Throwable ignored) {
+            }
+            if (compareSemver(remoteVer, installedVer) > 0) {
+                postAppUpdateNotification(getApplicationContext(), remoteVer);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void postAppUpdateNotification(Context ctx, String remoteVersion) {
+        if (ctx == null || remoteVersion == null) return;
+        String cleanVer = remoteVersion.trim();
+        if (cleanVer.startsWith("v") || cleanVer.startsWith("V")) {
+            cleanVer = cleanVer.substring(1).trim();
+        }
+        if (cleanVer.isEmpty()) return;
+        try {
+            SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String lastNotified = prefs.getString("last_notified_app_version", "");
+            if (cleanVer.equals(lastNotified)) return;
+
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(
+                        UPDATE_CHANNEL_ID,
+                        "Actualizaciones de pMusic",
+                        NotificationManager.IMPORTANCE_DEFAULT
+                );
+                nm.createNotificationChannel(ch);
+            }
+            Intent openIntent = new Intent(ctx, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int piFlags = Build.VERSION.SDK_INT >= 23
+                    ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                    : PendingIntent.FLAG_UPDATE_CURRENT;
+            PendingIntent pi = PendingIntent.getActivity(ctx, 5999, openIntent, piFlags);
+
+            Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(ctx, UPDATE_CHANNEL_ID)
+                    : new Notification.Builder(ctx);
+            nb.setSmallIcon(R.drawable.ic_stat_pmusic)
+                    .setContentTitle("Nueva versi\\u00f3n de pMusic disponible")
+                    .setContentText("pMusic v" + cleanVer + " ya est\\u00e1 lista. Toca para actualizar.")
+                    .setColor(0xFF070709)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi);
+            nm.notify(5999, nb.build());
+            prefs.edit().putString("last_notified_app_version", cleanVer).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void postReleaseNotification(
             Context ctx,
             String notifTitle,
@@ -6479,7 +6603,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.2");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.3");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -6503,7 +6627,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.2");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.3");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
