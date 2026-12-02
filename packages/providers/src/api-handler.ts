@@ -551,10 +551,10 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           return true;
         }
 
-        const maxParam = Number(urlObj.searchParams.get('max') ?? 1000);
+        const maxParam = Number(urlObj.searchParams.get('max') ?? 1500);
         const maxTracks = Number.isFinite(maxParam)
-          ? Math.max(50, Math.min(1500, Math.round(maxParam)))
-          : 1000;
+          ? Math.max(50, Math.min(2000, Math.round(maxParam)))
+          : 1500;
         const embedUrl = `https://open.spotify.com/embed/${parsed.kind}/${parsed.id}`;
         try {
           let html = '';

@@ -17,20 +17,42 @@ export function getTrackDuplicateKey(track: Track): string {
   return `${titleKey}::${artistKey}`;
 }
 
+export interface DuplicateTrackGroup {
+  key: string;
+  title: string;
+  artist: string;
+  count: number;
+}
+
 export function findPlaylistDuplicates(tracks: readonly Track[]): {
   duplicateCount: number;
   duplicateIds: Set<string>;
   uniqueTracks: Track[];
+  duplicateGroups: DuplicateTrackGroup[];
 } {
   const seenIds = new Set<string>();
   const seenKeys = new Set<string>();
   const duplicateIds = new Set<string>();
   const uniqueTracks: Track[] = [];
+  const groupCounts = new Map<string, DuplicateTrackGroup>();
   let duplicateCount = 0;
 
   for (const track of tracks) {
     if (!track?.id) continue;
     const key = getTrackDuplicateKey(track);
+    const groupKey = key !== '::' ? key : `id::${track.id}`;
+    const existingGroup = groupCounts.get(groupKey);
+    if (existingGroup) {
+      existingGroup.count++;
+    } else {
+      groupCounts.set(groupKey, {
+        key: groupKey,
+        title: track.title || 'Sin título',
+        artist: track.artists.map((a) => a.name).filter(Boolean).join(', ') || 'Artista',
+        count: 1,
+      });
+    }
+
     if (seenIds.has(track.id) || (key !== '::' && seenKeys.has(key))) {
       duplicateCount++;
       duplicateIds.add(track.id);
@@ -41,7 +63,8 @@ export function findPlaylistDuplicates(tracks: readonly Track[]): {
     uniqueTracks.push(track);
   }
 
-  return { duplicateCount, duplicateIds, uniqueTracks };
+  const duplicateGroups = Array.from(groupCounts.values()).filter((g) => g.count > 1);
+  return { duplicateCount, duplicateIds, uniqueTracks, duplicateGroups };
 }
 
 export function filterAndSortPlaylistTracks(

@@ -115,7 +115,7 @@ export async function fetchSpotifyPathfinderPlaylist(
   }
 ): Promise<SpotifyEmbedExtraction | null> {
   const fetchFn = options?.fetchFn ?? globalThis.fetch.bind(globalThis);
-  const maxTracks = Math.max(50, Math.min(1500, options?.maxTracks ?? 1000));
+  const maxTracks = Math.max(50, Math.min(2000, options?.maxTracks ?? 1500));
   const cleanId = playlistId.trim();
   if (!cleanId || !accessToken.trim()) return null;
 
@@ -154,30 +154,94 @@ export async function fetchSpotifyPathfinderPlaylist(
     };
 
     let res: Response | null = null;
-    try {
-      res = await fetchFn(endpointV1, {
-        method: 'GET',
-        headers: pfHeaders,
-        signal: options?.signal,
-      });
-    } catch {
-      res = null;
-    }
-
-    if (!res || !res.ok) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (options?.signal?.aborted) break;
+      if (attempt > 0) {
+        await new Promise((r) => setTimeout(r, attempt === 1 ? 300 : 800));
+      }
       try {
-        res = await fetchFn('https://api-partner.spotify.com/pathfinder/v2/query', {
-          method: 'POST',
-          headers: { ...pfHeaders, 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            operationName: 'fetchPlaylist',
-            variables: variablesObj,
-            extensions: extensionsObj,
-          }),
+        res = await fetchFn(endpointV1, {
+          method: 'GET',
+          headers: pfHeaders,
           signal: options?.signal,
         });
       } catch {
         res = null;
+      }
+      if (!res || !res.ok) {
+        try {
+          res = await fetchFn('https://api-partner.spotify.com/pathfinder/v2/query', {
+            method: 'POST',
+            headers: { ...pfHeaders, 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              operationName: 'fetchPlaylist',
+              variables: variablesObj,
+              extensions: extensionsObj,
+            }),
+            signal: options?.signal,
+          });
+        } catch {
+          res = null;
+        }
+      }
+      if (res && res.ok) break;
+      if (res && res.status !== 429 && res.status < 500) break;
+    }
+
+    if ((!res || !res.ok) && offset > 0) {
+      // Fallback to Spotify Web API tracks paging if Pathfinder stalls mid-playlist (e.g. past track 300)
+      try {
+        const webApiRes = await fetchFn(
+          `https://api.spotify.com/v1/playlists/${cleanId}/tracks?offset=${offset}&limit=${limit}&market=ES`,
+          {
+            method: 'GET',
+            headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
+            signal: options?.signal,
+          }
+        );
+        if (webApiRes.ok) {
+          const webData = (await webApiRes.json()) as {
+            total?: number;
+            items?: Array<{
+              track?: {
+                id?: string;
+                uri?: string;
+                name?: string;
+                duration_ms?: number;
+                artists?: Array<{ name?: string }>;
+                album?: { images?: Array<{ url?: string }> };
+              };
+            }>;
+          };
+          const webItems = Array.isArray(webData?.items) ? webData.items : [];
+          if (Number(webData?.total ?? 0) > totalCount) {
+            totalCount = Number(webData.total);
+          }
+          if (webItems.length > 0) {
+            for (const entry of webItems) {
+              const t = entry?.track;
+              if (!t || typeof t.name !== 'string' || !t.name.trim()) continue;
+              const artists = Array.isArray(t.artists)
+                ? t.artists.map((a) => a?.name?.trim()).filter((n): n is string => Boolean(n && n.length > 0))
+                : [];
+              const durMs = Number(t.duration_ms ?? 0);
+              const trackCover = t.album?.images?.[1]?.url ?? t.album?.images?.[0]?.url ?? playlistCover;
+              collected.push({
+                title: t.name.trim(),
+                artists: artists.length > 0 ? artists : ['Artista desconocido'],
+                durationSec: Number.isFinite(durMs) && durMs > 0 ? Math.round(durMs / 1000) : undefined,
+                externalId: t.uri ?? t.id,
+                thumbnailUrl: trackCover,
+              });
+            }
+            offset += webItems.length;
+            if (totalCount > 0 && offset >= totalCount) break;
+            if (webItems.length < limit) break;
+            continue;
+          }
+        }
+      } catch {
+        // fall through to break cleanly
       }
     }
 
@@ -543,18 +607,33 @@ export function scoreTrackCandidateMatch(source: ImportedSourceTrack, candidate:
   const titleSim = tokenJaccardSimilarity(source.title, candidate.title);
   const srcArtist = canonicalizeImporterArtistList(source.artists);
   const candArtist = canonicalizeImporterArtistList(candidate.artists.map((a) => a.name));
-  const artistSim = tokenJaccardSimilarity(srcArtist, candArtist);
+  let artistSim = tokenJaccardSimilarity(srcArtist, candArtist);
+
+  // Boost when primary artist matches cleanly even if featured collaborator formatting differs
+  const normLeadSrc = normalizeSearchText(source.artists[0] ?? '');
+  const normCandArtists = candidate.artists.map((a) =>
+    normalizeSearchText(a.name === 'Cruz Cafuné' ? 'Cruzzi' : a.name)
+  );
+  if (
+    normLeadSrc &&
+    normCandArtists.some((c) => c === normLeadSrc || (c.length >= 3 && (c.includes(normLeadSrc) || normLeadSrc.includes(c))))
+  ) {
+    artistSim = Math.max(artistSim, 0.92);
+  }
 
   let durationScore = 0.85;
   if (source.durationSec && source.durationSec > 0 && candidate.durationSec > 0) {
     const diff = Math.abs(source.durationSec - candidate.durationSec);
-    if (diff <= 3) durationScore = 1.0;
-    else if (diff <= 8) durationScore = 0.85;
-    else if (diff <= 20) durationScore = 0.6;
+    if (diff <= 4) durationScore = 1.0;
+    else if (diff <= 10) durationScore = 0.88;
+    else if (diff <= 22) durationScore = 0.65;
     else durationScore = 0.25;
   }
 
-  const raw = titleSim * 0.55 + artistSim * 0.35 + durationScore * 0.1;
+  let raw = titleSim * 0.56 + artistSim * 0.34 + durationScore * 0.1;
+  if (titleSim >= 0.86 && artistSim >= 0.86 && durationScore >= 0.85) {
+    raw = Math.max(raw, 0.93);
+  }
   return Math.max(0, Math.min(1, Number(raw.toFixed(3))));
 }
 
@@ -783,16 +862,30 @@ export class PlaylistImporter implements IPlaylistImporter {
           status: 'unmatched',
         };
       }
-      const candidates = searchBundle.songs.length > 0 ? searchBundle.songs : searchBundle.videos;
+      const scoreCandidates = (list: Track[]) => {
+        for (const candidate of list) {
+          const conf = scoreTrackCandidateMatch(sourceTrack, candidate);
+          if (conf > bestConfidence) {
+            bestConfidence = conf;
+            bestMatch = candidate;
+          }
+        }
+      };
 
+      const candidates = searchBundle.songs.length > 0 ? searchBundle.songs : searchBundle.videos;
       let bestMatch: Track | undefined;
       let bestConfidence = 0;
+      scoreCandidates(candidates);
 
-      for (const candidate of candidates) {
-        const conf = scoreTrackCandidateMatch(sourceTrack, candidate);
-        if (conf > bestConfidence) {
-          bestConfidence = conf;
-          bestMatch = candidate;
+      // Retry with noise-stripped title + primary artist when initial match confidence is low
+      const cleanedTitle = stripTrackTitleNoise(sourceTrack.title);
+      if (bestConfidence < 0.72 && cleanedTitle && cleanedTitle.toLowerCase() !== sourceTrack.title.trim().toLowerCase()) {
+        try {
+          const cleanQuery = `${cleanedTitle} ${sourceTrack.artists[0] ?? ''}`.trim();
+          const altBundle = await searchWithRetry(cleanQuery);
+          scoreCandidates(altBundle.songs.length > 0 ? altBundle.songs : altBundle.videos);
+        } catch {
+          // keep best candidate found so far
         }
       }
 
@@ -898,7 +991,7 @@ export class PlaylistImporter implements IPlaylistImporter {
         (await fetchAnonymousSpotifyAccessToken(proxiedFetch, signal));
       if (parsed.kind === 'playlist' && token) {
         const pf = await fetchSpotifyPathfinderPlaylist(parsed.id, token, {
-          maxTracks: 1000,
+          maxTracks: 1500,
           fetchFn: proxiedFetch,
           signal,
           fallbackMeta: {
@@ -930,7 +1023,7 @@ export class PlaylistImporter implements IPlaylistImporter {
       return this.spotifyExtractor(parsed, signal);
     }
 
-    const endpoint = `${this.apiBaseUrl}/api/import/spotify?url=${encodeURIComponent(parsed.canonicalUrl)}&max=1000`;
+    const endpoint = `${this.apiBaseUrl}/api/import/spotify?url=${encodeURIComponent(parsed.canonicalUrl)}&max=1500`;
     const response = await this.fetchFn(endpoint, {
       method: 'GET',
       headers: { Accept: 'application/json' },

@@ -1405,7 +1405,10 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const activeLocalTrackIdsKey = (activeLocalPlaylist?.tracks ?? []).map((t) => t.id).join('|');
 
   const localDupInfo = useMemo(
-    () => (activeLocalPlaylist ? findPlaylistDuplicates(activeLocalPlaylist.tracks) : { duplicateCount: 0, duplicateIds: new Set<string>() }),
+    () =>
+      activeLocalPlaylist
+        ? findPlaylistDuplicates(activeLocalPlaylist.tracks)
+        : { duplicateCount: 0, duplicateIds: new Set<string>(), duplicateGroups: [] },
     [activeLocalPlaylist]
   );
   const localViewRows = useMemo(
@@ -3253,19 +3256,19 @@ const activeArtistLatestAppearanceCandidate = (() => {
 
     const renderStatsRow = (mutedClass: string) => (
       <div
-        className={`tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-0.5 pt-0.5 text-[12px] font-medium sm:text-[13px] ${mutedClass}`}
+        className={`tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-1 pt-0.5 text-[12px] font-medium sm:text-[13px] ${mutedClass}`}
       >
-        <span className="inline-flex items-center gap-1.5">
-          <Music2 className="h-3.5 w-3.5 opacity-70" />
+        <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+          <Music2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
           <span>
             {opts.tracks.length} {opts.tracks.length === 1 ? 'pista' : 'pistas'}
           </span>
         </span>
         {durText && (
           <>
-            <span aria-hidden="true" className="opacity-35">•</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Clock className="h-3.5 w-3.5 opacity-70" />
+            <span aria-hidden="true" className="shrink-0 opacity-35">•</span>
+            <span className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+              <Clock className="h-3.5 w-3.5 shrink-0 opacity-70" />
               <span>{durText}</span>
             </span>
           </>
@@ -3278,20 +3281,20 @@ const activeArtistLatestAppearanceCandidate = (() => {
         <div
           data-surface="content"
           data-testid="playlist-classic-header"
-          className="pm-surface-card relative rounded-[20px] p-4 sm:p-6"
+          className="pm-surface-card @container relative rounded-[20px] p-4 sm:p-6"
         >
-          <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+          <div className="flex flex-col gap-4 @[700px]:flex-row @[700px]:items-end @[700px]:justify-between">
             <div className="flex min-w-0 flex-1 flex-row items-center gap-3.5 sm:items-end sm:gap-6">
               {renderCoverButton(
-                'h-[104px] w-[104px] rounded-[14px] shadow-[0_18px_40px_rgba(0,0,0,0.45)] sm:h-40 sm:w-40 sm:rounded-[16px]'
+                'h-[104px] w-[104px] shrink-0 rounded-[14px] shadow-[0_18px_40px_rgba(0,0,0,0.45)] sm:h-36 sm:w-36 sm:rounded-[16px] @[700px]:h-40 @[700px]:w-40'
               )}
               <div className="min-w-0 flex-1 space-y-1 sm:space-y-1.5">
                 <div
-                  className={`inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] ${
+                  className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[10.5px] font-bold uppercase tracking-[0.14em] ${
                     opts.badgeCollab ? 'text-emerald-400' : 'pm-text-tertiary'
                   }`}
                 >
-                  {opts.badgeCollab && <Users className="h-3 w-3" />}
+                  {opts.badgeCollab && <Users className="h-3 w-3 shrink-0" />}
                   <span>{opts.badgeLabel}</span>
                 </div>
                 {opts.titleContent}
@@ -3309,7 +3312,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
       <section
         data-surface="content"
         data-testid="playlist-hero-banner"
-        className="relative -mx-4 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-7 sm:min-h-[340px] sm:px-7 sm:pt-10 sm:pb-7"
+        className="@container relative -mx-4 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-7 sm:min-h-[340px] sm:px-7 sm:pt-10 sm:pb-7"
       >
         {resolvedBanner && (
           <img
@@ -3342,18 +3345,18 @@ const activeArtistLatestAppearanceCandidate = (() => {
           }}
         />
 
-        <div className="relative z-10 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+        <div className="relative z-10 flex flex-col gap-4 @[700px]:flex-row @[700px]:items-end @[700px]:justify-between">
           <div className="flex min-w-0 flex-1 flex-row items-center gap-3.5 sm:items-end sm:gap-6">
             {renderCoverButton(
-              'h-[104px] w-[104px] rounded-[14px] shadow-[0_22px_50px_rgba(0,0,0,0.62)] ring-1 ring-white/15 sm:h-40 sm:w-40 sm:rounded-[16px]'
+              'h-[104px] w-[104px] shrink-0 rounded-[14px] shadow-[0_22px_50px_rgba(0,0,0,0.62)] ring-1 ring-white/15 sm:h-36 sm:w-36 sm:rounded-[16px] @[700px]:h-40 @[700px]:w-40'
             )}
             <div className="min-w-0 flex-1 space-y-1 sm:space-y-1.5">
               <div
-                className={`inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] ${
+                className={`inline-flex items-center gap-1.5 whitespace-nowrap text-[10.5px] font-bold uppercase tracking-[0.14em] ${
                   opts.badgeCollab ? 'text-emerald-300' : 'text-white/65'
                 }`}
               >
-                {opts.badgeCollab && <Users className="h-3 w-3" />}
+                {opts.badgeCollab && <Users className="h-3 w-3 shrink-0" />}
                 <span>{opts.badgeLabel}</span>
               </div>
               {opts.titleContent}
@@ -3403,14 +3406,14 @@ const activeArtistLatestAppearanceCandidate = (() => {
           bannerEnabled: spApp?.bannerEnabled ?? true,
           seed: spApp?.coverStyleSeed ?? 0,
           titleContent: (
-            <h1 className="line-clamp-2 text-[27px] font-black leading-[1.06] tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.65)] sm:text-4xl md:text-5xl">
+            <h1 className="min-w-0 break-words text-[clamp(1.45rem,3.6cqw,3rem)] font-black leading-[1.08] tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.65)]">
               {sharedPl.name}
             </h1>
           ),
           actionsRow: (
             <div
               data-testid="detail-hero-actions"
-              className="relative flex w-full shrink-0 flex-row-reverse flex-wrap items-center justify-end gap-2 self-start sm:gap-3 md:w-auto md:flex-row md:self-end md:pb-0.5"
+              className="relative flex w-full shrink-0 flex-row-reverse flex-wrap items-center justify-end gap-2 self-start sm:gap-3 @[700px]:w-auto @[700px]:flex-row @[700px]:self-end @[700px]:pb-0.5"
             >
               <HeroIconAction
                 label={
@@ -3809,14 +3812,14 @@ const activeArtistLatestAppearanceCandidate = (() => {
             </button>
           </form>
         ) : (
-          <div className="flex items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-1.5">
             <h1
               onClick={() => {
                 setEditingName(localPl.name);
                 setIsEditingName(true);
               }}
               title="Pulsa para renombrar"
-              className="line-clamp-2 cursor-pointer text-[27px] font-black leading-[1.06] tracking-tight pm-text-primary drop-shadow-[0_4px_18px_rgba(0,0,0,0.45)] hover:opacity-90 sm:text-4xl md:text-5xl"
+              className="min-w-0 break-words cursor-pointer text-[clamp(1.45rem,3.6cqw,3rem)] font-black leading-[1.08] tracking-tight pm-text-primary drop-shadow-[0_4px_18px_rgba(0,0,0,0.45)] hover:opacity-90"
             >
               {localPl.name}
             </h1>
@@ -3827,7 +3830,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 setEditingName(localPl.name);
                 setIsEditingName(true);
               }}
-              className="pm-hover rounded-full p-1.5 pm-text-tertiary hover:text-[var(--pm-text-primary)]"
+              className="pm-hover shrink-0 rounded-full p-1.5 pm-text-tertiary hover:text-[var(--pm-text-primary)]"
             >
               <Pencil className="h-3.5 w-3.5" />
             </button>
@@ -3836,7 +3839,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
         actionsRow: (
           <div
             data-testid="detail-hero-actions"
-            className="relative flex w-full shrink-0 flex-row-reverse flex-wrap items-center justify-end gap-2 self-start sm:gap-3 md:w-auto md:flex-row md:self-end md:pb-0.5"
+            className="relative flex w-full shrink-0 flex-row-reverse flex-wrap items-center justify-end gap-2 self-start sm:gap-3 @[700px]:w-auto @[700px]:flex-row @[700px]:self-end @[700px]:pb-0.5"
           >
             <HeroIconAction
               label={
@@ -4006,21 +4009,42 @@ const activeArtistLatestAppearanceCandidate = (() => {
             {dupInfo.duplicateCount > 0 && (
               <div
                 data-testid="playlist-duplicates-banner"
-                className="flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
+                className="flex flex-col gap-2 rounded-[14px] border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
               >
-                <span>
-                  {dupInfo.duplicateCount === 1
-                    ? 'Hay 1 canción duplicada en esta playlist'
-                    : `Hay ${dupInfo.duplicateCount} canciones duplicadas en esta playlist`}
-                </span>
-                <button
-                  type="button"
-                  data-testid="playlist-clean-duplicates-btn"
-                  onClick={() => void removePlaylistDuplicates(localPl.id)}
-                  className="rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-400/30"
-                >
-                  Limpiar duplicados
-                </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-semibold">
+                    {dupInfo.duplicateCount === 1
+                      ? 'Hay 1 canción duplicada en esta playlist'
+                      : `Hay ${dupInfo.duplicateCount} canciones duplicadas en esta playlist`}
+                  </span>
+                  <button
+                    type="button"
+                    data-testid="playlist-clean-duplicates-btn"
+                    onClick={() => void removePlaylistDuplicates(localPl.id)}
+                    className="shrink-0 rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-400/30"
+                  >
+                    Limpiar duplicados
+                  </button>
+                </div>
+                {dupInfo.duplicateGroups.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px] text-amber-100/85">
+                    {dupInfo.duplicateGroups.slice(0, 6).map((g) => (
+                      <span
+                        key={g.key}
+                        className="inline-flex max-w-full items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-0.5"
+                      >
+                        <span className="truncate font-semibold">{g.title}</span>
+                        <span className="truncate opacity-75">— {g.artist}</span>
+                        <span className="shrink-0 font-bold text-amber-300">×{g.count}</span>
+                      </span>
+                    ))}
+                    {dupInfo.duplicateGroups.length > 6 && (
+                      <span className="inline-flex items-center rounded-full bg-amber-400/10 px-2.5 py-0.5 font-semibold text-amber-200/80">
+                        +{dupInfo.duplicateGroups.length - 6} más
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             )}
 
