@@ -26,6 +26,17 @@ contextBridge.exposeInMainWorld('pmusicDesktop', {
     symbolColor?: string;
     height?: number;
   }): Promise<void> => ipcRenderer.invoke('pmusic:set-titlebar-overlay', opts),
+  minimizeWindow: (): Promise<void> => ipcRenderer.invoke('pmusic:window-minimize'),
+  toggleMaximizeWindow: (): Promise<boolean> => ipcRenderer.invoke('pmusic:window-toggle-maximize'),
+  closeWindow: (): Promise<void> => ipcRenderer.invoke('pmusic:window-close'),
+  isWindowMaximized: (): Promise<boolean> => ipcRenderer.invoke('pmusic:window-is-maximized'),
+  onWindowMaximizedChanged: (cb: (maximized: boolean) => void): (() => void) => {
+    const handler = (_event: unknown, maximized: boolean) => cb(Boolean(maximized));
+    ipcRenderer.on('pmusic:window-maximized-changed', handler);
+    return () => {
+      ipcRenderer.removeListener('pmusic:window-maximized-changed', handler);
+    };
+  },
   getDesktopTrayPrefs: (): Promise<{
     minimizeToTrayOnClose: boolean;
     notifyOnTrackChange: boolean;

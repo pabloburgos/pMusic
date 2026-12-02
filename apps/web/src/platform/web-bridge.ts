@@ -79,6 +79,11 @@ interface ElectronDesktopWindowBridge {
   }>;
   setMiniPlayerClickThrough?: (enabled: boolean) => Promise<boolean>;
   onMiniPlayerOpenChanged?: (cb: (open: boolean) => void) => Unsubscribe;
+  minimizeWindow?: () => Promise<void>;
+  toggleMaximizeWindow?: () => Promise<boolean>;
+  closeWindow?: () => Promise<void>;
+  isWindowMaximized?: () => Promise<boolean>;
+  onWindowMaximizedChanged?: (cb: (maximized: boolean) => void) => Unsubscribe;
 }
 
 export interface DesktopMiniPlayerState {
@@ -382,6 +387,37 @@ export function onDesktopMiniPlayerOpenChanged(cb: (open: boolean) => void): Uns
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   if (!win.pmusicDesktop?.onMiniPlayerOpenChanged) return () => {};
   return win.pmusicDesktop.onMiniPlayerOpenChanged(cb);
+}
+
+export async function minimizeDesktopWindow(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  await win.pmusicDesktop?.minimizeWindow?.();
+}
+
+export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  return (await win.pmusicDesktop?.toggleMaximizeWindow?.()) ?? false;
+}
+
+export async function closeDesktopWindow(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  await win.pmusicDesktop?.closeWindow?.();
+}
+
+export async function isDesktopWindowMaximized(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  return (await win.pmusicDesktop?.isWindowMaximized?.()) ?? false;
+}
+
+export function onDesktopWindowMaximizedChanged(cb: (maximized: boolean) => void): Unsubscribe {
+  if (typeof window === 'undefined') return () => {};
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (!win.pmusicDesktop?.onWindowMaximizedChanged) return () => {};
+  return win.pmusicDesktop.onWindowMaximizedChanged(cb);
 }
 
 const OFFLINE_IDB_NAME = 'pmusic_offline_audio_v1';

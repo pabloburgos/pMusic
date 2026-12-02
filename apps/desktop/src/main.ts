@@ -664,12 +664,7 @@ async function createMainWindow(): Promise<void> {
     show: false,
     backgroundColor: '#000000',
     title: 'pMusic',
-    titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: '#000000',
-      symbolColor: '#B4B4BE',
-      height: 48,
-    },
+    frame: false,
     ...(windowIcon ? { icon: windowIcon } : {}),
     autoHideMenuBar: true,
     webPreferences: {
@@ -679,6 +674,21 @@ async function createMainWindow(): Promise<void> {
       sandbox: false,
       backgroundThrottling: true,
     },
+  });
+
+  mainWindow.on('maximize', () => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('pmusic:window-maximized-changed', true);
+      }
+    } catch {}
+  });
+  mainWindow.on('unmaximize', () => {
+    try {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send('pmusic:window-maximized-changed', false);
+      }
+    } catch {}
   });
 
   const menu = Menu.buildFromTemplate([
@@ -842,20 +852,31 @@ ipcMain.handle('pmusic:reconnect-discord', async () => {
 ipcMain.handle('pmusic:get-discord-status', () => {
   return discordRpc.getStatus();
 });
-ipcMain.handle(
-  'pmusic:set-titlebar-overlay',
-  (_event, opts: { color?: string; symbolColor?: string; height?: number }) => {
-    try {
-      mainWindow?.setTitleBarOverlay?.({
-        color: opts?.color ?? '#070709',
-        symbolColor: opts?.symbolColor ?? '#B4B4BE',
-        height: opts?.height ?? 48,
-      });
-    } catch {
-      // Ignore on unsupported platforms
-    }
+ipcMain.handle('pmusic:set-titlebar-overlay', () => {
+  // Custom frameless pMusic window controls live in the React top header bar
+});
+ipcMain.handle('pmusic:window-minimize', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.minimize();
   }
-);
+});
+ipcMain.handle('pmusic:window-toggle-maximize', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return false;
+  if (mainWindow.isMaximized()) {
+    mainWindow.unmaximize();
+    return false;
+  }
+  mainWindow.maximize();
+  return true;
+});
+ipcMain.handle('pmusic:window-close', () => {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.close();
+  }
+});
+ipcMain.handle('pmusic:window-is-maximized', () => {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized());
+});
 
 function buildMiniPlayerHtml(): string {
   return `<!doctype html>
@@ -1097,14 +1118,22 @@ function getMiniPlayerDimensions(mode: 'bubble' | 'subtitle'): { width: number; 
 function createOrShowMiniPlayerWindow(): void {
   if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
     miniPlayerWindow.showInactive();
+    miniPlayerWindow.moveTop();
     pushMiniPlayerPayload(true);
     return;
   }
 
   const { width, height } = getMiniPlayerDimensions(miniPlayerMode);
   const workArea = screen.getPrimaryDisplay().workArea;
+  const htmlContent = buildMiniPlayerHtml();
   const htmlPath = join(app.getPath('userData'), 'pmusic-mini-player.html');
-  writeFileSync(htmlPath, buildMiniPlayerHtml(), 'utf8');
+  let wroteFile = false;
+  try {
+    writeFileSync(htmlPath, htmlContent, 'utf8');
+    wroteFile = true;
+  } catch {
+    wroteFile = false;
+  }
 
   miniPlayerWindow = new BrowserWindow({
     width,
@@ -1119,8 +1148,9 @@ function createOrShowMiniPlayerWindow(): void {
     skipTaskbar: true,
     alwaysOnTop: true,
     hasShadow: false,
+    focusable: true,
     backgroundColor: '#00000000',
-    show: false,
+    show: true,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -1135,14 +1165,19 @@ function createOrShowMiniPlayerWindow(): void {
     miniPlayerWindow.setAlwaysOnTop(true);
   }
 
-  miniPlayerWindow.once('ready-to-show', () => {
+  miniPlayerWindow.webContents.on('dom-ready', () => {
     if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
       miniPlayerWindow.showInactive();
+      miniPlayerWindow.moveTop();
       pushMiniPlayerPayload(true);
     }
   });
   miniPlayerWindow.webContents.on('did-finish-load', () => {
-    pushMiniPlayerPayload(true);
+    if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+      miniPlayerWindow.showInactive();
+      miniPlayerWindow.moveTop();
+      pushMiniPlayerPayload(true);
+    }
   });
   miniPlayerWindow.on('closed', () => {
     miniPlayerWindow = null;
@@ -1152,7 +1187,15 @@ function createOrShowMiniPlayerWindow(): void {
     }
   });
 
-  void miniPlayerWindow.loadFile(htmlPath);
+  if (wroteFile) {
+    void miniPlayerWindow.loadFile(htmlPath).catch(() => {
+      if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+        void miniPlayerWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
+      }
+    });
+  } else {
+    void miniPlayerWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`);
+  }
   if (mainWindow && !mainWindow.isDestroyed()) {
     mainWindow.webContents.send('pmusic:mini-player-open-changed', true);
   }
@@ -1434,7 +1477,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
         return (r[i] ?? 0) > (l[i] ?? 0);
       });
     };
-    const nativeVer = app.getVersion() || '0.31.0';
+    const nativeVer = app.getVersion() || '0.32.0';
     const webVer = typeof currentWebVersion === 'string' && currentWebVersion.trim() ? currentWebVersion.trim() : '0.0.0';
     const effectiveLocalVer = isGreater(webVer, nativeVer) ? webVer : nativeVer;
     if (!latestVer || !isGreater(latestVer, effectiveLocalVer)) {
@@ -1455,7 +1498,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
 
     const exeAsset = (relJson.assets ?? []).find((a) => /pMusic-Setup.*\.exe$/i.test(a.name ?? ''));
     if (!exeAsset?.browser_download_url) return { updated: false };
-    sendProgress('downloading', latestVer, 12, `Descargando pMusic v${latestVer}…`);
+    sendProgress('downloading', latestVer, 6, `Actualización v${latestVer} detectada · Descargando…`);
     const dlRes = await fetch(exeAsset.browser_download_url, {
       headers: { 'User-Agent': 'pMusic-Updater' },
     });
@@ -1465,7 +1508,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
     const ws = createWriteStream(installerPath);
     const reader = dlRes.body.getReader();
     let receivedBytes = 0;
-    let lastPct = 12;
+    let lastPct = 6;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
@@ -1473,10 +1516,10 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
         ws.write(Buffer.from(value));
         receivedBytes += value.byteLength;
         if (totalBytes > 0) {
-          const pct = Math.min(88, Math.max(12, Math.round(12 + (receivedBytes / totalBytes) * 76)));
-          if (pct - lastPct >= 4) {
+          const pct = Math.min(92, Math.max(8, Math.round(8 + (receivedBytes / totalBytes) * 84)));
+          if (pct - lastPct >= 2) {
             lastPct = pct;
-            sendProgress('downloading', latestVer, pct, `Descargando pMusic v${latestVer}…`);
+            sendProgress('downloading', latestVer, pct, `Descargando pMusic v${latestVer} (${pct}%)…`);
           }
         }
       }
@@ -1494,7 +1537,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
       attempts: prevGuard && prevGuard.version === latestVer ? prevGuard.attempts + 1 : 1,
       lastAttemptMs: Date.now(),
     });
-    sendProgress('installing', latestVer, 95, `Instalando pMusic v${latestVer}…`);
+    sendProgress('installing', latestVer, 100, `Instalando pMusic v${latestVer}… Reiniciando en un momento`);
 
     // Tear down tray, server and window cleanly and force hard exit so Electron releases all binary/asar locks immediately
     isQuitting = true;
@@ -1523,7 +1566,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.destroy();
       } catch {}
       app.exit(0);
-    }, 180);
+    }, 1100);
     return { updated: true, version: latestVer };
   } catch {
     return { updated: false };

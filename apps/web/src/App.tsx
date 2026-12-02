@@ -19,6 +19,8 @@ import {
   Lock,
   Maximize2,
   Mic2,
+  Minimize2,
+  Minus,
   MoreHorizontal,
   PictureInPicture2,
   PanelLeftClose,
@@ -33,6 +35,7 @@ import {
   Search,
   Settings,
   Sliders,
+  Square,
   Timer,
   Users,
   Volume2,
@@ -54,13 +57,18 @@ import {
   type MainNavTab,
 } from './store/usePMusicStore.ts';
 import {
+  closeDesktopWindow,
   getDesktopMiniPlayerState,
   getRealFullscreen,
+  isDesktopWindowMaximized,
   isElectronDesktopRuntime,
+  minimizeDesktopWindow,
   onDesktopMiniPlayerOpenChanged,
+  onDesktopWindowMaximizedChanged,
   onRealFullscreenChange,
   supportsDesktopMiniPlayer,
   toggleDesktopMiniPlayer,
+  toggleMaximizeDesktopWindow,
   toggleRealFullscreen,
   updateDesktopMiniPlayer,
 } from './platform/web-bridge.ts';
@@ -535,6 +543,20 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   );
 
   const isElectronDesktop = isElectronDesktopRuntime();
+  const [isWindowMaximized, setIsWindowMaximized] = useState(false);
+
+  useEffect(() => {
+    if (!isElectronDesktop) return;
+    let active = true;
+    void isDesktopWindowMaximized().then((m) => {
+      if (active) setIsWindowMaximized(Boolean(m));
+    });
+    const unsub = onDesktopWindowMaximizedChanged((m) => setIsWindowMaximized(m));
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [isElectronDesktop]);
   const miniPlayerSupported = supportsDesktopMiniPlayer();
   const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
 
@@ -1315,6 +1337,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   };
 
   const [splashUpdating, setSplashUpdating] = useState(false);
+  const [desktopUpdateBanner, setDesktopUpdateBanner] = useState<{
+    message: string;
+    percent: number;
+  } | null>(null);
 
   useEffect(() => {
     void initApp();
@@ -1325,9 +1351,18 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     ) {
       const timer = setTimeout(() => {
         void runSplashAutoUpdateCheck((stUp) => {
-          if (stUp.updating) setSplashUpdating(true);
+          if (stUp.updating) {
+            setSplashUpdating(true);
+            setDesktopUpdateBanner({
+              message: stUp.message || 'Descargando actualización de pMusic…',
+              percent: typeof stUp.percent === 'number' ? stUp.percent : 8,
+            });
+          }
         }).then((res) => {
-          if (!res.updating) setSplashUpdating(false);
+          if (!res.updating) {
+            setSplashUpdating(false);
+            setDesktopUpdateBanner(null);
+          }
         });
       }, 1500);
       return () => clearTimeout(timer);
@@ -1972,8 +2007,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         <header
           data-testid="desktop-top-header"
           className={`pm-canvas pm-drag-region relative z-30 flex h-12 w-full shrink-0 items-center justify-between gap-2 px-3 ${
-            isElectronDesktop && !isRealFullscreen ? 'pr-[144px]' : ''
-          } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
+            nowPlayingOpen ? 'pm-behind-nowplaying' : ''
+          }`}
         >
           <div className="pm-no-drag relative z-20 flex shrink-0 items-center gap-1.5">
             <button
@@ -2098,6 +2133,50 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 <UserAvatar name="?" size="sm" className="!h-6 !w-6 !text-[11px]" />
               </button>
             )}
+
+            {isElectronDesktop && !isRealFullscreen && (
+              <div
+                data-testid="desktop-window-controls"
+                className="pm-no-drag ml-1.5 flex items-center gap-1 border-l border-white/[0.08] pl-2"
+              >
+                <button
+                  type="button"
+                  data-testid="win-ctrl-minimize"
+                  aria-label="Minimizar ventana"
+                  title="Minimizar"
+                  onClick={() => void minimizeDesktopWindow()}
+                  className="pm-no-drag inline-flex h-8 w-8 items-center justify-center rounded-[10px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-white/[0.11] hover:text-[var(--pm-text-primary)] active:scale-90"
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="win-ctrl-maximize"
+                  aria-label={isWindowMaximized ? 'Restaurar tamaño' : 'Maximizar ventana'}
+                  title={isWindowMaximized ? 'Restaurar ventana' : 'Maximizar'}
+                  onClick={() =>
+                    void toggleMaximizeDesktopWindow().then((m) => setIsWindowMaximized(m))
+                  }
+                  className="pm-no-drag inline-flex h-8 w-8 items-center justify-center rounded-[10px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-white/[0.11] hover:text-[var(--pm-text-primary)] active:scale-90"
+                >
+                  {isWindowMaximized ? (
+                    <Minimize2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Square className="h-3 w-3" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  data-testid="win-ctrl-close"
+                  aria-label="Cerrar pMusic"
+                  title="Cerrar"
+                  onClick={() => void closeDesktopWindow()}
+                  className="pm-no-drag inline-flex h-8 w-8 items-center justify-center rounded-[10px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-rose-500/85 hover:text-white active:scale-90"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
           </div>
         </header>
       )}
@@ -2120,8 +2199,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         <div
           data-testid="mobile-top-header"
           className={`${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
-            isElectronDesktop && !isRealFullscreen ? 'pr-[142px] ' : ''
-          }${
             isFullBleedHeroView
               ? 'fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-3 bg-transparent px-4 pt-[calc(var(--pm-safe-top,env(safe-area-inset-top,0px))+0.6rem)] pb-3'
               : 'pm-mobile-glass-header sticky top-0 z-40 flex shrink-0 items-center justify-between gap-3 px-4 pt-[max(0.8rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-3'
@@ -4990,6 +5067,32 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         </Suspense>
       )}
       <AppToast />
+      {desktopUpdateBanner && (
+        <div
+          data-testid="desktop-update-banner"
+          role="status"
+          aria-live="polite"
+          className="pm-glass-frosted-neutral fixed bottom-24 right-5 z-[140] w-72 rounded-2xl border border-white/15 p-3.5 shadow-2xl"
+        >
+          <div className="flex items-center gap-2.5">
+            <PMusicLogo size={18} variant="mark" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-xs font-bold text-white">
+                {desktopUpdateBanner.message}
+              </p>
+            </div>
+            <span className="shrink-0 font-mono text-[11px] font-bold text-white/75">
+              {Math.max(4, Math.min(100, Math.round(desktopUpdateBanner.percent)))}%
+            </span>
+          </div>
+          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+            <div
+              className="h-full rounded-full bg-white transition-[width] duration-200"
+              style={{ width: `${Math.max(4, Math.min(100, desktopUpdateBanner.percent))}%` }}
+            />
+          </div>
+        </div>
+      )}
       <TrackMarqueeSelector containerRef={mainScrollRef} />
     </div>
   );

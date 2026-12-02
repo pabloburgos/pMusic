@@ -463,8 +463,8 @@ html.pm-surface-liquid .pm-glass-clear {
     var(--pm-glass-regular-bg) 54%,
     color-mix(in srgb, var(--pm-glass-regular-bg) 90%, black 10%) 100%
   );
-  -webkit-backdrop-filter: blur(28px) saturate(195%);
-  backdrop-filter: blur(28px) saturate(195%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+  backdrop-filter: blur(14px) saturate(155%);
   border: 1px solid var(--pm-glass-border);
   box-shadow:
     var(--pm-glass-shadow),
@@ -480,8 +480,8 @@ html.pm-surface-liquid .pm-glass-frosted-neutral {
     rgba(32, 32, 42, 0.56) 0%,
     rgba(16, 16, 22, 0.64) 100%
   );
-  -webkit-backdrop-filter: blur(36px) saturate(200%);
-  backdrop-filter: blur(36px) saturate(200%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
     0 28px 72px rgba(0, 0, 0, 0.56),
@@ -510,8 +510,8 @@ html.pm-surface-liquid .pm-quality-popover {
   background:
     radial-gradient(125% 85% at 50% 0%, var(--pm-qual-glow, rgba(255, 255, 255, 0.14)) 0%, transparent 62%),
     linear-gradient(155deg, rgba(32, 32, 42, 0.56) 0%, rgba(16, 16, 22, 0.66) 100%);
-  -webkit-backdrop-filter: blur(36px) saturate(200%);
-  backdrop-filter: blur(36px) saturate(200%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
   border: 1px solid rgba(255, 255, 255, 0.22);
   box-shadow:
     0 28px 72px rgba(0, 0, 0, 0.64),
@@ -531,8 +531,8 @@ html.pm-surface-liquid .pm-btn-secondary {
     rgba(255, 255, 255, 0.155) 0%,
     rgba(255, 255, 255, 0.055) 100%
   );
-  -webkit-backdrop-filter: blur(20px) saturate(190%);
-  backdrop-filter: blur(20px) saturate(190%);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(145%);
   border: 1px solid rgba(255, 255, 255, 0.20);
   box-shadow:
     0 8px 22px rgba(0, 0, 0, 0.22),
@@ -596,8 +596,8 @@ html.pm-surface-liquid .pm-dock-cluster {
     rgba(255, 255, 255, 0.14) 0%,
     rgba(255, 255, 255, 0.055) 100%
   ) !important;
-  -webkit-backdrop-filter: blur(20px) saturate(190%);
-  backdrop-filter: blur(20px) saturate(190%);
+  -webkit-backdrop-filter: blur(12px) saturate(145%);
+  backdrop-filter: blur(12px) saturate(145%);
   border: 1px solid rgba(255, 255, 255, 0.19) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
 }
@@ -697,8 +697,8 @@ html.pm-surface-frosted .pm-glass-liquid,
 html.pm-surface-frosted .pm-glass-surface,
 html.pm-surface-frosted .pm-glass-clear {
   background: color-mix(in srgb, var(--pm-bg-elevated) 68%, transparent);
-  -webkit-backdrop-filter: blur(32px) saturate(130%);
-  backdrop-filter: blur(32px) saturate(130%);
+  -webkit-backdrop-filter: blur(14px) saturate(125%);
+  backdrop-filter: blur(14px) saturate(125%);
   border: 1px solid var(--pm-border-subtle);
   box-shadow: 0 18px 46px rgba(0, 0, 0, 0.34);
   color: var(--pm-text-primary);
@@ -706,8 +706,8 @@ html.pm-surface-frosted .pm-glass-clear {
 
 html.pm-surface-frosted .pm-glass-frosted-neutral {
   background: rgba(24, 24, 30, 0.68);
-  -webkit-backdrop-filter: blur(36px) saturate(130%);
-  backdrop-filter: blur(36px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(125%);
+  backdrop-filter: blur(16px) saturate(125%);
   border: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.46);
   color: #f5f5f7;
@@ -717,8 +717,8 @@ html.pm-surface-frosted .pm-quality-popover {
   background:
     radial-gradient(125% 85% at 50% 0%, var(--pm-qual-glow, rgba(255, 255, 255, 0.12)) 0%, transparent 60%),
     rgba(24, 24, 30, 0.76);
-  -webkit-backdrop-filter: blur(36px) saturate(130%);
-  backdrop-filter: blur(36px) saturate(130%);
+  -webkit-backdrop-filter: blur(16px) saturate(125%);
+  backdrop-filter: blur(16px) saturate(125%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.56);
   color: #f5f5f7;
@@ -1347,13 +1347,13 @@ input[type="range"].pm-eq-vertical {
 }
 
 .pm-page-enter {
-  animation: pmPageEnter 90ms var(--ease-out) both;
+  animation: pmPageEnter 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes pmTabEnter {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
+    transform: translateY(6px) scale(0.992);
   }
   to {
     opacity: 1;
@@ -1362,13 +1362,13 @@ input[type="range"].pm-eq-vertical {
 }
 
 .pm-tab-enter {
-  animation: pmTabEnter 90ms var(--ease-out) both;
+  animation: pmTabEnter 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes pmModalPop {
   from {
     opacity: 0;
-    transform: translateY(-10px) scale(0.97);
+    transform: translateY(-8px) scale(0.975);
   }
   to {
     opacity: 1;
@@ -1377,7 +1377,7 @@ input[type="range"].pm-eq-vertical {
 }
 
 .pm-modal-pop {
-  animation: pmModalPop 190ms var(--ease-out) both;
+  animation: pmModalPop 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 @keyframes pmMenuPop {
