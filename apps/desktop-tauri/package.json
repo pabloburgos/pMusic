@@ -3,11 +3,12 @@
   "version": "0.33.0",
   "private": true,
   "type": "module",
-  "description": "pMusic Desktop (Tauri v2) — Next-generation lightweight native desktop shell using WebView2 + Rust.",
+  "description": "pMusic Desktop (Tauri v2) — Reproductor Hi-Fi nativo ligero sobre WebView2 + Rust.",
   "scripts": {
     "tauri": "tauri",
-    "dev": "tauri dev",
-    "build": "npm run build:web --prefix ../.. && tauri build"
+    "build:sidecar": "node scripts/build-sidecar.mjs",
+    "dev": "node scripts/build-sidecar.mjs && tauri dev",
+    "build": "node scripts/build-sidecar.mjs && npm run build:web --prefix ../.. && tauri build"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.5.0"

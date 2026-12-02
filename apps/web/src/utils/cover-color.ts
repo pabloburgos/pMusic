@@ -1,5 +1,6 @@
 import type { Track } from '@pmusic/core';
 import { getCachedOfflineCoverUrl } from './offline-covers.ts';
+import { getCachedTauriApiBaseUrl, isTauriDesktopRuntime } from '../platform/web-bridge.ts';
 
 export type RgbTriple = [number, number, number];
 export type PaletteTriplet = [RgbTriple, RgbTriple, RgbTriple];
@@ -191,12 +192,14 @@ function syncLivePaletteNow(): void {
 export function canUseCoverProxyUrl(srcUrl: string): boolean {
   if (!srcUrl || !srcUrl.startsWith('https://')) return false;
   if (typeof window === 'undefined') return false;
+  if (isTauriDesktopRuntime()) return true;
   const proto = window.location?.protocol;
   return proto === 'http:' || proto === 'https:';
 }
 
 export function toCoverProxyUrl(srcUrl: string): string {
-  return `/api/cover-proxy?url=${encodeURIComponent(srcUrl)}`;
+  const apiBase = isTauriDesktopRuntime() ? getCachedTauriApiBaseUrl() : '';
+  return `${apiBase.replace(/\/+$/, '')}/api/cover-proxy?url=${encodeURIComponent(srcUrl)}`;
 }
 
 const MAX_SHARED_CORS_COVER_CACHE = 20;

@@ -385,12 +385,16 @@ import {
   type TrackAdderIdentity,
 } from '../services/social-service.ts';
 import {
+  clearDesktopAuthState,
   defaultPlatformBridge,
   getDesktopTrayPrefs,
+  isDesktopRuntime,
   isElectronDesktopRuntime,
+  readDesktopPrefsFile,
   setDesktopTrayPrefs,
   showNativeReleaseNotification,
   syncAndroidReleaseArtists,
+  writeDesktopPrefsFile,
 } from '../platform/web-bridge.ts';
 import {
   applyAmbientPaletteFromCover,
@@ -4538,7 +4542,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       .setItem(USER_PREFS_STORAGE_KEY, compactJson)
       .catch(() => {});
     if (typeof window !== 'undefined') {
-      void (window as any).pmusicDesktop?.writePrefsFile?.(compactJson)?.catch?.(() => {});
+      void writeDesktopPrefsFile(compactJson).catch(() => {});
     }
 
     if (st.authState.connected) {
@@ -5321,9 +5325,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       defaultPlatformBridge.preferencesStorage.getItem(RECENT_SEARCH_ITEMS_STORAGE_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(HOME_HISTORY_MIGRATION_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(USER_PREFS_STORAGE_KEY),
-      typeof window !== 'undefined' && (window as any).pmusicDesktop?.readPrefsFile
-        ? (window as any).pmusicDesktop.readPrefsFile()
-        : Promise.resolve(null),
+      isDesktopRuntime() ? readDesktopPrefsFile() : Promise.resolve(null),
       defaultPlatformBridge.preferencesStorage.getItem(CACHED_PROFILE_STORAGE_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(CACHED_SHARED_PLAYLISTS_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(CACHED_FRIENDS_STORAGE_KEY),
@@ -11831,7 +11833,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     await syncEngine.signOut();
     if (typeof window !== 'undefined') {
       try {
-        await (window as any).pmusicDesktop?.clearAuthState?.();
+        await clearDesktopAuthState();
       } catch {
         // ignore desktop clearAuthState failure
       }

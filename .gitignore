@@ -5,6 +5,9 @@ release/
 apps/desktop/dist/
 apps/desktop/dist-electron/
 apps/desktop/release/
+apps/desktop-tauri/src-tauri/target/
+apps/desktop-tauri/src-tauri/resources/
+apps/desktop-tauri/src-tauri/gen/
 apps/mobile/dist/
 apps/mobile/android/app/build/
 apps/mobile/android/app/src/main/assets/public/

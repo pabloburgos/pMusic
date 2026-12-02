@@ -108,13 +108,19 @@ function createElectronVaultPreferencesStorage(
   fallback: IPreferencesStorageBridge,
   desktopBridge?: ElectronDesktopWindowBridge
 ): IPreferencesStorageBridge {
-  if (!desktopBridge?.vaultGet) return fallback;
+  const hasTauriVault = isTauriDesktopRuntime();
+  if (!desktopBridge?.vaultGet && !hasTauriVault) return fallback;
   return {
     async getItem(key: string): Promise<string | null> {
       const localVal = await fallback.getItem(key);
       if (localVal !== null) return localVal;
       try {
-        const diskVal = await desktopBridge.vaultGet?.(key);
+        const tauriInvoke = getTauriInvoke();
+        const diskVal = desktopBridge?.vaultGet
+          ? await desktopBridge.vaultGet(key)
+          : tauriInvoke
+            ? await tauriInvoke<string | null>('vault_get', { key })
+            : null;
         if (typeof diskVal === 'string') {
           await fallback.setItem(key, diskVal);
           return diskVal;
@@ -127,7 +133,12 @@ function createElectronVaultPreferencesStorage(
     async setItem(key: string, value: string): Promise<void> {
       await fallback.setItem(key, value);
       try {
-        await desktopBridge.vaultSet?.(key, value);
+        if (desktopBridge?.vaultSet) {
+          await desktopBridge.vaultSet(key, value);
+        } else {
+          const tauriInvoke = getTauriInvoke();
+          await tauriInvoke?.('vault_set', { key, value });
+        }
       } catch {
         // ignore vault write error
       }
@@ -135,7 +146,12 @@ function createElectronVaultPreferencesStorage(
     async removeItem(key: string): Promise<void> {
       await fallback.removeItem(key);
       try {
-        await desktopBridge.vaultRemove?.(key);
+        if (desktopBridge?.vaultRemove) {
+          await desktopBridge.vaultRemove(key);
+        } else {
+          const tauriInvoke = getTauriInvoke();
+          await tauriInvoke?.('vault_remove', { key });
+        }
       } catch {
         // ignore vault remove error
       }
@@ -153,6 +169,28 @@ function getTauriInvoke(): TauriInternalsBridge['invoke'] | null {
   return typeof win.__TAURI_INTERNALS__?.invoke === 'function'
     ? win.__TAURI_INTERNALS__.invoke.bind(win.__TAURI_INTERNALS__)
     : null;
+}
+
+let cachedTauriApiBase = '';
+
+export function getCachedTauriApiBaseUrl(): string {
+  if (cachedTauriApiBase) return cachedTauriApiBase;
+  return isTauriDesktopRuntime() ? 'http://127.0.0.1:47820' : '';
+}
+
+async function resolveTauriApiBaseUrl(): Promise<string> {
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return '';
+  try {
+    const base = await tauriInvoke<string>('get_api_base_url');
+    if (typeof base === 'string' && base.startsWith('http://127.0.0.1:')) {
+      cachedTauriApiBase = base;
+      return base;
+    }
+  } catch {
+    // fall back to default sidecar port
+  }
+  return getCachedTauriApiBaseUrl();
 }
 
 export function isTauriDesktopRuntime(): boolean {
@@ -194,6 +232,13 @@ export async function getDesktopTrayPrefs(): Promise<{
   notifyOnTrackChange: boolean;
 } | null> {
   if (typeof window === 'undefined') return null;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return tauriInvoke<{
+      minimizeToTrayOnClose: boolean;
+      notifyOnTrackChange: boolean;
+    }>('get_desktop_tray_prefs').catch(() => null);
+  }
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   if (!win.pmusicDesktop?.getDesktopTrayPrefs) return null;
   return win.pmusicDesktop.getDesktopTrayPrefs();
@@ -207,6 +252,13 @@ export async function setDesktopTrayPrefs(patch: {
   notifyOnTrackChange: boolean;
 } | null> {
   if (typeof window === 'undefined') return null;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return tauriInvoke<{
+      minimizeToTrayOnClose: boolean;
+      notifyOnTrackChange: boolean;
+    }>('set_desktop_tray_prefs', { patch }).catch(() => null);
+  }
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   if (!win.pmusicDesktop?.setDesktopTrayPrefs) return null;
   return win.pmusicDesktop.setDesktopTrayPrefs(patch);
@@ -320,6 +372,10 @@ const androidFsListeners = new Set<(isFs: boolean) => void>();
 
 export async function toggleRealFullscreen(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return Boolean(await tauriInvoke<boolean>('toggle_fullscreen').catch(() => false));
+  }
   const win = window as unknown as {
     pmusicDesktop?: ElectronDesktopWindowBridge;
     PMusicNative?: { setImmersiveFullscreen?: (enabled: boolean) => void };
@@ -356,6 +412,10 @@ export async function toggleRealFullscreen(): Promise<boolean> {
 
 export async function getRealFullscreen(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return Boolean(await tauriInvoke<boolean>('get_fullscreen').catch(() => false));
+  }
   const win = window as unknown as {
     pmusicDesktop?: ElectronDesktopWindowBridge;
     PMusicNative?: { setImmersiveFullscreen?: (enabled: boolean) => void };
@@ -470,8 +530,54 @@ export async function isDesktopWindowMaximized(): Promise<boolean> {
   return (await win.pmusicDesktop?.isWindowMaximized?.()) ?? false;
 }
 
+export async function readDesktopPrefsFile(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (win.pmusicDesktop?.readPrefsFile) {
+    return win.pmusicDesktop.readPrefsFile();
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return tauriInvoke<string | null>('read_prefs_file').catch(() => null);
+  }
+  return null;
+}
+
+export async function writeDesktopPrefsFile(jsonText: string): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (win.pmusicDesktop?.writePrefsFile) {
+    await win.pmusicDesktop.writePrefsFile(jsonText);
+    return;
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    await tauriInvoke('write_prefs_file', { jsonText }).catch(() => {});
+  }
+}
+
+export async function clearDesktopAuthState(): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (win.pmusicDesktop?.clearAuthState) {
+    await win.pmusicDesktop.clearAuthState();
+    return;
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    await tauriInvoke('clear_auth_state').catch(() => {});
+  }
+}
+
 export function onDesktopWindowMaximizedChanged(cb: (maximized: boolean) => void): Unsubscribe {
   if (typeof window === 'undefined') return () => {};
+  if (isTauriDesktopRuntime()) {
+    const onResize = () => {
+      void isDesktopWindowMaximized().then((m) => cb(m));
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   if (!win.pmusicDesktop?.onWindowMaximizedChanged) return () => {};
   return win.pmusicDesktop.onWindowMaximizedChanged(cb);
@@ -725,9 +831,10 @@ export function createPlatformBridge(): IPlatformBridge {
 
   const desktopBridge = win?.pmusicDesktop;
   const isElectron = Boolean(desktopBridge);
+  const isTauri = isTauriDesktopRuntime();
   const isAndroid = Boolean(win?.Capacitor?.isNativePlatform?.());
 
-  const runtime: PlatformRuntime = isElectron
+  const runtime: PlatformRuntime = isElectron || isTauri
     ? 'electron'
     : isAndroid
       ? 'android'
@@ -747,6 +854,9 @@ export function createPlatformBridge(): IPlatformBridge {
       if (desktopBridge?.getApiBaseUrl) {
         return desktopBridge.getApiBaseUrl();
       }
+      if (isTauri) {
+        return resolveTauriApiBaseUrl();
+      }
       return '';
     },
     async getAuthHeaders(): Promise<Record<string, string>> {
@@ -758,7 +868,11 @@ export function createPlatformBridge(): IPlatformBridge {
     async buildStreamUrl(videoId: string, quality: AudioStreamQuality = 'high'): Promise<string> {
       const offlineUrl = await offlineStorage.getAudioUrl(videoId);
       if (offlineUrl) return offlineUrl;
-      let base = desktopBridge?.getApiBaseUrl ? await desktopBridge.getApiBaseUrl() : '';
+      let base = desktopBridge?.getApiBaseUrl
+        ? await desktopBridge.getApiBaseUrl()
+        : isTauri
+          ? await resolveTauriApiBaseUrl()
+          : '';
       if (!base && typeof window !== 'undefined') {
         const nativeBridge = (window as unknown as { PMusicNative?: { getStreamBaseUrl?: () => string } }).PMusicNative;
         const nativeBase = nativeBridge?.getStreamBaseUrl?.();

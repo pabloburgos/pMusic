@@ -1557,6 +1557,7 @@ export async function searchPublicCatalog(query: string): Promise<Track[]> {
     typeof window !== 'undefined' &&
     window.location?.protocol?.startsWith('http') &&
     window.location?.hostname !== 'appassets.pmusic.local' &&
+    window.location?.hostname !== 'tauri.localhost' &&
     window.location?.hostname !== '127.0.0.1' &&
     window.location?.hostname !== 'localhost';
 

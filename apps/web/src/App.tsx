@@ -1975,6 +1975,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       {!isMobileViewport && (
         <header
           data-testid="desktop-top-header"
+          data-tauri-drag-region
           className={`pm-canvas pm-drag-region relative z-30 flex h-12 w-full shrink-0 items-center justify-between gap-2 pl-3 ${
             isElectronDesktop && !hasCustomWindowControls && !isRealFullscreen
               ? 'pr-[148px]'
@@ -2018,7 +2019,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             </div>
           </div>
 
-          <div className="pm-drag-region flex min-w-0 flex-1 items-center justify-center px-1 lg:px-3">
+          <div
+            data-tauri-drag-region
+            className="pm-drag-region flex min-w-0 flex-1 items-center justify-center px-1 lg:px-3"
+          >
             <button
               type="button"
               data-testid="top-center-search-btn"
