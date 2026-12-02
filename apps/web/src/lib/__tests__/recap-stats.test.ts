@@ -106,7 +106,6 @@ describe('recap-stats engine', () => {
     expect(summary.hasEnoughAlbums).toBe(false);
     expect(summary.hasTimeline).toBe(false);
     expect(summary.personality).toBeNull(); // < 5 plays
-    expect(summary.eligibleSlides).not.toContain('quiz');
     expect(summary.eligibleSlides).not.toContain('top-albums');
     expect(summary.eligibleSlides).toEqual([
       'intro',
@@ -204,7 +203,6 @@ describe('recap-stats engine', () => {
       'intro',
       'minutes',
       'genres',
-      'quiz',
       'top-track',
       'top-tracks',
       'top-artist',
@@ -218,7 +216,6 @@ describe('recap-stats engine', () => {
       makeTrack('t2', 'Luna', 'Feid', 'Ferxxocalipsis'),
       makeTrack('t3', 'DtMF', 'Bad Bunny', 'DeBÍ TiRAR MáS FOToS'),
     ];
-    expect(getTrackForRecapSlide('quiz', monthly, soundtrack)?.id).not.toBe('t1');
     expect(getTrackForRecapSlide('top-track', monthly, soundtrack)?.id).toBe('t1');
     expect(getTrackForRecapSlide('final-card', monthly, soundtrack)?.id).toBe('t1');
     expect(getTrackForRecapSlide('top-artist', monthly, soundtrack)?.artists[0]?.name).toBe('Quevedo');

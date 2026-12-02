@@ -22,7 +22,6 @@ export type RecapSlideId =
   | 'intro'
   | 'minutes'
   | 'genres'
-  | 'quiz'
   | 'top-track'
   | 'top-tracks'
   | 'top-artist'
@@ -820,7 +819,6 @@ export function computeRecapSummary(
   if (totalPlays > 0) {
     eligibleSlides.push('minutes');
     if (topGenres.length > 0) eligibleSlides.push('genres');
-    if (quizGuessTopTrack) eligibleSlides.push('quiz');
     if (topTracks[0]) eligibleSlides.push('top-track');
     if (topTracks.length >= 2) eligibleSlides.push('top-tracks');
     if (topArtists[0]) eligibleSlides.push('top-artist');
@@ -979,11 +977,6 @@ export function getTrackForRecapSlide(
       return top3Track ?? soundtrack[2] ?? soundtrack[0] ?? null;
     case 'genres':
       return soundtrack[3] ?? top2Track ?? soundtrack[0] ?? null;
-    case 'quiz': {
-      // Never spoil the #1 song while the user is guessing!
-      const nonTop1 = soundtrack.find((t) => !top1Track || t.id !== top1Track.id);
-      return nonTop1 ?? soundtrack[0] ?? null;
-    }
     case 'top-track':
       return top1Track ?? soundtrack[0] ?? null;
     case 'top-tracks':
