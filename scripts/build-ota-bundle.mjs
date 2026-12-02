@@ -118,7 +118,7 @@ mkdirSync(outDir, { recursive: true });
 const zipBuf = createZipBuffer(webDistDir);
 writeFileSync(zipPath, zipBuf);
 
-const minNativeVersion = '0.25.4';
+const minNativeVersion = '0.26.0';
 const manifest = {
   version,
   minNativeVersion,

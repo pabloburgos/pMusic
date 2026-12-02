@@ -24,6 +24,7 @@ import {
   searchFallbackCatalog,
 } from './catalog-fallback.ts';
 import { DeezerCatalog, isDeezerTrackId } from './deezer-catalog.ts';
+import { getLargeHeaderFetch } from './large-header-fetch.ts';
 import { fetchExternalReleaseRadar, getMostRecentFridayIso } from './release-radar.ts';
 
 export interface YouTubeMusicProviderOptions {
@@ -75,6 +76,7 @@ export class YouTubeMusicProvider implements IMusicProvider {
             lang: this.lang,
             location: this.location,
             retrieve_player: true,
+            fetch: getLargeHeaderFetch(),
           });
         } catch {
           return null;

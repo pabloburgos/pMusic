@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { WrappedListenEvent } from '@pmusic/core';
 import {
   clearOfflineCovers,
   deleteOfflineCover,
@@ -300,6 +301,12 @@ import {
   type TopStatsWindow,
   type WrappedSummary,
 } from '../lib/wrapped-stats.ts';
+import {
+  computeRecapSummary,
+  fuseRecapListenEvents,
+  type RecapPeriod,
+  type RecapSummary,
+} from '../lib/recap-stats.ts';
 import {
   buildCompactAccountTasteProfile,
   mergeAccountTasteProfiles,
@@ -950,6 +957,20 @@ function isLegacyOutdatedTrack(track: Track | undefined | null): boolean {
 let lastWrappedTrackId = '';
 let lastWrappedRecordedAtMs = 0;
 
+interface RecapPlaybackSnapshot {
+  track: Track;
+  positionSec: number;
+  queue: Track[];
+  unshuffledQueue: Track[];
+  isPlaying: boolean;
+  shuffleEnabled: boolean;
+  repeatMode: RepeatMode;
+}
+let recapPlaybackSnapshot: RecapPlaybackSnapshot | null = null;
+const RECAP_REMOTE_CACHE_TTL_MS = 5 * 60_000;
+const recapRemoteEventsCache = new Map<number, { fetchedAt: number; events: WrappedListenEvent[] }>();
+let recapOpenSeq = 0;
+
 function detectDevicePlatform(): 'windows' | 'android' | 'web' {
   if (typeof window === 'undefined') return 'web';
   if (window.location?.hostname === 'appassets.pmusic.local') return 'android';
@@ -987,8 +1008,26 @@ function recordWrappedListenIfEligible(
   void syncEngine.recordListenEvent?.(event);
 }
 
+export interface TrackBookmark {
+  id: string;
+  timeSec: number;
+  label: string;
+}
+
+export interface TrackTrimRange {
+  startSec?: number;
+  endSec?: number;
+}
+
+export interface AbLoopRange {
+  trackId: string;
+  startSec: number;
+  endSec: number | null;
+}
+
 let sleepTimerInterval: ReturnType<typeof setInterval> | null = null;
 let seekAutoTriggerTimer: ReturnType<typeof setTimeout> | null = null;
+let lastAbLoopSeekAtMs = 0;
 
 function normTargetToDb(target: 'quiet' | 'normal' | 'loud'): number {
   if (target === 'quiet') return -19;
@@ -1621,7 +1660,10 @@ export interface PMusicStoreState {
   nowPlayingTab: NowPlayingSubTab;
   eqSheetOpen: boolean;
   djPopoverOpen: boolean;
-  audioPanelTab: 'dj' | 'eq' | 'display';
+  audioPanelTab: 'dj' | 'eq' | 'display' | 'moments';
+  abLoop: AbLoopRange | null;
+  trackBookmarksById: Record<string, TrackBookmark[]>;
+  trackTrimById: Record<string, TrackTrimRange>;
   outgoingTransitionTrack: Track | null;
   incomingTransitionTrack: Track | null;
   devicesSheetOpen: boolean;
@@ -1818,7 +1860,10 @@ export interface PMusicStoreState {
   pendingJamJoinCode: string | null;
   globalActiveJams: JamSessionRecord[];
   wrappedModalOpen: boolean;
+  recapLoading: boolean;
   wrappedSummary: WrappedSummary | null;
+  recapSummary: RecapSummary | null;
+  recapPeriod: RecapPeriod;
   wrappedSoundtrackTracks: Track[];
   wrappedSeasonActive: boolean;
   wrappedLocalCount: number;
@@ -1832,7 +1877,14 @@ export interface PMusicStoreState {
   setNowPlayingTab: (tab: NowPlayingSubTab) => void;
   setEqSheetOpen: (open: boolean) => void;
   setDjPopoverOpen: (open: boolean) => void;
-  setAudioPanelTab: (tab: 'dj' | 'eq' | 'display') => void;
+  setAudioPanelTab: (tab: 'dj' | 'eq' | 'display' | 'moments') => void;
+  setAbLoopPointA: (sec?: number) => void;
+  setAbLoopPointB: (sec?: number) => void;
+  clearAbLoop: () => void;
+  addTrackBookmark: (timeSec?: number, label?: string) => void;
+  removeTrackBookmark: (trackId: string, bookmarkId: string) => void;
+  setTrackTrim: (trackId: string, patch: { startSec?: number | null; endSec?: number | null }) => void;
+  clearTrackTrim: (trackId: string) => void;
   setCarModeOpen: (open: boolean) => void;
   setAppHidden: (hidden: boolean) => void;
   playFromVoiceQuery: (query: string) => Promise<void>;
@@ -2130,6 +2182,8 @@ export interface PMusicStoreState {
     avatarUrl?: string | null;
   }) => Promise<void>;
   checkUsernameAvailable: (username: string) => Promise<boolean>;
+  openRecapModal: (period?: RecapPeriod) => Promise<void>;
+  closeRecapModal: () => void;
   openWrappedModal: (year?: number) => Promise<void>;
   closeWrappedModal: () => void;
   setMinimizeToTrayOnClose: (enabled: boolean) => void;
@@ -2537,10 +2591,40 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
     }
 
+    // Active A-B Loop check (session-scoped loop between A and B for current track)
+    const curAbLoop = liveState.abLoop;
+    if (
+      engineState.isPlaying &&
+      !engineState.isTransitioning &&
+      curAbLoop &&
+      curAbLoop.trackId === liveState.currentTrack.id &&
+      curAbLoop.endSec !== null &&
+      curAbLoop.endSec > curAbLoop.startSec + 0.8 &&
+      safePos >= curAbLoop.endSec - 0.15 &&
+      Date.now() - lastAbLoopSeekAtMs > 450
+    ) {
+      lastAbLoopSeekAtMs = Date.now();
+      liveState.seekTo(curAbLoop.startSec);
+      return;
+    }
+
+    const activeTrackTrim = liveState.trackTrimById[liveState.currentTrack.id];
+    const hasCompletedAbLoop = Boolean(
+      curAbLoop && curAbLoop.trackId === liveState.currentTrack.id && curAbLoop.endSec !== null
+    );
+    const effectiveEndSec =
+      !hasCompletedAbLoop &&
+      activeTrackTrim?.endSec &&
+      activeTrackTrim.endSec > 3 &&
+      safeDur > 4 &&
+      activeTrackTrim.endSec < safeDur - 0.4
+        ? activeTrackTrim.endSec
+        : safeDur;
+
     if (
       !engineState.isBuffering &&
       !autoAdvanceInFlight &&
-      (snap.isEnded || (safeDur > 4 && safePos >= safeDur - 0.35))
+      (snap.isEnded || (effectiveEndSec > 4 && safePos >= effectiveEndSec - 0.3))
     ) {
       if (liveState.sleepTimerMode === 'end_of_track') {
         audioEngine.pause();
@@ -4440,6 +4524,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       dismissedPlaylistRecs: st.dismissedPlaylistRecs,
       playlistAppearances: st.playlistAppearances,
       playlistPlayCounts: st.playlistPlayCounts,
+      trackBookmarksById: Object.fromEntries(
+        Object.entries(st.trackBookmarksById).slice(0, 150)
+      ),
+      trackTrimById: Object.fromEntries(
+        Object.entries(st.trackTrimById).slice(0, 150)
+      ),
       tasteProfile,
       ...(activeEditorialMixesState ? { editorialMixes: activeEditorialMixesState } : {}),
     };
@@ -4651,6 +4741,52 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           : prev.favoriteArtists,
       ...(typeof prefs.publicProfileEnabled === 'boolean'
         ? { publicProfileEnabled: prefs.publicProfileEnabled }
+        : {}),
+      ...(prefs.trackBookmarksById && typeof prefs.trackBookmarksById === 'object'
+        ? {
+            trackBookmarksById: Object.fromEntries(
+              Object.entries(prefs.trackBookmarksById as Record<string, unknown>)
+                .filter(([, arr]) => Array.isArray(arr) && arr.length > 0)
+                .map(([tid, arr]) => [
+                  tid,
+                  (arr as Array<Record<string, unknown>>)
+                    .filter(
+                      (b) =>
+                        b &&
+                        typeof b.id === 'string' &&
+                        typeof b.timeSec === 'number' &&
+                        Number.isFinite(b.timeSec)
+                    )
+                    .slice(0, 12)
+                    .map((b) => ({
+                      id: String(b.id),
+                      timeSec: Math.max(0, Number(b.timeSec)),
+                      label: typeof b.label === 'string' ? b.label.slice(0, 48) : '',
+                    })),
+                ] as const)
+                .filter(([, arr]) => arr.length > 0)
+            ),
+          }
+        : {}),
+      ...(prefs.trackTrimById && typeof prefs.trackTrimById === 'object'
+        ? {
+            trackTrimById: Object.fromEntries(
+              Object.entries(prefs.trackTrimById as Record<string, unknown>)
+                .filter(([, v]) => v && typeof v === 'object')
+                .map(([tid, v]) => {
+                  const obj = v as Record<string, unknown>;
+                  const entry: TrackTrimRange = {};
+                  if (typeof obj.startSec === 'number' && Number.isFinite(obj.startSec) && obj.startSec > 0) {
+                    entry.startSec = obj.startSec;
+                  }
+                  if (typeof obj.endSec === 'number' && Number.isFinite(obj.endSec) && obj.endSec > 1) {
+                    entry.endSec = obj.endSec;
+                  }
+                  return [tid, entry] as const;
+                })
+                .filter(([, e]) => e.startSec !== undefined || e.endSec !== undefined)
+            ),
+          }
         : {}),
     }));
     if (Array.isArray(prefs.favoriteArtists)) {
@@ -4981,6 +5117,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     vocalClashProtection: true,
   },
   audioPanelTab: 'eq',
+  abLoop: null,
+  trackBookmarksById: {},
+  trackTrimById: {},
   outgoingTransitionTrack: null,
   incomingTransitionTrack: null,
   safeCrossfade: { ...DEFAULT_SAFE_CROSSFADE_CONFIG },
@@ -5139,7 +5278,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   pendingJamJoinCode: null,
   globalActiveJams: [],
   wrappedModalOpen: false,
+  recapLoading: false,
   wrappedSummary: null,
+  recapSummary: null,
+  recapPeriod: { mode: 'year', year: new Date().getFullYear() },
   wrappedSoundtrackTracks: [],
   wrappedSeasonActive: isWrappedSeason(),
   wrappedLocalCount: loadLocalWrappedEvents().length,
@@ -7079,15 +7221,25 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
 
       const analysis = get().trackAnalyses[track.id];
+      const savedTrim = st.trackTrimById[track.id];
+      const savedStart =
+        savedTrim?.startSec &&
+        savedTrim.startSec > 0.5 &&
+        (track.durationSec <= 0 || savedTrim.startSec < track.durationSec - 2.5)
+          ? savedTrim.startSec
+          : 0;
       const effectiveStartSec =
-        startSec !== undefined
+        startSec !== undefined && startSec > 0
           ? startSec
-          : st.djMode.enabled && st.djMode.style === 'quick' && analysis
-            ? Math.max(0, analysis.primaryDropSec - 4)
-            : 0;
+          : startSec === 0
+            ? savedStart
+            : st.djMode.enabled && st.djMode.style === 'quick' && analysis
+              ? Math.max(0, analysis.primaryDropSec - 4)
+              : savedStart;
 
       const trackMetaKey = normalizeTrackMetaKey(track);
       set({
+        abLoop: st.abLoop?.trackId === track.id ? st.abLoop : null,
         currentTrack: track,
         lastTrackDirection: direction,
         queue,
@@ -11780,97 +11932,199 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     return (await syncEngine.isUsernameAvailable?.(username)) ?? true;
   },
 
-  openWrappedModal: async (year) => {
-    const targetYear = year ?? new Date().getFullYear();
-    const localEvents = loadLocalWrappedEvents();
-    const remoteEvents = (await syncEngine.fetchYearListenEvents?.(targetYear)) ?? [];
-    const merged = mergeWrappedEvents(localEvents, remoteEvents);
-    const summary = computeWrappedSummary(merged, targetYear);
-
+  openRecapModal: async (period) => {
+    const now = new Date();
+    const targetPeriod: RecapPeriod = period ?? { mode: 'year', year: now.getFullYear() };
     const st = get();
-    const catalogPool = new Map<string, Track>();
-    for (const l of st.likedTracks) {
-      if (l.track?.id) catalogPool.set(l.track.id, canonicalizeTrackArtists(l.track));
+    const reqSeq = ++recapOpenSeq;
+
+    if (!recapPlaybackSnapshot && !st.wrappedModalOpen && st.currentTrack?.id) {
+      const livePos = audioEngine.getLivePositionSec() ?? st.positionSec;
+      recapPlaybackSnapshot = {
+        track: st.currentTrack,
+        positionSec: Math.max(0, Number.isFinite(livePos) ? livePos : 0),
+        queue: [...st.queue],
+        unshuffledQueue: [...st.unshuffledQueue],
+        isPlaying: st.isPlaying,
+        shuffleEnabled: st.shuffleEnabled,
+        repeatMode: st.repeatMode,
+      };
     }
-    for (const h of st.playHistory) {
-      if (h.track?.id) catalogPool.set(h.track.id, canonicalizeTrackArtists(h.track));
-    }
-    for (const p of st.playlists) {
-      for (const t of p.tracks) {
-        if (t?.id) catalogPool.set(t.id, canonicalizeTrackArtists(t));
+
+    const buildRecapPayload = (remoteEvents: WrappedListenEvent[]) => {
+      const currentState = get();
+      const localEvents = loadLocalWrappedEvents();
+      const mergedWrapped = mergeWrappedEvents(localEvents, remoteEvents);
+
+      const catalogPool = new Map<string, Track>();
+      for (const l of currentState.likedTracks) {
+        if (l.track?.id) catalogPool.set(l.track.id, canonicalizeTrackArtists(l.track));
       }
-    }
-    for (const s of st.homeShelves) {
-      for (const t of s.tracks ?? []) {
-        if (t?.id) catalogPool.set(t.id, canonicalizeTrackArtists(t));
+      for (const h of currentState.playHistory) {
+        if (h.track?.id) catalogPool.set(h.track.id, canonicalizeTrackArtists(h.track));
       }
-    }
-
-    const soundtrack: Track[] = [];
-    const seenIds = new Set<string>();
-    const seenKeys = new Set<string>();
-    const pushDistinctTrack = (raw: Track | undefined) => {
-      if (!raw?.id || seenIds.has(raw.id)) return;
-      const key = `${raw.title.trim().toLowerCase()}::${(raw.artists[0]?.name ?? '').trim().toLowerCase()}`;
-      if (seenKeys.has(key)) return;
-      seenIds.add(raw.id);
-      seenKeys.add(key);
-      soundtrack.push(canonicalizeTrackArtists(raw));
-    };
-    const allPool = Array.from(catalogPool.values());
-
-    // 1. Prioritize top wrapped tracks if present in pool
-    for (const top of summary.topTracks.slice(0, 7)) {
-      const hit =
-        catalogPool.get(top.key) ??
-        allPool.find(
-          (t) =>
-            t.id === top.key ||
-            t.title.trim().toLowerCase() === top.title.trim().toLowerCase()
-        );
-      pushDistinctTrack(hit);
-    }
-
-    // 2. Supplement with favorite artists & top affinity tracks matching user taste
-    const rankedTasteTracks = recommendationEngine.rerankTracks(allPool, {
-      maxPerArtistInWindow: 2,
-      limit: 20,
-    });
-    for (const t of rankedTasteTracks) {
-      pushDistinctTrack(t);
-      if (soundtrack.length >= 12) break;
-    }
-
-    // 3. Ensure at least 7 distinct songs so every Wrapped story plays a different track
-    if (soundtrack.length < 7) {
-      const seedQuery =
-        summary.topArtists[0]?.title ??
-        st.favoriteArtists[0]?.artistName ??
-        recommendationEngine.getAffinityProfile()[0]?.artistName ??
-        'Cruzzi';
-      try {
-        const res = await musicProvider.search(seedQuery, 'song');
-        for (const t of res.songs.slice(0, 10)) {
-          pushDistinctTrack(t);
-          if (soundtrack.length >= 12) break;
+      for (const p of currentState.playlists) {
+        for (const t of p.tracks) {
+          if (t?.id) catalogPool.set(t.id, canonicalizeTrackArtists(t));
         }
-      } catch {
-        // fallback handled right below
       }
-      for (const t of canonicalFallbackQueue) {
+      for (const s of currentState.homeShelves) {
+        for (const t of s.tracks ?? []) {
+          if (t?.id) catalogPool.set(t.id, canonicalizeTrackArtists(t));
+        }
+      }
+
+      const fused = fuseRecapListenEvents(
+        mergedWrapped,
+        currentState.playHistory,
+        catalogPool.values(),
+        detectDevicePlatform()
+      );
+      const recapSummary = computeRecapSummary(fused, targetPeriod);
+      const summary = computeWrappedSummary(fused, targetPeriod.year);
+
+      const soundtrack: Track[] = [];
+      const seenIds = new Set<string>();
+      const seenKeys = new Set<string>();
+      const pushDistinctTrack = (raw: Track | undefined) => {
+        if (!raw?.id || seenIds.has(raw.id)) return;
+        const key = `${raw.title.trim().toLowerCase()}::${(raw.artists[0]?.name ?? '').trim().toLowerCase()}`;
+        if (seenKeys.has(key)) return;
+        seenIds.add(raw.id);
+        seenKeys.add(key);
+        soundtrack.push(canonicalizeTrackArtists(raw));
+      };
+      const allPool = Array.from(catalogPool.values());
+
+      // 1. Prioritize top Recap tracks if present in pool
+      for (const top of recapSummary.topTracks.slice(0, 10)) {
+        const hit =
+          catalogPool.get(top.key) ??
+          allPool.find(
+            (t) =>
+              t.id === top.key ||
+              t.title.trim().toLowerCase() === top.title.trim().toLowerCase()
+          );
+        pushDistinctTrack(hit);
+      }
+
+      // 2. Supplement with favorite artists & top affinity tracks
+      const rankedTasteTracks = recommendationEngine.rerankTracks(allPool, {
+        maxPerArtistInWindow: 2,
+        limit: 16,
+      });
+      for (const t of rankedTasteTracks) {
         pushDistinctTrack(t);
-        if (soundtrack.length >= 10) break;
+        if (soundtrack.length >= 12) break;
       }
+
+      // 3. Offline-safe fallback queue (never blocks modal open on slow search)
+      if (soundtrack.length < 7) {
+        for (const t of canonicalFallbackQueue) {
+          pushDistinctTrack(t);
+          if (soundtrack.length >= 10) break;
+        }
+      }
+
+      return { recapSummary, summary, soundtrack };
+    };
+
+    const cachedEntry = recapRemoteEventsCache.get(targetPeriod.year);
+    const hasFreshCache =
+      Boolean(cachedEntry) && Date.now() - cachedEntry!.fetchedAt < RECAP_REMOTE_CACHE_TTL_MS;
+    const canFetchRemote =
+      (typeof navigator === 'undefined' || navigator.onLine !== false) &&
+      typeof syncEngine.fetchYearListenEvents === 'function';
+
+    // Instant path: offline or cached year -> 0ms switch between 2026 / Month
+    if (hasFreshCache || !canFetchRemote) {
+      const { recapSummary, summary, soundtrack } = buildRecapPayload(cachedEntry?.events ?? []);
+      set({
+        recapSummary,
+        recapPeriod: targetPeriod,
+        wrappedSummary: summary,
+        wrappedSoundtrackTracks: soundtrack,
+        recapLoading: false,
+        wrappedModalOpen: true,
+      });
+      return;
     }
 
+    // Immediate branded loading screen on first online open so UI responds in 0ms
+    const localPayload = buildRecapPayload([]);
     set({
-      wrappedSummary: summary,
-      wrappedSoundtrackTracks: soundtrack,
+      recapSummary: localPayload.recapSummary,
+      recapPeriod: targetPeriod,
+      wrappedSummary: localPayload.summary,
+      wrappedSoundtrackTracks: localPayload.soundtrack,
+      recapLoading: true,
       wrappedModalOpen: true,
+    });
+
+    const remoteEvents = await Promise.race<WrappedListenEvent[]>([
+      syncEngine.fetchYearListenEvents!(targetPeriod.year).catch(() => []),
+      new Promise<WrappedListenEvent[]>((resolve) => window.setTimeout(() => resolve([]), 3500)),
+    ]);
+
+    recapRemoteEventsCache.set(targetPeriod.year, {
+      fetchedAt: Date.now(),
+      events: remoteEvents,
+    });
+
+    // Guard against stale async completion if user switched periods or closed modal
+    if (reqSeq !== recapOpenSeq || !get().wrappedModalOpen) return;
+
+    const hydrated = buildRecapPayload(remoteEvents);
+    set({
+      recapSummary: hydrated.recapSummary,
+      recapPeriod: targetPeriod,
+      wrappedSummary: hydrated.summary,
+      wrappedSoundtrackTracks: hydrated.soundtrack,
+      recapLoading: false,
     });
   },
 
-  closeWrappedModal: () => set({ wrappedModalOpen: false }),
+  closeRecapModal: () => {
+    recapOpenSeq++;
+    set({ wrappedModalOpen: false, recapLoading: false });
+    const snap = recapPlaybackSnapshot;
+    recapPlaybackSnapshot = null;
+    if (!snap) return;
+
+    const stNow = get();
+    set({
+      queue: snap.queue,
+      unshuffledQueue: snap.unshuffledQueue,
+      shuffleEnabled: snap.shuffleEnabled,
+      repeatMode: snap.repeatMode,
+    });
+
+    if (snap.track?.id && snap.track.id !== stNow.currentTrack.id) {
+      void stNow.playTrack(snap.track, snap.queue).then(() => {
+        if (snap.positionSec > 1) {
+          get().seekTo(snap.positionSec);
+        }
+        if (!snap.isPlaying && get().isPlaying) {
+          void get().togglePlayPause();
+        }
+      });
+    } else if (!snap.isPlaying && stNow.isPlaying) {
+      void stNow.togglePlayPause();
+    } else if (snap.isPlaying && !stNow.isPlaying) {
+      void stNow.togglePlayPause();
+    }
+  },
+
+  openWrappedModal: async (year) => {
+    await get().openRecapModal({
+      mode: 'year',
+      year: year ?? new Date().getFullYear(),
+    });
+  },
+
+  closeWrappedModal: () => {
+    get().closeRecapModal();
+  },
 
   setMinimizeToTrayOnClose: (enabled) => {
     set({ minimizeToTrayOnClose: enabled });
@@ -12751,6 +13005,129 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
     set({ sleepTimerMode: 'off', sleepTimerRemainingSec: 0 });
     get().showToast('Temporizador cancelado');
+  },
+
+  setAbLoopPointA: (sec) => {
+    const st = get();
+    const tid = st.currentTrack?.id;
+    if (!tid) return;
+    const livePos = sec ?? audioEngine.getLivePositionSec() ?? st.positionSec;
+    const dur = Math.max(2, st.durationSec || st.currentTrack.durationSec || 180);
+    const pointA = Math.max(0, Math.min(dur - 1.5, Math.round(livePos * 10) / 10));
+    const existingB =
+      st.abLoop && st.abLoop.trackId === tid && st.abLoop.endSec !== null && st.abLoop.endSec > pointA + 1
+        ? st.abLoop.endSec
+        : null;
+    set({ abLoop: { trackId: tid, startSec: pointA, endSec: existingB } });
+    st.showToast(`Punto A fijado en ${Math.floor(pointA / 60)}:${String(Math.floor(pointA % 60)).padStart(2, '0')}`);
+  },
+
+  setAbLoopPointB: (sec) => {
+    const st = get();
+    const tid = st.currentTrack?.id;
+    if (!tid) return;
+    const livePos = sec ?? audioEngine.getLivePositionSec() ?? st.positionSec;
+    const dur = Math.max(2, st.durationSec || st.currentTrack.durationSec || 180);
+    const pointA = st.abLoop && st.abLoop.trackId === tid ? st.abLoop.startSec : 0;
+    const rawB = Math.max(0, Math.min(dur, Math.round(livePos * 10) / 10));
+    const pointB = Math.max(pointA + 1, rawB);
+    if (pointB > dur) {
+      st.showToast('El punto B debe ir después del punto A');
+      return;
+    }
+    set({ abLoop: { trackId: tid, startSec: pointA, endSec: pointB } });
+    st.showToast('Bucle A-B activado');
+  },
+
+  clearAbLoop: () => {
+    set({ abLoop: null });
+    get().showToast('Bucle A-B desactivado');
+  },
+
+  addTrackBookmark: (timeSec, label) => {
+    const st = get();
+    const tid = st.currentTrack?.id;
+    if (!tid) return;
+    const livePos = timeSec ?? audioEngine.getLivePositionSec() ?? st.positionSec;
+    const clampedSec = Math.max(0, Math.round(livePos * 10) / 10);
+    const cleanLabel = (label ?? '').trim().slice(0, 48);
+    const prevList = st.trackBookmarksById[tid] ?? [];
+    const entry: TrackBookmark = {
+      id: `bm_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+      timeSec: clampedSec,
+      label:
+        cleanLabel ||
+        `Parte ${Math.floor(clampedSec / 60)}:${String(Math.floor(clampedSec % 60)).padStart(2, '0')}`,
+    };
+    const nextList = [...prevList, entry]
+      .sort((a, b) => a.timeSec - b.timeSec)
+      .slice(0, 12);
+    set({
+      trackBookmarksById: {
+        ...st.trackBookmarksById,
+        [tid]: nextList,
+      },
+    });
+    persistPrefsFromStore();
+    st.showToast(`Marcador guardado: ${entry.label}`);
+  },
+
+  removeTrackBookmark: (trackId, bookmarkId) => {
+    const st = get();
+    const prevList = st.trackBookmarksById[trackId] ?? [];
+    const nextList = prevList.filter((b) => b.id !== bookmarkId);
+    const nextMap = { ...st.trackBookmarksById };
+    if (nextList.length === 0) {
+      delete nextMap[trackId];
+    } else {
+      nextMap[trackId] = nextList;
+    }
+    set({ trackBookmarksById: nextMap });
+    persistPrefsFromStore();
+  },
+
+  setTrackTrim: (trackId, patch) => {
+    const st = get();
+    if (!trackId) return;
+    const cur = st.trackTrimById[trackId] ?? {};
+    const next: TrackTrimRange = { ...cur };
+    if (patch.startSec !== undefined) {
+      if (patch.startSec === null || patch.startSec <= 0.5) {
+        delete next.startSec;
+      } else {
+        next.startSec = Math.round(patch.startSec * 10) / 10;
+      }
+    }
+    if (patch.endSec !== undefined) {
+      if (patch.endSec === null || patch.endSec <= 1) {
+        delete next.endSec;
+      } else {
+        next.endSec = Math.round(patch.endSec * 10) / 10;
+      }
+    }
+    if (next.startSec !== undefined && next.endSec !== undefined && next.startSec >= next.endSec - 2) {
+      st.showToast('El inicio debe ser al menos 2 s menor que el final');
+      return;
+    }
+    const nextMap = { ...st.trackTrimById };
+    if (next.startSec === undefined && next.endSec === undefined) {
+      delete nextMap[trackId];
+    } else {
+      nextMap[trackId] = next;
+    }
+    set({ trackTrimById: nextMap });
+    persistPrefsFromStore();
+    st.showToast('Recorte de canción guardado');
+  },
+
+  clearTrackTrim: (trackId) => {
+    const st = get();
+    if (!st.trackTrimById[trackId]) return;
+    const nextMap = { ...st.trackTrimById };
+    delete nextMap[trackId];
+    set({ trackTrimById: nextMap });
+    persistPrefsFromStore();
+    st.showToast('Recorte restablecido');
   },
 
   setTrackInfoModalTrack: (track) => set({ trackInfoModalTrack: track }),

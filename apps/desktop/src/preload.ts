@@ -108,4 +108,32 @@ contextBridge.exposeInMainWorld('pmusicDesktop', {
       ipcRenderer.removeListener('pmusic:update-progress', handler);
     };
   },
+  toggleMiniPlayer: (): Promise<{ open: boolean; mode: 'bubble' | 'subtitle'; clickThrough: boolean }> =>
+    ipcRenderer.invoke('pmusic:mini-player-toggle'),
+  getMiniPlayerState: (): Promise<{ open: boolean; mode: 'bubble' | 'subtitle'; clickThrough: boolean }> =>
+    ipcRenderer.invoke('pmusic:mini-player-get-state'),
+  updateMiniPlayer: (payload: unknown): Promise<void> =>
+    ipcRenderer.invoke('pmusic:mini-player-update', payload),
+  miniPlayerAction: (action: string): Promise<void> =>
+    ipcRenderer.invoke('pmusic:mini-player-action', action),
+  setMiniPlayerMode: (
+    mode: 'bubble' | 'subtitle'
+  ): Promise<{ open: boolean; mode: 'bubble' | 'subtitle'; clickThrough: boolean }> =>
+    ipcRenderer.invoke('pmusic:mini-player-set-mode', mode),
+  setMiniPlayerClickThrough: (enabled: boolean): Promise<boolean> =>
+    ipcRenderer.invoke('pmusic:mini-player-set-clickthrough', enabled),
+  onMiniPlayerPayload: (cb: (payload: any) => void): (() => void) => {
+    const handler = (_event: unknown, payload: any) => cb(payload);
+    ipcRenderer.on('pmusic:mini-player-payload', handler);
+    return () => {
+      ipcRenderer.removeListener('pmusic:mini-player-payload', handler);
+    };
+  },
+  onMiniPlayerOpenChanged: (cb: (open: boolean) => void): (() => void) => {
+    const handler = (_event: unknown, open: boolean) => cb(Boolean(open));
+    ipcRenderer.on('pmusic:mini-player-open-changed', handler);
+    return () => {
+      ipcRenderer.removeListener('pmusic:mini-player-open-changed', handler);
+    };
+  },
 });

@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="89"
-    android:versionName="0.25.4">
+    android:versionCode="91"
+    android:versionName="0.27.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2493,7 +2493,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.25.4";
+    private static final String NATIVE_APP_VERSION = "0.27.0";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2554,7 +2554,7 @@ public class MainActivity extends Activity {
     private static volatile String sPendingReleaseJson = null;
     private static volatile String sPendingWidgetOpenJson = null;
 
-    private static final String YT_IOS_UA = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    private static final String YT_IOS_UA = "com.google.ios.youtube/21.12.2 (iPhone16,2; U; CPU iOS 18_4_0 like Mac OS X;)";
     private static final String YT_WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     private static final long STREAM_CACHE_TTL_MS = 35L * 60L * 1000L;
     private static final Pattern YT_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{11}$");
@@ -4990,7 +4990,7 @@ public class MainActivity extends Activity {
 
     private ResolvedStream fetchYoutubeIosPlayerStream(String videoId, int expectedDurSec, String qQuality) {
         int[] botRejects = new int[] { 0 };
-        String[] modes = new String[] { "IOS", "ANDROID_VR", "ANDROID", "ANDROID_21", "MWEB" };
+        String[] modes = new String[] { "IOS", "ANDROID", "ANDROID_21", "MWEB" };
         for (int i = 0; i < modes.length; i++) {
             ResolvedStream stream = fetchYoutubeClientPlayerStream(videoId, expectedDurSec, modes[i], qQuality, botRejects);
             if (stream != null) {
@@ -5066,11 +5066,11 @@ public class MainActivity extends Activity {
                 ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
             } else if ("IOS".equals(clientMode)) {
                 client.put("clientName", "IOS");
-                client.put("clientVersion", "20.10.4");
+                client.put("clientVersion", "21.12.2");
                 client.put("deviceMake", "Apple");
                 client.put("deviceModel", "iPhone16,2");
                 client.put("osName", "iPhone");
-                client.put("osVersion", "18.3.2.22D82");
+                client.put("osVersion", "18.4.0.22E240");
                 ua = YT_IOS_UA;
             } else {
                 client.put("clientName", "MWEB");
@@ -6690,7 +6690,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             String remoteVer = obj.optString("version", "").trim();
             if (remoteVer.isEmpty()) return;
 
-            String installedVer = "0.25.4";
+            String installedVer = "0.27.0";
             try {
                 String pVer = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
                 if (pVer != null && !pVer.trim().isEmpty()) installedVer = pVer.trim();
@@ -6817,7 +6817,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(3500);
             conn.setReadTimeout(4500);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.4");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.27.0");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();
@@ -6841,7 +6841,7 @@ public class PMusicReleaseCheckJobService extends JobService {
             conn.setConnectTimeout(timeoutMs);
             conn.setReadTimeout(timeoutMs);
             conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", "pMusic-Android/0.25.4");
+            conn.setRequestProperty("User-Agent", "pMusic-Android/0.27.0");
             if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return null;
             InputStream in = conn.getInputStream();
             ByteArrayOutputStream bos = new ByteArrayOutputStream();

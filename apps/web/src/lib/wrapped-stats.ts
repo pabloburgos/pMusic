@@ -43,7 +43,7 @@ export interface WrappedSummary {
   mostLoopedTrack: WrappedRankedItem | null;
 }
 
-const MONTHS_ES = [
+export const MONTHS_ES = [
   'Enero',
   'Febrero',
   'Marzo',
@@ -447,7 +447,7 @@ export interface PeriodTopStats {
   topGenres: WrappedGenreItem[];
 }
 
-const WEEKDAY_NAMES_PLURAL = [
+export const WEEKDAY_NAMES_PLURAL = [
   'Domingos',
   'Lunes',
   'Martes',
@@ -459,7 +459,7 @@ const WEEKDAY_NAMES_PLURAL = [
 
 const WEEKDAY_SHORT_MON_FIRST = ['L', 'M', 'X', 'J', 'V', 'S', 'D'] as const;
 
-function splitArtistCredits(rawArtist: string | undefined): string[] {
+export function splitArtistCredits(rawArtist: string | undefined): string[] {
   const clean = (rawArtist ?? '').trim();
   if (!clean) return ['Artista'];
   const parts = clean

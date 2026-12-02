@@ -3,6 +3,7 @@ import { stripTrackTitleNoise, type AudioStreamQuality } from '@pmusic/core';
 import { FALLBACK_TRACKS } from './catalog-fallback.ts';
 import type { DeezerCatalog } from './deezer-catalog.ts';
 import { isDeezerTrackId } from './deezer-catalog.ts';
+import { getLargeHeaderFetch } from './large-header-fetch.ts';
 
 export interface AudioStreamMeta {
   title?: string;
@@ -22,12 +23,44 @@ interface Resolved {
   bitrate?: number;
   sampleRate?: number;
   itag?: number;
+  userAgent?: string;
 }
 
 const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
-const AUDIO_CLIENTS = ['YTMUSIC', 'ANDROID_VR', 'IOS', 'ANDROID', 'MWEB'] as const;
+const AUDIO_CLIENTS = ['YTMUSIC', 'IOS', 'ANDROID', 'MWEB'] as const;
+
+const DIRECT_MOBILE_PLAYER_CLIENTS = [
+  {
+    name: 'IOS',
+    userAgent: 'com.google.ios.youtube/21.12.2 (iPhone16,2; U; CPU iOS 18_4_0 like Mac OS X;)',
+    client: {
+      clientName: 'IOS',
+      clientVersion: '21.12.2',
+      deviceMake: 'Apple',
+      deviceModel: 'iPhone16,2',
+      osName: 'iPhone',
+      osVersion: '18.4.0.22E240',
+      hl: 'es',
+      gl: 'ES',
+    },
+  },
+  {
+    name: 'ANDROID',
+    userAgent: 'com.google.android.youtube/21.12.38 (Linux; U; Android 15; es_ES) gzip',
+    client: {
+      clientName: 'ANDROID',
+      clientVersion: '21.12.38',
+      androidSdkVersion: 35,
+      osName: 'Android',
+      osVersion: '15',
+      hl: 'es',
+      gl: 'ES',
+    },
+  },
+] as const;
 
 export interface StreamFormatLike {
+  url?: string;
   itag?: number;
   mime_type?: string;
   bitrate?: number;
@@ -433,7 +466,12 @@ export class AudioStreamResolver {
         mod.Parser?.setParserErrorHandler?.(() => {});
         mod.Log?.setLevel?.(mod.Log.Level.NONE);
         const Innertube = mod.Innertube ?? mod.default;
-        return Innertube.create({ lang: 'es', location: 'ES', retrieve_player: true });
+        return Innertube.create({
+          lang: 'es',
+          location: 'ES',
+          retrieve_player: true,
+          fetch: getLargeHeaderFetch(),
+        });
       })().catch((e) => {
         this.ytPromise = null;
         this.ytCreatedAtMs = 0;
@@ -443,12 +481,15 @@ export class AudioStreamResolver {
     return this.ytPromise;
   }
 
-  private async isStreamableOpenRange(url: string): Promise<boolean> {
+  private async isStreamableOpenRange(url: string, userAgent?: string): Promise<boolean> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 3000);
     try {
-      const res = await fetch(url, {
-        headers: { Range: 'bytes=0-' },
+      const fetchImpl = getLargeHeaderFetch();
+      const headers: Record<string, string> = { Range: 'bytes=0-' };
+      if (userAgent) headers['User-Agent'] = userAgent;
+      const res = await fetchImpl(url, {
+        headers,
         signal: controller.signal,
       });
       const ok = res.status === 200 || res.status === 206;
@@ -461,12 +502,114 @@ export class AudioStreamResolver {
     }
   }
 
+  private async resolveDirectInnerTubePlayer(
+    videoId: string,
+    expectedDurationSec?: number,
+    quality: AudioStreamQuality = 'high'
+  ): Promise<Resolved | null> {
+    const fetchImpl = getLargeHeaderFetch();
+    const formatMatchesDuration = (f: StreamFormatLike): boolean => {
+      if (!expectedDurationSec || expectedDurationSec < 45) return true;
+      const approxSec = Number(f?.approx_duration_ms ?? 0) / 1000;
+      if (!Number.isFinite(approxSec) || approxSec <= 10) return true;
+      return Math.abs(approxSec - expectedDurationSec) <= Math.max(35, expectedDurationSec * 0.4);
+    };
+
+    const toDirectFormat = (f: any): (StreamFormatLike & { url: string }) | null => {
+      const url = typeof f?.url === 'string' ? f.url.trim() : '';
+      if (!url) return null;
+      const mimeType = String(f?.mimeType ?? '');
+      const hasAudio =
+        mimeType.startsWith('audio/') ||
+        Boolean(f?.audioQuality) ||
+        Number(f?.audioChannels ?? 0) > 0;
+      const hasVideo = mimeType.startsWith('video/') || Number(f?.width ?? 0) > 0;
+      return {
+        url,
+        itag: Number(f?.itag ?? 0) || undefined,
+        mime_type: mimeType,
+        bitrate: Number(f?.bitrate ?? 0) || undefined,
+        average_bitrate: Number(f?.averageBitrate ?? 0) || undefined,
+        audio_sample_rate: f?.audioSampleRate,
+        has_audio: hasAudio,
+        has_video: hasVideo,
+        approx_duration_ms: f?.approxDurationMs,
+      };
+    };
+
+    for (const cfg of DIRECT_MOBILE_PLAYER_CLIENTS) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      try {
+        const res = await fetchImpl('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'User-Agent': cfg.userAgent,
+            Origin: 'https://www.youtube.com',
+          },
+          body: JSON.stringify({
+            videoId,
+            context: { client: cfg.client },
+            contentCheckOk: true,
+            racyCheckOk: true,
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) continue;
+        const data: any = await res.json();
+        const statusStr = String(data?.playabilityStatus?.status ?? '');
+        if (statusStr && statusStr !== 'OK') continue;
+
+        const progressive = (data?.streamingData?.formats ?? [])
+          .map(toDirectFormat)
+          .filter((f: any): f is StreamFormatLike & { url: string } => Boolean(f?.has_audio) && formatMatchesDuration(f));
+        const adaptiveAudio = (data?.streamingData?.adaptiveFormats ?? [])
+          .map(toDirectFormat)
+          .filter(
+            (f: any): f is StreamFormatLike & { url: string } =>
+              Boolean(f?.has_audio) && !f?.has_video && formatMatchesDuration(f)
+          );
+        const rankedFormats = rankStreamFormatsForQuality(progressive, adaptiveAudio, quality);
+
+        for (const fmt of rankedFormats) {
+          if (!fmt.url) continue;
+          if (await this.isStreamableOpenRange(fmt.url, cfg.userAgent)) {
+            this.lastFailureReason = null;
+            this.botCheckCooldownUntilMs = 0;
+            const bitrate = getEffectiveBitrate(fmt);
+            const sampleRate = getSampleRateHz(fmt);
+            return {
+              url: fmt.url,
+              mime: String(fmt.mime_type ?? 'video/mp4').split(';')[0]!,
+              source: 'youtube-full',
+              expiresAt: Date.now() + 35 * 60_000,
+              codec: extractCodecLabel(fmt.mime_type),
+              bitrate: bitrate > 0 ? bitrate : undefined,
+              sampleRate: sampleRate > 0 ? sampleRate : undefined,
+              itag: Number(fmt.itag ?? 0) || undefined,
+              userAgent: cfg.userAgent,
+            };
+          }
+        }
+      } catch {
+        // try next mobile client
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    return null;
+  }
+
   private async decipherVideo(
     yt: any,
     videoId: string,
     expectedDurationSec?: number,
     quality: AudioStreamQuality = 'high'
   ): Promise<Resolved | null> {
+    const directMobile = await this.resolveDirectInnerTubePlayer(videoId, expectedDurationSec, quality);
+    if (directMobile) return directMobile;
+    if (!yt) return null;
     const formatMatchesDuration = (f: any): boolean => {
       if (!expectedDurationSec || expectedDurationSec < 45) return true;
       const approxSec = Number(f?.approx_duration_ms ?? 0) / 1000;
@@ -581,13 +724,18 @@ export class AudioStreamResolver {
 
   private async resolveYoutube(trackId: string, meta?: AudioStreamMeta): Promise<Resolved | null> {
     this.lastFailureReason = null;
-    const yt = await this.yt();
+    const yt = await this.yt().catch(() => null);
     const quality: AudioStreamQuality = meta?.quality ?? 'high';
 
     if (YOUTUBE_ID_RE.test(trackId)) {
       const direct = await this.decipherVideo(yt, trackId, meta?.durationSec, quality);
       if (direct) return direct;
       if (this.lastFailureReason === 'bot_check') return null;
+    }
+
+    if (!yt) {
+      this.lastFailureReason = 'not_found';
+      return null;
     }
 
     const info = await this.lookupTrackInfo(trackId, meta);
@@ -907,8 +1055,15 @@ export class AudioStreamResolver {
     req.once('close', onClientClose);
     res.once('close', onClientClose);
 
-    let upstream = await fetch(resolved.url, {
-      headers: { Range: range },
+    const fetchImpl = getLargeHeaderFetch();
+    const buildUpstreamHeaders = (item: Resolved): Record<string, string> => {
+      const headers: Record<string, string> = { Range: range };
+      if (item.userAgent) headers['User-Agent'] = item.userAgent;
+      return headers;
+    };
+
+    let upstream = await fetchImpl(resolved.url, {
+      headers: buildUpstreamHeaders(resolved),
       signal: ac.signal,
     }).catch(() => null);
 
@@ -921,8 +1076,8 @@ export class AudioStreamResolver {
         res.off('close', onClientClose);
         return false;
       }
-      upstream = await fetch(resolved.url, {
-        headers: { Range: range },
+      upstream = await fetchImpl(resolved.url, {
+        headers: buildUpstreamHeaders(resolved),
         signal: ac.signal,
       }).catch(() => null);
     }

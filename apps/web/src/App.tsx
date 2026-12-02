@@ -20,6 +20,7 @@ import {
   Maximize2,
   Mic2,
   MoreHorizontal,
+  PictureInPicture2,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -53,10 +54,15 @@ import {
   type MainNavTab,
 } from './store/usePMusicStore.ts';
 import {
+  getDesktopMiniPlayerState,
   getRealFullscreen,
   isElectronDesktopRuntime,
+  onDesktopMiniPlayerOpenChanged,
   onRealFullscreenChange,
+  supportsDesktopMiniPlayer,
+  toggleDesktopMiniPlayer,
   toggleRealFullscreen,
+  updateDesktopMiniPlayer,
 } from './platform/web-bridge.ts';
 import { PMusicLogo } from './components/PMusicLogo.tsx';
 import { MarqueeText } from './components/MarqueeText.tsx';
@@ -93,11 +99,7 @@ const CarModeView = lazy(() =>
     default: m.CarModeView,
   }))
 );
-const WrappedStoriesModal = lazy(() =>
-  import('./components/WrappedStoriesModal.tsx').then((m) => ({
-    default: m.WrappedStoriesModal,
-  }))
-);
+import { PMusicRecapModal } from './components/recap/PMusicRecapModal.tsx';
 const SocialScreen = lazy(() =>
   import('./components/SocialScreen.tsx').then((m) => ({
     default: m.SocialScreen,
@@ -524,8 +526,89 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     }))
   );
   const initialDockPosSec = usePMusicStore.getState().positionSec;
+  const { abLoop, trackBookmarksById, trackTrimById } = usePMusicStore(
+    useShallow((s) => ({
+      abLoop: s.abLoop,
+      trackBookmarksById: s.trackBookmarksById,
+      trackTrimById: s.trackTrimById,
+    }))
+  );
 
   const isElectronDesktop = isElectronDesktopRuntime();
+  const miniPlayerSupported = supportsDesktopMiniPlayer();
+  const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!miniPlayerSupported) return;
+    let active = true;
+    void getDesktopMiniPlayerState().then((st) => {
+      if (active && st) setMiniPlayerOpen(Boolean(st.open));
+    });
+    const unsub = onDesktopMiniPlayerOpenChanged((open) => {
+      setMiniPlayerOpen(open);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [miniPlayerSupported]);
+
+  useEffect(() => {
+    if (!miniPlayerSupported || !miniPlayerOpen) return;
+    const pushMiniPlayerSnapshot = () => {
+      const st = usePMusicStore.getState();
+      const live = getLivePlaybackPosition();
+      const positionSec = Math.max(0, live.positionSec || st.positionSec || 0);
+      const durationSec = Math.max(
+        1,
+        live.durationSec || st.durationSec || st.currentTrack.durationSec || 1
+      );
+      let lyricLine = '';
+      if (
+        st.currentLyrics &&
+        st.currentLyrics.status === 'synced' &&
+        st.currentLyrics.lines.length > 0
+      ) {
+        const thresholdMs = positionSec * 1000 + 120;
+        for (let i = st.currentLyrics.lines.length - 1; i >= 0; i--) {
+          const ln = st.currentLyrics.lines[i];
+          if (ln && ln.timeMs <= thresholdMs) {
+            lyricLine = ln.text.trim();
+            break;
+          }
+        }
+      }
+      void updateDesktopMiniPlayer({
+        trackId: st.currentTrack.id,
+        title: st.currentTrack.title,
+        artist: st.currentTrack.artists.map((a) => a.name).join(', '),
+        coverUrl: st.currentTrack.thumbnailHighUrl || st.currentTrack.thumbnailUrl || '',
+        isPlaying: st.isPlaying,
+        positionSec,
+        durationSec,
+        lyricLine,
+        surfaceStyle: st.surfaceStyle,
+      });
+    };
+
+    pushMiniPlayerSnapshot();
+    const unsub = usePMusicStore.subscribe((state, prev) => {
+      if (
+        state.currentTrack.id !== prev.currentTrack.id ||
+        state.isPlaying !== prev.isPlaying ||
+        state.currentLyrics !== prev.currentLyrics ||
+        state.activeLyricIndex !== prev.activeLyricIndex ||
+        state.surfaceStyle !== prev.surfaceStyle
+      ) {
+        pushMiniPlayerSnapshot();
+      }
+    });
+    const timer = window.setInterval(pushMiniPlayerSnapshot, 280);
+    return () => {
+      unsub();
+      window.clearInterval(timer);
+    };
+  }, [miniPlayerSupported, miniPlayerOpen]);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
     typeof window !== 'undefined'
       ? { width: window.innerWidth, height: window.innerHeight }
@@ -3638,6 +3721,75 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 }}
               />
             )}
+
+            {/* Read-only A-B Loop, Intro/Outro Trim & Bookmark Cues */}
+            {playerBarStyle !== 'classic-center' &&
+              (() => {
+                const dur = Math.max(1, activeDockDurSec);
+                const trim = trackTrimById[currentTrack.id];
+                const trimStartPct =
+                  trim?.startSec !== undefined && trim.startSec > 0
+                    ? Math.max(0, Math.min(100, (trim.startSec / dur) * 100))
+                    : null;
+                const trimEndPct =
+                  trim?.endSec !== undefined && trim.endSec < dur
+                    ? Math.max(0, Math.min(100, (trim.endSec / dur) * 100))
+                    : null;
+                const activeLoop = abLoop && abLoop.trackId === currentTrack.id ? abLoop : null;
+                const loopStartPct = activeLoop
+                  ? Math.max(0, Math.min(100, (activeLoop.startSec / dur) * 100))
+                  : null;
+                const loopEndPct =
+                  activeLoop && activeLoop.endSec !== null
+                    ? Math.max(0, Math.min(100, (activeLoop.endSec / dur) * 100))
+                    : null;
+                const bookmarks = trackBookmarksById[currentTrack.id] ?? [];
+                if (
+                  trimStartPct === null &&
+                  trimEndPct === null &&
+                  loopStartPct === null &&
+                  bookmarks.length === 0
+                ) {
+                  return null;
+                }
+                return (
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[3px]"
+                  >
+                    {trimStartPct !== null && (
+                      <span
+                        className="absolute bottom-0 h-1.5 w-[2px] -translate-x-1/2 rounded-full bg-amber-300/80"
+                        style={{ left: `${trimStartPct}%` }}
+                      />
+                    )}
+                    {trimEndPct !== null && (
+                      <span
+                        className="absolute bottom-0 h-1.5 w-[2px] -translate-x-1/2 rounded-full bg-amber-300/80"
+                        style={{ left: `${trimEndPct}%` }}
+                      />
+                    )}
+                    {loopStartPct !== null && loopEndPct !== null && loopEndPct > loopStartPct && (
+                      <span
+                        className="absolute bottom-0 h-[3px] rounded-full bg-sky-300/85"
+                        style={{
+                          left: `${loopStartPct}%`,
+                          width: `${loopEndPct - loopStartPct}%`,
+                        }}
+                      />
+                    )}
+                    {bookmarks.map((bm) => (
+                      <span
+                        key={bm.id}
+                        className="absolute bottom-0 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-white/90 shadow-sm"
+                        style={{
+                          left: `${Math.max(0.5, Math.min(99.5, (bm.timeSec / dur) * 100))}%`,
+                        }}
+                      />
+                    ))}
+                  </div>
+                );
+              })()}
           </div>
 
           {/* Dedicated Composited Hover Scrub Hairline + Time Pill (outside backdrop fill layer) */}
@@ -4259,6 +4411,24 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   )}
                 </button>
 
+                {miniPlayerSupported && (
+                  <button
+                    type="button"
+                    data-testid="dock-mini-player-btn"
+                    aria-label="Mini-reproductor flotante (Ctrl+Shift+M)"
+                    title="Mini-reproductor flotante (Ctrl+Shift+M)"
+                    aria-pressed={miniPlayerOpen}
+                    onClick={() => void toggleDesktopMiniPlayer()}
+                    className={`pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                      miniPlayerOpen
+                        ? 'bg-white/[0.16] pm-text-primary'
+                        : 'pm-text-secondary hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)]'
+                    }`}
+                  >
+                    <PictureInPicture2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+
                 <button
                   type="button"
                   aria-label="Expandir reproductor"
@@ -4436,6 +4606,24 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               />
 
               <span aria-hidden="true" className="mx-0.5 hidden h-3.5 w-px bg-white/10 lg:block" />
+
+              {miniPlayerSupported && (
+                <button
+                  type="button"
+                  data-testid="dock-mini-player-btn"
+                  aria-label="Mini-reproductor flotante (Ctrl+Shift+M)"
+                  title="Mini-reproductor flotante (Ctrl+Shift+M)"
+                  aria-pressed={miniPlayerOpen}
+                  onClick={() => void toggleDesktopMiniPlayer()}
+                  className={`pm-pressable hidden h-8 w-8 items-center justify-center rounded-full transition-colors sm:inline-flex ${
+                    miniPlayerOpen
+                      ? 'bg-white/[0.16] pm-text-primary'
+                      : 'pm-text-secondary hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)]'
+                  }`}
+                >
+                  <PictureInPicture2 className="h-3.5 w-3.5" />
+                </button>
+              )}
 
               <button
                 type="button"
@@ -4768,7 +4956,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       <AuthOnboardingModal />
       {wrappedModalOpen && (
         <Suspense fallback={null}>
-          <WrappedStoriesModal />
+          <PMusicRecapModal />
         </Suspense>
       )}
       {Boolean(sharedLinkCode) && (

@@ -13,6 +13,7 @@ import {
   Menu,
   nativeImage,
   Notification,
+  screen,
   shell,
   Tray,
 } from 'electron';
@@ -55,12 +56,39 @@ app.commandLine.appendSwitch('gpu-program-cache-size-kb', '12288');
 app.commandLine.appendSwitch('disable-features', 'MediaRouter,OptimizationHints');
 
 let mainWindow: BrowserWindow | null = null;
+let miniPlayerWindow: BrowserWindow | null = null;
+let miniPlayerMode: 'bubble' | 'subtitle' = 'bubble';
+let miniPlayerClickThrough = false;
 let appTray: Tray | null = null;
 let isQuitting = false;
 let loopbackServer: Server | null = null;
 let loopbackPort = 0;
 const loopbackAuthToken = randomBytes(24).toString('hex');
 let pendingAuthCallbackUrl: string | null = null;
+
+interface MiniPlayerPayload {
+  trackId: string;
+  title: string;
+  artist: string;
+  coverUrl: string;
+  isPlaying: boolean;
+  positionSec: number;
+  durationSec: number;
+  lyricLine: string;
+  surfaceStyle?: string;
+}
+
+let latestMiniPlayerPayload: MiniPlayerPayload = {
+  trackId: '',
+  title: 'pMusic',
+  artist: 'Listo para reproducir',
+  coverUrl: '',
+  isPlaying: false,
+  positionSec: 0,
+  durationSec: 0,
+  lyricLine: '',
+  surfaceStyle: 'liquid-glass',
+};
 
 interface DesktopTrayPrefs {
   minimizeToTrayOnClose: boolean;
@@ -829,6 +857,389 @@ ipcMain.handle(
   }
 );
 
+function buildMiniPlayerHtml(): string {
+  return `<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: transparent !important;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+    color: #fff;
+  }
+  .wrap { width: 100%; height: 100%; padding: 4px; display: flex; align-items: center; justify-content: center; }
+  .bubble {
+    width: 100%; height: 100%;
+    border-radius: 28px;
+    background: rgba(20, 20, 26, 0.86);
+    backdrop-filter: blur(28px) saturate(170%);
+    -webkit-backdrop-filter: blur(28px) saturate(170%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    padding: 10px 14px 12px;
+    display: flex; align-items: center; gap: 12px;
+    position: relative;
+    -webkit-app-region: drag;
+  }
+  .bubble.simple { backdrop-filter: none; background: #15151b; }
+  .cover {
+    width: 58px; height: 58px; border-radius: 15px; flex-shrink: 0;
+    background: rgba(255,255,255,0.08); overflow: hidden;
+    border: 1px solid rgba(255,255,255,0.14);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .cover svg { width: 24px; height: 24px; opacity: 0.7; }
+  .meta { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .title { font-size: 13px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -0.01em; }
+  .artist { font-size: 11px; font-weight: 500; color: rgba(255,255,255,0.62); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lyric { font-size: 11px; font-weight: 600; color: rgba(255,255,255,0.88); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 15px; margin-top: 2px; }
+  .controls { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; -webkit-app-region: no-drag; flex-shrink: 0; }
+  .row { display: flex; align-items: center; gap: 5px; }
+  button {
+    -webkit-app-region: no-drag;
+    border: 0; outline: 0; cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center;
+    transition: transform 0.12s ease, background 0.14s ease, color 0.14s ease;
+  }
+  button:active { transform: scale(0.92); }
+  .icon-btn {
+    width: 28px; height: 28px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); color: rgba(255,255,255,0.88);
+  }
+  .icon-btn:hover { background: rgba(255,255,255,0.18); color: #fff; }
+  .play-btn {
+    width: 32px; height: 32px; border-radius: 999px;
+    background: #ffffff; color: #111116;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.35);
+  }
+  .play-btn:hover { transform: scale(1.06); }
+  .mini-btn {
+    height: 21px; padding: 0 7px; border-radius: 999px; font-size: 10px; font-weight: 700;
+    background: rgba(255,255,255,0.07); color: rgba(255,255,255,0.74); gap: 3px;
+  }
+  .mini-btn:hover { background: rgba(255,255,255,0.18); color: #fff; }
+  .prog-track {
+    position: absolute; left: 20px; right: 20px; bottom: 5px; height: 2.5px;
+    border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden;
+  }
+  .prog-fill { height: 100%; width: 0%; background: rgba(255,255,255,0.88); border-radius: 999px; transition: width 0.25s linear; }
+
+  /* Subtitle overlay mode */
+  .sub-wrap {
+    width: 100%; height: 100%; display: flex; flex-direction: column;
+    align-items: center; justify-content: center; gap: 6px; padding: 4px 10px;
+    -webkit-app-region: drag;
+  }
+  .sub-bar {
+    display: flex; align-items: center; gap: 5px;
+    opacity: 0; transition: opacity 0.16s ease;
+    -webkit-app-region: no-drag;
+    background: rgba(18, 18, 24, 0.85);
+    backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 999px; padding: 2px 6px;
+  }
+  body:hover .sub-bar { opacity: 1; }
+  .sub-wrap.locked .sub-bar { opacity: 0 !important; pointer-events: none; }
+  .sub-pill {
+    max-width: 100%; padding: 8px 20px; border-radius: 999px;
+    background: rgba(16, 16, 22, 0.68);
+    backdrop-filter: blur(20px) saturate(160%);
+    -webkit-backdrop-filter: blur(20px) saturate(160%);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+    font-size: 14px; font-weight: 800; line-height: 1.25;
+    text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    color: #fff; text-shadow: 0 1px 4px rgba(0,0,0,0.65);
+  }
+  .lock-toast {
+    font-size: 10.5px; font-weight: 700; color: #111116; background: #ffffff;
+    padding: 3px 10px; border-radius: 999px; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+  <div id="modeBubble" class="wrap">
+    <div id="bubbleCard" class="bubble">
+      <div class="cover" id="coverBox">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>
+      </div>
+      <div class="meta">
+        <div class="title" id="bTitle">pMusic</div>
+        <div class="artist" id="bArtist">Listo para reproducir</div>
+        <div class="lyric" id="bLyric"></div>
+      </div>
+      <div class="controls">
+        <div class="row">
+          <button class="icon-btn" id="btnPrev" title="Anterior">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="19 20 9 12 19 4 19 20"/><rect x="5" y="4" width="2.5" height="16" rx="1"/></svg>
+          </button>
+          <button class="play-btn" id="btnPlay" title="Reproducir / Pausar">
+            <svg id="playGlyph" width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+          </button>
+          <button class="icon-btn" id="btnNext" title="Siguiente">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="5 4 15 12 5 20 5 4"/><rect x="16.5" y="4" width="2.5" height="16" rx="1"/></svg>
+          </button>
+        </div>
+        <div class="row">
+          <button class="mini-btn" id="btnSubMode" title="Modo subtítulo encima de juegos">Subtítulo</button>
+          <button class="mini-btn" id="btnFocus" title="Abrir ventana principal">App</button>
+          <button class="mini-btn" id="btnClose" title="Cerrar burbuja">✕</button>
+        </div>
+      </div>
+      <div class="prog-track"><div class="prog-fill" id="bProg"></div></div>
+    </div>
+  </div>
+
+  <div id="modeSub" class="sub-wrap hidden">
+    <div class="sub-bar" id="subBar">
+      <button class="mini-btn" id="subPlay" title="Reproducir / Pausar">⏯</button>
+      <button class="mini-btn" id="subNext" title="Siguiente">⏭</button>
+      <button class="mini-btn" id="subLock" title="Bloquear clics (Ctrl+Shift+L para desbloquear)">Bloquear clics</button>
+      <button class="mini-btn" id="subBubbleMode" title="Volver a burbuja">Burbuja</button>
+      <button class="mini-btn" id="subClose" title="Cerrar">✕</button>
+    </div>
+    <div class="sub-pill" id="subText">pMusic</div>
+    <div class="lock-toast hidden" id="lockToast">Bloqueado · Pulsa Ctrl+Shift+L para desbloquear</div>
+  </div>
+
+<script>
+  const desk = window.pmusicDesktop;
+  const $ = (id) => document.getElementById(id);
+  let lastCover = '';
+  let lockToastTimer = null;
+
+  function renderPayload(p) {
+    if (!p) return;
+    $('bTitle').textContent = p.title || 'pMusic';
+    $('bArtist').textContent = p.artist || '';
+    $('bLyric').textContent = p.lyricLine || '';
+    $('bubbleCard').classList.toggle('simple', p.surfaceStyle === 'simple');
+    const pct = p.durationSec > 0 ? Math.max(0, Math.min(100, (p.positionSec / p.durationSec) * 100)) : 0;
+    $('bProg').style.width = pct.toFixed(1) + '%';
+    $('playGlyph').innerHTML = p.isPlaying
+      ? '<rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/>'
+      : '<polygon points="6 3 20 12 6 21 6 3"/>';
+    $('subText').textContent = p.lyricLine && p.lyricLine.trim()
+      ? p.lyricLine
+      : (p.title ? p.title + (p.artist ? ' · ' + p.artist : '') : 'pMusic');
+    if (p.coverUrl !== lastCover) {
+      lastCover = p.coverUrl || '';
+      if (lastCover) {
+        $('coverBox').innerHTML = '<img alt="" src="' + lastCover.replace(/"/g, '&quot;') + '" />';
+      } else {
+        $('coverBox').innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 18V5l12-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="18" cy="16" r="3"></circle></svg>';
+      }
+    }
+  }
+
+  function applyModeState(st) {
+    const isSub = st && st.mode === 'subtitle';
+    $('modeBubble').classList.toggle('hidden', isSub);
+    $('modeSub').classList.toggle('hidden', !isSub);
+    const locked = Boolean(st && st.clickThrough);
+    $('modeSub').classList.toggle('locked', locked);
+    if (locked) {
+      $('lockToast').classList.remove('hidden');
+      clearTimeout(lockToastTimer);
+      lockToastTimer = setTimeout(() => $('lockToast').classList.add('hidden'), 2600);
+    } else {
+      $('lockToast').classList.add('hidden');
+    }
+  }
+
+  $('btnPrev').onclick = () => desk?.miniPlayerAction?.('previoustrack');
+  $('btnPlay').onclick = () => desk?.miniPlayerAction?.('toggle');
+  $('btnNext').onclick = () => desk?.miniPlayerAction?.('nexttrack');
+  $('btnSubMode').onclick = () => desk?.setMiniPlayerMode?.('subtitle');
+  $('btnFocus').onclick = () => desk?.miniPlayerAction?.('focus-main');
+  $('btnClose').onclick = () => desk?.miniPlayerAction?.('close');
+
+  $('subPlay').onclick = () => desk?.miniPlayerAction?.('toggle');
+  $('subNext').onclick = () => desk?.miniPlayerAction?.('nexttrack');
+  $('subLock').onclick = () => desk?.setMiniPlayerClickThrough?.(true);
+  $('subBubbleMode').onclick = () => desk?.setMiniPlayerMode?.('bubble');
+  $('subClose').onclick = () => desk?.miniPlayerAction?.('close');
+
+  desk?.onMiniPlayerPayload?.((p) => {
+    renderPayload(p);
+    if (p && p.__windowState) applyModeState(p.__windowState);
+  });
+</script>
+</body>
+</html>`;
+}
+
+function pushMiniPlayerPayload(extraWindowState = false): void {
+  if (!miniPlayerWindow || miniPlayerWindow.isDestroyed()) return;
+  const payload = extraWindowState
+    ? {
+        ...latestMiniPlayerPayload,
+        __windowState: { mode: miniPlayerMode, clickThrough: miniPlayerClickThrough },
+      }
+    : latestMiniPlayerPayload;
+  try {
+    miniPlayerWindow.webContents.send('pmusic:mini-player-payload', payload);
+  } catch {
+    // ignore closed webContents
+  }
+}
+
+function getMiniPlayerDimensions(mode: 'bubble' | 'subtitle'): { width: number; height: number } {
+  return mode === 'subtitle' ? { width: 580, height: 96 } : { width: 390, height: 126 };
+}
+
+function createOrShowMiniPlayerWindow(): void {
+  if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+    miniPlayerWindow.showInactive();
+    pushMiniPlayerPayload(true);
+    return;
+  }
+
+  const { width, height } = getMiniPlayerDimensions(miniPlayerMode);
+  const workArea = screen.getPrimaryDisplay().workArea;
+  const htmlPath = join(app.getPath('userData'), 'pmusic-mini-player.html');
+  writeFileSync(htmlPath, buildMiniPlayerHtml(), 'utf8');
+
+  miniPlayerWindow = new BrowserWindow({
+    width,
+    height,
+    x: Math.max(workArea.x + 12, workArea.x + workArea.width - width - 24),
+    y: Math.max(workArea.y + 12, workArea.y + workArea.height - height - 24),
+    frame: false,
+    transparent: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    hasShadow: false,
+    backgroundColor: '#00000000',
+    show: false,
+    webPreferences: {
+      preload: join(__dirname, 'preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  try {
+    miniPlayerWindow.setAlwaysOnTop(true, 'screen-saver');
+  } catch {
+    miniPlayerWindow.setAlwaysOnTop(true);
+  }
+
+  miniPlayerWindow.once('ready-to-show', () => {
+    if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+      miniPlayerWindow.showInactive();
+      pushMiniPlayerPayload(true);
+    }
+  });
+  miniPlayerWindow.webContents.on('did-finish-load', () => {
+    pushMiniPlayerPayload(true);
+  });
+  miniPlayerWindow.on('closed', () => {
+    miniPlayerWindow = null;
+    miniPlayerClickThrough = false;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('pmusic:mini-player-open-changed', false);
+    }
+  });
+
+  void miniPlayerWindow.loadFile(htmlPath);
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('pmusic:mini-player-open-changed', true);
+  }
+}
+
+function toggleMiniPlayerWindow(): { open: boolean; mode: 'bubble' | 'subtitle'; clickThrough: boolean } {
+  if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+    miniPlayerWindow.close();
+    return { open: false, mode: miniPlayerMode, clickThrough: false };
+  }
+  createOrShowMiniPlayerWindow();
+  return { open: true, mode: miniPlayerMode, clickThrough: miniPlayerClickThrough };
+}
+
+function applyMiniPlayerMode(nextMode: 'bubble' | 'subtitle'): {
+  open: boolean;
+  mode: 'bubble' | 'subtitle';
+  clickThrough: boolean;
+} {
+  miniPlayerMode = nextMode === 'subtitle' ? 'subtitle' : 'bubble';
+  if (miniPlayerMode === 'bubble') {
+    miniPlayerClickThrough = false;
+  }
+  if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+    const { width, height } = getMiniPlayerDimensions(miniPlayerMode);
+    const bounds = miniPlayerWindow.getBounds();
+    const nextX = bounds.x + Math.round((bounds.width - width) / 2);
+    const nextY = bounds.y + Math.round((bounds.height - height) / 2);
+    miniPlayerWindow.setBounds({ x: nextX, y: nextY, width, height });
+    miniPlayerWindow.setIgnoreMouseEvents(miniPlayerClickThrough, { forward: true });
+    pushMiniPlayerPayload(true);
+  }
+  return {
+    open: Boolean(miniPlayerWindow && !miniPlayerWindow.isDestroyed()),
+    mode: miniPlayerMode,
+    clickThrough: miniPlayerClickThrough,
+  };
+}
+
+function setMiniPlayerClickThroughState(enabled: boolean): boolean {
+  miniPlayerClickThrough = Boolean(enabled) && miniPlayerMode === 'subtitle';
+  if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+    miniPlayerWindow.setIgnoreMouseEvents(miniPlayerClickThrough, { forward: true });
+    pushMiniPlayerPayload(true);
+  }
+  return miniPlayerClickThrough;
+}
+
+ipcMain.handle('pmusic:mini-player-toggle', () => toggleMiniPlayerWindow());
+ipcMain.handle('pmusic:mini-player-get-state', () => ({
+  open: Boolean(miniPlayerWindow && !miniPlayerWindow.isDestroyed()),
+  mode: miniPlayerMode,
+  clickThrough: miniPlayerClickThrough,
+}));
+ipcMain.handle('pmusic:mini-player-update', (_event, payload: Partial<MiniPlayerPayload>) => {
+  if (!payload || typeof payload !== 'object') return;
+  latestMiniPlayerPayload = {
+    trackId: String(payload.trackId ?? ''),
+    title: String(payload.title ?? 'pMusic'),
+    artist: String(payload.artist ?? ''),
+    coverUrl: String(payload.coverUrl ?? ''),
+    isPlaying: Boolean(payload.isPlaying),
+    positionSec: Number(payload.positionSec ?? 0),
+    durationSec: Number(payload.durationSec ?? 0),
+    lyricLine: String(payload.lyricLine ?? ''),
+    surfaceStyle: typeof payload.surfaceStyle === 'string' ? payload.surfaceStyle : 'liquid-glass',
+  };
+  pushMiniPlayerPayload(false);
+});
+ipcMain.handle('pmusic:mini-player-action', (_event, action: string) => {
+  if (action === 'toggle' || action === 'nexttrack' || action === 'previoustrack') {
+    sendMediaAction({ type: action });
+  } else if (action === 'focus-main') {
+    showAndFocusMainWindow();
+  } else if (action === 'close') {
+    if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+      miniPlayerWindow.close();
+    }
+  }
+});
+ipcMain.handle('pmusic:mini-player-set-mode', (_event, mode: 'bubble' | 'subtitle') =>
+  applyMiniPlayerMode(mode)
+);
+ipcMain.handle('pmusic:mini-player-set-clickthrough', (_event, enabled: boolean) =>
+  setMiniPlayerClickThroughState(enabled)
+);
+
 async function openUrlInNewBrowserWindow(url: string): Promise<void> {
   await shell.openExternal(url);
 }
@@ -1002,7 +1413,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
   };
   try {
     const ac = new AbortController();
-    const t = setTimeout(() => ac.abort(), 2200);
+    const t = setTimeout(() => ac.abort(), 6000);
     const relRes = await fetch('https://api.github.com/repos/pabloburgos/pMusic/releases/latest', {
       signal: ac.signal,
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'pMusic-Updater' },
@@ -1023,7 +1434,7 @@ ipcMain.handle('pmusic:check-and-apply-update', async (_event, currentWebVersion
         return (r[i] ?? 0) > (l[i] ?? 0);
       });
     };
-    const nativeVer = app.getVersion() || '0.25.4';
+    const nativeVer = app.getVersion() || '0.27.0';
     const webVer = typeof currentWebVersion === 'string' && currentWebVersion.trim() ? currentWebVersion.trim() : '0.0.0';
     const effectiveLocalVer = isGreater(webVer, nativeVer) ? webVer : nativeVer;
     if (!latestVer || !isGreater(latestVer, effectiveLocalVer)) {
@@ -1187,6 +1598,12 @@ void app.whenReady().then(async () => {
     globalShortcut.register('MediaPlayPause', () => sendMediaAction({ type: 'toggle' }));
     globalShortcut.register('MediaNextTrack', () => sendMediaAction({ type: 'nexttrack' }));
     globalShortcut.register('MediaPreviousTrack', () => sendMediaAction({ type: 'previoustrack' }));
+    globalShortcut.register('CommandOrControl+Shift+M', () => toggleMiniPlayerWindow());
+    globalShortcut.register('CommandOrControl+Shift+L', () => {
+      if (miniPlayerWindow && !miniPlayerWindow.isDestroyed() && miniPlayerMode === 'subtitle') {
+        setMiniPlayerClickThroughState(!miniPlayerClickThrough);
+      }
+    });
   } catch {
     // Ignore global shortcut registration failures in headless CI
   }
@@ -1194,6 +1611,9 @@ void app.whenReady().then(async () => {
 
 app.on('before-quit', () => {
   isQuitting = true;
+  if (miniPlayerWindow && !miniPlayerWindow.isDestroyed()) {
+    miniPlayerWindow.close();
+  }
 });
 
 app.on('window-all-closed', () => {

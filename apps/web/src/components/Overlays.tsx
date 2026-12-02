@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
+  Bookmark,
   Check,
   ChevronDown,
   Clock,
@@ -26,6 +27,7 @@ import {
   Radio,
   Repeat,
   Repeat1,
+  Scissors,
   Search,
   Share2,
   Shuffle,
@@ -387,6 +389,13 @@ const NowPlayingSheetInner: React.FC = () => {
   const isGuestInJam = Boolean(activeJamSession?.active && activeJamRole === 'guest');
   const guestCanControlPlayback = Boolean(activeJamSession?.allowGuestPlaybackControls);
   const lockGuestPlayback = isGuestInJam && !guestCanControlPlayback;
+  const { abLoop, trackBookmarksById, trackTrimById } = usePMusicStore(
+    useShallow((s) => ({
+      abLoop: s.abLoop,
+      trackBookmarksById: s.trackBookmarksById,
+      trackTrimById: s.trackTrimById,
+    }))
+  );
 
   const initialPosSec = usePMusicStore.getState().positionSec;
   const isElectronDesktop = isElectronDesktopRuntime();
@@ -1625,7 +1634,104 @@ const NowPlayingSheetInner: React.FC = () => {
                 }}
               />
             )}
+            {(() => {
+              const trim = trackTrimById[currentTrack.id];
+              const trimStartPct =
+                trim?.startSec !== undefined && trim.startSec > 0
+                  ? Math.max(0, Math.min(100, (trim.startSec / activeSheetDurSec) * 100))
+                  : null;
+              const trimEndPct =
+                trim?.endSec !== undefined && trim.endSec < activeSheetDurSec
+                  ? Math.max(0, Math.min(100, (trim.endSec / activeSheetDurSec) * 100))
+                  : null;
+              const activeLoop = abLoop && abLoop.trackId === currentTrack.id ? abLoop : null;
+              const loopStartPct = activeLoop
+                ? Math.max(0, Math.min(100, (activeLoop.startSec / activeSheetDurSec) * 100))
+                : null;
+              const loopEndPct =
+                activeLoop && activeLoop.endSec !== null
+                  ? Math.max(0, Math.min(100, (activeLoop.endSec / activeSheetDurSec) * 100))
+                  : null;
+              return (
+                <>
+                  {trimStartPct !== null && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
+                        style={{ width: `${trimStartPct}%` }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 w-[2px] bg-amber-300/90"
+                        style={{ left: `${trimStartPct}%` }}
+                      />
+                    </>
+                  )}
+                  {trimEndPct !== null && (
+                    <>
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
+                        style={{ left: `${trimEndPct}%` }}
+                      />
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-y-0 w-[2px] bg-amber-300/90"
+                        style={{ left: `${trimEndPct}%` }}
+                      />
+                    </>
+                  )}
+                  {loopStartPct !== null && loopEndPct !== null && loopEndPct > loopStartPct && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 rounded-full bg-sky-300/80 shadow-[0_0_8px_rgba(125,211,252,0.75)]"
+                      style={{
+                        left: `${loopStartPct}%`,
+                        width: `${loopEndPct - loopStartPct}%`,
+                      }}
+                    />
+                  )}
+                  {loopStartPct !== null && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 w-[2px] bg-sky-200"
+                      style={{ left: `${loopStartPct}%` }}
+                    />
+                  )}
+                  {loopEndPct !== null && (
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 w-[2px] bg-sky-200"
+                      style={{ left: `${loopEndPct}%` }}
+                    />
+                  )}
+                </>
+              );
+            })()}
           </div>
+          {(trackBookmarksById[currentTrack.id] ?? []).map((bm) => {
+            const pct = Math.max(0.5, Math.min(99.5, (bm.timeSec / activeSheetDurSec) * 100));
+            return (
+              <button
+                key={bm.id}
+                type="button"
+                aria-label={`Saltar a ${bm.label || 'marcador'} (${formatDurationSec(bm.timeSec)})`}
+                title={
+                  bm.label
+                    ? `${bm.label} · ${formatDurationSec(bm.timeSec)}`
+                    : formatDurationSec(bm.timeSec)
+                }
+                disabled={lockGuestPlayback}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (!lockGuestPlayback) seekTo(bm.timeSec);
+                }}
+                style={{ left: `${pct}%` }}
+                className="absolute -top-[1px] z-20 h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-black/50 bg-white shadow-sm transition-transform hover:scale-125 disabled:pointer-events-none"
+              />
+            );
+          })}
           <input
             ref={progressInputRef}
             type="range"
@@ -3066,6 +3172,40 @@ const AudioStudioSheetInner: React.FC = () => {
   const isGuestInJam = Boolean(activeJamSession?.active && activeJamRole === 'guest');
   const guestCanControlPlayback = Boolean(activeJamSession?.allowGuestPlaybackControls);
   const lockGuestPlayback = isGuestInJam && !guestCanControlPlayback;
+  const {
+    abLoop,
+    trackBookmarksById,
+    trackTrimById,
+    durationSec: studioDurationSec,
+    seekTo: seekToMoments,
+    setAbLoopPointA,
+    setAbLoopPointB,
+    clearAbLoop,
+    addTrackBookmark,
+    removeTrackBookmark,
+    setTrackTrim,
+    clearTrackTrim,
+  } = usePMusicStore(
+    useShallow((s) => ({
+      abLoop: s.abLoop,
+      trackBookmarksById: s.trackBookmarksById,
+      trackTrimById: s.trackTrimById,
+      durationSec: s.durationSec,
+      seekTo: s.seekTo,
+      setAbLoopPointA: s.setAbLoopPointA,
+      setAbLoopPointB: s.setAbLoopPointB,
+      clearAbLoop: s.clearAbLoop,
+      addTrackBookmark: s.addTrackBookmark,
+      removeTrackBookmark: s.removeTrackBookmark,
+      setTrackTrim: s.setTrackTrim,
+      clearTrackTrim: s.clearTrackTrim,
+    }))
+  );
+  const [bookmarkLabelDraft, setBookmarkLabelDraft] = useState('');
+
+  React.useEffect(() => {
+    setBookmarkLabelDraft('');
+  }, [currentTrack.id]);
 
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
@@ -3131,7 +3271,9 @@ const AudioStudioSheetInner: React.FC = () => {
             ? nowPlayingOpen
               ? 'Ajustes de pantalla completa'
               : 'Estilo de barra de reproducción'
-            : 'Ecualizador y Crossfade'
+            : audioPanelTab === 'moments'
+              ? 'Momentos, bucle A-B y recorte'
+              : 'Ecualizador y Crossfade'
         }
         data-testid="eq-sheet"
         className={
@@ -3156,7 +3298,11 @@ const AudioStudioSheetInner: React.FC = () => {
             >
               <ArrowLeft className="h-5 w-5" />
               <span>
-                {audioPanelTab === 'display' ? 'Pantalla y Barra' : 'Audio y Ecualizador'}
+                {audioPanelTab === 'display'
+  ? 'Pantalla y Barra'
+  : audioPanelTab === 'moments'
+    ? 'Momentos'
+    : 'Audio y Ecualizador'}
               </span>
             </button>
           </header>
@@ -3175,7 +3321,7 @@ const AudioStudioSheetInner: React.FC = () => {
           </div>
         )}
 
-        {/* Frosted Segmented Switcher: Audio y EQ | Barra / Pantalla */}
+        {/* Frosted Segmented Switcher: Audio y EQ | Momentos | Barra / Pantalla */}
         <div
           data-testid="audio-studio-sheet"
           className="mb-4 flex items-center justify-between gap-1 rounded-full bg-white/[0.08] p-1"
@@ -3184,31 +3330,288 @@ const AudioStudioSheetInner: React.FC = () => {
             type="button"
             data-testid="audio-panel-tab-eq"
             onClick={() => setAudioPanelTab('eq')}
-            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11.5px] font-bold transition-colors ${
-              audioPanelTab !== 'display'
+            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-bold transition-colors ${
+              audioPanelTab === 'eq' || audioPanelTab === 'dj'
                 ? 'bg-white text-[#070709] shadow-sm'
                 : 'text-white/75 hover:text-white'
             }`}
           >
-            <Sliders className="h-3.5 w-3.5" />
+            <Sliders className="h-3.5 w-3.5 shrink-0" />
             <span>Audio y EQ</span>
+          </button>
+          <button
+            type="button"
+            data-testid="audio-panel-tab-moments"
+            onClick={() => setAudioPanelTab('moments')}
+            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-bold transition-colors ${
+              audioPanelTab === 'moments'
+                ? 'bg-white text-[#070709] shadow-sm'
+                : 'text-white/75 hover:text-white'
+            }`}
+          >
+            <Bookmark className="h-3.5 w-3.5 shrink-0" />
+            <span>Momentos</span>
           </button>
           <button
             type="button"
             data-testid="audio-panel-tab-display"
             onClick={() => setAudioPanelTab('display')}
-            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11.5px] font-bold transition-colors ${
+            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-bold transition-colors ${
               audioPanelTab === 'display'
                 ? 'bg-white text-[#070709] shadow-sm'
                 : 'text-white/75 hover:text-white'
             }`}
           >
-            <Palette className="h-3.5 w-3.5" />
+            <Palette className="h-3.5 w-3.5 shrink-0" />
             <span>{thirdTabLabel}</span>
           </button>
         </div>
 
-        {audioPanelTab !== 'display' ? (
+        {audioPanelTab === 'moments' ? (() => {
+          const activeLoop = abLoop && abLoop.trackId === currentTrack.id ? abLoop : null;
+          const trackBookmarks = trackBookmarksById[currentTrack.id] ?? [];
+          const trackTrim = trackTrimById[currentTrack.id] ?? null;
+          const trackDurEff = Math.max(1, studioDurationSec || currentTrack.durationSec || 1);
+          return (
+            <div data-testid="moments-panel" className="space-y-3.5">
+              <div>
+                <h2 className="text-[15px] font-bold leading-tight">Momentos de la canción</h2>
+                <p className="mt-0.5 text-[11.5px] opacity-70">
+                  Bucle A-B, marcadores guardados y recorte intro/outro
+                </p>
+              </div>
+
+              {/* 1. Bucle A-B */}
+              <div className="rounded-[14px] border border-white/10 bg-white/[0.06] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Repeat className="h-3.5 w-3.5 text-sky-300" />
+                    <span className="text-xs font-bold">Bucle A-B</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="tabular-nums text-[11px] font-semibold text-white/75">
+                      {activeLoop
+                        ? activeLoop.endSec !== null
+                          ? `${formatDurationSec(activeLoop.startSec)} → ${formatDurationSec(activeLoop.endSec)}`
+                          : `A: ${formatDurationSec(activeLoop.startSec)}`
+                        : 'Sin bucle'}
+                    </span>
+                    {activeLoop && (
+                      <button
+                        type="button"
+                        onClick={clearAbLoop}
+                        className="rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] font-semibold text-white/85 transition-colors hover:bg-white/20"
+                      >
+                        Quitar
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={lockGuestPlayback}
+                    onClick={() => setAbLoopPointA()}
+                    className={`flex items-center justify-between rounded-[10px] px-2.5 py-2 text-xs font-semibold transition-all disabled:opacity-45 ${
+                      activeLoop
+                        ? 'bg-sky-400/20 text-sky-100 ring-1 ring-sky-300/45'
+                        : 'bg-white/[0.08] text-white/90 hover:bg-white/[0.14]'
+                    }`}
+                  >
+                    <span>Fijar A</span>
+                    <span className="tabular-nums text-[11px] opacity-80">
+                      {activeLoop ? formatDurationSec(activeLoop.startSec) : '--:--'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lockGuestPlayback}
+                    onClick={() => setAbLoopPointB()}
+                    className={`flex items-center justify-between rounded-[10px] px-2.5 py-2 text-xs font-semibold transition-all disabled:opacity-45 ${
+                      activeLoop?.endSec !== null && activeLoop?.endSec !== undefined
+                        ? 'bg-sky-400/20 text-sky-100 ring-1 ring-sky-300/45'
+                        : 'bg-white/[0.08] text-white/90 hover:bg-white/[0.14]'
+                    }`}
+                  >
+                    <span>Fijar B</span>
+                    <span className="tabular-nums text-[11px] opacity-80">
+                      {activeLoop?.endSec !== null && activeLoop?.endSec !== undefined
+                        ? formatDurationSec(activeLoop.endSec)
+                        : '--:--'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* 2. Marcadores («Mi parte») */}
+              <div className="rounded-[14px] border border-white/10 bg-white/[0.06] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Bookmark className="h-3.5 w-3.5 text-white/85" />
+                    <span className="text-xs font-bold">Marcadores</span>
+                  </div>
+                  <span className="text-[11px] text-white/60">
+                    {trackBookmarks.length} {trackBookmarks.length === 1 ? 'guardado' : 'guardados'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    value={bookmarkLabelDraft}
+                    maxLength={40}
+                    onChange={(e) => setBookmarkLabelDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        addTrackBookmark(undefined, bookmarkLabelDraft);
+                        setBookmarkLabelDraft('');
+                      }
+                    }}
+                    placeholder="Etiqueta (ej. Drop, Solo...)"
+                    className="min-w-0 flex-1 rounded-[10px] border border-white/10 bg-black/25 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-white/30 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      addTrackBookmark(undefined, bookmarkLabelDraft);
+                      setBookmarkLabelDraft('');
+                    }}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-[10px] bg-white px-2.5 py-1.5 text-[11.5px] font-bold text-[#070709] transition-transform active:scale-95"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Guardar</span>
+                  </button>
+                </div>
+                {trackBookmarks.length > 0 ? (
+                  <div className="mt-2.5 max-h-[124px] space-y-1 overflow-y-auto pr-0.5 pm-no-scrollbar">
+                    {trackBookmarks.map((bm) => (
+                      <div
+                        key={bm.id}
+                        className="flex items-center justify-between gap-2 rounded-[10px] bg-white/[0.06] px-2.5 py-1.5"
+                      >
+                        <button
+                          type="button"
+                          disabled={lockGuestPlayback}
+                          onClick={() => seekToMoments(bm.timeSec)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left transition-opacity hover:opacity-85 disabled:opacity-45"
+                        >
+                          <span className="tabular-nums shrink-0 rounded-md bg-white/15 px-1.5 py-0.5 text-[10.5px] font-bold text-white">
+                            {formatDurationSec(bm.timeSec)}
+                          </span>
+                          <span className="truncate text-xs font-medium text-white/90">
+                            {bm.label || 'Momento'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`Eliminar marcador ${bm.label || formatDurationSec(bm.timeSec)}`}
+                          onClick={() => removeTrackBookmark(currentTrack.id, bm.id)}
+                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-2 text-[11px] text-white/55">
+                    Guarda minutos clave para saltar al instante desde aquí o la barra.
+                  </p>
+                )}
+              </div>
+
+              {/* 3. Recorte automático intro / outro */}
+              <div className="rounded-[14px] border border-white/10 bg-white/[0.06] p-3">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Scissors className="h-3.5 w-3.5 text-amber-300" />
+                    <span className="text-xs font-bold">Recorte intro / outro</span>
+                  </div>
+                  {(trackTrim?.startSec !== undefined || trackTrim?.endSec !== undefined) && (
+                    <button
+                      type="button"
+                      onClick={() => clearTrackTrim(currentTrack.id)}
+                      className="rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] font-semibold text-white/85 transition-colors hover:bg-white/20"
+                    >
+                      Restablecer
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-[10px] bg-white/[0.06] p-2">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] text-white/65">
+                      <span>Empezar en</span>
+                      {trackTrim?.startSec !== undefined && (
+                        <button
+                          type="button"
+                          aria-label="Quitar recorte de inicio"
+                          onClick={() => setTrackTrim(currentTrack.id, { startSec: null })}
+                          className="rounded p-0.5 hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1.5">
+                      <span className="tabular-nums text-xs font-bold text-white">
+                        {trackTrim?.startSec !== undefined
+                          ? formatDurationSec(trackTrim.startSec)
+                          : '0:00'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTrackTrim(currentTrack.id, {
+                            startSec: Math.max(0, Math.round(getLivePlaybackPosition().positionSec)),
+                          })
+                        }
+                        className="rounded-md bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold text-white transition-colors hover:bg-white/25"
+                      >
+                        Actual
+                      </button>
+                    </div>
+                  </div>
+                  <div className="rounded-[10px] bg-white/[0.06] p-2">
+                    <div className="flex items-center justify-between gap-1 text-[10.5px] text-white/65">
+                      <span>Terminar en</span>
+                      {trackTrim?.endSec !== undefined && (
+                        <button
+                          type="button"
+                          aria-label="Quitar recorte de fin"
+                          onClick={() => setTrackTrim(currentTrack.id, { endSec: null })}
+                          className="rounded p-0.5 hover:bg-white/10 hover:text-white"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-1 flex items-center justify-between gap-1.5">
+                      <span className="tabular-nums text-xs font-bold text-white">
+                        {trackTrim?.endSec !== undefined
+                          ? formatDurationSec(trackTrim.endSec)
+                          : formatDurationSec(trackDurEff)}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setTrackTrim(currentTrack.id, {
+                            endSec: Math.min(
+                              trackDurEff,
+                              Math.max(1, Math.round(getLivePlaybackPosition().positionSec))
+                            ),
+                          })
+                        }
+                        className="rounded-md bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold text-white transition-colors hover:bg-white/25"
+                      >
+                        Actual
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })() : audioPanelTab !== 'display' ? (
           <div>
             {isGuestInJam && (
               <div

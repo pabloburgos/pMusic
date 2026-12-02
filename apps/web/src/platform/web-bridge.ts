@@ -61,6 +61,42 @@ interface ElectronDesktopWindowBridge {
   clearAuthState?: () => Promise<void>;
   showDesktopNotification?: (title: string, body: string) => Promise<void>;
   openExternalUrl?: (url: string) => Promise<void>;
+  toggleMiniPlayer?: () => Promise<{
+    open: boolean;
+    mode: 'bubble' | 'subtitle';
+    clickThrough: boolean;
+  }>;
+  getMiniPlayerState?: () => Promise<{
+    open: boolean;
+    mode: 'bubble' | 'subtitle';
+    clickThrough: boolean;
+  }>;
+  updateMiniPlayer?: (payload: DesktopMiniPlayerPayload) => Promise<void>;
+  setMiniPlayerMode?: (mode: 'bubble' | 'subtitle') => Promise<{
+    open: boolean;
+    mode: 'bubble' | 'subtitle';
+    clickThrough: boolean;
+  }>;
+  setMiniPlayerClickThrough?: (enabled: boolean) => Promise<boolean>;
+  onMiniPlayerOpenChanged?: (cb: (open: boolean) => void) => Unsubscribe;
+}
+
+export interface DesktopMiniPlayerState {
+  open: boolean;
+  mode: 'bubble' | 'subtitle';
+  clickThrough: boolean;
+}
+
+export interface DesktopMiniPlayerPayload {
+  trackId: string;
+  title: string;
+  artist: string;
+  coverUrl: string;
+  isPlaying: boolean;
+  positionSec: number;
+  durationSec: number;
+  lyricLine: string;
+  surfaceStyle?: string;
 }
 
 function createElectronVaultPreferencesStorage(
@@ -313,6 +349,39 @@ export function onRealFullscreenChange(cb: (isFs: boolean) => void): Unsubscribe
     return () => document.removeEventListener('fullscreenchange', handler);
   }
   return () => {};
+}
+
+export function supportsDesktopMiniPlayer(): boolean {
+  if (typeof window === 'undefined') return false;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  return win.pmusicDesktop?.runtime === 'electron' && Boolean(win.pmusicDesktop?.toggleMiniPlayer);
+}
+
+export async function getDesktopMiniPlayerState(): Promise<DesktopMiniPlayerState | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (!win.pmusicDesktop?.getMiniPlayerState) return null;
+  return win.pmusicDesktop.getMiniPlayerState();
+}
+
+export async function toggleDesktopMiniPlayer(): Promise<DesktopMiniPlayerState | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (!win.pmusicDesktop?.toggleMiniPlayer) return null;
+  return win.pmusicDesktop.toggleMiniPlayer();
+}
+
+export async function updateDesktopMiniPlayer(payload: DesktopMiniPlayerPayload): Promise<void> {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  await win.pmusicDesktop?.updateMiniPlayer?.(payload);
+}
+
+export function onDesktopMiniPlayerOpenChanged(cb: (open: boolean) => void): Unsubscribe {
+  if (typeof window === 'undefined') return () => {};
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (!win.pmusicDesktop?.onMiniPlayerOpenChanged) return () => {};
+  return win.pmusicDesktop.onMiniPlayerOpenChanged(cb);
 }
 
 const OFFLINE_IDB_NAME = 'pmusic_offline_audio_v1';

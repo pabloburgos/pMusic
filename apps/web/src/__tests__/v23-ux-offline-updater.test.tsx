@@ -13,7 +13,7 @@ import { PublicJamGuestPage } from '../components/PublicJamGuestPage.tsx';
 import { SettingsModal } from '../components/SettingsModal.tsx';
 import { SwipeableTrackRow } from '../components/SwipeableTrackRow.tsx';
 import { TrackArtwork } from '../components/TrackArtwork.tsx';
-import { buildDistinctSlideTracks } from '../components/WrappedStoriesModal.tsx';
+import { buildDistinctSlideTracks } from '../lib/recap-stats.ts';
 import {
   InkBleedCoverTransition,
   prefetchInkCoverImage,

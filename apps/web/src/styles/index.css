@@ -28,6 +28,8 @@
   --pm-font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
   --pm-font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
   --pm-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --pm-font-recap-hero: "Baloo 2 Variable", "Baloo 2", "Fredoka Variable", "Fredoka", var(--pm-font-display);
+  --pm-font-recap-display: "Fredoka Variable", "Fredoka", "Baloo 2 Variable", var(--pm-font-display);
 
   --pm-bg-canvas: #000000;
   --pm-bg-surface: #111116;
@@ -3538,6 +3540,151 @@ html.pm-np-canvas-open {
 
 .pm-wrapped-sticker {
   animation: pmWrappedStickerPop 620ms cubic-bezier(0.22, 1, 0.36, 1) 140ms both;
+}
+
+/* ── pMusic Recap Balloon Identity Typography & Motion ── */
+.pm-recap-hero-font {
+  font-family: var(--pm-font-recap-hero);
+}
+
+.pm-recap-display-font {
+  font-family: var(--pm-font-recap-display);
+}
+
+@keyframes pmRecapBalloonInflate {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 22px, 0) scale(0.32, 1.24);
+  }
+  52% {
+    opacity: 1;
+    transform: translate3d(0, -6px, 0) scale(1.13, 0.89);
+  }
+  76% {
+    opacity: 1;
+    transform: translate3d(0, 2px, 0) scale(0.95, 1.05);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+}
+
+@keyframes pmRecapDotDrop {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -34px, 0) scale(0.45, 1.25);
+  }
+  55% {
+    opacity: 1;
+    transform: translate3d(0, 5px, 0) scale(1.22, 0.78);
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(0, -4px, 0) scale(0.94, 1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1, 1);
+  }
+}
+
+@keyframes pmRecapPillConfetti {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.3) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--pm-cx, 0px), var(--pm-cy, -120px), 0) scale(1) rotate(var(--pm-cr, 140deg));
+  }
+}
+
+@keyframes pmRecapFloatIdle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -8px, 0) scale(1.018, 0.985);
+  }
+}
+
+.pm-recap-balloon-letter {
+  animation: pmRecapBalloonInflate 720ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pm-recap-dot-drop {
+  animation: pmRecapDotDrop 760ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.pm-recap-confetti-pill {
+  animation: pmRecapPillConfetti 1250ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.pm-recap-float-idle {
+  animation: pmRecapFloatIdle 4.4s ease-in-out infinite;
+}
+
+@keyframes pmRecapVinylSpin {
+  0% {
+    transform: rotate(0deg);
+  }
+  100% {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pmRecapWaveDrift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-18px, 10px, 0) scale(1.04);
+  }
+}
+
+@keyframes pmRecapPulseRing {
+  0% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 0.25;
+  }
+  100% {
+    transform: scale(0.92);
+    opacity: 0.55;
+  }
+}
+
+.pm-recap-vinyl-spin {
+  animation: pmRecapVinylSpin 11s linear infinite;
+}
+
+.pm-recap-wave-drift {
+  animation: pmRecapWaveDrift 7.5s ease-in-out infinite;
+}
+
+.pm-recap-pulse-ring {
+  animation: pmRecapPulseRing 3.4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-recap-balloon-letter,
+  .pm-recap-dot-drop,
+  .pm-recap-confetti-pill,
+  .pm-recap-float-idle,
+  .pm-recap-vinyl-spin,
+  .pm-recap-wave-drift,
+  .pm-recap-pulse-ring {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
 }
 
 /* ── Liquid-Fill Heart Animation ── */

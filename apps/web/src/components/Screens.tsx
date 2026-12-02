@@ -61,6 +61,7 @@ import {
 } from '../services/social-service.ts';
 import { UserAvatar } from './UserAvatar.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
+import { PMusicLogo } from './PMusicLogo.tsx';
 import {
   formatPlaylistDuration,
   generatePlaylistBannerDataUrl,
@@ -4300,6 +4301,7 @@ export const HomeScreen: React.FC = React.memo(() => {
     offlineTrackMeta,
     offlineDownloads,
     favoriteArtists,
+    wrappedLocalCount,
     playTrack,
     playCollection,
     openAlbumDetail,
@@ -4309,6 +4311,7 @@ export const HomeScreen: React.FC = React.memo(() => {
     recordPlaylistPlay,
     openTrackMenu,
     refreshHomeRecommendations,
+    openRecapModal,
   } = usePMusicStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
@@ -4328,6 +4331,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       offlineTrackMeta: s.offlineTrackMeta,
       offlineDownloads: s.offlineDownloads,
       favoriteArtists: s.favoriteArtists,
+      wrappedLocalCount: s.wrappedLocalCount,
       playTrack: s.playTrack,
       playCollection: s.playCollection,
       openAlbumDetail: s.openAlbumDetail,
@@ -4337,6 +4341,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       recordPlaylistPlay: s.recordPlaylistPlay,
       openTrackMenu: s.openTrackMenu,
       refreshHomeRecommendations: s.refreshHomeRecommendations,
+      openRecapModal: s.openRecapModal,
     }))
   );
   const [chip, setChip] = useState<(typeof HOME_CHIPS)[number]>('Todo');
@@ -4484,21 +4489,33 @@ export const HomeScreen: React.FC = React.memo(() => {
         <h1 className="text-[24px] font-bold tracking-tight pm-text-primary sm:text-[28px] md:text-[32px]">
           {getSpanishGreeting()}
         </h1>
-        <button
-          type="button"
-          data-testid="reset-home-recommendations-btn"
-          aria-label="Reiniciar escuchar de nuevo y recomendaciones"
-          disabled={isRefreshingHome}
-          onClick={async () => {
-            setIsRefreshingHome(true);
-            await refreshHomeRecommendations(true);
-            setIsRefreshingHome(false);
-          }}
-          className="pm-pressable inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full bg-white/[0.08] px-0 text-xs font-semibold pm-text-secondary transition-colors hover:bg-white/[0.16] hover:text-[var(--pm-text-primary)] disabled:opacity-50 sm:w-auto sm:px-3.5"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingHome ? 'animate-spin' : ''}`} />
-          <span className="hidden sm:inline">Reiniciar inicio</span>
-        </button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            data-testid="home-header-recap-btn"
+            aria-label="Abrir Tu Recap"
+            onClick={() => void openRecapModal({ mode: 'year', year: new Date().getFullYear() })}
+            className="pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#A855F7]/35 bg-[#A855F7]/15 px-3 text-xs font-bold text-white shadow-[0_6px_18px_rgba(168,85,247,0.22)] transition-colors hover:bg-[#A855F7]/25"
+          >
+            <PMusicLogo variant="mark" size={14} color="#C084FC" />
+            <span>Tu Recap</span>
+          </button>
+          <button
+            type="button"
+            data-testid="reset-home-recommendations-btn"
+            aria-label="Reiniciar escuchar de nuevo y recomendaciones"
+            disabled={isRefreshingHome}
+            onClick={async () => {
+              setIsRefreshingHome(true);
+              await refreshHomeRecommendations(true);
+              setIsRefreshingHome(false);
+            }}
+            className="pm-pressable inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full bg-white/[0.08] px-0 text-xs font-semibold pm-text-secondary transition-colors hover:bg-white/[0.16] hover:text-[var(--pm-text-primary)] disabled:opacity-50 sm:w-auto sm:px-3.5"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingHome ? 'animate-spin' : ''}`} />
+            <span className="hidden sm:inline">Reiniciar inicio</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Pills */}
@@ -4522,6 +4539,81 @@ export const HomeScreen: React.FC = React.memo(() => {
           </button>
         ))}
       </div>
+
+      {/* Prominent Generated Balloon Party Banner for pMusic Recap */}
+      {show('Todo') && (() => {
+        const recapNow = new Date();
+        const recapYear = recapNow.getFullYear();
+        const recapMonth = recapNow.getMonth();
+        const recordedPlaysHint = Math.max(wrappedLocalCount, playHistory.length);
+        const bannerBaseUrl =
+          (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
+        return (
+          <section
+            data-testid="home-recap-banner"
+            className="relative flex min-h-[158px] items-center overflow-hidden rounded-[28px] border border-white/15 bg-[#070709] p-5 shadow-[0_24px_56px_rgba(0,0,0,0.56)] sm:min-h-[176px] sm:p-6"
+          >
+            <img
+              src={`${bannerBaseUrl}pmusic-recap-banner.jpg`}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-95"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070709]/95 via-[#070709]/78 to-[#17092E]/25"
+            />
+            <div className="relative z-10 flex w-full flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+              <div className="min-w-0 max-w-lg">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="pm-recap-display-font rounded-full border border-[#A855F7]/35 bg-[#A855F7]/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white backdrop-blur-md">
+                    Resumen {recapYear}
+                  </span>
+                  {recordedPlaysHint > 0 && (
+                    <span className="rounded-full border border-white/15 bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-white/75 backdrop-blur-md">
+                      {recordedPlaysHint} escuchas
+                    </span>
+                  )}
+                </div>
+                <h2
+                  aria-label={`pMusic Recap ${recapYear}`}
+                  className="mt-2.5 flex flex-wrap items-baseline gap-2.5"
+                >
+                  <PMusicLogo variant="wordmark-only" size={28} color="#FFFFFF" />
+                  <span className="pm-recap-hero-font bg-gradient-to-r from-white via-[#E9D5FF] to-[#38BDF8] bg-clip-text text-[28px] font-extrabold leading-none tracking-tight text-transparent sm:text-[32px]">
+                    Recap
+                  </span>
+                </h2>
+                <p className="mt-1.5 text-[13px] font-medium leading-snug text-white/80">
+                  Tus artistas, canciones, géneros y minutos en historias interactivas.
+                </p>
+              </div>
+
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="home-recap-monthly-btn"
+                  onClick={() =>
+                    void openRecapModal({ mode: 'month', year: recapYear, month: recapMonth })
+                  }
+                  className="pm-pressable rounded-full border border-white/20 bg-black/45 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-md transition-colors hover:bg-white/20"
+                >
+                  Este mes
+                </button>
+                <button
+                  type="button"
+                  data-testid="home-recap-open-btn"
+                  onClick={() => void openRecapModal({ mode: 'year', year: recapYear })}
+                  className="pm-pressable inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-extrabold text-[#070709] shadow-lg transition-transform hover:scale-[1.03] active:scale-95"
+                >
+                  <Play className="h-3.5 w-3.5 fill-current" />
+                  <span>Ver mi Recap</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        );
+      })()}
 
       {isOfflineNetwork && (
         <div className="space-y-4">
