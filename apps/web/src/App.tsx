@@ -60,12 +60,14 @@ import {
   closeDesktopWindow,
   getDesktopMiniPlayerState,
   getRealFullscreen,
+  isDesktopRuntime,
   isDesktopWindowMaximized,
   isElectronDesktopRuntime,
   minimizeDesktopWindow,
   onDesktopMiniPlayerOpenChanged,
   onDesktopWindowMaximizedChanged,
   onRealFullscreenChange,
+  supportsCustomDesktopWindowControls,
   supportsDesktopMiniPlayer,
   toggleDesktopMiniPlayer,
   toggleMaximizeDesktopWindow,
@@ -542,11 +544,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     }))
   );
 
-  const isElectronDesktop = isElectronDesktopRuntime();
+  const isElectronDesktop = isDesktopRuntime();
+  const hasCustomWindowControls = supportsCustomDesktopWindowControls();
   const [isWindowMaximized, setIsWindowMaximized] = useState(false);
 
   useEffect(() => {
-    if (!isElectronDesktop) return;
+    if (!hasCustomWindowControls) return;
     let active = true;
     void isDesktopWindowMaximized().then((m) => {
       if (active) setIsWindowMaximized(Boolean(m));
@@ -556,7 +559,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       active = false;
       unsub();
     };
-  }, [isElectronDesktop]);
+  }, [hasCustomWindowControls]);
   const miniPlayerSupported = supportsDesktopMiniPlayer();
   const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
 
@@ -1405,7 +1408,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     };
     const isOfflineStart = typeof navigator !== 'undefined' && navigator.onLine === false;
     const isJamBoot = Boolean(initialJamCode);
-    const maxCapMs = isTestEnv ? 0 : isJamBoot ? 900 : isOfflineStart ? 400 : 1800;
+    const maxCapMs = isTestEnv ? 0 : isJamBoot ? 400 : isOfflineStart ? 250 : 450;
     const safetyTimer = splashUpdating ? null : setTimeout(dismissSplash, maxCapMs);
     if (!appReady || (!homeFeedReady && !isJamBoot) || splashUpdating) {
       return () => {
@@ -1422,42 +1425,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       };
     }
 
-    const waitImageReady = (img: HTMLImageElement) =>
-      new Promise<void>((resolveImg) => {
-        if (img.complete) {
-          if (typeof img.decode === 'function' && img.naturalWidth > 0) {
-            img.decode().then(() => resolveImg(), () => resolveImg());
-          } else {
-            resolveImg();
-          }
-          return;
-        }
-        const done = () => {
-          img.removeEventListener('load', done);
-          img.removeEventListener('error', done);
-          resolveImg();
-        };
-        img.addEventListener('load', done, { once: true });
-        img.addEventListener('error', done, { once: true });
-      });
-
-    const fontsReady =
-      (document as unknown as { fonts?: { ready?: Promise<unknown> } }).fonts?.ready ??
-      Promise.resolve();
-
     const rafId = requestAnimationFrame(() => {
-      const imgs = Array.from(document.querySelectorAll('img')).slice(0, 6) as HTMLImageElement[];
-      const visualPromise = isOfflineStart
-        ? Promise.resolve()
-        : Promise.race([
-            Promise.all([fontsReady.catch(() => undefined), ...imgs.map(waitImageReady)]).then(
-              () => undefined
-            ),
-            new Promise<void>((resolveCap) => setTimeout(resolveCap, 120)),
-          ]);
-      void visualPromise.then(() => {
-        dismissSplash();
-      });
+      dismissSplash();
     });
 
     return () => {
@@ -2006,9 +1975,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       {!isMobileViewport && (
         <header
           data-testid="desktop-top-header"
-          className={`pm-canvas pm-drag-region relative z-30 flex h-12 w-full shrink-0 items-center justify-between gap-2 px-3 ${
-            nowPlayingOpen ? 'pm-behind-nowplaying' : ''
-          }`}
+          className={`pm-canvas pm-drag-region relative z-30 flex h-12 w-full shrink-0 items-center justify-between gap-2 pl-3 ${
+            isElectronDesktop && !hasCustomWindowControls && !isRealFullscreen
+              ? 'pr-[148px]'
+              : 'pr-3'
+          } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
         >
           <div className="pm-no-drag relative z-20 flex shrink-0 items-center gap-1.5">
             <button
@@ -2134,7 +2105,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               </button>
             )}
 
-            {isElectronDesktop && !isRealFullscreen && (
+            {hasCustomWindowControls && !isRealFullscreen && (
               <div
                 data-testid="desktop-window-controls"
                 className="pm-no-drag ml-1.5 flex items-center gap-1 border-l border-white/[0.08] pl-2"

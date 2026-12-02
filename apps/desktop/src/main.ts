@@ -644,7 +644,7 @@ function updateTaskbarThumbar(isPlaying: boolean): void {
 }
 
 async function createMainWindow(): Promise<void> {
-  await startLoopbackProxyServer();
+  const portPromise = startLoopbackProxyServer();
 
   const iconCandidates = [
     join(__dirname, '../dist/icon.ico'),
@@ -723,8 +723,9 @@ async function createMainWindow(): Promise<void> {
     }
   };
   mainWindow.once('ready-to-show', showMainWindowOnceReady);
-  setTimeout(showMainWindowOnceReady, 600);
+  setTimeout(showMainWindowOnceReady, 180);
 
+  await portPromise;
   const devUrl = process.env.PMUSIC_DEV_URL;
   if (devUrl) {
     await mainWindow.loadURL(devUrl);
@@ -735,7 +736,9 @@ async function createMainWindow(): Promise<void> {
   lastThumbarPlaying = false;
   lastWindowTitle = '';
   updateTaskbarThumbar(false);
-  initSystemTray(windowIconPath);
+  setImmediate(() => {
+    initSystemTray(windowIconPath);
+  });
 
   mainWindow.on('close', (event) => {
     if (!isQuitting && process.platform === 'win32' && readDesktopTrayPrefs().minimizeToTrayOnClose) {
@@ -1635,21 +1638,23 @@ void app.whenReady().then(async () => {
   if (pendingAuthCallbackUrl) {
     dispatchAuthCallbackUrl(pendingAuthCallbackUrl);
   }
-  discordRpc.start();
+  setImmediate(() => {
+    discordRpc.start();
 
-  try {
-    globalShortcut.register('MediaPlayPause', () => sendMediaAction({ type: 'toggle' }));
-    globalShortcut.register('MediaNextTrack', () => sendMediaAction({ type: 'nexttrack' }));
-    globalShortcut.register('MediaPreviousTrack', () => sendMediaAction({ type: 'previoustrack' }));
-    globalShortcut.register('CommandOrControl+Shift+M', () => toggleMiniPlayerWindow());
-    globalShortcut.register('CommandOrControl+Shift+L', () => {
-      if (miniPlayerWindow && !miniPlayerWindow.isDestroyed() && miniPlayerMode === 'subtitle') {
-        setMiniPlayerClickThroughState(!miniPlayerClickThrough);
-      }
-    });
-  } catch {
-    // Ignore global shortcut registration failures in headless CI
-  }
+    try {
+      globalShortcut.register('MediaPlayPause', () => sendMediaAction({ type: 'toggle' }));
+      globalShortcut.register('MediaNextTrack', () => sendMediaAction({ type: 'nexttrack' }));
+      globalShortcut.register('MediaPreviousTrack', () => sendMediaAction({ type: 'previoustrack' }));
+      globalShortcut.register('CommandOrControl+Shift+M', () => toggleMiniPlayerWindow());
+      globalShortcut.register('CommandOrControl+Shift+L', () => {
+        if (miniPlayerWindow && !miniPlayerWindow.isDestroyed() && miniPlayerMode === 'subtitle') {
+          setMiniPlayerClickThroughState(!miniPlayerClickThrough);
+        }
+      });
+    } catch {
+      // Ignore global shortcut registration failures in headless CI
+    }
+  });
 });
 
 app.on('before-quit', () => {

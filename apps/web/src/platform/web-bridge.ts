@@ -143,10 +143,40 @@ function createElectronVaultPreferencesStorage(
   };
 }
 
+interface TauriInternalsBridge {
+  invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+}
+
+function getTauriInvoke(): TauriInternalsBridge['invoke'] | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { __TAURI_INTERNALS__?: TauriInternalsBridge };
+  return typeof win.__TAURI_INTERNALS__?.invoke === 'function'
+    ? win.__TAURI_INTERNALS__.invoke.bind(win.__TAURI_INTERNALS__)
+    : null;
+}
+
+export function isTauriDesktopRuntime(): boolean {
+  return Boolean(getTauriInvoke());
+}
+
 export function isElectronDesktopRuntime(): boolean {
   if (typeof window === 'undefined') return false;
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   return win.pmusicDesktop?.runtime === 'electron';
+}
+
+export function isDesktopRuntime(): boolean {
+  return isElectronDesktopRuntime() || isTauriDesktopRuntime();
+}
+
+export function supportsCustomDesktopWindowControls(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (isTauriDesktopRuntime()) return true;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  return (
+    win.pmusicDesktop?.runtime === 'electron' &&
+    typeof win.pmusicDesktop?.minimizeWindow === 'function'
+  );
 }
 
 export async function setDesktopTitleBarOverlay(opts: {
@@ -184,6 +214,15 @@ export async function setDesktopTrayPrefs(patch: {
 
 export async function openExternalUrl(url: string): Promise<void> {
   if (typeof window === 'undefined' || !/^https?:\/\//i.test(url)) return;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    try {
+      await tauriInvoke('open_external_url', { url });
+      return;
+    } catch {
+      // fall through to window.open
+    }
+  }
   const win = window as unknown as {
     pmusicDesktop?: ElectronDesktopWindowBridge;
     PMusicNative?: { openExternalUrl?: (u: string) => void };
@@ -391,24 +430,42 @@ export function onDesktopMiniPlayerOpenChanged(cb: (open: boolean) => void): Uns
 
 export async function minimizeDesktopWindow(): Promise<void> {
   if (typeof window === 'undefined') return;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    await tauriInvoke('window_minimize').catch(() => undefined);
+    return;
+  }
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   await win.pmusicDesktop?.minimizeWindow?.();
 }
 
 export async function toggleMaximizeDesktopWindow(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return Boolean(await tauriInvoke<boolean>('window_toggle_maximize').catch(() => false));
+  }
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   return (await win.pmusicDesktop?.toggleMaximizeWindow?.()) ?? false;
 }
 
 export async function closeDesktopWindow(): Promise<void> {
   if (typeof window === 'undefined') return;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    await tauriInvoke('window_close').catch(() => undefined);
+    return;
+  }
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   await win.pmusicDesktop?.closeWindow?.();
 }
 
 export async function isDesktopWindowMaximized(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return Boolean(await tauriInvoke<boolean>('window_is_maximized').catch(() => false));
+  }
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
   return (await win.pmusicDesktop?.isWindowMaximized?.()) ?? false;
 }

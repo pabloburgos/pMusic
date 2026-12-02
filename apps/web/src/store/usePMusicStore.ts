@@ -5291,12 +5291,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (initialized) return;
     initialized = true;
 
-    // 1. Run ALL local storage, audio init, offline catalog & local session restore in parallel
+    const liveStartup = isLiveRuntime();
+    const restoreAuthPromise = syncEngine.restoreSession({ deferSync: true });
+
+    // 1. Run FAST local storage, audio init & non-blocking session restore on the critical path.
+    // Heavy IDB scans (offline covers / offline blobs) and IPC RPC status run right after first paint in live runtimes.
     const [
       ,
       ,
       ,
-      ,
+      offlineCoversImmediateRes,
       offlineEntriesRes,
       rawRecentRes,
       migratedFlagRes,
@@ -5312,8 +5316,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       libraryStore.hydrate(),
       recommendationEngine.hydrate(),
       audioEngine.init(),
-      hydrateOfflineCoversMemory(),
-      defaultPlatformBridge.offlineStorage.listOfflineIds(),
+      liveStartup ? Promise.resolve(undefined) : hydrateOfflineCoversMemory(),
+      liveStartup ? Promise.resolve([] as OfflineAudioEntry[]) : defaultPlatformBridge.offlineStorage.listOfflineIds(),
       defaultPlatformBridge.preferencesStorage.getItem(RECENT_SEARCH_ITEMS_STORAGE_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(HOME_HISTORY_MIGRATION_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(USER_PREFS_STORAGE_KEY),
@@ -5323,15 +5327,26 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       defaultPlatformBridge.preferencesStorage.getItem(CACHED_PROFILE_STORAGE_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(CACHED_SHARED_PLAYLISTS_KEY),
       defaultPlatformBridge.preferencesStorage.getItem(CACHED_FRIENDS_STORAGE_KEY),
-      defaultPlatformBridge.getDiscordRpcStatus?.() ?? Promise.resolve(undefined),
+      liveStartup
+        ? Promise.resolve(undefined)
+        : (defaultPlatformBridge.getDiscordRpcStatus?.() ?? Promise.resolve(undefined)),
       syncEngine.listSavedAccounts(),
-      syncEngine.restoreSession({ deferSync: true }),
+      liveStartup
+        ? Promise.race<SyncAuthState | null>([
+            restoreAuthPromise,
+            new Promise<null>((resolve) => setTimeout(() => resolve(null), 180)),
+          ])
+        : restoreAuthPromise,
     ]);
+    void offlineCoversImmediateRes;
 
-    const restoredAuth: SyncAuthState =
-      restoredAuthRes.status === 'fulfilled'
-        ? restoredAuthRes.value
-        : { userId: null, email: null, connected: false };
+    let restoredAuthDeferred = false;
+    let restoredAuth: SyncAuthState = { userId: null, email: null, connected: false };
+    if (restoredAuthRes.status === 'fulfilled' && restoredAuthRes.value !== null) {
+      restoredAuth = restoredAuthRes.value;
+    } else if (restoredAuthRes.status === 'fulfilled' && restoredAuthRes.value === null) {
+      restoredAuthDeferred = true;
+    }
 
     let ranV3Migration = false;
     try {
@@ -5775,8 +5790,89 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
     }
 
-    // 3. Fire single non-blocking Realtime connection
+    // 3. Fire single non-blocking Realtime connection & deferred background hydrations in live runtimes
     void syncEngine.connectRealtime().catch(() => {});
+
+    if (liveStartup) {
+      void Promise.allSettled([
+        hydrateOfflineCoversMemory(),
+        defaultPlatformBridge.offlineStorage.listOfflineIds(),
+        defaultPlatformBridge.getDiscordRpcStatus?.() ?? Promise.resolve(undefined),
+      ]).then(([, bgOfflineRes, bgRpcRes]) => {
+        const bgEntries = bgOfflineRes.status === 'fulfilled' ? bgOfflineRes.value : [];
+        const bgDownloads: Record<string, OfflineDownloadStatus> = {};
+        for (const e of bgEntries) bgDownloads[e.trackId] = 'downloaded';
+        const bgRpc = bgRpcRes.status === 'fulfilled' ? bgRpcRes.value : undefined;
+        set((prev) => ({
+          ...(bgEntries.length > 0
+            ? {
+                offlineEntries: bgEntries,
+                offlineDownloads: { ...prev.offlineDownloads, ...bgDownloads },
+              }
+            : {}),
+          ...(bgRpc ? { discordRpcStatus: bgRpc } : {}),
+        }));
+      });
+
+      if (restoredAuthDeferred) {
+        void restoreAuthPromise
+          .then(async (lateAuth) => {
+            if (!lateAuth?.connected) return;
+            const lateProfile = parseCachedForOwner<UserProfile>(
+              rawCachedProfileRes.status === 'fulfilled' ? rawCachedProfileRes.value : null,
+              lateAuth.userId
+            );
+            const lateShared =
+              parseCachedForOwner<SharedPlaylistRecord[]>(
+                rawCachedSharedRes.status === 'fulfilled' ? rawCachedSharedRes.value : null,
+                lateAuth.userId
+              ) ?? [];
+            const lateFriends =
+              parseCachedForOwner<FriendRecord[]>(
+                rawCachedFriendsRes.status === 'fulfilled' ? rawCachedFriendsRes.value : null,
+                lateAuth.userId
+              ) ?? [];
+            set((prev) => ({
+              authState: lateAuth,
+              userProfile: prev.userProfile ?? lateProfile,
+              needsProfileSetup: !prev.userProfile && !lateProfile,
+              ...(lateShared.length > 0 && prev.sharedPlaylists.length === 0
+                ? { sharedPlaylists: lateShared }
+                : {}),
+              ...(lateFriends.length > 0 && prev.friends.length === 0
+                ? { friends: lateFriends }
+                : {}),
+            }));
+            await Promise.allSettled([
+              syncEngine.syncNow().then(() => {
+                syncUserLibraryContextToEngine();
+                set({
+                  playlists: getOrderedPlaylists().map((pl) => ({
+                    ...pl,
+                    tracks: pl.tracks.map(canonicalizeTrackArtists),
+                  })),
+                  likedTracks: libraryStore.getLikedTracks().map((l) => ({
+                    ...l,
+                    track: canonicalizeTrackArtists(l.track),
+                  })),
+                  playHistory: libraryStore.getPlayHistory().map((h) => ({
+                    ...h,
+                    track: canonicalizeTrackArtists(h.track),
+                  })),
+                });
+              }),
+              syncEngine.getProfile?.().then((prof) => {
+                if (prof) {
+                  set({ userProfile: prof, needsProfileSetup: false });
+                  void writeCachedProfile(prof.userId, prof);
+                }
+              }),
+              get().hydrateSocialAndSubscribe(),
+            ]);
+          })
+          .catch(() => {});
+      }
+    }
 
     const canonicalizeShelves = (rawShelves: HomeEditorialShelf[]) =>
       rawShelves.map((sh) => ({
@@ -6061,11 +6157,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
     const syncWorkPromise = runCloudAndShelfSync();
     if (isLiveRuntime() && isOnline) {
-      const budgetMs = hasWarmHome ? (hasWarmAccount && hasFreshHomeCache ? 200 : 400) : 1600;
-      await Promise.race([
-        syncWorkPromise,
-        new Promise<void>((resolve) => setTimeout(resolve, budgetMs)),
-      ]);
+      if (!hasWarmHome) {
+        await Promise.race([
+          syncWorkPromise,
+          new Promise<void>((resolve) => setTimeout(resolve, hasWarmAccount && hasFreshHomeCache ? 180 : 320)),
+        ]);
+      }
       void syncWorkPromise.then(() => {
         if (!get().homeFeedReady) {
           set({ homeFeedReady: true });
