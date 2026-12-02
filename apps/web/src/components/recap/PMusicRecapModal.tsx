@@ -27,6 +27,7 @@ import { triggerHaptic } from '../../utils/haptics.ts';
 import { PMusicLogo } from '../PMusicLogo.tsx';
 import { shareOrSaveRecapCard } from './recap-card-export.ts';
 import { RecapMagicCanvas } from './RecapMagicCanvas.tsx';
+import { RecapOrganicRibbon, RecapSpaceDescentWorld } from './RecapSpaceDescentWorld.tsx';
 
 interface ChapterMeta {
   label: string;
@@ -193,48 +194,69 @@ const SmallThumb: React.FC<{
 };
 
 /**
- * Generates a continuous smooth winding S-curve Bezier path across a 1000-wide
- * SVG coordinate space so the glowing light ribbon gracefully snakes around
- * every milestone down the page.
+ * Zero-re-render 60-120fps rolling number counter driven by requestAnimationFrame.
+ * Updates textContent directly on the span ref so React never re-renders mid-scroll.
  */
-function buildWindingRibbon(count: number, sectionH: number): {
-  d: string;
-  totalH: number;
-  nodes: Array<{ x: number; y: number }>;
-} {
-  const totalH = Math.max(sectionH, count * sectionH);
-  const nodes: Array<{ x: number; y: number }> = [];
-  for (let i = 0; i < count; i++) {
-    const y = i * sectionH + sectionH * 0.5;
-    let x = 500;
-    if (i === 0 || i === count - 1) {
-      x = 500;
-    } else if (i % 2 === 1) {
-      x = 760; // curves to right side
-    } else {
-      x = 240; // curves to left side
+const CountUp: React.FC<{
+  value: number;
+  active: boolean;
+  reducedMotion: boolean;
+  durationMs?: number;
+  suffix?: string;
+}> = ({ value, active, reducedMotion, durationMs = 1100, suffix = '' }) => {
+  const spanRef = useRef<HTMLSpanElement | null>(null);
+  const animatedRef = useRef(false);
+
+  useEffect(() => {
+    const el = spanRef.current;
+    if (!el) return;
+    if (reducedMotion || value <= 0) {
+      el.textContent = `${value.toLocaleString('es-ES')}${suffix}`;
+      animatedRef.current = true;
+      return;
     }
-    nodes.push({ x, y });
-  }
+    if (!active) {
+      if (!animatedRef.current) {
+        el.textContent = `0${suffix}`;
+      }
+      return;
+    }
+    if (animatedRef.current) {
+      el.textContent = `${value.toLocaleString('es-ES')}${suffix}`;
+      return;
+    }
+    animatedRef.current = true;
+    const start = performance.now();
+    let rafId = 0;
+    const step = (now: number) => {
+      const t = clamp((now - start) / durationMs, 0, 1);
+      // Ease-out expo for punchy deceleration
+      const eased = t >= 1 ? 1 : 1 - Math.pow(2, -10 * t);
+      const current = Math.round(value * eased);
+      if (spanRef.current) {
+        spanRef.current.textContent = `${current.toLocaleString('es-ES')}${suffix}`;
+      }
+      if (t < 1) {
+        rafId = window.requestAnimationFrame(step);
+      }
+    };
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [value, active, reducedMotion, durationMs, suffix]);
 
-  if (nodes.length === 0) return { d: '', totalH, nodes };
-
-  // Start gracefully near the top center above Intro
-  let d = `M 500 ${Math.max(40, nodes[0]!.y - sectionH * 0.34)} L ${nodes[0]!.x} ${nodes[0]!.y}`;
-  for (let i = 1; i < nodes.length; i++) {
-    const prev = nodes[i - 1]!;
-    const curr = nodes[i]!;
-    const midY = (prev.y + curr.y) / 2;
-    d += ` C ${prev.x} ${midY}, ${curr.x} ${midY}, ${curr.x} ${curr.y}`;
-  }
-  return { d, totalH, nodes };
-}
+  return (
+    <span ref={spanRef}>
+      {reducedMotion ? `${value.toLocaleString('es-ES')}${suffix}` : `0${suffix}`}
+    </span>
+  );
+};
 
 interface MilestoneProps {
   slideId: RecapSlideId;
   summary: RecapSummary;
   slideCount: number;
   index: number;
+  visible: boolean;
   isDesktop: boolean;
   reducedMotion: boolean;
   playlistSavedState: 'idle' | 'saving' | 'saved';
@@ -249,6 +271,7 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
   summary,
   slideCount,
   index,
+  visible,
   isDesktop,
   reducedMotion,
   playlistSavedState,
@@ -258,7 +281,12 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
   onJumpToIndex,
 }) => {
   const meta = CHAPTER_META[slideId];
-  // On desktop, alternate sides opposite the winding glowing ribbon!
+  const isShown = visible || reducedMotion;
+  const shownAttr = isShown ? 'true' : 'false';
+  const delayStyle = (ms: number): React.CSSProperties | undefined =>
+    reducedMotion ? undefined : { transitionDelay: `${ms}ms` };
+
+  // On desktop, alternate sides opposite the organic glowing ribbon!
   const alignRight = isDesktop && index > 0 && index < slideCount - 1 && index % 2 === 0;
   const sideContainerClass = isDesktop
     ? alignRight
@@ -273,12 +301,20 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
         data-testid="recap-slide-intro"
         className="mx-auto flex w-full max-w-4xl flex-col items-center px-6 text-center"
       >
-        <span className="mb-5 text-xs font-bold uppercase tracking-[0.3em] text-white/60">
+        <span
+          data-visible={shownAttr}
+          style={delayStyle(40)}
+          className="pm-recap-reveal mb-5 text-xs font-bold uppercase tracking-[0.3em] text-white/60"
+        >
           {summary.periodLabel}
           {summary.startedFromLabel ? ` · ${summary.startedFromLabel}` : ''}
         </span>
 
-        <div className="flex flex-col items-center gap-2 lg:flex-row lg:items-baseline lg:gap-5">
+        <div
+          data-visible={shownAttr}
+          style={delayStyle(100)}
+          className="pm-recap-reveal-pop flex flex-col items-center gap-2 lg:flex-row lg:items-baseline lg:gap-5"
+        >
           <PMusicLogo variant="wordmark-only" size={isDesktop ? 66 : 44} color="#FFFFFF" />
           <h1
             style={text3DStyle(meta.glowRgba)}
@@ -290,8 +326,12 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
 
         {summary.hasAnyData ? (
           <>
-            <p className="mt-6 max-w-md text-base font-medium leading-relaxed text-white/75 lg:text-lg">
-              Sigue la línea de luz por tu {summary.periodLabel}.{' '}
+            <p
+              data-visible={shownAttr}
+              style={delayStyle(180)}
+              className="pm-recap-reveal mt-6 max-w-md text-base font-medium leading-relaxed text-white/75 lg:text-lg"
+            >
+              Sigue la línea de luz desde el espacio hasta la Tierra por tu {summary.periodLabel}.{' '}
               <span className="font-bold text-white">
                 {summary.totalPlays.toLocaleString('es-ES')} escuchas reales
               </span>{' '}
@@ -301,7 +341,9 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
             <button
               type="button"
               onClick={() => onJumpToIndex(1)}
-              className="pm-pressable mt-10 inline-flex items-center gap-2.5 rounded-full bg-white px-7 py-3.5 text-sm font-extrabold text-[#09090B] shadow-[0_14px_40px_rgba(192,132,252,0.35)] transition-transform hover:scale-[1.03] active:scale-95"
+              data-visible={shownAttr}
+              style={delayStyle(260)}
+              className="pm-recap-reveal-pop pm-pressable mt-10 inline-flex items-center gap-2.5 rounded-full bg-white px-7 py-3.5 text-sm font-extrabold text-[#09090B] shadow-[0_14px_40px_rgba(192,132,252,0.35)] transition-transform hover:scale-[1.03] active:scale-95"
             >
               <span>Bajar por tu viaje</span>
               <ArrowDown className="h-4 w-4" />
@@ -325,26 +367,49 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
   if (slideId === 'minutes') {
     return (
       <div data-testid="recap-slide-minutes" className={`${sideContainerClass} px-6`}>
-        <p className="text-xs font-bold uppercase tracking-[0.26em]" style={{ color: meta.accent }}>
+        <p
+          data-visible={shownAttr}
+          style={{ color: meta.accent, ...delayStyle(40) }}
+          className="pm-recap-reveal text-xs font-bold uppercase tracking-[0.26em]"
+        >
           0{index + 1} · Tiempo en tu mundo
         </p>
         <div
-          style={text3DStyle(meta.glowRgba)}
-          className="pm-recap-hero-font mt-3 text-[86px] font-extrabold leading-[0.88] tracking-tight text-white sm:text-[104px] lg:text-[146px]"
+          data-visible={shownAttr}
+          style={{ ...text3DStyle(meta.glowRgba), ...delayStyle(100) }}
+          className="pm-recap-reveal-pop pm-recap-hero-font mt-3 text-[86px] font-extrabold leading-[0.88] tracking-tight text-white sm:text-[104px] lg:text-[146px]"
         >
-          {summary.totalMinutes.toLocaleString('es-ES')}
+          <CountUp value={summary.totalMinutes} active={isShown} reducedMotion={reducedMotion} />
         </div>
-        <p className="pm-recap-hero-font mt-1 text-3xl font-extrabold text-white/85 lg:text-5xl">
+        <p
+          data-visible={shownAttr}
+          style={delayStyle(180)}
+          className="pm-recap-reveal pm-recap-hero-font mt-1 text-3xl font-extrabold text-white/85 lg:text-5xl"
+        >
           minutos escuchados
         </p>
-        <p className="mt-5 max-w-lg text-base font-medium leading-relaxed text-white/75 lg:text-lg">
+        <p
+          data-visible={shownAttr}
+          style={delayStyle(240)}
+          className="pm-recap-reveal mt-5 max-w-lg text-base font-medium leading-relaxed text-white/75 lg:text-lg"
+        >
           {summary.minutesComparison}.
         </p>
 
-        <div className="mt-7 flex flex-wrap items-center gap-8 border-t border-white/15 pt-5">
+        <div
+          data-visible={shownAttr}
+          style={delayStyle(320)}
+          className="pm-recap-reveal mt-7 flex flex-wrap items-center gap-8 border-t border-white/15 pt-5"
+        >
           <div>
             <div className="pm-recap-hero-font text-3xl font-extrabold text-white">
-              {summary.totalHours.toLocaleString('es-ES')} h
+              <CountUp
+                value={summary.totalHours}
+                active={isShown}
+                reducedMotion={reducedMotion}
+                durationMs={950}
+                suffix=" h"
+              />
             </div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
               Horas
@@ -355,7 +420,12 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
               className="pm-recap-hero-font text-3xl font-extrabold"
               style={{ color: meta.accent }}
             >
-              {summary.totalPlays.toLocaleString('es-ES')}
+              <CountUp
+                value={summary.totalPlays}
+                active={isShown}
+                reducedMotion={reducedMotion}
+                durationMs={1050}
+              />
             </div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
               Escuchas
@@ -363,7 +433,13 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
           </div>
           <div>
             <div className="pm-recap-hero-font text-3xl font-extrabold text-white">
-              {Math.max(1, summary.longestStreakDays)} d
+              <CountUp
+                value={Math.max(1, summary.longestStreakDays)}
+                active={isShown}
+                reducedMotion={reducedMotion}
+                durationMs={850}
+                suffix=" d"
+              />
             </div>
             <div className="text-[11px] font-semibold uppercase tracking-wider text-white/50">
               Mejor racha
@@ -379,12 +455,17 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
     const maxMin = Math.max(1, summary.topGenres[0]?.minutes ?? 1);
     return (
       <div data-testid="recap-slide-genres" className={`${sideContainerClass} px-6`}>
-        <p className="text-xs font-bold uppercase tracking-[0.26em]" style={{ color: meta.accent }}>
+        <p
+          data-visible={shownAttr}
+          style={{ color: meta.accent, ...delayStyle(40) }}
+          className="pm-recap-reveal text-xs font-bold uppercase tracking-[0.26em]"
+        >
           0{index + 1} · Tu atmósfera sonora
         </p>
         <h2
-          style={text3DStyle(meta.glowRgba)}
-          className="pm-recap-hero-font mt-3 break-words text-[48px] font-extrabold leading-[0.98] tracking-tight text-white lg:text-[76px]"
+          data-visible={shownAttr}
+          style={{ ...text3DStyle(meta.glowRgba), ...delayStyle(100) }}
+          className="pm-recap-reveal-pop pm-recap-hero-font mt-3 break-words text-[48px] font-extrabold leading-[0.98] tracking-tight text-white lg:text-[76px]"
         >
           {summary.topGenres[0]?.genre}
         </h2>
@@ -393,7 +474,12 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
           {summary.topGenres.slice(0, 5).map((g, idx) => {
             const pct = Math.max(14, Math.round((g.minutes / maxMin) * 100));
             return (
-              <div key={g.genre} className="space-y-1.5">
+              <div
+                key={g.genre}
+                data-visible={shownAttr}
+                style={delayStyle(160 + idx * 80)}
+                className="pm-recap-reveal-left space-y-1.5"
+              >
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="truncate text-sm font-bold text-white lg:text-base">
                     <span className="mr-2.5 font-mono text-xs text-white/40">0{idx + 1}</span>
@@ -405,9 +491,10 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
                 </div>
                 <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
                   <div
-                    className="h-full rounded-full"
+                    className="pm-recap-bar-fill h-full rounded-full"
                     style={{
-                      width: `${pct}%`,
+                      width: isShown ? `${pct}%` : '0%',
+                      transitionDelay: reducedMotion ? undefined : `${220 + idx * 90}ms`,
                       backgroundColor: idx === 0 ? meta.accent : 'rgba(255,255,255,0.72)',
                       boxShadow: idx === 0 ? `0 0 18px ${meta.glowRgba}` : undefined,
                     }}
@@ -429,37 +516,61 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
         data-testid="recap-slide-top-track"
         className={`${sideContainerClass} flex flex-col items-center gap-8 px-6 text-center lg:flex-row lg:items-center lg:text-left`}
       >
-        <Cover3D
-          src={top1.thumbnailUrl}
-          label={top1.title}
-          accent={meta.accent}
-          sizeClass="h-56 w-56 lg:h-72 lg:w-72"
-          round="3xl"
-          defaultTiltY={alignRight ? -12 : 12}
-          reducedMotion={reducedMotion}
-        />
+        <div
+          data-visible={shownAttr}
+          style={delayStyle(80)}
+          className="pm-recap-reveal-pop shrink-0"
+        >
+          <Cover3D
+            src={top1.thumbnailUrl}
+            label={top1.title}
+            accent={meta.accent}
+            sizeClass="h-56 w-56 lg:h-72 lg:w-72"
+            round="3xl"
+            defaultTiltY={alignRight ? -12 : 12}
+            reducedMotion={reducedMotion}
+          />
+        </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-bold uppercase tracking-[0.26em]" style={{ color: meta.accent }}>
+          <p
+            data-visible={shownAttr}
+            style={{ color: meta.accent, ...delayStyle(120) }}
+            className="pm-recap-reveal text-xs font-bold uppercase tracking-[0.26em]"
+          >
             0{index + 1} · Tu canción #1
           </p>
           <h2
-            style={text3DStyle(meta.glowRgba)}
-            className="pm-recap-hero-font mt-2 line-clamp-2 text-[42px] font-extrabold leading-[1.0] tracking-tight text-white lg:text-[62px]"
+            data-visible={shownAttr}
+            style={{ ...text3DStyle(meta.glowRgba), ...delayStyle(180) }}
+            className="pm-recap-reveal pm-recap-hero-font mt-2 line-clamp-2 text-[42px] font-extrabold leading-[1.0] tracking-tight text-white lg:text-[62px]"
           >
             {top1.title}
           </h2>
-          <p className="mt-2 truncate text-xl font-bold text-white/75 lg:text-2xl">
+          <p
+            data-visible={shownAttr}
+            style={delayStyle(240)}
+            className="pm-recap-reveal mt-2 truncate text-xl font-bold text-white/75 lg:text-2xl"
+          >
             {top1.subtitle}
           </p>
 
-          <div className="mt-5 flex items-center justify-center gap-6 border-t border-white/15 pt-4 lg:justify-start">
+          <div
+            data-visible={shownAttr}
+            style={delayStyle(300)}
+            className="pm-recap-reveal mt-5 flex items-center justify-center gap-6 border-t border-white/15 pt-4 lg:justify-start"
+          >
             <div>
               <span
                 className="pm-recap-hero-font text-3xl font-extrabold lg:text-4xl"
                 style={{ color: meta.accent }}
               >
-                {top1.plays}
+                <CountUp
+                  value={top1.plays}
+                  active={isShown}
+                  reducedMotion={reducedMotion}
+                  durationMs={950}
+                />
               </span>
               <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-white/55">
                 veces
@@ -468,7 +579,12 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
             <div className="h-6 w-px bg-white/15" />
             <div>
               <span className="pm-recap-hero-font text-3xl font-extrabold text-white lg:text-4xl">
-                {top1.minutes}
+                <CountUp
+                  value={top1.minutes}
+                  active={isShown}
+                  reducedMotion={reducedMotion}
+                  durationMs={1000}
+                />
               </span>
               <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-white/55">
                 min
@@ -484,7 +600,11 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
   if (slideId === 'top-tracks') {
     return (
       <div data-testid="recap-slide-top-tracks" className={`${sideContainerClass} px-6`}>
-        <div className="flex flex-wrap items-end justify-between gap-4">
+        <div
+          data-visible={shownAttr}
+          style={delayStyle(40)}
+          className="pm-recap-reveal flex flex-wrap items-end justify-between gap-4"
+        >
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.26em]" style={{ color: meta.accent }}>
               0{index + 1} · En bucle
@@ -522,7 +642,12 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
 
         <div className="mt-6 divide-y divide-white/10">
           {summary.topTracks.slice(0, 5).map((t, idx) => (
-            <div key={t.key} className="flex items-center gap-3.5 py-3 lg:py-3.5">
+            <div
+              key={t.key}
+              data-visible={shownAttr}
+              style={delayStyle(130 + idx * 75)}
+              className="pm-recap-reveal-left flex items-center gap-3.5 py-3 lg:py-3.5"
+            >
               <span
                 className="pm-recap-hero-font w-7 shrink-0 text-xl font-extrabold lg:text-2xl"
                 style={{ color: idx === 0 ? meta.accent : 'rgba(255,255,255,0.42)' }}
@@ -550,39 +675,63 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
         data-testid="recap-slide-top-artist"
         className={`${sideContainerClass} flex flex-col items-center gap-8 px-6 text-center lg:flex-row lg:items-center lg:text-left`}
       >
-        <Cover3D
-          src={artist1.thumbnailUrl}
-          label={artist1.title}
-          accent={meta.accent}
-          sizeClass="h-52 w-52 lg:h-68 lg:w-68"
-          round="full"
-          defaultTiltY={alignRight ? -10 : 10}
-          reducedMotion={reducedMotion}
-        />
+        <div
+          data-visible={shownAttr}
+          style={delayStyle(80)}
+          className="pm-recap-reveal-pop shrink-0"
+        >
+          <Cover3D
+            src={artist1.thumbnailUrl}
+            label={artist1.title}
+            accent={meta.accent}
+            sizeClass="h-52 w-52 lg:h-68 lg:w-68"
+            round="full"
+            defaultTiltY={alignRight ? -10 : 10}
+            reducedMotion={reducedMotion}
+          />
+        </div>
 
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-bold uppercase tracking-[0.26em]" style={{ color: meta.accent }}>
+          <p
+            data-visible={shownAttr}
+            style={{ color: meta.accent, ...delayStyle(120) }}
+            className="pm-recap-reveal text-xs font-bold uppercase tracking-[0.26em]"
+          >
             0{index + 1} · Tu artista #1
           </p>
           <h2
-            style={text3DStyle(meta.glowRgba)}
-            className="pm-recap-hero-font mt-2 line-clamp-2 text-[44px] font-extrabold leading-[0.98] tracking-tight text-white lg:text-[68px]"
+            data-visible={shownAttr}
+            style={{ ...text3DStyle(meta.glowRgba), ...delayStyle(180) }}
+            className="pm-recap-reveal pm-recap-hero-font mt-2 line-clamp-2 text-[44px] font-extrabold leading-[0.98] tracking-tight text-white lg:text-[68px]"
           >
             {artist1.title}
           </h2>
           {artist1.topTrackTitle && (
-            <p className="mt-2 truncate text-sm font-semibold text-white/65 lg:text-base">
+            <p
+              data-visible={shownAttr}
+              style={delayStyle(240)}
+              className="pm-recap-reveal mt-2 truncate text-sm font-semibold text-white/65 lg:text-base"
+            >
               Tema favorito: <span className="text-white">{artist1.topTrackTitle}</span>
             </p>
           )}
 
-          <div className="mt-5 flex items-center justify-center gap-6 border-t border-white/15 pt-4 lg:justify-start">
+          <div
+            data-visible={shownAttr}
+            style={delayStyle(300)}
+            className="pm-recap-reveal mt-5 flex items-center justify-center gap-6 border-t border-white/15 pt-4 lg:justify-start"
+          >
             <div>
               <span
                 className="pm-recap-hero-font text-3xl font-extrabold lg:text-4xl"
                 style={{ color: meta.accent }}
               >
-                {artist1.minutes}
+                <CountUp
+                  value={artist1.minutes}
+                  active={isShown}
+                  reducedMotion={reducedMotion}
+                  durationMs={1000}
+                />
               </span>
               <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-white/55">
                 min
@@ -591,7 +740,12 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
             <div className="h-6 w-px bg-white/15" />
             <div>
               <span className="pm-recap-hero-font text-3xl font-extrabold text-white lg:text-4xl">
-                {artist1.plays}
+                <CountUp
+                  value={artist1.plays}
+                  active={isShown}
+                  reducedMotion={reducedMotion}
+                  durationMs={950}
+                />
               </span>
               <span className="ml-2 text-xs font-semibold uppercase tracking-wider text-white/55">
                 escuchas
@@ -607,19 +761,29 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
   if (slideId === 'top-artists') {
     return (
       <div data-testid="recap-slide-top-artists" className={`${sideContainerClass} px-6`}>
-        <p className="text-xs font-bold uppercase tracking-[0.26em]" style={{ color: meta.accent }}>
+        <p
+          data-visible={shownAttr}
+          style={{ color: meta.accent, ...delayStyle(40) }}
+          className="pm-recap-reveal text-xs font-bold uppercase tracking-[0.26em]"
+        >
           0{index + 1} · Tu alineación
         </p>
         <h2
-          style={text3DStyle(meta.glowRgba)}
-          className="pm-recap-hero-font mt-1 text-[42px] font-extrabold leading-[1.02] tracking-tight text-white lg:text-[58px]"
+          data-visible={shownAttr}
+          style={{ ...text3DStyle(meta.glowRgba), ...delayStyle(100) }}
+          className="pm-recap-reveal pm-recap-hero-font mt-1 text-[42px] font-extrabold leading-[1.02] tracking-tight text-white lg:text-[58px]"
         >
           Top 5 artistas
         </h2>
 
         <div className="mt-6 divide-y divide-white/10">
           {summary.topArtists.slice(0, 5).map((a, idx) => (
-            <div key={a.key} className="flex items-center gap-3.5 py-3 lg:py-3.5">
+            <div
+              key={a.key}
+              data-visible={shownAttr}
+              style={delayStyle(140 + idx * 75)}
+              className="pm-recap-reveal-left flex items-center gap-3.5 py-3 lg:py-3.5"
+            >
               <span
                 className="pm-recap-hero-font w-7 shrink-0 text-xl font-extrabold lg:text-2xl"
                 style={{ color: idx === 0 ? meta.accent : 'rgba(255,255,255,0.42)' }}
@@ -647,34 +811,50 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
   if (slideId === 'top-albums') {
     return (
       <div data-testid="recap-slide-top-albums" className={`${sideContainerClass} px-6`}>
-        <p className="text-xs font-bold uppercase tracking-[0.26em]" style={{ color: meta.accent }}>
+        <p
+          data-visible={shownAttr}
+          style={{ color: meta.accent, ...delayStyle(40) }}
+          className="pm-recap-reveal text-xs font-bold uppercase tracking-[0.26em]"
+        >
           0{index + 1} · De principio a fin
         </p>
         <h2
-          style={text3DStyle(meta.glowRgba)}
-          className="pm-recap-hero-font mt-1 text-[40px] font-extrabold leading-[1.02] tracking-tight text-white lg:text-[56px]"
+          data-visible={shownAttr}
+          style={{ ...text3DStyle(meta.glowRgba), ...delayStyle(100) }}
+          className="pm-recap-reveal pm-recap-hero-font mt-1 text-[40px] font-extrabold leading-[1.02] tracking-tight text-white lg:text-[56px]"
         >
           Tus álbumes top
         </h2>
 
         <div className="my-6 flex items-center gap-4">
           {summary.topAlbums.slice(0, 3).map((al, i) => (
-            <Cover3D
+            <div
               key={al.key}
-              src={al.thumbnailUrl}
-              label={al.title}
-              accent={meta.accent}
-              sizeClass="h-24 w-24 lg:h-32 lg:w-32"
-              round="2xl"
-              defaultTiltY={i === 0 ? 10 : i === 2 ? -10 : 0}
-              reducedMotion={reducedMotion}
-            />
+              data-visible={shownAttr}
+              style={delayStyle(150 + i * 95)}
+              className="pm-recap-reveal-pop"
+            >
+              <Cover3D
+                src={al.thumbnailUrl}
+                label={al.title}
+                accent={meta.accent}
+                sizeClass="h-24 w-24 lg:h-32 lg:w-32"
+                round="2xl"
+                defaultTiltY={i === 0 ? 10 : i === 2 ? -10 : 0}
+                reducedMotion={reducedMotion}
+              />
+            </div>
           ))}
         </div>
 
         <div className="divide-y divide-white/10">
           {summary.topAlbums.slice(0, 5).map((al, idx) => (
-            <div key={al.key} className="flex items-center gap-3.5 py-2.5">
+            <div
+              key={al.key}
+              data-visible={shownAttr}
+              style={delayStyle(260 + idx * 70)}
+              className="pm-recap-reveal-left flex items-center gap-3.5 py-2.5"
+            >
               <span
                 className="pm-recap-hero-font w-7 shrink-0 text-xl font-extrabold"
                 style={{ color: idx === 0 ? meta.accent : 'rgba(255,255,255,0.42)' }}
@@ -701,7 +881,11 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
       data-testid="recap-slide-final-card"
       className="mx-auto grid w-full max-w-5xl grid-cols-1 items-center gap-8 px-6 lg:grid-cols-12 lg:gap-12"
     >
-      <div className="flex justify-center lg:col-span-6 lg:justify-end">
+      <div
+        data-visible={shownAttr}
+        style={delayStyle(80)}
+        className="pm-recap-reveal-pop flex justify-center lg:col-span-6 lg:justify-end"
+      >
         <div
           data-testid="recap-final-poster"
           className="relative w-full max-w-[330px] overflow-hidden rounded-[26px] bg-[#09090B] p-5 shadow-[0_36px_90px_rgba(0,0,0,0.82)] ring-1 ring-white/18 lg:max-w-[360px]"
@@ -773,7 +957,11 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
         </div>
       </div>
 
-      <div className="flex flex-col items-center text-center lg:col-span-6 lg:items-start lg:text-left">
+      <div
+        data-visible={shownAttr}
+        style={delayStyle(180)}
+        className="pm-recap-reveal flex flex-col items-center text-center lg:col-span-6 lg:items-start lg:text-left"
+      >
         <p className="hidden text-xs font-bold uppercase tracking-[0.26em] text-[#A3E635] lg:block">
           0{index + 1} · Final del viaje
         </p>
@@ -827,6 +1015,61 @@ const MagicalMilestone: React.FC<MilestoneProps> = ({
         </div>
       </div>
     </div>
+  );
+};
+
+/**
+ * Wraps each milestone in an IntersectionObserver (threshold 0.25) so stats
+ * animate in cleanly as the user descends into each Space-to-Earth biome.
+ */
+const MilestoneSection: React.FC<
+  Omit<MilestoneProps, 'visible'> & {
+    sectionHeight: number;
+    className: string;
+    style?: React.CSSProperties;
+    dataRecapSection?: number;
+  }
+> = ({ sectionHeight: _sectionHeight, className, style, dataRecapSection, ...milestoneProps }) => {
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [revealed, setRevealed] = useState(
+    () => milestoneProps.reducedMotion || milestoneProps.index === 0
+  );
+
+  useEffect(() => {
+    if (milestoneProps.reducedMotion || milestoneProps.index === 0) {
+      setRevealed(true);
+      return;
+    }
+    const el = sectionRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setRevealed(true);
+      return;
+    }
+    const obs = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setRevealed(true);
+            obs.disconnect();
+            break;
+          }
+        }
+      },
+      { threshold: 0.25 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, [milestoneProps.reducedMotion, milestoneProps.index, milestoneProps.slideId]);
+
+  return (
+    <section
+      ref={sectionRef}
+      data-recap-section={dataRecapSection}
+      className={className}
+      style={style}
+    >
+      <MagicalMilestone {...milestoneProps} visible={revealed} />
+    </section>
   );
 };
 
@@ -889,19 +1132,10 @@ const PMusicRecapModalInner: React.FC = () => {
   const mobileScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollRatioRef = useRef(0);
   const topProgressRef = useRef<HTMLDivElement | null>(null);
-  const fogBackRef = useRef<HTMLDivElement | null>(null);
-  const fogMidRef = useRef<HTMLDivElement | null>(null);
-  const glowPathRef = useRef<SVGPathElement | null>(null);
-  const corePathRef = useRef<SVGPathElement | null>(null);
-  const orbGroupRef = useRef<SVGGElement | null>(null);
-  const nodeCircleRefs = useRef<Array<SVGCircleElement | null>>([]);
   const startedAudioPeriodRef = useRef<string>('');
 
-  const SECTION_H = 680; // Logical height per milestone along the continuous winding page
-  const ribbon = useMemo(
-    () => buildWindingRibbon(slides.length, SECTION_H),
-    [slides.length]
-  );
+  const SECTION_H = 680; // Logical height per milestone along the Space-to-Earth descent
+  const totalHeight = Math.max(SECTION_H, slides.length * SECTION_H);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -969,23 +1203,11 @@ const PMusicRecapModalInner: React.FC = () => {
     [isDesktop, slides.length, reducedMotionPref]
   );
 
-  // Desktop 60fps ref-driven glowing light ribbon + volumetric mist parallax loop
+  // Desktop 60-120fps ref-driven damped scroll loop (ZERO setState per scroll frame)
   useEffect(() => {
     if (!wrappedModalOpen || !isDesktop || recapLoading) return;
     const scroller = desktopScrollRef.current;
     if (!scroller) return;
-
-    let pathTotalLen = 0;
-    const measurePath = () => {
-      if (corePathRef.current) {
-        pathTotalLen = corePathRef.current.getTotalLength();
-        if (glowPathRef.current) {
-          glowPathRef.current.style.strokeDasharray = `${pathTotalLen}`;
-        }
-        corePathRef.current.style.strokeDasharray = `${pathTotalLen}`;
-      }
-    };
-    measurePath();
 
     let targetRatio = 0;
     let smoothRatio = 0;
@@ -997,7 +1219,6 @@ const PMusicRecapModalInner: React.FC = () => {
     };
     onScroll();
     scroller.addEventListener('scroll', onScroll, { passive: true });
-    window.addEventListener('resize', measurePath);
 
     let rafId = 0;
     const tick = () => {
@@ -1011,38 +1232,6 @@ const PMusicRecapModalInner: React.FC = () => {
       if (topProgressRef.current) {
         const sx = slides.length <= 1 ? 1 : Math.max(0.03, smoothRatio);
         topProgressRef.current.style.transform = `scaleX(${sx.toFixed(4)})`;
-      }
-
-      // Volumetric 3D mist parallax
-      if (!reducedMotionPref) {
-        if (fogBackRef.current) {
-          fogBackRef.current.style.transform = `translate3d(0, ${(-smoothRatio * 140).toFixed(1)}px, 0)`;
-        }
-        if (fogMidRef.current) {
-          fogMidRef.current.style.transform = `translate3d(${(Math.sin(smoothRatio * Math.PI * 2) * 40).toFixed(1)}px, ${(-smoothRatio * 240).toFixed(1)}px, 0)`;
-        }
-      }
-
-      // Illuminate winding glowing light ribbon & move travelling orb
-      if (pathTotalLen > 0 && corePathRef.current && glowPathRef.current) {
-        const drawProgress = slides.length <= 1 ? 1 : clamp(0.06 + smoothRatio * 0.94, 0, 1);
-        const offset = pathTotalLen * (1 - drawProgress);
-        glowPathRef.current.style.strokeDashoffset = `${offset.toFixed(2)}`;
-        corePathRef.current.style.strokeDashoffset = `${offset.toFixed(2)}`;
-
-        if (orbGroupRef.current) {
-          const pt = corePathRef.current.getPointAtLength(pathTotalLen * drawProgress);
-          orbGroupRef.current.setAttribute('transform', `translate(${pt.x.toFixed(1)}, ${pt.y.toFixed(1)})`);
-        }
-
-        // Light up passed milestone nodes along the path
-        for (let i = 0; i < slides.length; i++) {
-          const circle = nodeCircleRefs.current[i];
-          if (!circle) continue;
-          const threshold = slides.length <= 1 ? 0 : i / Math.max(1, slides.length - 1);
-          const lit = smoothRatio + 0.06 >= threshold;
-          circle.style.opacity = lit ? '1' : '0.25';
-        }
       }
 
       // Only notify React state when crossing into a new milestone (for right nav dots)
@@ -1062,7 +1251,6 @@ const PMusicRecapModalInner: React.FC = () => {
 
     return () => {
       scroller.removeEventListener('scroll', onScroll);
-      window.removeEventListener('resize', measurePath);
       window.cancelAnimationFrame(rafId);
     };
   }, [wrappedModalOpen, isDesktop, recapLoading, slides.length, reducedMotionPref]);
@@ -1209,28 +1397,19 @@ const PMusicRecapModalInner: React.FC = () => {
       aria-modal="true"
       aria-label={`pMusic Recap ${recapSummary?.periodLabel ?? ''}`}
     >
-      {/* Layered Volumetric 3D Atmospheric Fog (GPU translate3d parallax, zero repaints) */}
-      <div
-        ref={fogBackRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed -inset-24 z-0 will-change-transform"
-        style={{
-          background:
-            'radial-gradient(ellipse 65% 48% at 20% 22%, rgba(124,58,237,0.28) 0%, transparent 65%), radial-gradient(ellipse 58% 45% at 84% 68%, rgba(14,165,233,0.22) 0%, transparent 62%)',
-        }}
-      />
-      <div
-        ref={fogMidRef}
-        aria-hidden="true"
-        className="pointer-events-none fixed -inset-24 z-0 will-change-transform"
-        style={{
-          background:
-            'radial-gradient(ellipse 50% 42% at 72% 28%, rgba(232,121,249,0.18) 0%, transparent 62%), radial-gradient(ellipse 52% 44% at 24% 78%, rgba(16,185,129,0.16) 0%, transparent 64%)',
-        }}
+      {/* 60-120fps Space-to-Earth Parallax Descent World (fixed background) */}
+      <RecapSpaceDescentWorld
+        slides={slides}
+        sectionHeight={SECTION_H}
+        scrollRatioRef={scrollRatioRef}
+        reducedMotion={reducedMotionPref}
+        isDesktop={isDesktop}
       />
 
-      {/* 60fps Magical Stardust & Floating Bokeh Motes */}
-      <RecapMagicCanvas reducedMotion={reducedMotionPref} scrollRatioRef={scrollRatioRef} />
+      {/* Subtle Stardust & Floating Bokeh Motes layered for extra depth */}
+      <div className="pointer-events-none fixed inset-0 z-[2] opacity-60">
+        <RecapMagicCanvas reducedMotion={reducedMotionPref} scrollRatioRef={scrollRatioRef} />
+      </div>
 
       {/* Top continuous hairline scroll progress bar */}
       <div className="fixed inset-x-0 top-0 z-50 h-[3px] bg-white/10">
@@ -1331,7 +1510,7 @@ const PMusicRecapModalInner: React.FC = () => {
           </div>
         </div>
       ) : isDesktop ? (
-        /* ── DESKTOP: CONTINUOUS MAGICAL 3D-DEPTH SCROLL WORLD WITH WINDING GLOWING LIGHT PATH ── */
+        /* ── DESKTOP: CONTINUOUS SPACE-TO-EARTH DESCENT WITH ASYMMETRIC ORGANIC RIBBON ── */
         <div
           ref={desktopScrollRef}
           data-testid="recap-desktop-scroll"
@@ -1339,108 +1518,38 @@ const PMusicRecapModalInner: React.FC = () => {
         >
           <div
             className="relative mx-auto w-full max-w-[1440px]"
-            style={{ minHeight: '100vh', height: slides.length <= 1 ? '100vh' : `${ribbon.totalH}px` }}
+            style={{ minHeight: '100vh', height: slides.length <= 1 ? '100vh' : `${totalHeight}px` }}
           >
-            {/* Full-height winding glowing light ribbon behind the milestones */}
+            {/* Asymmetric organic glowing light ribbon spanning the descent */}
             {slides.length > 1 && (
-              <svg
-                data-testid="recap-glowing-ribbon"
-                viewBox={`0 0 1000 ${ribbon.totalH}`}
-                preserveAspectRatio="none"
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 h-full w-full"
-              >
-                <defs>
-                  <linearGradient id="pmRecapRibbonGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="0%" stopColor="#C084FC" />
-                    <stop offset="28%" stopColor="#38BDF8" />
-                    <stop offset="56%" stopColor="#34D399" />
-                    <stop offset="80%" stopColor="#FBBF24" />
-                    <stop offset="100%" stopColor="#A3E635" />
-                  </linearGradient>
-                  <filter id="pmRecapGlowBlur" x="-25%" y="-5%" width="150%" height="110%">
-                    <feGaussianBlur stdDeviation="10" />
-                  </filter>
-                </defs>
-
-                {/* Faint guide path ahead */}
-                <path
-                  d={ribbon.d}
-                  fill="none"
-                  stroke="rgba(255,255,255,0.08)"
-                  strokeWidth="3"
-                  strokeDasharray="6 12"
-                />
-
-                {/* Wide luminous outer aura illuminated as you scroll */}
-                <path
-                  ref={glowPathRef}
-                  d={ribbon.d}
-                  fill="none"
-                  stroke="url(#pmRecapRibbonGrad)"
-                  strokeWidth="16"
-                  strokeLinecap="round"
-                  filter="url(#pmRecapGlowBlur)"
-                  opacity="0.78"
-                />
-
-                {/* Crisp luminous core filament */}
-                <path
-                  ref={corePathRef}
-                  d={ribbon.d}
-                  fill="none"
-                  stroke="url(#pmRecapRibbonGrad)"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                />
-
-                {/* Milestone glowing nodes along the winding path */}
-                {ribbon.nodes.map((pt, i) => (
-                  <circle
-                    key={slides[i] ?? i}
-                    ref={(el) => {
-                      nodeCircleRefs.current[i] = el;
-                    }}
-                    cx={pt.x}
-                    cy={pt.y}
-                    r="8"
-                    fill="#FFFFFF"
-                    stroke={CHAPTER_META[slides[i] ?? 'intro'].accent}
-                    strokeWidth="4"
-                    style={{ opacity: i === 0 ? 1 : 0.25, transition: 'opacity 300ms ease' }}
-                  />
-                ))}
-
-                {/* Travelling radiant light orb riding the curve at your exact scroll position */}
-                <g ref={orbGroupRef} transform={`translate(${ribbon.nodes[0]?.x ?? 500}, ${ribbon.nodes[0]?.y ?? 200})`}>
-                  <circle r="24" fill="rgba(192,132,252,0.34)" filter="url(#pmRecapGlowBlur)" />
-                  <circle r="9" fill="#FFFFFF" />
-                </g>
-              </svg>
+              <RecapOrganicRibbon
+                slides={slides}
+                sectionHeight={SECTION_H}
+                scrollRatioRef={scrollRatioRef}
+                reducedMotion={reducedMotionPref}
+              />
             )}
 
-            {/* Continuous Flowing Milestones */}
+            {/* Continuous Flowing Milestones with IntersectionObserver reveal */}
             {slides.map((id, idx) => (
-              <section
-                key={id}
-                data-recap-section={idx}
+              <MilestoneSection
+                key={`${periodKey}-${id}`}
+                dataRecapSection={idx}
+                sectionHeight={SECTION_H}
                 className="relative z-10 flex w-full items-center justify-center"
                 style={{ height: slides.length <= 1 ? '100vh' : `${SECTION_H}px` }}
-              >
-                <MagicalMilestone
-                  slideId={id}
-                  summary={recapSummary}
-                  slideCount={slides.length}
-                  index={idx}
-                  isDesktop={true}
-                  reducedMotion={reducedMotionPref}
-                  playlistSavedState={playlistSavedState}
-                  exportStatus={exportStatus}
-                  onSaveTopPlaylist={() => void handleSaveTopPlaylist()}
-                  onExportCard={(m) => void handleExportCard(m)}
-                  onJumpToIndex={jumpToChapter}
-                />
-              </section>
+                slideId={id}
+                summary={recapSummary}
+                slideCount={slides.length}
+                index={idx}
+                isDesktop={true}
+                reducedMotion={reducedMotionPref}
+                playlistSavedState={playlistSavedState}
+                exportStatus={exportStatus}
+                onSaveTopPlaylist={() => void handleSaveTopPlaylist()}
+                onExportCard={(m) => void handleExportCard(m)}
+                onJumpToIndex={jumpToChapter}
+              />
             ))}
           </div>
 
@@ -1490,24 +1599,22 @@ const PMusicRecapModalInner: React.FC = () => {
             className="relative z-20 h-[100dvh] w-full snap-y snap-mandatory overflow-y-auto pm-no-scrollbar"
           >
             {slides.map((id, idx) => (
-              <section
-                key={id}
+              <MilestoneSection
+                key={`${periodKey}-${id}`}
+                sectionHeight={SECTION_H}
                 className="relative flex h-[100dvh] w-full snap-start snap-always flex-col items-center justify-center pt-16 pb-10"
-              >
-                <MagicalMilestone
-                  slideId={id}
-                  summary={recapSummary}
-                  slideCount={slides.length}
-                  index={idx}
-                  isDesktop={false}
-                  reducedMotion={reducedMotionPref}
-                  playlistSavedState={playlistSavedState}
-                  exportStatus={exportStatus}
-                  onSaveTopPlaylist={() => void handleSaveTopPlaylist()}
-                  onExportCard={(m) => void handleExportCard(m)}
-                  onJumpToIndex={jumpToChapter}
-                />
-              </section>
+                slideId={id}
+                summary={recapSummary}
+                slideCount={slides.length}
+                index={idx}
+                isDesktop={false}
+                reducedMotion={reducedMotionPref}
+                playlistSavedState={playlistSavedState}
+                exportStatus={exportStatus}
+                onSaveTopPlaylist={() => void handleSaveTopPlaylist()}
+                onExportCard={(m) => void handleExportCard(m)}
+                onJumpToIndex={jumpToChapter}
+              />
             ))}
           </div>
 

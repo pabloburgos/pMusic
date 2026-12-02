@@ -3980,3 +3980,67 @@ html.pm-reduced-motion .pm-heart-liquid-pop {
   animation: pmVolumePop 160ms cubic-bezier(0.22, 1, 0.36, 1) both;
   transform-origin: bottom center;
 }
+
+/* ============================================================================
+   PMUSIC RECAP — SPACE-TO-EARTH DESCENT REVEAL ANIMATIONS
+   GPU-composited transform + opacity only (zero layout thrash, 60-120fps)
+   ============================================================================ */
+.pm-recap-reveal {
+  opacity: 0;
+  transform: translate3d(0, 28px, 0) scale(0.96);
+  transition:
+    opacity 620ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 680ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.pm-recap-reveal[data-visible="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.pm-recap-reveal-left {
+  opacity: 0;
+  transform: translate3d(-26px, 14px, 0) scale(0.97);
+  transition:
+    opacity 540ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 620ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.pm-recap-reveal-left[data-visible="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.pm-recap-reveal-pop {
+  opacity: 0;
+  transform: translate3d(0, 20px, 0) scale(0.86);
+  transition:
+    opacity 580ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 720ms cubic-bezier(0.34, 1.42, 0.64, 1);
+  will-change: opacity, transform;
+}
+
+.pm-recap-reveal-pop[data-visible="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.pm-recap-bar-fill {
+  transition: width 880ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: width;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-recap-reveal,
+  .pm-recap-reveal-left,
+  .pm-recap-reveal-pop {
+    opacity: 1 !important;
+    transform: none !important;
+    transition: none !important;
+  }
+  .pm-recap-bar-fill {
+    transition: none !important;
+  }
+}
