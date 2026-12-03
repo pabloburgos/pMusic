@@ -12,6 +12,9 @@ import { App } from './App.tsx';
 
 if (typeof document !== 'undefined') {
   document.documentElement.classList.add('pm-surface-liquid', 'pm-liquid-glass-all');
+  document.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+  });
 }
 
 const container = document.getElementById('root');

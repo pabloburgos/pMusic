@@ -60,6 +60,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
     openLocalPlaylistDetail,
     openTrackMenu,
     openRecapModal,
+    loadPersonalTopStats,
     showToast,
   } = usePMusicStore(
     useShallow((s) => ({
@@ -94,6 +95,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openTrackMenu: s.openTrackMenu,
       openRecapModal: s.openRecapModal,
+      loadPersonalTopStats: s.loadPersonalTopStats,
       showToast: s.showToast,
     }))
   );
@@ -113,7 +115,16 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
     if (!friendProfilesCache[userId]) {
       void openFriendProfile(userId);
     }
-  }, [userId, friendProfilesCache, openFriendProfile]);
+    if (isOwnProfile) {
+      void loadPersonalTopStats('30d');
+    }
+  }, [
+    userId,
+    isOwnProfile,
+    friendProfilesCache,
+    openFriendProfile,
+    loadPersonalTopStats,
+  ]);
 
   const displayName = isOwnProfile
     ? userProfile?.displayName ||
@@ -159,11 +170,46 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
       return { track, plays: item.plays, minutes: item.minutes };
     });
     if (items.length > 0) return items;
-    return likedTracks.slice(0, 10).map((l) => ({
-      track: l.track,
-      plays: 1,
-      minutes: Math.max(1, Math.round((l.track.durationSec || 180) / 60)),
-    }));
+    if (playHistory.length > 0) {
+      const counts = new Map<string, { track: Track; plays: number; sec: number }>();
+      for (const h of playHistory) {
+        if (!h.track?.id) continue;
+        const prev = counts.get(h.track.id);
+        const durSec = h.track.durationSec || 180;
+        if (prev) {
+          prev.plays += 1;
+          prev.sec += durSec;
+        } else {
+          counts.set(h.track.id, { track: h.track, plays: 1, sec: durSec });
+        }
+      }
+      const histTop = Array.from(counts.values())
+        .sort((a, b) => b.plays - a.plays || b.sec - a.sec)
+        .slice(0, 10)
+        .map((x) => ({
+          track: x.track,
+          plays: x.plays,
+          minutes: Math.max(1, Math.round(x.sec / 60)),
+        }));
+      if (histTop.length > 0) return histTop;
+    }
+    if (likedTracks.length > 0) {
+      return likedTracks.slice(0, 10).map((l) => ({
+        track: l.track,
+        plays: 1,
+        minutes: Math.max(1, Math.round((l.track.durationSec || 180) / 60)),
+      }));
+    }
+    if (currentTrack?.id) {
+      return [
+        {
+          track: currentTrack,
+          plays: 1,
+          minutes: Math.max(1, Math.round((currentTrack.durationSec || 180) / 60)),
+        },
+      ];
+    }
+    return [];
   })();
 
   const ownLocalTopArtists: Array<{

@@ -30,6 +30,8 @@ export interface PlaylistImporterOptions {
   spotifyExtractor?: (parsed: ParsedPlaylistUrl, signal?: AbortSignal) => Promise<SpotifyEmbedExtraction>;
   fetchFn?: typeof fetch;
   apiBaseUrl?: string;
+  getApiBaseUrl?: () => Promise<string> | string;
+  getAuthHeaders?: () => Promise<Record<string, string>> | Record<string, string>;
 }
 
 const SPOTIFY_URI_RE = /^spotify:(playlist|album):([A-Za-z0-9]{10,40})$/i;
@@ -733,12 +735,39 @@ export class PlaylistImporter implements IPlaylistImporter {
   private readonly spotifyExtractor?: (parsed: ParsedPlaylistUrl, signal?: AbortSignal) => Promise<SpotifyEmbedExtraction>;
   private readonly fetchFn: typeof fetch;
   private readonly apiBaseUrl: string;
+  private readonly getApiBaseUrlFn?: () => Promise<string> | string;
+  private readonly getAuthHeadersFn?: () => Promise<Record<string, string>> | Record<string, string>;
 
   public constructor(options: PlaylistImporterOptions) {
     this.musicProvider = options.musicProvider;
     this.spotifyExtractor = options.spotifyExtractor;
     this.fetchFn = options.fetchFn ?? globalThis.fetch.bind(globalThis);
     this.apiBaseUrl = (options.apiBaseUrl ?? '').replace(/\/+$/, '');
+    this.getApiBaseUrlFn = options.getApiBaseUrl;
+    this.getAuthHeadersFn = options.getAuthHeaders;
+  }
+
+  private async resolveApiContext(): Promise<{ baseUrl: string; headers: Record<string, string> }> {
+    let resolvedBase = this.apiBaseUrl;
+    if (this.getApiBaseUrlFn) {
+      try {
+        const dynamicBase = await this.getApiBaseUrlFn();
+        if (typeof dynamicBase === 'string' && dynamicBase.trim()) {
+          resolvedBase = dynamicBase.trim().replace(/\/+$/, '');
+        }
+      } catch {
+        // keep static baseUrl
+      }
+    }
+    let authHeaders: Record<string, string> = {};
+    if (this.getAuthHeadersFn) {
+      try {
+        authHeaders = (await this.getAuthHeadersFn()) ?? {};
+      } catch {
+        authHeaders = {};
+      }
+    }
+    return { baseUrl: resolvedBase, headers: authHeaders };
   }
 
   public parseUrl(rawUrl: string): ParsedPlaylistUrl | null {
@@ -1076,6 +1105,7 @@ export class PlaylistImporter implements IPlaylistImporter {
     parsed: ParsedPlaylistUrl,
     signal?: AbortSignal
   ): Promise<SpotifyEmbedExtraction | null> {
+    const { baseUrl, headers: apiHeaders } = await this.resolveApiContext();
     const proxiedFetch: typeof fetch = (input, init) => {
       const rawTarget = String(input);
       const hdrs = (init?.headers as Record<string, string> | undefined) ?? {};
@@ -1083,17 +1113,21 @@ export class PlaylistImporter implements IPlaylistImporter {
         typeof hdrs.Authorization === 'string' ? hdrs.Authorization : '';
       const method = (init?.method ?? 'GET').toUpperCase();
       const bodyStr = typeof init?.body === 'string' ? init.body : '';
-      const proxyUrl = `${this.apiBaseUrl}/api/radar-proxy?url=${encodeURIComponent(rawTarget)}${
+      const proxyUrl = `${baseUrl}/api/radar-proxy?url=${encodeURIComponent(rawTarget)}${
         authHeader ? `&auth=${encodeURIComponent(authHeader)}` : ''
       }${method === 'POST' && bodyStr ? `&method=POST&body=${encodeURIComponent(bodyStr)}` : ''}`;
-      return this.fetchFn(proxyUrl, { method: 'GET', signal: init?.signal ?? signal });
+      return this.fetchFn(proxyUrl, {
+        method: 'GET',
+        headers: apiHeaders,
+        signal: init?.signal ?? signal,
+      });
     };
 
     try {
       const embedTarget = `https://open.spotify.com/embed/${parsed.kind}/${parsed.id}`;
       const proxyEmbedRes = await this.fetchFn(
-        `${this.apiBaseUrl}/api/radar-proxy?url=${encodeURIComponent(embedTarget)}`,
-        { method: 'GET', signal }
+        `${baseUrl}/api/radar-proxy?url=${encodeURIComponent(embedTarget)}`,
+        { method: 'GET', headers: apiHeaders, signal }
       ).catch(() => null);
       const html = proxyEmbedRes && proxyEmbedRes.ok ? await proxyEmbedRes.text() : '';
       const embedExtracted = html ? parseSpotifyEmbedHtml(html, parsed) : null;
@@ -1134,22 +1168,28 @@ export class PlaylistImporter implements IPlaylistImporter {
       return this.spotifyExtractor(parsed, signal);
     }
 
-    const endpoint = `${this.apiBaseUrl}/api/import/spotify?url=${encodeURIComponent(parsed.canonicalUrl)}&max=50000`;
+    const { baseUrl, headers: apiHeaders } = await this.resolveApiContext();
+    const endpoint = `${baseUrl}/api/import/spotify?url=${encodeURIComponent(parsed.canonicalUrl)}&max=50000`;
     const response = await this.fetchFn(endpoint, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: { Accept: 'application/json', ...apiHeaders },
       signal,
     }).catch(() => null);
 
-    if (!response || response.status === 404) {
+    const contentType = response?.headers?.get?.('content-type')?.toLowerCase() ?? '';
+    const isHtmlFallback = Boolean(
+      response &&
+        response.ok &&
+        contentType.includes('text/html')
+    );
+
+    if (!response || response.status === 404 || isHtmlFallback) {
       const proxied = await this.extractViaRadarProxy(parsed, signal);
       if (proxied && proxied.tracks.length > 0) return proxied;
-      if (!response) {
-        throw new DomainError(
-          'SPOTIFY_EXTRACT_FAILED',
-          'No se pudo extraer la playlist de Spotify.'
-        );
-      }
+      throw new DomainError(
+        'SPOTIFY_EXTRACT_FAILED',
+        'No se pudo conectar con el servidor local para importar de Spotify.'
+      );
     }
 
     if (response.status === 404 || response.status === 403) {
@@ -1166,7 +1206,17 @@ export class PlaylistImporter implements IPlaylistImporter {
       );
     }
 
-    const data = (await response.json()) as SpotifyEmbedExtraction;
+    let data: SpotifyEmbedExtraction;
+    try {
+      data = (await response.json()) as SpotifyEmbedExtraction;
+    } catch {
+      const proxied = await this.extractViaRadarProxy(parsed, signal);
+      if (proxied && proxied.tracks.length > 0) return proxied;
+      throw new DomainError(
+        'SPOTIFY_EXTRACT_FAILED',
+        'El servidor devolvió una respuesta no válida al leer la playlist de Spotify.'
+      );
+    }
     if (
       data &&
       parsed.kind === 'playlist' &&

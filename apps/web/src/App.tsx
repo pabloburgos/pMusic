@@ -2169,7 +2169,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   className="pm-no-drag inline-flex h-7 w-8 items-center justify-center rounded-[9px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-white/[0.11] hover:text-[var(--pm-text-primary)] active:scale-90"
                 >
                   <svg
-                    className="h-[18px] w-[18px]"
+                    className="h-[15px] w-[15px]"
                     viewBox="0 0 24 24"
                     fill="none"
                     shapeRendering="geometricPrecision"
@@ -2178,7 +2178,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     <path
                       d="M5.5 12.25H18.5"
                       stroke="currentColor"
-                      strokeWidth="2.15"
+                      strokeWidth="1.9"
                       strokeLinecap="round"
                     />
                   </svg>
@@ -2195,7 +2195,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 >
                   {isWindowMaximized ? (
                     <svg
-                      className="h-[18px] w-[18px]"
+                      className="h-[15px] w-[15px]"
                       viewBox="0 0 24 24"
                       fill="none"
                       shapeRendering="geometricPrecision"
@@ -2208,20 +2208,20 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         height="11.25"
                         rx="3"
                         stroke="currentColor"
-                        strokeWidth="2.05"
+                        strokeWidth="1.85"
                         strokeLinejoin="round"
                       />
                       <path
                         d="M8.5 7.75V6.5C8.5 5.12 9.62 4 11 4H17.25C18.63 4 19.75 5.12 19.75 6.5V12.75C19.75 14.13 18.63 15.25 17.25 15.25H15.75"
                         stroke="currentColor"
-                        strokeWidth="2.05"
+                        strokeWidth="1.85"
                         strokeLinecap="round"
                         strokeLinejoin="round"
                       />
                     </svg>
                   ) : (
                     <svg
-                      className="h-[18px] w-[18px]"
+                      className="h-[15px] w-[15px]"
                       viewBox="0 0 24 24"
                       fill="none"
                       shapeRendering="geometricPrecision"
@@ -2234,7 +2234,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         height="14"
                         rx="3.5"
                         stroke="currentColor"
-                        strokeWidth="2.05"
+                        strokeWidth="1.85"
                         strokeLinejoin="round"
                       />
                     </svg>
@@ -2249,7 +2249,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   className="pm-no-drag inline-flex h-7 w-9 items-center justify-center rounded-[9px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-[#E11D48] hover:text-white active:scale-90"
                 >
                   <svg
-                    className="h-[18px] w-[18px]"
+                    className="h-[15px] w-[15px]"
                     viewBox="0 0 24 24"
                     fill="none"
                     shapeRendering="geometricPrecision"
@@ -2258,7 +2258,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     <path
                       d="M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5"
                       stroke="currentColor"
-                      strokeWidth="2.15"
+                      strokeWidth="1.95"
                       strokeLinecap="round"
                       strokeLinejoin="round"
                     />
@@ -3845,14 +3845,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               clearDockHover();
             }
           }}
-          className={`pm-glass-regular fixed z-40 grid select-none items-center gap-1.5 min-[700px]:gap-2 lg:gap-4 overflow-visible ${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
+          className={`pm-glass-regular fixed z-40 grid select-none items-center gap-2 min-[700px]:gap-3 lg:gap-4 overflow-visible ${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
             playerBarStyle === 'floating-island'
               ? 'left-1/2 bottom-2.5 min-[700px]:bottom-3.5 h-[66px] min-[700px]:h-[72px] w-[min(880px,calc(100%-14px))] min-[700px]:w-[min(880px,calc(100%-20px))] -translate-x-1/2 cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] rounded-full px-2.5 min-[700px]:px-5'
               : playerBarStyle === 'minimal-wave'
-                ? 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[68px] min-[700px]:h-[76px] cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[16px] min-[700px]:rounded-[18px] px-2.5 min-[700px]:px-3 lg:px-5'
+                ? 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[68px] min-[700px]:h-[76px] cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(120px,1fr)_minmax(210px,340px)_minmax(112px,auto)] min-[980px]:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[16px] min-[700px]:rounded-[18px] px-2.5 min-[700px]:px-3 lg:px-5'
                 : playerBarStyle === 'ambient-dock'
-                  ? 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[70px] min-[700px]:h-[80px] cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[18px] min-[700px]:rounded-[20px] px-2.5 min-[700px]:px-3 lg:px-5'
-                  : 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[72px] min-[700px]:h-[84px] grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[18px] min-[700px]:rounded-[20px] px-2.5 min-[700px]:px-3 lg:px-5'
+                  ? 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[70px] min-[700px]:h-[80px] cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(120px,1fr)_minmax(210px,340px)_minmax(112px,auto)] min-[980px]:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[18px] min-[700px]:rounded-[20px] px-2.5 min-[700px]:px-3 lg:px-5'
+                  : 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[72px] min-[700px]:h-[84px] grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(120px,1fr)_minmax(210px,340px)_minmax(112px,auto)] min-[980px]:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[18px] min-[700px]:rounded-[20px] px-2.5 min-[700px]:px-3 lg:px-5'
           }`}
         >
           <div
@@ -4324,7 +4324,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           </div>
 
           {/* Center: Symmetrical Clean Transport [Shuffle · Prev · Play · Next · Repeat] + Centered Timeline/Time */}
-          <div className="pointer-events-none relative z-10 flex w-full flex-col items-center justify-center gap-1 justify-self-center">
+          <div className="pointer-events-none relative z-10 flex min-w-0 w-full flex-col items-center justify-center gap-1 justify-self-center">
             <div className="pm-dock-interactive pointer-events-auto inline-flex items-center justify-center gap-1 sm:gap-2 lg:gap-3">
               <button
                 type="button"
@@ -4767,8 +4767,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 )}
               </div>
             ) : (
-            <div className="pm-dock-interactive pm-dock-cluster pointer-events-auto flex items-center gap-0.5 lg:gap-1 rounded-full px-1 lg:px-2 py-1">
-              <span className="hidden min-[700px]:inline-flex">
+            <div className="pm-dock-interactive pm-dock-cluster pointer-events-auto flex shrink-0 items-center gap-0.5 lg:gap-1 rounded-full px-1 lg:px-2 py-1">
+              <span className="hidden min-[980px]:inline-flex">
                 <AudioQualityBadge quality={currentAudioQuality} compact align="right" />
               </span>
               <button
@@ -4793,7 +4793,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 aria-label="Dispositivos conectados (pMusic Connect)"
                 aria-pressed={devicesSheetOpen || Boolean(remoteControlledDeviceId)}
                 onClick={() => setDevicesSheetOpen(!devicesSheetOpen)}
-                className={`pm-pressable hidden h-8 w-8 items-center justify-center gap-1.5 rounded-full text-[11px] font-bold transition-colors min-[700px]:inline-flex xl:w-auto xl:px-2 ${
+                className={`pm-pressable hidden h-8 w-8 items-center justify-center gap-1.5 rounded-full text-[11px] font-bold transition-colors min-[980px]:inline-flex xl:w-auto xl:px-2 ${
                   remoteControlledDeviceId
                     ? 'bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-400/40'
                     : onlineDevices.length > 1
@@ -4816,7 +4816,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   setNowPlayingOpen(true);
                   setNowPlayingTab('Letras');
                 }}
-                className="pm-pressable hidden h-8 w-8 items-center justify-center rounded-full pm-text-secondary transition-colors hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)] min-[700px]:inline-flex"
+                className="pm-pressable hidden h-8 w-8 items-center justify-center rounded-full pm-text-secondary transition-colors hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)] min-[980px]:inline-flex"
               >
                 <Mic2 className="h-3.5 w-3.5" />
               </button>
@@ -4838,7 +4838,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   title="Mini-reproductor flotante (Ctrl+Shift+M)"
                   aria-pressed={miniPlayerOpen}
                   onClick={() => void toggleDesktopMiniPlayer()}
-                  className={`pm-pressable hidden h-8 w-8 items-center justify-center rounded-full transition-colors min-[700px]:inline-flex ${
+                  className={`pm-pressable hidden h-8 w-8 items-center justify-center rounded-full transition-colors min-[980px]:inline-flex ${
                     miniPlayerOpen
                       ? 'bg-white/[0.16] pm-text-primary'
                       : 'pm-text-secondary hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)]'

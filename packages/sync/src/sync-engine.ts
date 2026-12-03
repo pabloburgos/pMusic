@@ -114,6 +114,7 @@ export class SyncEngine implements ISyncEngine {
   private syncPendingAgain = false;
   private realtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
   private signingOut = false;
+  private sessionExpiredOnRestore = false;
 
   private readonly remoteCommandListeners = new Set<(cmd: RemoteCommand) => void>();
   private readonly devicesListeners = new Set<(devices: DevicePresenceState[]) => void>();
@@ -395,7 +396,50 @@ export class SyncEngine implements ISyncEngine {
     }
   }
 
+  public consumeSessionExpiredFlag(): boolean {
+    const expired = this.sessionExpiredOnRestore;
+    this.sessionExpiredOnRestore = false;
+    return expired;
+  }
+
+  private isPermanentAuthError(err: unknown): boolean {
+    if (!err || typeof err !== 'object') {
+      const low = String(err ?? '').toLowerCase();
+      return (
+        low.includes('invalid refresh token') ||
+        low.includes('refresh token not found') ||
+        low.includes('invalid_grant') ||
+        low.includes('session_not_found') ||
+        low.includes('jwt expired') ||
+        low.includes('user_not_found')
+      );
+    }
+    const obj = err as { status?: number; code?: string; message?: string; name?: string };
+    const low = `${obj.code ?? ''} ${obj.message ?? ''}`.toLowerCase();
+    if (
+      low.includes('failed to fetch') ||
+      low.includes('unable to fetch') ||
+      low.includes('load failed') ||
+      low.includes('networkerror') ||
+      low.includes('network request failed')
+    ) {
+      return false;
+    }
+    if (
+      low.includes('invalid refresh token') ||
+      low.includes('refresh token not found') ||
+      low.includes('invalid_grant') ||
+      low.includes('session_not_found') ||
+      low.includes('jwt expired') ||
+      low.includes('user_not_found')
+    ) {
+      return true;
+    }
+    return obj.status === 400 || obj.status === 401;
+  }
+
   public async restoreSession(options?: { deferSync?: boolean }): Promise<SyncAuthState> {
+    this.sessionExpiredOnRestore = false;
     try {
       const savedName = await this.preferencesStorage.getItem('pmusic.sync.deviceName');
       if (savedName && savedName.trim().length > 0) {
@@ -421,10 +465,74 @@ export class SyncEngine implements ISyncEngine {
 
     try {
       const { data } = await this.supabaseBackend.client.auth.getSession();
-      const session = data?.session as
-        | (NonNullable<typeof data.session> & { provider_token?: string | null })
+      let session = data?.session as
+        | (NonNullable<typeof data.session> & { provider_token?: string | null; expires_at?: number })
         | null
         | undefined;
+
+      if (session?.user && !this.isNavigatorOffline()) {
+        const expiresAtMs = typeof session.expires_at === 'number' ? session.expires_at * 1000 : null;
+        if (!session.access_token || (expiresAtMs !== null && expiresAtMs <= Date.now() + 30_000)) {
+          const { data: refreshed, error: refreshErr } =
+            await this.supabaseBackend.client.auth.refreshSession();
+          const refreshedSess = refreshed?.session as
+            | (NonNullable<typeof refreshed.session> & { provider_token?: string | null })
+            | null
+            | undefined;
+          if (refreshedSess?.user && refreshedSess.access_token) {
+            session = refreshedSess;
+          } else if (this.isPermanentAuthError(refreshErr) || (!refreshErr && !refreshedSess?.access_token)) {
+            await this.preferencesStorage.removeItem(LAST_AUTH_STATE_KEY).catch(() => {});
+            await this.supabaseBackend.client.auth.signOut({ scope: 'local' }).catch(() => {});
+            this.sessionExpiredOnRestore = true;
+            this.updateAuthState({
+              userId: null,
+              email: null,
+              connected: false,
+              displayName: null,
+              avatarUrl: null,
+            });
+            return this.getAuthState();
+          }
+        }
+      }
+
+      if (!session?.user && !this.isNavigatorOffline()) {
+        const cached = await this.readCachedOfflineAuth();
+        if (cached?.userId) {
+          const slots = await this.listSavedAccounts();
+          const matchingSlot = slots.find(
+            (s) => s.userId === cached.userId && s.accessToken && s.refreshToken
+          );
+          if (matchingSlot) {
+            try {
+              const { data: setRes, error: setErr } =
+                await this.supabaseBackend.client.auth.setSession({
+                  access_token: matchingSlot.accessToken,
+                  refresh_token: matchingSlot.refreshToken,
+                });
+              if (!setErr && setRes?.session?.user) {
+                session = setRes.session as typeof session;
+              }
+            } catch {
+              // ignore and fall through to expired-session cleanup below
+            }
+          }
+          if (!session?.user) {
+            await this.preferencesStorage.removeItem(LAST_AUTH_STATE_KEY).catch(() => {});
+            this.sessionExpiredOnRestore = true;
+            this.updateAuthState({
+              userId: null,
+              email: null,
+              connected: false,
+              displayName: null,
+              avatarUrl: null,
+            });
+            return this.getAuthState();
+          }
+        }
+      }
+
       if (session?.user) {
         if (typeof session.provider_token === 'string' && session.provider_token.trim()) {
           void this.setGoogleProviderToken(session.provider_token);
@@ -438,7 +546,11 @@ export class SyncEngine implements ISyncEngine {
         }
       } else {
         const cached = await this.readCachedOfflineAuth();
-        if (cached?.userId && (this.isNavigatorOffline() || this.libraryStore.getOwnerUserId() === cached.userId)) {
+        if (
+          cached?.userId &&
+          this.isNavigatorOffline() &&
+          (this.isNavigatorOffline() || this.libraryStore.getOwnerUserId() === cached.userId)
+        ) {
           await this.ensureLocalLibraryOwner(cached.userId);
           this.updateAuthState(cached);
         }
@@ -1562,6 +1674,34 @@ export class SyncEngine implements ISyncEngine {
     }
     const client = this.supabaseBackend.client;
     const userId = this.authState.userId;
+
+    if (!this.isNavigatorOffline()) {
+      try {
+        const { data: sessData } = await client.auth.getSession();
+        const curSess = sessData?.session as
+          | (NonNullable<typeof sessData.session> & { expires_at?: number })
+          | null
+          | undefined;
+        const expiresAtMs = typeof curSess?.expires_at === 'number' ? curSess.expires_at * 1000 : null;
+        if (!curSess?.access_token || (expiresAtMs !== null && expiresAtMs <= Date.now() + 15_000)) {
+          const { data: refData, error: refErr } = await client.auth.refreshSession();
+          if (!refData?.session?.access_token && (!refErr || this.isPermanentAuthError(refErr))) {
+            await this.preferencesStorage.removeItem(LAST_AUTH_STATE_KEY).catch(() => {});
+            this.sessionExpiredOnRestore = true;
+            this.updateAuthState({
+              userId: null,
+              email: null,
+              connected: false,
+              displayName: null,
+              avatarUrl: null,
+            });
+            return;
+          }
+        }
+      } catch {
+        // Proceed cleanly on transient errors
+      }
+    }
 
     await this.ensureLocalLibraryOwner(userId);
     await this.libraryStore.ensureUuidPlaylistIds();

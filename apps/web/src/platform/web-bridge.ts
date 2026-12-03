@@ -1114,6 +1114,9 @@ export function createResilientSupabaseFetch(): typeof fetch {
         defaultPlatformBridge.getApiBaseUrl(),
         defaultPlatformBridge.getAuthHeaders(),
       ]);
+      if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
+        throw directErr;
+      }
 
       const mergedHeaders = new Headers();
       if (clonedReq) {

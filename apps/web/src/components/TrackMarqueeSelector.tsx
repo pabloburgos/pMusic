@@ -2,11 +2,28 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 
+export interface SelectableCollectionItem {
+  key: string;
+  kind: 'album' | 'playlist' | 'local_playlist' | 'mix';
+  id: string;
+  title: string;
+  artist?: string;
+  thumbnailUrl?: string;
+  tracks?: Track[];
+}
+
 const visibleTrackRegistry = new Map<string, Track>();
+const visibleCollectionRegistry = new Map<string, SelectableCollectionItem>();
 
 export function registerVisibleTrack(track: Track): void {
   if (track?.id) {
     visibleTrackRegistry.set(track.id, track);
+  }
+}
+
+export function registerVisibleCollection(item: SelectableCollectionItem): void {
+  if (item?.key) {
+    visibleCollectionRegistry.set(item.key, item);
   }
 }
 
@@ -31,11 +48,12 @@ const INTERACTIVE_BLOCK_SELECTOR = [
   '[role="dialog"]',
   '[data-drag-handle="true"]',
   '[data-track-row-id]',
+  '[data-collection-select-key]',
   '[data-no-marquee="true"]',
 ].join(', ');
 
 /**
- * Windows Explorer-style blue marquee drag selection over desktop track lists.
+ * Windows Explorer-style marquee drag selection over desktop track rows and album/playlist cards.
  */
 export const TrackMarqueeSelector: React.FC<TrackMarqueeSelectorProps> = ({ containerRef }) => {
   const [box, setBox] = useState<MarqueeRect | null>(null);
@@ -50,6 +68,7 @@ export const TrackMarqueeSelector: React.FC<TrackMarqueeSelectorProps> = ({ cont
     let startY = 0;
     let additive = false;
     let baseSelection: Track[] = [];
+    let baseCollections: SelectableCollectionItem[] = [];
     let activePlaylistId: string | null = null;
     let lastRaf = 0;
 
@@ -90,7 +109,28 @@ export const TrackMarqueeSelector: React.FC<TrackMarqueeSelectorProps> = ({ cont
         }
       }
 
-      usePMusicStore.getState().setTrackSelectionBatch(matched, activePlaylistId);
+      const cards = container.querySelectorAll<HTMLElement>('[data-collection-select-key]');
+      const matchedCollections: SelectableCollectionItem[] = additive ? [...baseCollections] : [];
+      const seenCols = new Set(matchedCollections.map((c) => c.key));
+
+      for (let i = 0; i < cards.length; i++) {
+        const card = cards[i]!;
+        const r = card.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) continue;
+        const intersects = r.right >= left && r.left <= right && r.bottom >= top && r.top <= bottom;
+        if (!intersects) continue;
+        const key = card.getAttribute('data-collection-select-key');
+        if (!key || seenCols.has(key)) continue;
+        const col = visibleCollectionRegistry.get(key);
+        if (col) {
+          seenCols.add(key);
+          matchedCollections.push(col);
+        }
+      }
+
+      usePMusicStore
+        .getState()
+        .setTrackSelectionBatch(matched, activePlaylistId, matchedCollections);
     };
 
     const onMouseDown = (e: MouseEvent) => {
@@ -101,8 +141,8 @@ export const TrackMarqueeSelector: React.FC<TrackMarqueeSelectorProps> = ({ cont
       if (!target || !container.contains(target)) return;
       if (target.closest(INTERACTIVE_BLOCK_SELECTOR)) return;
 
-      // Require that there are selectable track rows currently visible in this container
-      if (!container.querySelector('[data-track-row-id]')) return;
+      // Require that there are selectable tracks or collections currently visible in this container
+      if (!container.querySelector('[data-track-row-id], [data-collection-select-key]')) return;
 
       const st = usePMusicStore.getState();
       dragging = true;
@@ -111,6 +151,7 @@ export const TrackMarqueeSelector: React.FC<TrackMarqueeSelectorProps> = ({ cont
       startY = e.clientY;
       additive = e.ctrlKey || e.metaKey;
       baseSelection = additive ? st.selectedTrackItems.slice() : [];
+      baseCollections = additive ? st.selectedCollections.slice() : [];
       activePlaylistId =
         st.activeDetailView?.kind === 'local_playlist' ? st.activeDetailView.playlistId : null;
     };
@@ -173,8 +214,13 @@ export const TrackMarqueeSelector: React.FC<TrackMarqueeSelectorProps> = ({ cont
       const target = e.target as HTMLElement | null;
       if (!container || !target || !container.contains(target)) return;
       const st = usePMusicStore.getState();
-      if (st.selectedTrackIds.length === 0) return;
-      if (target.closest('[data-track-row-id]') || target.closest('[data-floating-selection-bar="true"]')) {
+      if (st.selectedTrackIds.length === 0 && st.selectedCollections.length === 0) return;
+      if (
+        target.closest('[data-track-row-id]') ||
+        target.closest('[data-collection-select-key]') ||
+        target.closest('[data-floating-selection-bar="true"]') ||
+        target.closest('[data-testid="multi-select-action-bar"]')
+      ) {
         return;
       }
       if (!target.closest('button, a, input, textarea, select')) {

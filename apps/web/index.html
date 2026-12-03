@@ -43,6 +43,13 @@
       content="https://pmusic-olive.vercel.app/pmusic-discord-cover.png"
     />
     <title>pMusic</title>
+    <script>
+      if (typeof document !== 'undefined') {
+        document.addEventListener('contextmenu', function (e) {
+          e.preventDefault();
+        });
+      }
+    </script>
     <style>
       html, body {
         background-color: #000000;

@@ -79,7 +79,11 @@ import {
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
 import { VirtualizedTrackList } from './VirtualizedTrackList.tsx';
-import { registerVisibleTrack } from './TrackMarqueeSelector.tsx';
+import {
+  registerVisibleCollection,
+  registerVisibleTrack,
+  type SelectableCollectionItem,
+} from './TrackMarqueeSelector.tsx';
 import { FriendProfileView } from './FriendProfileView.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { SwipeableTrackRow } from './SwipeableTrackRow.tsx';
@@ -766,6 +770,7 @@ const CoverCard: React.FC<{
   badge?: string;
   round?: boolean;
   dragTrack?: Track;
+  selectableCollection?: SelectableCollectionItem;
   fullWidth?: boolean;
   onOpen: () => void;
   onPlay?: () => void;
@@ -777,15 +782,27 @@ const CoverCard: React.FC<{
   badge,
   round,
   dragTrack,
+  selectableCollection,
   fullWidth,
   onOpen,
   onPlay,
 }) => {
   const openTrackMenu = usePMusicStore((s) => s.openTrackMenu);
+  if (dragTrack) registerVisibleTrack(dragTrack);
+  if (selectableCollection) registerVisibleCollection(selectableCollection);
+  const isCardSelected = usePMusicStore(
+    (s) =>
+      (dragTrack ? s.selectedTrackIds.includes(dragTrack.id) : false) ||
+      (selectableCollection
+        ? s.selectedCollections.some((c) => c.key === selectableCollection.key)
+        : false)
+  );
 
   return (
     <article
       data-surface="content"
+      data-track-row-id={dragTrack?.id}
+      data-collection-select-key={selectableCollection?.key}
       draggable={Boolean(dragTrack)}
       onDragStart={(e) => {
         if (dragTrack) setDraggedTrack(e, dragTrack);
@@ -799,8 +816,8 @@ const CoverCard: React.FC<{
         openTrackMenu(dragTrack, e.clientX, e.clientY);
       }}
       className={`pm-cover-card pm-card-lift pm-surface-card group rounded-[14px] p-2 sm:rounded-[12px] sm:p-2.5 ${
-        fullWidth ? 'w-full' : 'w-[136px] shrink-0 snap-start sm:w-[158px] md:w-[174px]'
-      }`}
+        isCardSelected ? 'ring-2 ring-white/85 bg-white/[0.12]' : ''
+      } ${fullWidth ? 'w-full' : 'w-[136px] shrink-0 snap-start sm:w-[158px] md:w-[174px]'}`}
     >
       <div className="relative">
         <button
@@ -840,6 +857,11 @@ const CoverCard: React.FC<{
         {badge && (
           <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/60 backdrop-blur-md px-2 py-0.5 text-[10px] font-bold tracking-wider text-white">
             {badge}
+          </span>
+        )}
+        {isCardSelected && (
+          <span className="pointer-events-none absolute top-2 right-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#070709] shadow-lg">
+            <Check className="h-3.5 w-3.5 stroke-[3]" />
           </span>
         )}
         {onPlay && (
@@ -2255,6 +2277,14 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         al.year ? `${al.year} · ${al.releaseKind}` : al.releaseKind
                       }
                       badge={al.releaseKind}
+                      selectableCollection={{
+                        key: `album:${al.id}`,
+                        kind: 'album',
+                        id: al.id,
+                        title: al.title,
+                        artist: al.artists?.[0]?.name ?? artist.name,
+                        thumbnailUrl: al.thumbnailUrl,
+                      }}
                       fullWidth
                       onOpen={() =>
                         void openAlbumDetail(al.id, {
@@ -2287,6 +2317,14 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         al.year ? `${al.year} · ${al.releaseKind}` : al.releaseKind
                       }
                       badge={al.releaseKind}
+                      selectableCollection={{
+                        key: `album:${al.id}`,
+                        kind: 'album',
+                        id: al.id,
+                        title: al.title,
+                        artist: al.artists?.[0]?.name ?? artist.name,
+                        thumbnailUrl: al.thumbnailUrl,
+                      }}
                       onOpen={() =>
                         void openAlbumDetail(al.id, {
                           title: al.title,
@@ -4946,6 +4984,14 @@ export const HomeScreen: React.FC = React.memo(() => {
                 image={resolvedThumb}
                 title={pl.name}
                 subtitle={`Playlist · ${pl.tracks.length} temas`}
+                selectableCollection={{
+                  key: `local_playlist:${pl.id}`,
+                  kind: 'local_playlist',
+                  id: pl.id,
+                  title: pl.name,
+                  thumbnailUrl: resolvedThumb,
+                  tracks: pl.tracks,
+                }}
                 onOpen={() => openLocalPlaylistDetail(pl.id)}
                 onPlay={() => {
                   if (pl.tracks.length > 0) {
@@ -4999,6 +5045,15 @@ export const HomeScreen: React.FC = React.memo(() => {
               title={mix.title}
               subtitle={mix.subtitle}
               badge={mix.badge}
+              selectableCollection={{
+                key: `mix:${mix.id}`,
+                kind: 'mix',
+                id: mix.id,
+                title: mix.title,
+                artist: 'pMusic Mixes',
+                thumbnailUrl: mix.coverUrl,
+                tracks: mix.tracks,
+              }}
               onOpen={() => {
                 openEditorialMixDetail(
                   {
@@ -5071,6 +5126,14 @@ export const HomeScreen: React.FC = React.memo(() => {
               key={al.id}
               image={al.thumbnailUrl}
               title={al.title}
+              selectableCollection={{
+                key: `album:${al.id}`,
+                kind: 'album',
+                id: al.id,
+                title: al.title,
+                artist: al.artists?.[0]?.name,
+                thumbnailUrl: al.thumbnailUrl,
+              }}
               subtitleNode={
                 <span>
                   {al.year ? `${al.year} · ` : ''}
@@ -5385,6 +5448,14 @@ export const ExploreScreen: React.FC = React.memo(() => {
               key={`explore-album-${al.id}`}
               image={al.thumbnailUrl}
               title={al.title}
+              selectableCollection={{
+                key: `album:${al.id}`,
+                kind: 'album',
+                id: al.id,
+                title: al.title,
+                artist: al.artists?.[0]?.name,
+                thumbnailUrl: al.thumbnailUrl,
+              }}
               subtitleNode={
                 <span>
                   {al.year ? `${al.year} · ` : ''}
@@ -6295,6 +6366,14 @@ export const SearchScreen: React.FC = React.memo(() => {
                 key={album.id}
                 image={album.thumbnailUrl}
                 title={album.title}
+                selectableCollection={{
+                  key: `album:${album.id}`,
+                  kind: 'album',
+                  id: album.id,
+                  title: album.title,
+                  artist: album.artists?.[0]?.name,
+                  thumbnailUrl: album.thumbnailUrl,
+                }}
                 subtitleNode={
                   <span>
                     {album.year ? `${album.year} · ` : ''}
@@ -6325,6 +6404,14 @@ export const SearchScreen: React.FC = React.memo(() => {
                 image={pl.thumbnailUrl}
                 title={pl.title}
                 subtitle={`${pl.author ?? 'pMusic'} · ${pl.trackCount ?? 0} canciones`}
+                selectableCollection={{
+                  key: `playlist:${pl.id}`,
+                  kind: 'playlist',
+                  id: pl.id,
+                  title: pl.title,
+                  artist: pl.author,
+                  thumbnailUrl: pl.thumbnailUrl,
+                }}
                 onOpen={() =>
                   void openPlaylistDetail(pl.id, {
                     title: pl.title,

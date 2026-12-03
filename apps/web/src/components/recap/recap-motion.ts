@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { useReducedMotion, type Transition, type Variants } from 'framer-motion';
+import { type Transition, type Variants } from 'framer-motion';
 import type { AudioAnalyserData, Track } from '@pmusic/core';
 import type { RecapStorySlideId, RecapSummary } from '../../lib/recap-stats.ts';
 import { usePMusicStore } from '../../store/usePMusicStore.ts';
@@ -307,11 +307,10 @@ function readDomReducedMotionClass(): boolean {
 }
 
 /**
- * Unified reduced-motion hook combining OS `prefers-reduced-motion`,
- * Framer Motion `useReducedMotion()`, store `reducedMotionPref`, and `html.pm-reduced-motion`.
+ * Reduced-motion hook obeying ONLY pMusic's own `reducedMotionPref` setting and `html.pm-reduced-motion`,
+ * intentionally ignoring OS `prefers-reduced-motion` so Recap parallax stays active unless disabled in Ajustes.
  */
 export function useRecapReducedMotion(): boolean {
-  const fmReduced = Boolean(useReducedMotion());
   const storeReduced = usePMusicStore((s) => s.reducedMotionPref);
   const [domReduced, setDomReduced] = useState<boolean>(() => readDomReducedMotionClass());
 
@@ -328,7 +327,7 @@ export function useRecapReducedMotion(): boolean {
     return () => observer.disconnect();
   }, []);
 
-  return fmReduced || storeReduced || domReduced;
+  return storeReduced || domReduced;
 }
 
 type AnalyserSource =
