@@ -45,6 +45,16 @@ struct AppState {
     is_quitting: Arc<AtomicBool>,
     last_maximized: Arc<AtomicBool>,
     pending_auth_callback: Arc<Mutex<Option<String>>>,
+    vault_cache: Arc<Mutex<Option<HashMap<String, String>>>>,
+}
+
+fn show_and_focus_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        let _ = win.eval("window.dispatchEvent(new Event('resize'));");
+    }
 }
 
 fn app_data_file(app: &AppHandle, filename: &str) -> Option<PathBuf> {
@@ -54,21 +64,39 @@ fn app_data_file(app: &AppHandle, filename: &str) -> Option<PathBuf> {
 }
 
 fn read_vault_map(app: &AppHandle) -> HashMap<String, String> {
-    let Some(path) = app_data_file(app, "pmusic-vault.json") else {
-        return HashMap::new();
-    };
-    let Ok(raw) = fs::read_to_string(path) else {
-        return HashMap::new();
-    };
-    serde_json::from_str::<HashMap<String, String>>(&raw).unwrap_or_default()
+    let state = app.state::<AppState>();
+    if let Ok(mut cache) = state.vault_cache.lock() {
+        if let Some(ref map) = *cache {
+            return map.clone();
+        }
+        let loaded = app_data_file(app, "pmusic-vault.json")
+            .and_then(|path| fs::read_to_string(path).ok())
+            .and_then(|raw| serde_json::from_str::<HashMap<String, String>>(&raw).ok())
+            .unwrap_or_default();
+        *cache = Some(loaded.clone());
+        return loaded;
+    }
+    HashMap::new()
 }
 
 fn write_vault_map(app: &AppHandle, map: &HashMap<String, String>) {
+    {
+        let state = app.state::<AppState>();
+        let cache_res = state.vault_cache.lock();
+        if let Ok(mut cache) = cache_res {
+            *cache = Some(map.clone());
+        }
+    }
     let Some(path) = app_data_file(app, "pmusic-vault.json") else {
         return;
     };
     if let Ok(json) = serde_json::to_string(map) {
-        let _ = fs::write(path, json);
+        let tmp_path = path.with_extension("json.tmp");
+        if fs::write(&tmp_path, &json).is_ok() {
+            let _ = fs::rename(&tmp_path, &path);
+        } else {
+            let _ = fs::write(&path, json);
+        }
     }
 }
 
@@ -478,6 +506,7 @@ pub fn run() {
         is_quitting: Arc::new(AtomicBool::new(false)),
         last_maximized: Arc::new(AtomicBool::new(false)),
         pending_auth_callback: Arc::new(Mutex::new(None)),
+        vault_cache: Arc::new(Mutex::new(None)),
     };
 
     let sidecar_for_exit = Arc::clone(&app_state.sidecar_child);
@@ -487,18 +516,14 @@ pub fn run() {
         .manage(app_state)
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_shell::init())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            if let Some(win) = app.get_webview_window("main") {
-                let _ = win.unminimize();
-                let _ = win.show();
-                let _ = win.set_focus();
-            }
+            show_and_focus_main_window(app);
         }))
         .setup(move |app| {
             let handle = app.handle();
             let state = app.state::<AppState>();
             spawn_api_sidecar(handle, &state);
+            show_and_focus_main_window(handle);
 
             if let Ok(open_item) = MenuItem::with_id(app, "open", "Abrir pMusic", true, None::<&str>) {
                 if let Ok(quit_item) =
@@ -513,11 +538,7 @@ pub fn run() {
                                 let quit_flag = Arc::clone(&quitting_for_tray);
                                 move |app, event| match event.id.as_ref() {
                                     "open" => {
-                                        if let Some(win) = app.get_webview_window("main") {
-                                            let _ = win.unminimize();
-                                            let _ = win.show();
-                                            let _ = win.set_focus();
-                                        }
+                                        show_and_focus_main_window(app);
                                     }
                                     "quit" => {
                                         quit_flag.store(true, Ordering::SeqCst);
@@ -533,11 +554,7 @@ pub fn run() {
                                     ..
                                 } = event
                                 {
-                                    if let Some(win) = tray.app_handle().get_webview_window("main") {
-                                        let _ = win.unminimize();
-                                        let _ = win.show();
-                                        let _ = win.set_focus();
-                                    }
+                                    show_and_focus_main_window(tray.app_handle());
                                 }
                             });
                         if let Some(icon) = app.default_window_icon() {

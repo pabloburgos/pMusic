@@ -6446,18 +6446,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             set({ gdriveConnected: true });
           }
           const stNow = get();
-          if (
-            stNow.gdriveFlacEnabled &&
-            stNow.gdriveFolderId &&
-            (tok?.accessToken || stNow.gdriveApiKey)
-          ) {
+          if (stNow.gdriveFlacEnabled && stNow.gdriveFolderId) {
             void get().syncGoogleDriveFlacIndex({ silent: true });
           }
         })
         .catch(() => {});
+    } else if (get().gdriveFlacEnabled && get().gdriveFolderId) {
+      // Fallback: keep UI responsive offline/guest; index loads once network returns
     }
 
-    if (isElectronDesktopRuntime()) {
+    if (isDesktopRuntime()) {
       void getDesktopTrayPrefs()
         .then((prefs) => {
           if (prefs) {
@@ -7442,10 +7440,26 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         currentLyrics: null,
         activeLyricIndex: -1,
         lyricsUserScrolled: false,
-        currentAudioQuality:
-          offlineQualityMapCache[track.id] ??
-          resolvedTrackQualityById.get(track.id) ??
-          standardQualityInfoForPref(resolveEffectiveStreamQuality(currentStreamQualityPref), false),
+        currentAudioQuality: (() => {
+          const offlineMeta = offlineQualityMapCache[track.id];
+          if (offlineMeta) return offlineMeta;
+          const cachedQual = resolvedTrackQualityById.get(track.id);
+          if (cachedQual) return cachedQual;
+          if (
+            !offlineNow &&
+            currentGdriveConfigPref.enabled &&
+            currentGdriveIndex.length > 0 &&
+            (currentStreamQualityPref === 'high' || currentStreamQualityPref === 'auto')
+          ) {
+            const gMatch = matchTrackToDriveFlac(track, currentGdriveIndex);
+            if (gMatch) {
+              const flacInfo = buildDriveFlacQualityInfo(gMatch, false);
+              resolvedTrackQualityById.set(track.id, flacInfo);
+              return flacInfo;
+            }
+          }
+          return standardQualityInfoForPref(resolveEffectiveStreamQuality(currentStreamQualityPref), false);
+        })(),
       });
 
       djPreloadedKey = '';
@@ -11834,11 +11848,24 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         } catch {
           // ignore
         }
+        syncUserLibraryContextToEngine();
         set({
           authState: auth,
           authOnboardingOpen: false,
           authCallbackError: null,
           onlineDevices: syncEngine.getOnlineDevices(),
+          playlists: getOrderedPlaylists().map((pl) => ({
+            ...pl,
+            tracks: pl.tracks.map(canonicalizeTrackArtists),
+          })),
+          likedTracks: libraryStore.getLikedTracks().map((l) => ({
+            ...l,
+            track: canonicalizeTrackArtists(l.track),
+          })),
+          playHistory: libraryStore.getPlayHistory().map((h) => ({
+            ...h,
+            track: canonicalizeTrackArtists(h.track),
+          })),
         });
         get().showToast('Sesión iniciada con Google');
 
@@ -13292,6 +13319,33 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         gdriveSyncing: false,
         gdriveLastError: null,
       });
+
+      // Automatically upgrade the currently playing track to FLAC once index lands (no manual toggle needed)
+      const stAfterIndex = get();
+      const activeTrack = stAfterIndex.currentTrack;
+      if (
+        activeTrack?.id &&
+        merged.length > 0 &&
+        stAfterIndex.gdriveFlacEnabled &&
+        stAfterIndex.offlineDownloads[activeTrack.id] !== 'downloaded' &&
+        (stAfterIndex.streamQuality === 'high' || stAfterIndex.streamQuality === 'auto') &&
+        stAfterIndex.currentAudioQuality?.codec !== 'FLAC' &&
+        isLiveRuntime()
+      ) {
+        const directMatch = matchTrackToDriveFlac(activeTrack, merged);
+        if (directMatch) {
+          const upgradedInfo = buildDriveFlacQualityInfo(directMatch, false);
+          resolvedTrackQualityById.set(activeTrack.id, upgradedInfo);
+          set({ currentAudioQuality: upgradedInfo });
+          const liveSnap = audioEngine.getLivePlaybackSnapshot();
+          const posNow = Number.isFinite(liveSnap.positionSec)
+            ? liveSnap.positionSec
+            : stAfterIndex.positionSec;
+          void audioEngine
+            .reloadCurrentTrackSeamless(activeTrack, posNow, stAfterIndex.isPlaying)
+            .catch(() => {});
+        }
+      }
 
       // Eagerly probe header metadata for the first 12 tracks so Hi-Res badges appear instantly
       const toProbe = merged.filter((e) => !e.audioMeta).slice(0, 12);

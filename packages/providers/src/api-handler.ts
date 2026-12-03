@@ -861,6 +861,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
               }
             }
             const chunkLen = Math.max(0, end - start + 1);
+            setCorsHeaders(res);
             res.statusCode = isPartial ? 206 : 200;
             res.setHeader('Content-Type', cachedDisk.contentType || 'audio/flac');
             res.setHeader('Accept-Ranges', 'bytes');
@@ -882,11 +883,12 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         }
 
         // 2. Resolve signed CDN URL using 10-min redirect cache (avoids 1-2s Drive redirect on seeks)
+        const publicDriveUrl = `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
         const baseDriveUrl =
           accessToken || apiKey
             ? `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?alt=media` +
               (apiKey && !accessToken ? `&key=${encodeURIComponent(apiKey)}` : '')
-            : `https://drive.usercontent.google.com/download?id=${encodeURIComponent(fileId)}&export=download&confirm=t`;
+            : publicDriveUrl;
 
         const ua =
           'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -904,6 +906,27 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           }
           if (reqRange) h.Range = reqRange;
           return h;
+        };
+
+        const resolveDriveVirusConfirmUrl = (html: string, currentUrl: string): string | null => {
+          const formMatch = /<form[^>]*action=["']([^"']+)["'][^>]*>([\s\S]*?)<\/form>/i.exec(html);
+          if (formMatch?.[1]) {
+            const actionUrl = new URL(decodeHtmlSimple(formMatch[1]), currentUrl);
+            const inputRe = /<input[^>]+name=["']([^"']+)["'][^>]*value=["']([^"']*)["'][^>]*>/gi;
+            let inp: RegExpExecArray | null;
+            while ((inp = inputRe.exec(formMatch[2] ?? '')) !== null) {
+              if (inp[1]) actionUrl.searchParams.set(inp[1], decodeHtmlSimple(inp[2] ?? ''));
+            }
+            if (!actionUrl.searchParams.has('confirm')) {
+              actionUrl.searchParams.set('confirm', 't');
+            }
+            return actionUrl.toString();
+          }
+          const confirmHref = /href=["']([^"']*confirm=[^"']+)["']/i.exec(html);
+          if (confirmHref?.[1]) {
+            return new URL(decodeHtmlSimple(confirmHref[1]), currentUrl).toString();
+          }
+          return null;
         };
 
         const ac = new AbortController();
@@ -973,6 +996,11 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
             rangeHeader
           );
           if ((up.status === 401 || up.status === 403 || up.status === 410) && targetUrl !== baseDriveUrl) {
+            try {
+              await up.body?.cancel();
+            } catch {
+              // ignore
+            }
             driveRedirectCache.delete(redirectKey);
             targetUrl = baseDriveUrl;
             up = await fetchFollowingAndCachingRedirect(
@@ -980,6 +1008,32 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
               isHead ? 'HEAD' : 'GET',
               rangeHeader
             );
+          }
+          if ((up.status === 401 || up.status === 403) && targetUrl !== publicDriveUrl) {
+            try {
+              await up.body?.cancel();
+            } catch {
+              // ignore
+            }
+            driveRedirectCache.delete(redirectKey);
+            targetUrl = publicDriveUrl;
+            up = await fetchFollowingAndCachingRedirect(
+              publicDriveUrl,
+              isHead ? 'HEAD' : 'GET',
+              rangeHeader
+            );
+          }
+          const initialType = (up.headers.get('content-type') || '').toLowerCase();
+          if (up.ok && initialType.includes('text/html') && !isHead) {
+            const html = await up.text();
+            const confirmUrl = resolveDriveVirusConfirmUrl(html, targetUrl);
+            if (confirmUrl) {
+              targetUrl = confirmUrl;
+              up = await fetchFollowingAndCachingRedirect(confirmUrl, 'GET', rangeHeader);
+            } else {
+              sendJson(res, 502, { error: 'Google Drive devolvió HTML en lugar de audio FLAC' });
+              return true;
+            }
           }
         } catch (err) {
           if (ac.signal.aborted) return true;
@@ -994,12 +1048,16 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         }
 
         const cTypeRaw = up.headers.get('content-type') || 'audio/flac';
+        if (cTypeRaw.toLowerCase().includes('text/html')) {
+          sendJson(res, 502, { error: 'Google Drive devolvió página HTML en lugar de audio FLAC' });
+          return true;
+        }
         const cType = cTypeRaw.startsWith('application/') ? 'audio/flac' : cTypeRaw;
         const cRange = up.headers.get('content-range');
         const cLen = up.headers.get('content-length');
 
         // Start background full-file cache so subsequent seeks & replays are 0ms from disk
-        const finalCachedUrl = driveRedirectCache.get(redirectKey)?.finalUrl ?? baseDriveUrl;
+        const finalCachedUrl = driveRedirectCache.get(redirectKey)?.finalUrl ?? targetUrl;
         if (!driveCacheInFlight.has(fileId) && !driveDiskCache.has(fileId)) {
           driveCacheInFlight.add(fileId);
           void (async () => {
@@ -1023,7 +1081,8 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
                 headers: buildHeadersForUrl(finalCachedUrl),
                 redirect: 'follow',
               });
-              if (!bgRes.ok || !bgRes.body) return;
+              const bgType = (bgRes.headers.get('content-type') || '').toLowerCase();
+              if (!bgRes.ok || !bgRes.body || bgType.includes('text/html')) return;
               const ws = createWriteStream(tmpPath);
               const bgReader = bgRes.body.getReader();
               let written = 0;
@@ -1077,6 +1136,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           })();
         }
 
+        setCorsHeaders(res);
         res.statusCode = up.status === 206 ? 206 : 200;
         res.setHeader('Content-Type', cType);
         res.setHeader('Accept-Ranges', 'bytes');

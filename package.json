@@ -1,6 +1,6 @@
 {
   "name": "pmusic",
-  "version": "0.34.0",
+  "version": "0.34.1",
   "private": true,
   "type": "module",
   "description": "Cross-platform Liquid Glass music player for Windows, Android, and Web with FLAC Lossless audio, 15-day release radar, pMusic Connect, live Jams, Waze/Android Auto support, and OTA updates.",

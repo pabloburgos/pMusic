@@ -625,9 +625,8 @@ export class SyncEngine implements ISyncEngine {
         if (data.session?.user) {
           this.updateAuthState(this.extractAuthMeta(data.session.user));
           const uid = data.session.user.id;
-          void this.ensureLocalLibraryOwner(uid)
-            .then(() => Promise.allSettled([this.connectRealtime(), this.syncNow()]))
-            .catch(() => {});
+          await this.ensureLocalLibraryOwner(uid);
+          await Promise.allSettled([this.connectRealtime(), this.syncNow()]);
           return this.getAuthState();
         }
       }
@@ -658,9 +657,8 @@ export class SyncEngine implements ISyncEngine {
         if (data.session?.user) {
           this.updateAuthState(this.extractAuthMeta(data.session.user));
           const uid = data.session.user.id;
-          void this.ensureLocalLibraryOwner(uid)
-            .then(() => Promise.allSettled([this.connectRealtime(), this.syncNow()]))
-            .catch(() => {});
+          await this.ensureLocalLibraryOwner(uid);
+          await Promise.allSettled([this.connectRealtime(), this.syncNow()]);
           return this.getAuthState();
         }
       }
