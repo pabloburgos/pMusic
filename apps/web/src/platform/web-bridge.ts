@@ -574,6 +574,28 @@ export async function isDesktopWindowMaximized(): Promise<boolean> {
   return (await win.pmusicDesktop?.isWindowMaximized?.()) ?? false;
 }
 
+export async function launchTauriInstallerAndExit(installerPath: string): Promise<boolean> {
+  if (typeof window === 'undefined' || !installerPath) return false;
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return false;
+  try {
+    return Boolean(await tauriInvoke<boolean>('launch_installer_and_exit', { installerPath }));
+  } catch {
+    return false;
+  }
+}
+
+export function onTauriWindowRestored(cb: () => void): Unsubscribe {
+  if (typeof window === 'undefined') return () => {};
+  const handler = () => cb();
+  window.addEventListener('pmusic:window-restored', handler);
+  window.addEventListener('focus', handler);
+  return () => {
+    window.removeEventListener('pmusic:window-restored', handler);
+    window.removeEventListener('focus', handler);
+  };
+}
+
 export async function readDesktopPrefsFile(): Promise<string | null> {
   if (typeof window === 'undefined') return null;
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
@@ -1044,3 +1066,80 @@ export function createPlatformBridge(): IPlatformBridge {
 }
 
 export const defaultPlatformBridge = createPlatformBridge();
+
+function isResilientFetchNetworkError(err: unknown): boolean {
+  if (err instanceof DOMException && err.name === 'AbortError') return false;
+  if (err instanceof TypeError) return true;
+  const msg = err instanceof Error ? err.message.toLowerCase() : String(err ?? '').toLowerCase();
+  return (
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('load failed') ||
+    msg.includes('network request failed') ||
+    msg.includes('fetch')
+  );
+}
+
+/**
+ * Wrapper resiliente de `fetch` para clientes Supabase:
+ * intenta el fetch directo del WebView/navegador y, si WebView2 bloquea o falla por red/CORS,
+ * reintenta transparentemente por el proxy local `/api/supabase-proxy` del sidecar en escritorio.
+ */
+export function createResilientSupabaseFetch(): typeof fetch {
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const rawUrl =
+      typeof input === 'string'
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    const clonedReq =
+      typeof Request !== 'undefined' && input instanceof Request && !init?.body
+        ? input.clone()
+        : null;
+
+    try {
+      return await fetch(input, init);
+    } catch (directErr) {
+      if (
+        !isDesktopRuntime() ||
+        !isResilientFetchNetworkError(directErr) ||
+        !/^https:\/\/[a-z0-9-]+\.supabase\.co\b/i.test(rawUrl)
+      ) {
+        throw directErr;
+      }
+
+      const [baseUrl, bridgeHeaders] = await Promise.all([
+        defaultPlatformBridge.getApiBaseUrl(),
+        defaultPlatformBridge.getAuthHeaders(),
+      ]);
+
+      const mergedHeaders = new Headers();
+      if (clonedReq) {
+        clonedReq.headers.forEach((v, k) => mergedHeaders.set(k, v));
+      }
+      if (init?.headers) {
+        new Headers(init.headers).forEach((v, k) => mergedHeaders.set(k, v));
+      }
+      for (const [hk, hv] of Object.entries(bridgeHeaders)) {
+        mergedHeaders.set(hk, hv);
+      }
+
+      const method = (init?.method ?? (clonedReq ? clonedReq.method : 'GET')).toUpperCase();
+      let bodyToSend: BodyInit | undefined = init?.body ?? undefined;
+      if (bodyToSend === undefined && clonedReq && method !== 'GET' && method !== 'HEAD') {
+        const buf = await clonedReq.arrayBuffer().catch(() => new ArrayBuffer(0));
+        if (buf.byteLength > 0) bodyToSend = buf;
+      }
+
+      const proxyUrl = `${baseUrl}/api/supabase-proxy?target=${encodeURIComponent(rawUrl)}`;
+      return fetch(proxyUrl, {
+        method,
+        headers: mergedHeaders,
+        body: bodyToSend,
+        signal: init?.signal,
+      });
+    }
+  };
+}

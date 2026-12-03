@@ -9,7 +9,23 @@ import {
   subscribeOfflineCoverSaved,
 } from '../../utils/offline-covers.ts';
 import { upgradeCoverUrlToHd } from '../../utils/image-opt.ts';
-import type { RecapThermalPalette, RecapThermalTone } from './RecapThermalBackdrop.tsx';
+
+export type RecapThermalTone = 'dark' | 'light';
+export type RecapThermalPalette =
+  | 'intro'
+  | 'first-track'
+  | 'minutes'
+  | 'genres'
+  | 'quiz'
+  | 'top-track'
+  | 'top-tracks'
+  | 'top-artist'
+  | 'top-artists'
+  | 'top-albums'
+  | 'timeline-habits'
+  | 'personality'
+  | 'playlist-cta'
+  | 'summary';
 
 export type { RecapStorySlideId };
 export type RecapPrototypeSlideId = 'intro' | 'top-track' | 'final-card';

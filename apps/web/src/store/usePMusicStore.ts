@@ -388,6 +388,7 @@ import {
 import {
   clearDesktopAuthState,
   consumeDesktopPendingAuthCallback,
+  createResilientSupabaseFetch,
   defaultPlatformBridge,
   getDesktopTrayPrefs,
   isDesktopRuntime,
@@ -647,6 +648,7 @@ const syncEngine = new SyncEngine({
   supabaseAnonKey: resolvedSupabaseKey,
   preferencesStorage: defaultPlatformBridge.preferencesStorage,
   libraryStore,
+  customFetch: createResilientSupabaseFetch(),
 });
 
 export function getSyncSupabaseClient() {
@@ -2152,6 +2154,7 @@ export interface PMusicStoreState {
   addTrackToPlaylist: (playlistId: string, track: Track) => Promise<void>;
   removeTrackFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
   removePlaylistDuplicates: (playlistId: string) => Promise<number>;
+  removePlaylistTrackIndices: (playlistId: string, indices: number[]) => Promise<number>;
   reorderPlaylistTrack: (playlistId: string, fromIndex: number, toIndex: number) => Promise<void>;
   likeTrackIfNeeded: (track: Track) => Promise<void>;
   searchTracksForPlaylist: (query: string) => Promise<Track[]>;
@@ -2163,6 +2166,7 @@ export interface PMusicStoreState {
   toggleLike: (track?: Track) => Promise<void>;
   downloadTrackOffline: (track: Track, options?: { silent?: boolean; skipPostScan?: boolean }) => Promise<void>;
   removeOfflineTrack: (trackId: string) => Promise<void>;
+  clearAllOfflineTracks: () => Promise<void>;
   removePlaylistOffline: (playlistId: string) => Promise<void>;
   setWifiOnlyDownloads: (enabled: boolean) => void;
   clearOfflineCache: () => Promise<void>;
@@ -2175,7 +2179,7 @@ export interface PMusicStoreState {
     tracks: Array<{ title: string; artists: string[]; durationSec?: number }>
   ) => Promise<void>;
   cancelPlaylistImport: () => void;
-  saveImportedPlaylistToLibrary: () => Promise<void>;
+  saveImportedPlaylistToLibrary: (selectedIndices?: number[]) => Promise<void>;
 
   // Sync & Connect Actions
   savedAccounts: SavedAccountSlot[];
@@ -2205,7 +2209,7 @@ export interface PMusicStoreState {
   closeRecapModal: () => void;
   enterRecapPreview: (
     track: Track | null,
-    options?: { startSec?: number; silentOnOfflineMiss?: boolean }
+    options?: { startSec?: number; silentOnOfflineMiss?: boolean; crossfade?: boolean }
   ) => Promise<'playing' | 'silent_offline' | 'muted' | 'none'>;
   restorePlaybackAfterRecap: () => Promise<void>;
   setRecapMuted: (muted: boolean) => void;
@@ -10808,7 +10812,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
     let completed = 0;
     let nextIdx = 0;
-    const concurrency = 5;
+    const concurrency = 8;
 
     const worker = async () => {
       while (!activePlaylistDownloadCancelled) {
@@ -11012,6 +11016,24 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         : `${duplicateCount} canciones duplicadas eliminadas`
     );
     return duplicateCount;
+  },
+
+  removePlaylistTrackIndices: async (playlistId, indices) => {
+    const existing = get().playlists.find((p) => p.id === playlistId);
+    if (!existing || indices.length === 0) return 0;
+    const removeSet = new Set(indices.filter((i) => Number.isInteger(i) && i >= 0 && i < existing.tracks.length));
+    if (removeSet.size === 0) return 0;
+    const nextTracks = existing.tracks.filter((_, idx) => !removeSet.has(idx));
+    await libraryStore.replacePlaylistTracks(playlistId, nextTracks);
+    set({ playlists: getOrderedPlaylists() });
+    syncUserLibraryContextToEngine();
+    scheduleLibraryCloudSync();
+    get().showToast(
+      removeSet.size === 1
+        ? '1 canción eliminada de la playlist'
+        : `${removeSet.size} canciones eliminadas de la playlist`
+    );
+    return removeSet.size;
   },
 
   removeTrackFromPlaylist: async (playlistId, trackId) => {
@@ -11408,21 +11430,70 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   removeOfflineTrack: async (trackId) => {
-    await defaultPlatformBridge.offlineStorage.deleteAudio(trackId);
-    await deleteOfflineCover(trackId);
-    const entries = await defaultPlatformBridge.offlineStorage.listOfflineIds();
+    // Instant optimistic removal from UI before background storage deletion completes
     set((prev) => {
       const nextMap = { ...prev.offlineDownloads };
       delete nextMap[trackId];
       const nextMeta = { ...prev.offlineTrackMeta };
       delete nextMeta[trackId];
+      const nextQualityMap = { ...prev.offlineTrackQualityMap };
+      delete nextQualityMap[trackId];
+      offlineQualityMapCache = nextQualityMap;
       writeOfflineTrackMeta(nextMeta);
+      writeOfflineQualityMap(nextQualityMap);
       return {
         offlineDownloads: nextMap,
-        offlineEntries: entries,
+        offlineEntries: prev.offlineEntries.filter((e) => e.trackId !== trackId),
         offlineTrackMeta: nextMeta,
+        offlineTrackQualityMap: nextQualityMap,
       };
     });
+    await Promise.allSettled([
+      defaultPlatformBridge.offlineStorage.deleteAudio(trackId),
+      deleteOfflineCover(trackId),
+    ]);
+  },
+
+  clearAllOfflineTracks: async () => {
+    const st = get();
+    const idSet = new Set<string>([
+      ...st.offlineEntries.map((e) => e.trackId),
+      ...Object.keys(st.offlineDownloads),
+    ]);
+    const ids = Array.from(idSet).filter(Boolean);
+    if (ids.length === 0) return;
+
+    offlineQualityMapCache = {};
+    writeOfflineTrackMeta({});
+    writeOfflineQualityMap({});
+    writeOfflineAutoPlaylistIds([]);
+    set({
+      offlineDownloads: {},
+      offlineEntries: [],
+      offlineTrackMeta: {},
+      offlineTrackQualityMap: {},
+      offlineAutoPlaylistIds: [],
+    });
+    get().showToast(
+      ids.length === 1
+        ? '1 canción descargada eliminada'
+        : `${ids.length} canciones descargadas eliminadas`
+    );
+
+    let nextIdx = 0;
+    const concurrency = Math.min(8, ids.length);
+    await Promise.all(
+      Array.from({ length: concurrency }, async () => {
+        while (nextIdx < ids.length) {
+          const id = ids[nextIdx++];
+          if (!id) continue;
+          await Promise.allSettled([
+            defaultPlatformBridge.offlineStorage.deleteAudio(id),
+            deleteOfflineCover(id),
+          ]);
+        }
+      })
+    );
   },
 
   removePlaylistOffline: async (playlistId) => {
@@ -11588,10 +11659,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
   },
 
-  saveImportedPlaylistToLibrary: async () => {
+  saveImportedPlaylistToLibrary: async (selectedIndices) => {
     const res = get().importResult;
     if (!res) return;
+    const selectedSet = Array.isArray(selectedIndices) ? new Set(selectedIndices) : null;
     const matchedTracks = res.items
+      .filter((_, idx) => (selectedSet ? selectedSet.has(idx) : true))
       .map((item) => item.match)
       .filter((t): t is Track => Boolean(t));
 
@@ -12468,6 +12541,56 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         track,
         ...st.wrappedSoundtrackTracks.filter((t) => t.id !== track.id),
       ];
+      if (
+        options?.crossfade &&
+        st.isRecapPlayback &&
+        st.isPlaying &&
+        st.currentTrack?.id &&
+        st.currentTrack.id !== track.id
+      ) {
+        const startSec = options?.startSec ?? 0;
+        try {
+          await audioEngine.preloadNextDeck(track, startSec);
+          if (get().wrappedModalOpen && get().isRecapPlayback) {
+            const cfPlan: DeckTransitionPlan = {
+              fromTrackId: st.currentTrack.id,
+              toTrackId: track.id,
+              cueInSec: startSec,
+              cueOutSec: 0,
+              transitionDurationSec: 1.8,
+              transitionBars: 2,
+              transitionType: 'eq_swap',
+              tempoNudgeRate: 1.0,
+              echoSubdivision: 0.5,
+              compatibilityScore: 0.85,
+              isPlainCrossfade: true,
+            };
+            await audioEngine.executeTransition(cfPlan, () => {
+              if (get().wrappedModalOpen) {
+                set({
+                  currentTrack: track,
+                  queue: recapQueue,
+                  queueIndex: 0,
+                  isPlaying: true,
+                  positionSec: startSec,
+                });
+              }
+            });
+            if (get().wrappedModalOpen && get().currentTrack?.id !== track.id) {
+              set({
+                currentTrack: track,
+                queue: recapQueue,
+                queueIndex: 0,
+                isPlaying: true,
+                positionSec: startSec,
+              });
+            }
+            return get().recapMuted ? 'muted' : 'playing';
+          }
+        } catch {
+          // Fall back cleanly to direct playback below if deck crossfade cannot run
+        }
+      }
       await st.playTrack(track, recapQueue, options?.startSec ?? 0);
       return get().recapMuted ? 'muted' : 'playing';
     } catch {
@@ -13135,33 +13258,35 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const stNow = get();
     const curTrack = stNow.currentTrack;
     const isOfflineTrack = curTrack?.id && stNow.offlineDownloads[curTrack.id] === 'downloaded';
+    const qualityLabel =
+      quality === 'auto'
+        ? 'Automática'
+        : quality === 'high'
+          ? 'Máxima'
+          : quality === 'medium'
+            ? 'Equilibrada'
+            : 'Ahorro 3G/E';
     if (curTrack?.id && !isOfflineTrack && isLiveRuntime()) {
       const liveSnap = audioEngine.getLivePlaybackSnapshot();
       const posNow = Number.isFinite(liveSnap.positionSec) ? liveSnap.positionSec : stNow.positionSec;
-      const resumePlaying = stNow.isPlaying;
+      // Pause immediately on quality switch so WebAudio never glitches or skips back to a previous track
+      audioEngine.pause();
+      set({ isPlaying: false });
       void audioEngine
-        .reloadCurrentTrackSeamless(curTrack, posNow, resumePlaying)
+        .reloadCurrentTrackSeamless(curTrack, posNow, false)
         .then(() => {
           const updatedQual =
             resolvedTrackQualityById.get(curTrack.id) ??
             standardQualityInfoForPref(resolveEffectiveStreamQuality(quality), false);
           if (get().currentTrack?.id === curTrack.id) {
-            set({ currentAudioQuality: updatedQual });
+            set({ currentAudioQuality: updatedQual, isPlaying: false });
           }
         })
         .catch(() => {});
+      get().showToast(`Calidad cambiada a ${qualityLabel} · En pausa para aplicar el cambio`);
+      return;
     }
-    get().showToast(
-      `Calidad de audio: ${
-        quality === 'auto'
-          ? 'Automática'
-          : quality === 'high'
-            ? 'Máxima'
-            : quality === 'medium'
-              ? 'Equilibrada'
-              : 'Ahorro 3G/E'
-      }`
-    );
+    get().showToast(`Calidad de audio: ${qualityLabel}`);
   },
 
   setDownloadQuality: (quality) => {

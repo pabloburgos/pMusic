@@ -61,7 +61,7 @@ import {
 } from '../services/social-service.ts';
 import { UserAvatar } from './UserAvatar.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
-import { PMusicLogo } from './PMusicLogo.tsx';
+import { Recap2026Logo } from './recap/Recap2026Logo.tsx';
 import {
   formatPlaylistDuration,
   generatePlaylistBannerDataUrl,
@@ -798,8 +798,8 @@ const CoverCard: React.FC<{
         e.preventDefault();
         openTrackMenu(dragTrack, e.clientX, e.clientY);
       }}
-      className={`pm-cover-card pm-card-lift pm-surface-card group rounded-[14px] p-2.5 sm:rounded-[12px] ${
-        fullWidth ? 'w-full' : 'w-[144px] shrink-0 snap-start sm:w-[166px] md:w-[178px]'
+      className={`pm-cover-card pm-card-lift pm-surface-card group rounded-[14px] p-2 sm:rounded-[12px] sm:p-2.5 ${
+        fullWidth ? 'w-full' : 'w-[136px] shrink-0 snap-start sm:w-[158px] md:w-[174px]'
       }`}
     >
       <div className="relative">
@@ -847,7 +847,7 @@ const CoverCard: React.FC<{
             type="button"
             aria-label={`Reproducir ${title}`}
             onClick={onPlay}
-            className="pm-cover-play pm-btn-primary absolute right-2 bottom-2 hidden h-11 w-11 items-center justify-center rounded-full shadow-xl hover:scale-105 sm:flex"
+            className="pm-cover-play pm-btn-primary absolute right-2 bottom-2 hidden h-10 w-10 items-center justify-center rounded-full shadow-xl hover:scale-105 sm:flex sm:h-11 sm:w-11"
           >
             <Play className="h-5 w-5 translate-x-[1px] fill-current" />
           </button>
@@ -857,9 +857,9 @@ const CoverCard: React.FC<{
         <button
           type="button"
           onClick={onOpen}
-          className="pm-text-btn block w-full truncate text-left text-[13.5px] font-semibold leading-[1.2] pm-text-primary hover:underline sm:text-[14px]"
+          className="pm-text-btn block w-full text-left text-[13px] font-semibold leading-[1.24] pm-text-primary hover:underline sm:text-[14px]"
         >
-          <span className={round ? 'block text-center' : ''}>{title}</span>
+          <span className={`line-clamp-2 ${round ? 'text-center' : ''}`}>{title}</span>
         </button>
         {subtitleNode ? (
           <div className="truncate text-[12px] leading-[1.25] pm-text-secondary">
@@ -895,17 +895,17 @@ const CarouselSection: React.FC<{
   };
 
   return (
-    <section className="space-y-3">
-      <div className="flex items-end justify-between gap-3">
-        <div>
-          <h2 className="text-[20px] font-bold tracking-tight pm-text-primary md:text-[22px]">
+    <section className="space-y-2.5 sm:space-y-3">
+      <div className="flex items-end justify-between gap-2 sm:gap-3">
+        <div className="min-w-0">
+          <h2 className="text-[18px] font-bold tracking-tight pm-text-primary sm:text-[20px] md:text-[22px]">
             {title}
           </h2>
           {subtitle && (
-            <p className="text-[12.5px] pm-text-tertiary">{subtitle}</p>
+            <p className="line-clamp-1 text-[11.5px] sm:text-[12.5px] pm-text-tertiary">{subtitle}</p>
           )}
         </div>
-        <div className="hidden items-center gap-1.5 md:flex">
+        <div className="hidden items-center gap-1.5 sm:flex">
           <button
             type="button"
             aria-label={`Desplazar ${title} a la izquierda`}
@@ -927,7 +927,7 @@ const CarouselSection: React.FC<{
 
       <div
         ref={scrollerRef}
-        className="pm-no-scrollbar -mx-4 flex snap-x scroll-pl-4 gap-3.5 overflow-x-auto px-4 py-1.5 sm:mx-0 sm:scroll-pl-1 sm:gap-4 sm:px-1 sm:py-2"
+        className="pm-no-scrollbar -mx-2.5 flex snap-x scroll-pl-2.5 gap-3 overflow-x-auto px-2.5 py-1 sm:mx-0 sm:scroll-pl-1 sm:gap-4 sm:px-1 sm:py-2"
       >
         {children}
       </div>
@@ -1122,6 +1122,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     addTracksToPlaylistBatch,
     addToQueue,
     removePlaylistDuplicates,
+    removePlaylistTrackIndices,
     reorderPlaylistTrack,
     searchTracksForPlaylist,
     dismissPlaylistRecommendation,
@@ -1177,6 +1178,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
       addToQueue: s.addToQueue,
       removePlaylistDuplicates: s.removePlaylistDuplicates,
+      removePlaylistTrackIndices: s.removePlaylistTrackIndices,
       reorderPlaylistTrack: s.reorderPlaylistTrack,
       searchTracksForPlaylist: s.searchTracksForPlaylist,
       dismissPlaylistRecommendation: s.dismissPlaylistRecommendation,
@@ -1212,6 +1214,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const artistDiscoRailRef = useRef<HTMLDivElement | null>(null);
   const [resolvedAppearanceDates, setResolvedAppearanceDates] = useState<Record<string, string>>({});
   const [showAllPopular, setShowAllPopular] = useState(false);
+  const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
+  const [dupRemoveIndices, setDupRemoveIndices] = useState<number[]>([]);
   const heroSectionRef = useRef<HTMLElement | null>(null);
   const [artistStickyVisible, setArtistStickyVisible] = useState(false);
   const [artistHeaderRgb, setArtistHeaderRgb] = useState<RgbTriple | null>(null);
@@ -1439,6 +1443,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     setSessionSkippedIds([]);
     setRecPool([]);
     setHeroMoreMenu(null);
+    setDuplicatesModalOpen(false);
+    setDupRemoveIndices([]);
   }, [activeLocalPlaylistId, activeSharedPlaylistId]);
 
   const openHeroMoreDropdown = (
@@ -4017,14 +4023,33 @@ const activeArtistLatestAppearanceCandidate = (() => {
                       ? 'Hay 1 canción duplicada en esta playlist'
                       : `Hay ${dupInfo.duplicateCount} canciones duplicadas en esta playlist`}
                   </span>
-                  <button
-                    type="button"
-                    data-testid="playlist-clean-duplicates-btn"
-                    onClick={() => void removePlaylistDuplicates(localPl.id)}
-                    className="shrink-0 rounded-full bg-amber-400/20 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-400/30"
-                  >
-                    Limpiar duplicados
-                  </button>
+                  <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="playlist-review-duplicates-btn"
+                      onClick={() => {
+                        const defaultToRemove: number[] = [];
+                        for (const grp of dupInfo.duplicateGroups) {
+                          for (const occ of grp.occurrences) {
+                            if (!occ.isFirst) defaultToRemove.push(occ.index);
+                          }
+                        }
+                        setDupRemoveIndices(defaultToRemove);
+                        setDuplicatesModalOpen(true);
+                      }}
+                      className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-white hover:bg-white/25"
+                    >
+                      Revisar repetidas ({dupInfo.duplicateGroups.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="playlist-clean-duplicates-btn"
+                      onClick={() => void removePlaylistDuplicates(localPl.id)}
+                      className="rounded-full bg-amber-400/25 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-400/35"
+                    >
+                      Quitar todas
+                    </button>
+                  </div>
                 </div>
                 {dupInfo.duplicateGroups.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 text-[11px] text-amber-100/85">
@@ -4039,12 +4064,190 @@ const activeArtistLatestAppearanceCandidate = (() => {
                       </span>
                     ))}
                     {dupInfo.duplicateGroups.length > 6 && (
-                      <span className="inline-flex items-center rounded-full bg-amber-400/10 px-2.5 py-0.5 font-semibold text-amber-200/80">
-                        +{dupInfo.duplicateGroups.length - 6} más
-                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const defaultToRemove: number[] = [];
+                          for (const grp of dupInfo.duplicateGroups) {
+                            for (const occ of grp.occurrences) {
+                              if (!occ.isFirst) defaultToRemove.push(occ.index);
+                            }
+                          }
+                          setDupRemoveIndices(defaultToRemove);
+                          setDuplicatesModalOpen(true);
+                        }}
+                        className="inline-flex items-center rounded-full bg-amber-400/20 px-2.5 py-0.5 font-semibold text-amber-100 underline-offset-2 hover:underline"
+                      >
+                        Ver las {dupInfo.duplicateGroups.length} repetidas…
+                      </button>
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {duplicatesModalOpen && dupInfo.duplicateCount > 0 && (
+              <div className="fixed inset-0 z-[75] flex items-center justify-center p-4">
+                <div
+                  aria-hidden="true"
+                  onClick={() => setDuplicatesModalOpen(false)}
+                  className="pm-spotlight-backdrop absolute inset-0 bg-black/70"
+                />
+                <div
+                  role="dialog"
+                  aria-modal="true"
+                  aria-label="Revisar canciones repetidas"
+                  data-testid="playlist-duplicates-modal"
+                  className="pm-glass-regular pm-modal-pop relative z-10 flex max-h-[84dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[22px] p-5 pm-text-primary"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pm-border pb-3.5">
+                    <div>
+                      <h3 className="text-base font-bold pm-text-primary">
+                        Canciones repetidas en «{localPl.name}»
+                      </h3>
+                      <p className="text-xs pm-text-secondary">
+                        Marca las copias que quieras borrar o quita todas de una vez.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setDuplicatesModalOpen(false)}
+                      className="pm-btn-secondary rounded-full px-3 py-1 text-xs font-semibold"
+                    >
+                      Cerrar
+                    </button>
+                  </div>
+
+                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pb-2">
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const extra: number[] = [];
+                          for (const grp of dupInfo.duplicateGroups) {
+                            for (const occ of grp.occurrences) {
+                              if (!occ.isFirst) extra.push(occ.index);
+                            }
+                          }
+                          setDupRemoveIndices(extra);
+                        }}
+                        className="pm-btn-secondary rounded-full px-3 py-1 text-[11px] font-semibold"
+                      >
+                        Seleccionar copias repetidas
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDupRemoveIndices([])}
+                        className="pm-btn-secondary rounded-full px-3 py-1 text-[11px] font-semibold"
+                      >
+                        Desmarcar todo
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        disabled={dupRemoveIndices.length === 0}
+                        data-testid="dup-delete-selected-btn"
+                        onClick={() => {
+                          const toDelete = [...dupRemoveIndices];
+                          setDuplicatesModalOpen(false);
+                          void removePlaylistTrackIndices(localPl.id, toDelete);
+                        }}
+                        className="pm-btn-primary rounded-full px-3.5 py-1.5 text-xs font-bold disabled:opacity-40"
+                      >
+                        Eliminar seleccionadas ({dupRemoveIndices.length})
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="dup-delete-all-btn"
+                        onClick={() => {
+                          setDuplicatesModalOpen(false);
+                          void removePlaylistDuplicates(localPl.id);
+                        }}
+                        className="rounded-full border border-amber-400/40 bg-amber-400/20 px-3.5 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-400/30"
+                      >
+                        Quitar todas las duplicadas
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mt-1 flex-1 space-y-3 overflow-y-auto pr-1">
+                    {dupInfo.duplicateGroups.map((grp) => (
+                      <div
+                        key={grp.key}
+                        className="rounded-[14px] border pm-border bg-white/[0.04] p-3"
+                      >
+                        <div className="mb-2 flex items-center justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-bold pm-text-primary">
+                              {grp.title}
+                            </div>
+                            <div className="truncate text-[11px] pm-text-secondary">
+                              {grp.artist}
+                            </div>
+                          </div>
+                          <span className="shrink-0 rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
+                            {grp.count} copias
+                          </span>
+                        </div>
+                        <div className="space-y-1">
+                          {grp.occurrences.map((occ) => {
+                            const checked = dupRemoveIndices.includes(occ.index);
+                            return (
+                              <label
+                                key={`${grp.key}-${occ.index}`}
+                                className="flex cursor-pointer items-center justify-between gap-2.5 rounded-[10px] px-2.5 py-1.5 text-xs transition-colors hover:bg-white/[0.06]"
+                              >
+                                <div className="flex min-w-0 items-center gap-2.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={(e) => {
+                                      const on = e.target.checked;
+                                      setDupRemoveIndices((prev) =>
+                                        on
+                                          ? prev.includes(occ.index)
+                                            ? prev
+                                            : [...prev, occ.index]
+                                          : prev.filter((x) => x !== occ.index)
+                                      );
+                                    }}
+                                    className="h-4 w-4 accent-rose-500"
+                                  />
+                                  <span className="tabular-nums w-8 shrink-0 text-[11px] font-semibold pm-text-tertiary">
+                                    #{occ.index + 1}
+                                  </span>
+                                  <span className="truncate font-medium pm-text-primary">
+                                    {occ.track.title}
+                                  </span>
+                                  <span className="hidden truncate text-[11px] pm-text-secondary sm:inline">
+                                    · {occ.track.artists.map((a) => a.name).join(', ')}
+                                  </span>
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <span className="tabular-nums text-[11px] pm-text-tertiary">
+                                    {formatDurationSec(occ.track.durationSec)}
+                                  </span>
+                                  <span
+                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                                      checked
+                                        ? 'bg-rose-500/20 text-rose-300'
+                                        : occ.isFirst
+                                          ? 'bg-emerald-500/20 text-emerald-300'
+                                          : 'bg-white/10 pm-text-secondary'
+                                    }`}
+                                  >
+                                    {checked ? 'Se borra' : occ.isFirst ? 'Original' : 'Se mantiene'}
+                                  </span>
+                                </div>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
             )}
 
@@ -4325,7 +4528,6 @@ export const HomeScreen: React.FC = React.memo(() => {
     offlineTrackMeta,
     offlineDownloads,
     favoriteArtists,
-    wrappedLocalCount,
     playTrack,
     playCollection,
     openAlbumDetail,
@@ -4355,7 +4557,6 @@ export const HomeScreen: React.FC = React.memo(() => {
       offlineTrackMeta: s.offlineTrackMeta,
       offlineDownloads: s.offlineDownloads,
       favoriteArtists: s.favoriteArtists,
-      wrappedLocalCount: s.wrappedLocalCount,
       playTrack: s.playTrack,
       playCollection: s.playCollection,
       openAlbumDetail: s.openAlbumDetail,
@@ -4370,6 +4571,7 @@ export const HomeScreen: React.FC = React.memo(() => {
   );
   const [chip, setChip] = useState<(typeof HOME_CHIPS)[number]>('Todo');
   const [isRefreshingHome, setIsRefreshingHome] = useState(false);
+  const [confirmClearHomeOffline, setConfirmClearHomeOffline] = useState(false);
 
   const listen = homeShelves.find((s) => s.kind === 'listen_again');
   const mixes = homeShelves.find((s) => s.kind === 'mixes_for_you');
@@ -4519,10 +4721,14 @@ export const HomeScreen: React.FC = React.memo(() => {
             data-testid="home-header-recap-btn"
             aria-label="Abrir Tu Recap"
             onClick={() => void openRecapModal({ mode: 'year', year: new Date().getFullYear() })}
-            className="pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#A855F7]/35 bg-[#A855F7]/15 px-3 text-xs font-bold text-white shadow-[0_6px_18px_rgba(168,85,247,0.22)] transition-colors hover:bg-[#A855F7]/25"
+            className="pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-white/14 bg-white/[0.06] px-3 text-xs font-bold text-white transition-colors hover:border-white/28 hover:bg-white/[0.12]"
           >
-            <PMusicLogo variant="mark" size={14} color="#C084FC" />
-            <span>Tu Recap</span>
+            <Recap2026Logo
+              variant="pill"
+              yearLabel={String(new Date().getFullYear())}
+              color="#FFFFFF"
+              accentColor="#D4D4D8"
+            />
           </button>
           <button
             type="button"
@@ -4563,81 +4769,6 @@ export const HomeScreen: React.FC = React.memo(() => {
           </button>
         ))}
       </div>
-
-      {/* Prominent Generated Balloon Party Banner for pMusic Recap */}
-      {show('Todo') && (() => {
-        const recapNow = new Date();
-        const recapYear = recapNow.getFullYear();
-        const recapMonth = recapNow.getMonth();
-        const recordedPlaysHint = Math.max(wrappedLocalCount, playHistory.length);
-        const bannerBaseUrl =
-          (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL ?? './';
-        return (
-          <section
-            data-testid="home-recap-banner"
-            className="relative flex min-h-[158px] items-center overflow-hidden rounded-[28px] border border-white/15 bg-[#070709] p-5 shadow-[0_24px_56px_rgba(0,0,0,0.56)] sm:min-h-[176px] sm:p-6"
-          >
-            <img
-              src={`${bannerBaseUrl}pmusic-recap-banner.jpg`}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full object-cover object-right opacity-95"
-            />
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#070709]/95 via-[#070709]/78 to-[#17092E]/25"
-            />
-            <div className="relative z-10 flex w-full flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
-              <div className="min-w-0 max-w-lg">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="pm-recap-display-font rounded-full border border-[#A855F7]/35 bg-[#A855F7]/20 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-white backdrop-blur-md">
-                    Resumen {recapYear}
-                  </span>
-                  {recordedPlaysHint > 0 && (
-                    <span className="rounded-full border border-white/15 bg-black/45 px-2.5 py-0.5 text-[11px] font-semibold text-white/75 backdrop-blur-md">
-                      {recordedPlaysHint} escuchas
-                    </span>
-                  )}
-                </div>
-                <h2
-                  aria-label={`pMusic Recap ${recapYear}`}
-                  className="mt-2.5 flex flex-wrap items-baseline gap-2.5"
-                >
-                  <PMusicLogo variant="wordmark-only" size={28} color="#FFFFFF" />
-                  <span className="pm-recap-hero-font bg-gradient-to-r from-white via-[#E9D5FF] to-[#38BDF8] bg-clip-text text-[28px] font-extrabold leading-none tracking-tight text-transparent sm:text-[32px]">
-                    Recap
-                  </span>
-                </h2>
-                <p className="mt-1.5 text-[13px] font-medium leading-snug text-white/80">
-                  Tus artistas, canciones, géneros y minutos en historias interactivas.
-                </p>
-              </div>
-
-              <div className="flex shrink-0 flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  data-testid="home-recap-monthly-btn"
-                  onClick={() =>
-                    void openRecapModal({ mode: 'month', year: recapYear, month: recapMonth })
-                  }
-                  className="pm-pressable rounded-full border border-white/20 bg-black/45 px-3.5 py-2 text-xs font-bold text-white backdrop-blur-md transition-colors hover:bg-white/20"
-                >
-                  Este mes
-                </button>
-                <button
-                  type="button"
-                  data-testid="home-recap-open-btn"
-                  onClick={() => void openRecapModal({ mode: 'year', year: recapYear })}
-                  className="pm-pressable inline-flex items-center gap-2 rounded-full bg-white px-4 py-2 text-xs font-extrabold text-[#070709] shadow-lg transition-transform hover:scale-[1.03] active:scale-95"
-                >
-                  <Play className="h-3.5 w-3.5 fill-current" />
-                  <span>Ver mi Recap</span>
-                </button>
-              </div>
-            </div>
-          </section>
-        );
-      })()}
 
       {isOfflineNetwork && (
         <div className="space-y-4">
@@ -4684,14 +4815,37 @@ export const HomeScreen: React.FC = React.memo(() => {
                       Audio guardado en local disponible sin internet
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => void playCollection(offlineTracksList)}
-                    className="pm-btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold"
-                  >
-                    <Play className="h-3.5 w-3.5 fill-current" />
-                    Reproducir descargadas
-                  </button>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => void playCollection(offlineTracksList)}
+                      className="pm-btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold"
+                    >
+                      <Play className="h-3.5 w-3.5 fill-current" />
+                      Reproducir descargadas
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="home-clear-all-offline-btn"
+                      onClick={() => {
+                        if (!confirmClearHomeOffline) {
+                          setConfirmClearHomeOffline(true);
+                          setTimeout(() => setConfirmClearHomeOffline(false), 3500);
+                          return;
+                        }
+                        setConfirmClearHomeOffline(false);
+                        void usePMusicStore.getState().clearAllOfflineTracks();
+                      }}
+                      className={`pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-colors ${
+                        confirmClearHomeOffline
+                          ? 'bg-rose-500 text-white'
+                          : 'border border-rose-500/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20'
+                      }`}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{confirmClearHomeOffline ? '¿Confirmar borrar todas?' : 'Borrar todas'}</span>
+                    </button>
+                  </div>
                 </div>
                 <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
                   {offlineTracksList.slice(0, 12).map((tr, idx) => (
@@ -4776,161 +4930,60 @@ export const HomeScreen: React.FC = React.memo(() => {
         </div>
       )}
 
-      {/* 2x3 Compact Quick-Access Grid (Promotes Frequently Played Playlists + Top Songs) */}
+      {/* Escuchar de nuevo: Carrusel de carátulas grandes estilo Liner (cero títulos cortados) */}
       {chip === 'Todo' && (quick.length > 0 || frequentPlaylists.length > 0) && (
-        <section aria-label="Escuchar de nuevo">
-          <div className="grid grid-cols-2 gap-2 sm:gap-2.5 lg:grid-cols-3">
-            {frequentPlaylists.map((pl) => {
-              const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
-              return (
-                <div
-                  key={`quick-pl-${pl.id}`}
-                  data-testid={`quick-playlist-tile-${pl.id}`}
-                  data-surface="content"
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Abrir playlist ${pl.name}`}
-                  onClick={() => openLocalPlaylistDetail(pl.id)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      openLocalPlaylistDetail(pl.id);
-                    }
-                  }}
-                  className="pm-quick-tile pm-card-lift group flex cursor-pointer items-center gap-2.5 overflow-hidden rounded-[10px] pr-2.5 sm:gap-3 sm:rounded-[8px]"
-                >
-                  <div className="relative h-[52px] w-[52px] shrink-0 overflow-hidden bg-white/[0.05] sm:h-14 sm:w-14">
-                    <PlaylistCoverArt
-                      coverInfo={coverInfo}
-                      title={pl.name}
-                      artistName={pl.tracks[0]?.artists[0]?.name}
-                      variant="list"
-                      iconClassName="h-5 w-5"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1 py-1">
-                    <div className="line-clamp-2 text-left text-[12.5px] font-semibold leading-[1.2] pm-text-primary sm:truncate sm:text-[14px]">
-                      {pl.name}
-                    </div>
-                    <div className="hidden truncate text-[12px] leading-normal pm-text-tertiary sm:block">
-                      Playlist · {pl.tracks.length} temas
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    aria-label={`Reproducir playlist ${pl.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (pl.tracks.length > 0) {
-                        recordPlaylistPlay(pl);
-                        void playCollection(pl.tracks, { isPlaylist: true });
-                      }
-                    }}
-                    className="pm-cover-play pm-btn-primary hidden h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-md sm:flex"
-                  >
-                    <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-                  </button>
-                </div>
-              );
-            })}
-            {quick.map((t) => {
-              const isTilePlaying = currentTrack?.id === t.id;
-              const liveThumb =
-                (t.id === currentTrack?.id
-                  ? (currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl)
-                  : undefined) ??
-                liveCoverByTrackId.get(t.id) ??
-                t.thumbnailHighUrl ??
-                t.thumbnailUrl;
-              return (
-                <div
-                  key={t.id}
-                  data-surface="content"
-                  data-playing={isTilePlaying ? 'true' : undefined}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Reproducir ${t.title}`}
-                  draggable
-                  onDragStart={(e) => setDraggedTrack(e, t)}
-                  onDragEnd={() => clearDraggedTrack()}
-                  onClick={() => void playTrack(t, listen?.tracks)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      void playTrack(t, listen?.tracks);
-                    }
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    openTrackMenu(t, e.clientX, e.clientY);
-                  }}
-                  className="pm-quick-tile pm-card-lift group flex cursor-pointer items-center gap-2.5 overflow-hidden rounded-[10px] pr-2.5 sm:gap-3 sm:rounded-[8px]"
-                >
-                  <div className="relative h-[52px] w-[52px] shrink-0 overflow-hidden bg-white/[0.05] sm:h-14 sm:w-14">
-                    <TrackArtwork
-                      trackId={t.id}
-                      src={liveThumb}
-                      title={t.title}
-                      artistName={t.artists[0]?.name}
-                      artistId={t.artists[0]?.id}
-                      alt={t.title}
-                      variant="list"
-                      imgClassName="h-full w-full object-cover"
-                    />
-                  </div>
-                  <div className="min-w-0 flex-1 py-1">
-                    <div className="line-clamp-2 text-left text-[12.5px] font-semibold leading-[1.2] pm-text-primary sm:truncate sm:text-[14px]">
-                      {t.title}
-                    </div>
-                    <div
-                      onClick={(e) => {
-                        if ((e.target as HTMLElement).closest('button, a')) {
-                          e.stopPropagation();
-                        }
-                      }}
-                      className="hidden truncate text-[12px] leading-normal pm-text-tertiary sm:block"
-                    >
-                      <ArtistLinks
-                        artists={t.artists}
-                        disableOnMobile
-                        className="!flex-nowrap whitespace-nowrap"
-                        linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
-                      />
-                    </div>
-                  </div>
-                  {isTilePlaying && isPlaying && (
-                    <span className="shrink-0 sm:hidden">
-                      <PlayingEqBars />
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    aria-label={`Más opciones para ${t.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const r = e.currentTarget.getBoundingClientRect();
-                      openTrackMenu(t, r.left - 180, r.bottom + 6);
-                    }}
-                    className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full pm-text-tertiary opacity-0 transition-opacity hover:bg-[var(--pm-hover-tint)] hover:text-[var(--pm-text-primary)] group-hover:opacity-100 sm:flex"
-                  >
-                    <MoreHorizontal className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    aria-label={`Play ${t.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void playTrack(t, listen?.tracks);
-                    }}
-                    className="pm-cover-play pm-btn-primary hidden h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-md sm:flex"
-                  >
-                    <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </section>
+        <CarouselSection
+          title="Escuchar de nuevo"
+          subtitle="Tu música y playlists recientes con portada grande"
+        >
+          {frequentPlaylists.map((pl) => {
+            const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
+            const resolvedThumb =
+              coverInfo.url || pl.tracks[0]?.thumbnailHighUrl || pl.tracks[0]?.thumbnailUrl || '';
+            return (
+              <CoverCard
+                key={`quick-pl-${pl.id}`}
+                image={resolvedThumb}
+                title={pl.name}
+                subtitle={`Playlist · ${pl.tracks.length} temas`}
+                onOpen={() => openLocalPlaylistDetail(pl.id)}
+                onPlay={() => {
+                  if (pl.tracks.length > 0) {
+                    recordPlaylistPlay(pl);
+                    void playCollection(pl.tracks, { isPlaylist: true });
+                  }
+                }}
+              />
+            );
+          })}
+          {quick.map((t) => {
+            const liveThumb =
+              (t.id === currentTrack?.id
+                ? (currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl)
+                : undefined) ??
+              liveCoverByTrackId.get(t.id) ??
+              t.thumbnailHighUrl ??
+              t.thumbnailUrl;
+            return (
+              <CoverCard
+                key={t.id}
+                image={liveThumb}
+                title={t.title}
+                dragTrack={t}
+                subtitleNode={
+                  <ArtistLinks
+                    artists={t.artists}
+                    disableOnMobile
+                    className="!flex-nowrap whitespace-nowrap"
+                    linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
+                  />
+                }
+                onOpen={() => void playTrack(t, listen?.tracks)}
+                onPlay={() => void playTrack(t, listen?.tracks)}
+              />
+            );
+          })}
+        </CarouselSection>
       )}
 
       {/* Mixes para ti (Novedades de lunes a lunes, Daily Mix 100 y Daily Discover 100, sin DJ) */}
@@ -6318,6 +6371,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
     setActiveTab,
     setSocialSubTab,
     removeOfflineTrack,
+    clearAllOfflineTracks,
     playTrack,
     playCollection,
     recordPlaylistPlay,
@@ -6351,6 +6405,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
       setActiveTab: s.setActiveTab,
       setSocialSubTab: s.setSocialSubTab,
       removeOfflineTrack: s.removeOfflineTrack,
+      clearAllOfflineTracks: s.clearAllOfflineTracks,
       playTrack: s.playTrack,
       playCollection: s.playCollection,
       recordPlaylistPlay: s.recordPlaylistPlay,
@@ -6359,6 +6414,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
   );
 
   const [showMobileFilter, setShowMobileFilter] = useState(false);
+  const [confirmClearAllOffline, setConfirmClearAllOffline] = useState(false);
   const [dragOverPlaylistId, setDragOverPlaylistId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'recent' | 'alpha' | 'tracks'>('recent');
   const [viewMode, setViewMode] = useState<'list' | 'grid'>(() => {
@@ -7313,29 +7369,56 @@ export const LibraryScreen: React.FC = React.memo(() => {
               )}
             </div>
 
-            {playableOfflineTracks.length > 0 && (
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  aria-label="Reproducir canciones descargadas"
-                  onClick={() => void playCollection(playableOfflineTracks, { isPlaylist: true })}
-                  className="pm-btn-primary pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold"
-                >
-                  <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-                  <span>Reproducir</span>
-                </button>
-                <button
-                  type="button"
-                  aria-label="Reproducir descargas en aleatorio"
-                  onClick={() => {
-                    const shuffled = [...playableOfflineTracks].sort(() => Math.random() - 0.5);
-                    if (shuffled.length > 0) void playCollection(shuffled, { isPlaylist: true });
-                  }}
-                  className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 items-center justify-center rounded-full sm:w-auto sm:gap-1.5 sm:px-3"
-                >
-                  <Shuffle className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline text-xs font-semibold">Aleatorio</span>
-                </button>
+            {(playableOfflineTracks.length > 0 || resolvedOfflineItems.length > 0) && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {playableOfflineTracks.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      aria-label="Reproducir canciones descargadas"
+                      onClick={() => void playCollection(playableOfflineTracks, { isPlaylist: true })}
+                      className="pm-btn-primary pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold"
+                    >
+                      <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
+                      <span>Reproducir</span>
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Reproducir descargas en aleatorio"
+                      onClick={() => {
+                        const shuffled = [...playableOfflineTracks].sort(() => Math.random() - 0.5);
+                        if (shuffled.length > 0) void playCollection(shuffled, { isPlaylist: true });
+                      }}
+                      className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 items-center justify-center rounded-full sm:w-auto sm:gap-1.5 sm:px-3"
+                    >
+                      <Shuffle className="h-3.5 w-3.5" />
+                      <span className="hidden sm:inline text-xs font-semibold">Aleatorio</span>
+                    </button>
+                  </>
+                )}
+                {resolvedOfflineItems.length > 0 && (
+                  <button
+                    type="button"
+                    data-testid="clear-all-offline-btn"
+                    onClick={() => {
+                      if (!confirmClearAllOffline) {
+                        setConfirmClearAllOffline(true);
+                        setTimeout(() => setConfirmClearAllOffline(false), 3500);
+                        return;
+                      }
+                      setConfirmClearAllOffline(false);
+                      void clearAllOfflineTracks();
+                    }}
+                    className={`pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-colors ${
+                      confirmClearAllOffline
+                        ? 'bg-rose-500 text-white'
+                        : 'border border-rose-500/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20'
+                    }`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>{confirmClearAllOffline ? '¿Confirmar borrar todas?' : 'Borrar todas'}</span>
+                  </button>
+                )}
               </div>
             )}
           </div>

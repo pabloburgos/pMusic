@@ -12,6 +12,8 @@ import {
   Play,
   Plus,
   Radio,
+  Settings,
+  Sparkles,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -20,6 +22,7 @@ import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { resolvePlaylistCoverInfo } from '../utils/playlist-artwork.ts';
 import type { PublicPlaylistSummary } from '../services/social-service.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
+import { ExoticBackdropCanvas } from './ExoticBackdropCanvas.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
@@ -27,6 +30,15 @@ import { UserAvatar } from './UserAvatar.tsx';
 export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ userId }) => {
   const {
     authState,
+    userProfile,
+    playlists,
+    likedTracks,
+    playHistory,
+    personalTopStats,
+    currentTrack,
+    isPlaying,
+    ambientMotionEnabled,
+    reducedMotionPref,
     friends,
     friendProfilesCache,
     friendActivities,
@@ -47,10 +59,20 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
     createPlaylist,
     openLocalPlaylistDetail,
     openTrackMenu,
+    openRecapModal,
     showToast,
   } = usePMusicStore(
     useShallow((s) => ({
       authState: s.authState,
+      userProfile: s.userProfile,
+      playlists: s.playlists,
+      likedTracks: s.likedTracks,
+      playHistory: s.playHistory,
+      personalTopStats: s.personalTopStats,
+      currentTrack: s.currentTrack,
+      isPlaying: s.isPlaying,
+      ambientMotionEnabled: s.ambientMotionEnabled,
+      reducedMotionPref: s.reducedMotionPref,
       friends: s.friends,
       friendProfilesCache: s.friendProfilesCache,
       friendActivities: s.friendActivities,
@@ -71,6 +93,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
       createPlaylist: s.createPlaylist,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openTrackMenu: s.openTrackMenu,
+      openRecapModal: s.openRecapModal,
       showToast: s.showToast,
     }))
   );
@@ -79,6 +102,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
   const [sendingReq, setSendingReq] = useState(false);
   const [showAllPopular, setShowAllPopular] = useState(false);
 
+  const isOwnProfile = Boolean(authState.userId && authState.userId === userId);
   const profile = friendProfilesCache[userId] ?? null;
   const friendRecord = friends.find((f) => f.otherProfile.userId === userId) ?? null;
   const isAcceptedFriend = friendRecord?.status === 'accepted';
@@ -91,14 +115,101 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
     }
   }, [userId, friendProfilesCache, openFriendProfile]);
 
-  const displayName =
-    profile?.displayName ?? friendRecord?.otherProfile.displayName ?? 'Usuario pMusic';
-  const username = profile?.username ?? friendRecord?.otherProfile.username ?? 'usuario';
-  const avatarUrl = profile?.avatarUrl ?? friendRecord?.otherProfile.avatarUrl ?? null;
+  const displayName = isOwnProfile
+    ? userProfile?.displayName ||
+      profile?.displayName ||
+      authState.displayName ||
+      authState.email?.split('@')[0] ||
+      'Tu perfil pMusic'
+    : profile?.displayName ?? friendRecord?.otherProfile.displayName ?? 'Usuario pMusic';
+  const username = isOwnProfile
+    ? userProfile?.username || profile?.username || authState.email?.split('@')[0] || 'usuario'
+    : profile?.username ?? friendRecord?.otherProfile.username ?? 'usuario';
+  const avatarUrl = isOwnProfile
+    ? userProfile?.avatarUrl ?? profile?.avatarUrl ?? authState.avatarUrl ?? null
+    : profile?.avatarUrl ?? friendRecord?.otherProfile.avatarUrl ?? null;
 
-  const isPrivateProfile = profile?.publicProfileEnabled === false;
-  const topTracks = isPrivateProfile ? [] : profile?.topTracks ?? [];
-  const topArtists = isPrivateProfile ? [] : profile?.topArtists ?? [];
+  const isPrivateProfile = !isOwnProfile && profile?.publicProfileEnabled === false;
+
+  const ownLocalTopTracks = (() => {
+    if (!isOwnProfile) return [];
+    const pool = new Map<string, Track>();
+    for (const l of likedTracks) {
+      if (l.track?.id) pool.set(l.track.id, l.track);
+    }
+    for (const h of playHistory) {
+      if (h.track?.id) pool.set(h.track.id, h.track);
+    }
+    for (const pl of playlists) {
+      for (const tr of pl.tracks) {
+        if (tr?.id) pool.set(tr.id, tr);
+      }
+    }
+    const items = (personalTopStats['30d']?.topTracks ?? []).slice(0, 10).map((item) => {
+      const matched = pool.get(item.key);
+      const track: Track = matched ?? {
+        id: item.key,
+        title: item.title,
+        artists: [{ name: item.subtitle || 'Artista' }],
+        durationSec: 180,
+        thumbnailUrl: item.thumbnailUrl ?? '',
+        thumbnailHighUrl: item.thumbnailUrl,
+        source: 'youtube',
+      };
+      return { track, plays: item.plays, minutes: item.minutes };
+    });
+    if (items.length > 0) return items;
+    return likedTracks.slice(0, 10).map((l) => ({
+      track: l.track,
+      plays: 1,
+      minutes: Math.max(1, Math.round((l.track.durationSec || 180) / 60)),
+    }));
+  })();
+
+  const ownLocalTopArtists: Array<{
+    artistId?: string;
+    artistName: string;
+    thumbnailUrl?: string;
+    plays: number;
+    minutes: number;
+  }> = (() => {
+    if (!isOwnProfile) return [];
+    const artistIdByName = new Map<string, string>();
+    for (const l of likedTracks) {
+      for (const artist of l.track?.artists ?? []) {
+        if (artist.id && artist.name) {
+          artistIdByName.set(artist.name.trim().toLowerCase(), artist.id);
+        }
+      }
+    }
+    return (personalTopStats['30d']?.topArtists ?? []).slice(0, 10).map((a) => ({
+      artistId: artistIdByName.get(a.title.trim().toLowerCase()),
+      artistName: a.title,
+      thumbnailUrl: a.thumbnailUrl,
+      plays: a.plays,
+      minutes: a.minutes,
+    }));
+  })();
+
+  const topTracks = isPrivateProfile
+    ? []
+    : (profile?.topTracks && profile.topTracks.length > 0 ? profile.topTracks : ownLocalTopTracks);
+  const topArtists = isPrivateProfile
+    ? []
+    : (profile?.topArtists && profile.topArtists.length > 0 ? profile.topArtists : ownLocalTopArtists);
+
+  const ownLocalPlaylists: PublicPlaylistSummary[] = isOwnProfile
+    ? playlists
+        .filter((pl) => pl.tracks.length > 0 && !pl.id.startsWith('descubre_daily_'))
+        .map((pl) => ({
+          id: pl.id,
+          name: pl.name,
+          description: pl.description,
+          coverUrl: pl.coverUrl,
+          trackCount: pl.tracks.length,
+          tracks: pl.tracks,
+        }))
+    : [];
 
   const mutualSharedPlaylists: PublicPlaylistSummary[] = sharedPlaylists
     .filter((sp) => sp.ownerId === userId || sp.memberIds.includes(userId))
@@ -115,7 +226,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
 
   const publicPlaylists: PublicPlaylistSummary[] = (() => {
     if (isPrivateProfile) return mutualSharedPlaylists;
-    const raw = [...(profile?.publicPlaylists ?? []), ...mutualSharedPlaylists];
+    const raw = [...(profile?.publicPlaylists ?? []), ...ownLocalPlaylists, ...mutualSharedPlaylists];
     const seen = new Set<string>();
     return raw.filter((pl) => {
       const k = (pl.shareCode || pl.id || pl.name).toLowerCase();
@@ -176,13 +287,29 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
         data-testid="friend-hero-banner"
         className="relative -mx-4 flex min-h-[300px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-5 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-7 sm:min-h-[340px] sm:p-8 sm:pb-7"
       >
+        {(topTracks[0]?.track.thumbnailHighUrl || topTracks[0]?.track.thumbnailUrl || heroBackdropUrl) && (
+          <div className="pointer-events-none absolute inset-0 opacity-60">
+            <ExoticBackdropCanvas
+              style="paint"
+              coverUrl={
+                topTracks[0]?.track.thumbnailHighUrl ||
+                topTracks[0]?.track.thumbnailUrl ||
+                heroBackdropUrl
+              }
+              isPlaying={isOwnProfile ? isPlaying : Boolean(liveActivity)}
+              ambientMotionEnabled={ambientMotionEnabled}
+              reducedMotionPref={reducedMotionPref}
+              throttleFps
+            />
+          </div>
+        )}
         {heroBackdropUrl && (
           <>
             <img
               src={heroBackdropUrl}
               alt=""
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover object-[50%_22%] blur-2xl brightness-[0.62] saturate-125"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover object-[50%_22%] opacity-40 blur-2xl brightness-[0.58] saturate-125"
             />
             <div
               aria-hidden="true"
@@ -217,7 +344,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
             <div className="min-w-0 flex-1 space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="rounded-full border border-white/[0.12] bg-white/[0.08] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-white/80">
-                  Perfil pMusic
+                  {isOwnProfile ? 'Tu perfil pMusic' : 'Perfil pMusic'}
                 </span>
                 {liveActivity && (
                   <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
@@ -239,7 +366,30 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
             </div>
           </div>
 
-          {authState.userId !== userId && (
+          {isOwnProfile ? (
+            <div className="flex flex-wrap items-center gap-2 md:shrink-0">
+              <button
+                type="button"
+                data-testid="own-profile-edit-btn"
+                onClick={() =>
+                  usePMusicStore.setState({ settingsInitialCategory: 'cuenta', settingsOpen: true })
+                }
+                className="pm-btn-primary pm-pressable inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+              >
+                <Settings className="h-3.5 w-3.5" />
+                <span>Editar perfil</span>
+              </button>
+              <button
+                type="button"
+                data-testid="own-profile-recap-btn"
+                onClick={() => void openRecapModal()}
+                className="pm-btn-secondary pm-pressable inline-flex items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.08] px-4 py-2 text-xs font-semibold text-white hover:bg-white/[0.14]"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Abrir Recap 2026</span>
+              </button>
+            </div>
+          ) : (
             <div className="flex flex-wrap items-center gap-2 md:shrink-0">
               {isAcceptedFriend ? (
                 <>
@@ -346,7 +496,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
           </section>
         )}
 
-        {!profile && (
+        {!profile && !isOwnProfile && (
           <div className="pm-surface-card flex items-center justify-center gap-2 rounded-2xl border border-white/[0.06] py-10 text-xs pm-text-secondary">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>Cargando actividad y gustos de @{username}…</span>

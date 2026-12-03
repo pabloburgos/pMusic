@@ -4,7 +4,7 @@ import { deflateRawSync } from 'node:zlib';
 
 const repoRoot = resolve(import.meta.dirname, '..');
 const webDistDir = resolve(repoRoot, 'apps/web/dist');
-const desktopPkgPath = resolve(repoRoot, 'apps/desktop/package.json');
+const desktopPkgPath = resolve(repoRoot, 'package.json');
 const outDir = resolve(repoRoot, 'ota');
 const zipPath = resolve(outDir, 'pMusic-web-bundle.zip');
 const manifestPath = resolve(outDir, 'latest.json');
@@ -124,7 +124,7 @@ const manifest = {
   minNativeVersion,
   bundleUrl: 'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/pMusic-web-bundle.zip',
   apkUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${minNativeVersion}/pMusic-Android.apk`,
-  exeUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${minNativeVersion}/pMusic-Setup-${minNativeVersion}.exe`,
+  exeUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${version}/pMusic_${version}_x64-setup.exe`,
   sizeBytes: zipBuf.length,
   publishedAt: new Date().toISOString(),
 };

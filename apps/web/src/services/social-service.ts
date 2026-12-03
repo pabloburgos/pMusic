@@ -1,5 +1,6 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 import type { Track, UserProfile } from '@pmusic/core';
+import { createResilientSupabaseFetch } from '../platform/web-bridge.ts';
 
 export const PUBLIC_WEB_BASE_URL = 'https://pmusic-olive.vercel.app';
 const DEFAULT_SUPABASE_URL = 'https://zlaxnxkfwngmwqnqnqtu.supabase.co';
@@ -9,6 +10,7 @@ let anonClient: SupabaseClient | null = null;
 export function getAnonSupabaseClient(): SupabaseClient {
   if (!anonClient) {
     anonClient = createClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_KEY, {
+      global: { fetch: createResilientSupabaseFetch() },
       auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     });
   }
@@ -269,6 +271,16 @@ export function buildJamQrImageUrl(code: string): string {
 
 function formatSocialError(err: { message?: string; code?: string } | null | undefined, fallback: string): string {
   const msg = err?.message ?? '';
+  const low = msg.toLowerCase();
+  if (
+    low.includes('failed to fetch') ||
+    low.includes('unable to fetch') ||
+    low.includes('networkerror') ||
+    low.includes('load failed') ||
+    low.includes('network request failed')
+  ) {
+    return 'Sin conexión con el servidor en este momento. Comprueba tu red e inténtalo de nuevo.';
+  }
   if (
     err?.code === 'PGRST205' ||
     err?.code === '42P01' ||

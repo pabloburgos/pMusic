@@ -1000,7 +1000,7 @@ export function computeRecapSummary(
         }
       : null;
 
-  // Quiz: require 3 distinct song titles and avoid an exact 3-way 1-play tie
+  // Quiz: require up to 4 (minimum 3) distinct song titles and avoid an exact 1-play tie
   const distinctQuizCandidates: MutableRankAcc[] = [];
   const seenQuizTitleKeys = new Set<string>();
   for (const acc of sortedTrackAccs) {
@@ -1008,21 +1008,21 @@ export function computeRecapSummary(
     if (seenQuizTitleKeys.has(tk)) continue;
     seenQuizTitleKeys.add(tk);
     distinctQuizCandidates.push(acc);
-    if (distinctQuizCandidates.length >= 3) break;
+    if (distinctQuizCandidates.length >= 4) break;
   }
-  const isExactThreeWayOnePlayTie =
-    distinctQuizCandidates.length === 3 &&
-    distinctQuizCandidates[0]!.plays === 1 &&
-    distinctQuizCandidates[1]!.plays === 1 &&
-    distinctQuizCandidates[2]!.plays === 1 &&
-    Math.round(distinctQuizCandidates[0]!.sec) === Math.round(distinctQuizCandidates[2]!.sec);
+  const lastQuizCand = distinctQuizCandidates[distinctQuizCandidates.length - 1];
+  const isExactOnePlayTie =
+    distinctQuizCandidates.length >= 3 &&
+    Boolean(lastQuizCand) &&
+    distinctQuizCandidates.every((c) => c.plays === 1) &&
+    Math.round(distinctQuizCandidates[0]!.sec) === Math.round(lastQuizCand!.sec);
 
-  const quizTop3Items = distinctQuizCandidates.map(finalizeAcc);
+  const quizTopItems = distinctQuizCandidates.map(finalizeAcc);
   const quizGuessTopTrack: RecapQuizData | null =
-    quizTop3Items.length === 3 && !isExactThreeWayOnePlayTie
+    quizTopItems.length >= 3 && !isExactOnePlayTie
       ? {
-          correctKey: quizTop3Items[0]!.key,
-          options: [...quizTop3Items].sort(
+          correctKey: quizTopItems[0]!.key,
+          options: [...quizTopItems].sort(
             (a, b) => deterministicScore(a.key) - deterministicScore(b.key)
           ),
         }

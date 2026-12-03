@@ -1164,129 +1164,198 @@ export class DualDeckAudioEngine implements IAudioEngine {
     await this.init();
     this.cancelActiveTransition();
     const loadGen = ++this.loadGeneration;
-    const oldDeckId = this.activeDeck;
-    const newDeckId = this.getInactiveDeckId();
-    const oldDeck = this.getDeck(oldDeckId);
-    const newDeck = this.getDeck(newDeckId);
+    this.isLoadingTrack = true;
 
-    // Purge any stale preloaded next-track buffer on the inactive deck before loading
     try {
-      newDeck.audio.pause();
-    } catch {
-      // ignore
-    }
-    newDeck.track = null;
-    this.resetDeckDsp(newDeck, 0);
-    newDeck.audio.removeAttribute('src');
-    try {
-      newDeck.audio.load();
-    } catch {
-      // ignore
-    }
+      const oldDeckId = this.activeDeck;
+      const newDeckId = this.getInactiveDeckId();
+      const oldDeck = this.getDeck(oldDeckId);
+      const newDeck = this.getDeck(newDeckId);
 
-    const streamUrl = await this.resolveStreamUrlFn(track);
-    if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
-
-    const targetPos = Math.max(
-      0,
-      Number.isFinite(startSec)
-        ? startSec
-        : Number.isFinite(oldDeck.audio.currentTime)
-          ? oldDeck.audio.currentTime
-          : this.positionSec
-    );
-
-    newDeck.track = track;
-    this.resetDeckDsp(newDeck, 0);
-    newDeck.audio.crossOrigin = 'anonymous';
-    newDeck.audio.src = streamUrl;
-    newDeck.audio.playbackRate = this.playbackRate;
-    newDeck.audio.preservesPitch = this.preservesPitch;
-
-    await new Promise<void>((resolveReady) => {
-      let settled = false;
-      const done = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(safety);
-        resolveReady();
-      };
-      const safety = setTimeout(done, 4500);
-      const applyPos = () => {
-        try {
-          const liveNow =
-            resumePlaying && oldDeck.audio.currentTime > 0
-              ? oldDeck.audio.currentTime
-              : targetPos;
-          if (liveNow > 0.1) {
-            newDeck.audio.currentTime = Math.max(0, liveNow);
-          }
-        } catch {
-          // ignore
-        }
-      };
-      newDeck.audio.addEventListener('loadedmetadata', applyPos, { once: true });
-      newDeck.audio.addEventListener(
-        'canplay',
-        () => {
-          applyPos();
-          done();
-        },
-        { once: true }
-      );
-      newDeck.audio.addEventListener('error', done, { once: true });
+      // Purge any stale preloaded next-track buffer on the inactive deck before loading
+      try {
+        newDeck.audio.pause();
+      } catch {
+        // ignore
+      }
+      newDeck.track = null;
+      this.resetDeckDsp(newDeck, 0);
+      if (typeof newDeck.audio.removeAttribute === 'function') {
+        newDeck.audio.removeAttribute('src');
+      } else {
+        newDeck.audio.src = '';
+      }
       try {
         newDeck.audio.load();
       } catch {
-        done();
+        // ignore
       }
-    });
 
-    if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+      const streamUrl = await this.resolveStreamUrlFn(track);
+      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
 
-    const finalPos =
-      resumePlaying && oldDeck.audio.currentTime > 0 ? oldDeck.audio.currentTime : targetPos;
-    try {
-      if (Math.abs((newDeck.audio.currentTime || 0) - finalPos) > 0.35) {
-        newDeck.audio.currentTime = Math.max(0, finalPos);
+      const targetPos = Math.max(
+        0,
+        Number.isFinite(startSec)
+          ? startSec
+          : Number.isFinite(oldDeck.audio.currentTime)
+            ? oldDeck.audio.currentTime
+            : this.positionSec
+      );
+
+      newDeck.track = track;
+      this.resetDeckDsp(newDeck, 0);
+      newDeck.audio.crossOrigin = 'anonymous';
+      newDeck.audio.src = streamUrl;
+      setPlaybackRateIfChanged(newDeck.audio, this.playbackRate);
+      setPreservesPitchIfChanged(newDeck.audio, this.preservesPitch);
+
+      let loadFailed = false;
+      if (typeof (newDeck.audio as { readyState?: unknown }).readyState === 'number') {
+        await new Promise<void>((resolveReady) => {
+          let settled = false;
+          const done = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(safety);
+            resolveReady();
+          };
+          const safety = setTimeout(done, 4500);
+          const applyPos = () => {
+            try {
+              const liveNow =
+                resumePlaying && oldDeck.audio.currentTime > 0
+                  ? oldDeck.audio.currentTime
+                  : targetPos;
+              if (liveNow > 0.1) {
+                newDeck.audio.currentTime = Math.max(0, liveNow);
+              }
+            } catch {
+              // ignore
+            }
+          };
+          newDeck.audio.addEventListener('loadedmetadata', applyPos, { once: true });
+          newDeck.audio.addEventListener(
+            'canplay',
+            () => {
+              applyPos();
+              done();
+            },
+            { once: true }
+          );
+          newDeck.audio.addEventListener(
+            'error',
+            () => {
+              loadFailed = true;
+              done();
+            },
+            { once: true }
+          );
+          try {
+            newDeck.audio.load();
+          } catch {
+            loadFailed = true;
+            done();
+          }
+        });
+      } else {
+        try {
+          newDeck.audio.currentTime = Math.max(0, targetPos);
+        } catch {
+          // ignore
+        }
       }
-    } catch {
-      // ignore
-    }
 
-    if (resumePlaying) {
+      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+
+      if (loadFailed || newDeck.audio.error) {
+        try {
+          newDeck.audio.pause();
+        } catch {
+          // ignore
+        }
+        newDeck.track = null;
+        this.resetDeckDsp(newDeck, 0);
+        if (typeof newDeck.audio.removeAttribute === 'function') {
+          newDeck.audio.removeAttribute('src');
+        } else {
+          newDeck.audio.src = '';
+        }
+        this.isBuffering = false;
+        this.emitState();
+        return;
+      }
+
+      const finalPos =
+        resumePlaying && oldDeck.audio.currentTime > 0 ? oldDeck.audio.currentTime : targetPos;
       try {
-        await newDeck.audio.play();
+        if (Math.abs((newDeck.audio.currentTime || 0) - finalPos) > 0.35) {
+          newDeck.audio.currentTime = Math.max(0, finalPos);
+        }
       } catch {
-        // ignore autoplay errors
+        // ignore
+      }
+
+      // Preserve current loudness normalization BEFORE raising incoming deck gain so volume never jumps
+      const prevTrimGain = oldDeck.trimGainNode?.gain.value ?? 1.0;
+      resetAudioParam(newDeck.trimGainNode?.gain, this.audioCtx, prevTrimGain);
+
+      if (resumePlaying) {
+        try {
+          await newDeck.audio.play();
+        } catch {
+          // ignore autoplay errors
+        }
+      }
+      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+
+      // Switch active deck and normalize gain cleanly without summing two full-volume decks
+      this.activeDeck = newDeckId;
+      this.positionSec = Math.max(0, finalPos);
+      this.resetEofTracking(this.positionSec);
+      this.applyActiveTrackNormalization();
+
+      const nowCtx = this.audioCtx?.currentTime ?? 0;
+      if (this.audioCtx && newDeck.gainNode && oldDeck.gainNode) {
+        newDeck.audio.volume = 1.0;
+        newDeck.gainNode.gain.setValueAtTime(0, nowCtx);
+        newDeck.gainNode.gain.linearRampToValueAtTime(1, nowCtx + 0.12);
+        oldDeck.gainNode.gain.setValueAtTime(oldDeck.gainNode.gain.value, nowCtx);
+        oldDeck.gainNode.gain.linearRampToValueAtTime(0, nowCtx + 0.12);
+      } else {
+        const targetGain = volumeToPerceptualGain(
+          this.volume,
+          this.getEffectiveNormalizationMode()
+        );
+        newDeck.audio.volume = Math.min(1, targetGain);
+        oldDeck.audio.volume = 0;
+        try {
+          oldDeck.audio.pause();
+        } catch {
+          // ignore
+        }
+      }
+
+      this.isPlaying = resumePlaying && !newDeck.audio.paused;
+      this.isBuffering = false;
+      this.emitState();
+
+      setTimeout(() => {
+        if (this.activeDeck === newDeckId && loadGen === this.loadGeneration) {
+          try {
+            oldDeck.audio.pause();
+          } catch {
+            // ignore
+          }
+          oldDeck.track = null;
+          this.resetDeckDsp(oldDeck, 0);
+        }
+      }, 150);
+    } finally {
+      if (loadGen === this.loadGeneration) {
+        this.isLoadingTrack = false;
       }
     }
-
-    // Quick 140ms gain handoff so switching quality is seamless
-    const nowCtx = this.audioCtx?.currentTime ?? 0;
-    if (this.audioCtx && newDeck.gainNode && oldDeck.gainNode) {
-      newDeck.gainNode.gain.setValueAtTime(0, nowCtx);
-      newDeck.gainNode.gain.linearRampToValueAtTime(1, nowCtx + 0.14);
-      oldDeck.gainNode.gain.setValueAtTime(oldDeck.gainNode.gain.value, nowCtx);
-      oldDeck.gainNode.gain.linearRampToValueAtTime(0, nowCtx + 0.14);
-    } else {
-      newDeck.audio.volume = this.volume;
-    }
-
-    this.activeDeck = newDeckId;
-    this.positionSec = Math.max(0, finalPos);
-    this.isPlaying = resumePlaying && !newDeck.audio.paused;
-    this.isBuffering = false;
-    this.applyActiveTrackNormalization();
-    this.emitState();
-
-    setTimeout(() => {
-      if (this.activeDeck === newDeckId) {
-        oldDeck.audio.pause();
-        oldDeck.track = null;
-        this.resetDeckDsp(oldDeck, 0);
-      }
-    }, 160);
   }
 
   public async preloadNextDeck(track: Track, startSec = 0): Promise<void> {

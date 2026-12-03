@@ -1,4 +1,10 @@
-export const APP_VERSION = '0.34.1';
+import {
+  defaultPlatformBridge,
+  isTauriDesktopRuntime,
+  launchTauriInstallerAndExit,
+} from '../platform/web-bridge.ts';
+
+export const APP_VERSION = '0.35.0';
 
 const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json';
@@ -92,7 +98,7 @@ async function fetchLatestReleaseInfo(timeoutMs = 3200): Promise<{
       if (tag) {
         const assets = Array.isArray(data.assets) ? data.assets : [];
         const apk = assets.find((a) => /android.*\.apk$|^pMusic-Android\.apk$/i.test(a.name ?? ''));
-        const exe = assets.find((a) => /pMusic-Setup.*\.exe$/i.test(a.name ?? ''));
+        const exe = assets.find((a) => /pMusic.*(?:Setup|-setup).*\.exe$/i.test(a.name ?? ''));
         return {
           version: tag.replace(/^v/i, ''),
           apkUrl: apk?.browser_download_url,
@@ -194,9 +200,80 @@ export async function runSplashAutoUpdateCheck(
     }
   }
 
-  // 2. Android / Web fast release & OTA check
+  // 2. Tauri / Android / Web fast release & OTA check
   const remote = await fetchLatestReleaseInfo(3200);
   if (!remote || compareSemver(remote.version, APP_VERSION) <= 0) {
+    return { updating: false };
+  }
+
+  // 2a. Tauri Desktop native NSIS .exe updater via local sidecar downloader (runs in splash before entering)
+  if (isTauriDesktopRuntime() && remote.exeUrl) {
+    const startMsg = `Actualizando a pMusic v${remote.version}…`;
+    onStateChange?.({ updating: true, message: startMsg, percent: 6 });
+    setSplashUpdateBanner(startMsg, 6);
+    try {
+      const [baseUrl, authHeaders] = await Promise.all([
+        defaultPlatformBridge.getApiBaseUrl(),
+        defaultPlatformBridge.getAuthHeaders(),
+      ]);
+      const dlUrl = `${baseUrl}/api/tauri-update-download?url=${encodeURIComponent(remote.exeUrl)}&version=${encodeURIComponent(remote.version)}`;
+      const dlRes = await fetch(dlUrl, { headers: authHeaders });
+      if (!dlRes.ok || !dlRes.body) {
+        return { updating: false };
+      }
+      const reader = dlRes.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = '';
+      let readyPath = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const lines = buf.split('\n');
+        buf = lines.pop() ?? '';
+        for (const rawLine of lines) {
+          const line = rawLine.trim();
+          if (!line) continue;
+          try {
+            const evt = JSON.parse(line) as {
+              percent?: number;
+              message?: string;
+              ready?: boolean;
+              path?: string;
+              error?: string;
+            };
+            if (evt.error) {
+              return { updating: false };
+            }
+            const pct = typeof evt.percent === 'number' ? evt.percent : 12;
+            const msg = evt.message || startMsg;
+            onStateChange?.({ updating: true, message: msg, percent: pct });
+            setSplashUpdateBanner(msg, pct);
+            if (evt.ready && evt.path) {
+              readyPath = evt.path;
+            }
+          } catch {
+            // ignore malformed progress chunk
+          }
+        }
+      }
+      if (buf.trim()) {
+        try {
+          const evt = JSON.parse(buf.trim()) as { ready?: boolean; path?: string };
+          if (evt.ready && evt.path) readyPath = evt.path;
+        } catch {
+          // ignore
+        }
+      }
+      if (readyPath) {
+        const launched = await launchTauriInstallerAndExit(readyPath);
+        if (launched) {
+          return { updating: true };
+        }
+      }
+    } catch {
+      return { updating: false };
+    }
     return { updating: false };
   }
 

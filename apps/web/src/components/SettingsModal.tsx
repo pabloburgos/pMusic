@@ -406,6 +406,7 @@ const SettingsModalInner: React.FC = () => {
     signUpSupabase,
     signOutSupabase,
     updateUserProfile,
+    openFriendProfile,
     clearOfflineCache,
     removePlaylistOffline,
     setWifiOnlyDownloads,
@@ -465,6 +466,7 @@ const SettingsModalInner: React.FC = () => {
     userProfile?.avatarUrl ?? authState.avatarUrl ?? ''
   );
   const [profileSaving, setProfileSaving] = useState(false);
+  const [showAvatarUrlInput, setShowAvatarUrlInput] = useState(false);
   const [gdriveFolderInput, setGdriveFolderInput] = useState(
     gdriveFolderId || DEFAULT_GDRIVE_FLAC_FOLDER_ID
   );
@@ -873,53 +875,46 @@ const SettingsModalInner: React.FC = () => {
               {authState.connected ? (
                 <>
                   <SettingRow
-                    title="Sesión en la nube activa"
-                    description={authState.email ?? 'Cuenta conectada con sincronización automática'}
+                    title="Tu perfil pMusic"
+                    description="Personaliza tu foto, nombre visible y @usuario, o mira cómo te ven en pMusic"
                     right={
-                      <button
-                        type="button"
-                        onClick={() => void signOutSupabase()}
-                        className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/25"
-                      >
-                        Cerrar sesión
-                      </button>
-                    }
-                  />
-                  <SettingRow
-                    title="Nombre de este dispositivo"
-                    description="Así aparecerá este equipo en la lista de dispositivos conectados"
-                    right={
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          aria-label="Nombre de este dispositivo"
-                          value={deviceNameDraft}
-                          onChange={(e) => setDeviceNameDraft(e.target.value)}
-                          placeholder="Ej: Mi PC"
-                          className="pm-input w-40 rounded-[9px] px-3 py-1.5 text-xs"
-                        />
+                      authState.userId ? (
                         <button
                           type="button"
-                          onClick={() => void setDeviceName(deviceNameDraft)}
-                          className="pm-btn-primary rounded-[9px] px-3 py-1.5 text-xs font-semibold"
+                          data-testid="settings-view-own-profile-btn"
+                          onClick={() => {
+                            const uid = authState.userId;
+                            setSettingsOpen(false);
+                            if (uid) void openFriendProfile(uid);
+                          }}
+                          className="pm-btn-primary inline-flex items-center gap-1.5 rounded-[9px] px-3.5 py-1.5 text-xs font-bold"
                         >
-                          Guardar
+                          <User className="h-3.5 w-3.5" />
+                          <span>Ver mi perfil</span>
                         </button>
-                      </div>
+                      ) : undefined
                     }
-                  />
-                  <SettingRow
-                    title="Tu perfil pMusic"
-                    description="Personaliza tu nombre visible, @usuario y foto de perfil"
                   >
                     <div className="space-y-3 rounded-[12px] border pm-border bg-black/20 p-3.5">
-                      <div className="flex flex-wrap items-center gap-3">
-                        <UserAvatar
-                          src={profileAvatarDraft}
-                          name={profileNameDraft || authState.email || 'P'}
-                          size="lg"
-                          showRing
-                        />
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-center gap-3">
+                          <UserAvatar
+                            src={profileAvatarDraft}
+                            name={profileNameDraft || authState.email || 'P'}
+                            size="lg"
+                            showRing
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-bold pm-text-primary">
+                              {profileNameDraft.trim() || authState.displayName || 'Tu cuenta pMusic'}
+                            </div>
+                            <div className="truncate text-xs pm-text-secondary">
+                              {profileUsernameDraft.trim()
+                                ? `@${profileUsernameDraft.trim().replace(/^@+/, '')}`
+                                : authState.email}
+                            </div>
+                          </div>
+                        </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
@@ -927,6 +922,13 @@ const SettingsModalInner: React.FC = () => {
                             className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
                           >
                             Subir imagen
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setShowAvatarUrlInput((v) => !v)}
+                            className="rounded-[9px] bg-white/[0.06] px-3 py-1.5 text-xs font-medium pm-text-secondary hover:bg-white/[0.12]"
+                          >
+                            {showAvatarUrlInput ? 'Ocultar enlace' : 'Usar enlace'}
                           </button>
                           {profileAvatarDraft && (
                             <button
@@ -989,15 +991,18 @@ const SettingsModalInner: React.FC = () => {
                         />
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-2">
+                      {showAvatarUrlInput && (
                         <input
                           type="url"
                           aria-label="URL de avatar (opcional)"
                           value={profileAvatarDraft.startsWith('data:') ? '' : profileAvatarDraft}
                           onChange={(e) => setProfileAvatarDraft(e.target.value)}
-                          placeholder="O pega URL de foto de perfil (https://...)"
-                          className="pm-input min-w-[200px] flex-1 rounded-[9px] px-3 py-2 text-xs"
+                          placeholder="Pega URL de foto de perfil (https://...)"
+                          className="pm-input w-full rounded-[9px] px-3 py-2 text-xs"
                         />
+                      )}
+
+                      <div className="flex justify-end">
                         <button
                           type="button"
                           disabled={profileSaving || !profileNameDraft.trim()}
@@ -1027,6 +1032,42 @@ const SettingsModalInner: React.FC = () => {
                       </div>
                     </div>
                   </SettingRow>
+                  <SettingRow
+                    title="Sesión en la nube activa"
+                    description={authState.email ?? 'Cuenta conectada con sincronización automática'}
+                    right={
+                      <button
+                        type="button"
+                        onClick={() => void signOutSupabase()}
+                        className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/25"
+                      >
+                        Cerrar sesión
+                      </button>
+                    }
+                  />
+                  <SettingRow
+                    title="Nombre de este dispositivo"
+                    description="Así aparecerá este equipo en la lista de dispositivos conectados"
+                    right={
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label="Nombre de este dispositivo"
+                          value={deviceNameDraft}
+                          onChange={(e) => setDeviceNameDraft(e.target.value)}
+                          placeholder="Ej: Mi PC"
+                          className="pm-input w-40 rounded-[9px] px-3 py-1.5 text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void setDeviceName(deviceNameDraft)}
+                          className="pm-btn-primary rounded-[9px] px-3 py-1.5 text-xs font-semibold"
+                        >
+                          Guardar
+                        </button>
+                      </div>
+                    }
+                  />
                 </>
               ) : (
                 <SettingRow

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { defaultPlatformBridge, isDesktopRuntime } from '../platform/web-bridge.ts';
 
 export interface UserAvatarProps {
   src?: string | null;
@@ -42,16 +43,37 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
   showRing = false,
 }) => {
   const cleanSrc = typeof src === 'string' ? src.trim() : '';
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [failedStage, setFailedStage] = useState<'none' | 'direct' | 'proxy'>('none');
+  const [proxyBase, setProxyBase] = useState<string>('');
 
   useEffect(() => {
-    setFailedUrl(null);
+    setFailedStage('none');
   }, [cleanSrc]);
+
+  useEffect(() => {
+    if (failedStage !== 'direct' || !isDesktopRuntime() || !cleanSrc.startsWith('http')) return;
+    let alive = true;
+    void defaultPlatformBridge
+      .getApiBaseUrl()
+      .then((b) => {
+        if (alive && b) setProxyBase(b.replace(/\/+$/, ''));
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [failedStage, cleanSrc]);
 
   const initial = (name.trim().replace(/^@+/, '').slice(0, 1) || 'P').toUpperCase();
   const sizeClass = SIZE_CLASSES[size];
   const ringClass = showRing ? 'ring-1 ring-white/20' : '';
-  const showImage = Boolean(cleanSrc) && failedUrl !== cleanSrc;
+  const resolvedSrc =
+    failedStage === 'none'
+      ? cleanSrc
+      : failedStage === 'direct' && proxyBase && cleanSrc.startsWith('http')
+        ? `${proxyBase}/api/cover-proxy?url=${encodeURIComponent(cleanSrc)}`
+        : '';
+  const showImage = Boolean(resolvedSrc) && failedStage !== 'proxy';
 
   return (
     <span
@@ -61,11 +83,14 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
     >
       {showImage ? (
         <img
-          src={cleanSrc}
+          src={resolvedSrc}
           alt={name}
           referrerPolicy="no-referrer"
-          loading="lazy"
-          onError={() => setFailedUrl(cleanSrc)}
+          onError={() =>
+            setFailedStage((prev) =>
+              prev === 'none' && cleanSrc.startsWith('http') ? 'direct' : 'proxy'
+            )
+          }
           className="h-full w-full object-cover"
         />
       ) : (

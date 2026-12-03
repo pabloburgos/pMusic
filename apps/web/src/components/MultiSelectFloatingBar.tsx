@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Download, FolderPlus, Heart, ListPlus, Plus, Trash2, X } from 'lucide-react';
 import { useShallow } from 'zustand/react/shallow';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
+import { defaultPlatformBridge } from '../platform/web-bridge.ts';
 
 export const MultiSelectFloatingBar: React.FC = React.memo(() => {
   const count = usePMusicStore((s) => s.selectedTrackIds.length);
@@ -147,7 +148,7 @@ const MultiSelectFloatingBarInner: React.FC = () => {
             const items = selectedTrackItems.slice();
             clearTrackSelection();
             showToast(`Descargando ${items.length} canciones offline…`);
-            const concurrency = 4;
+            const concurrency = 8;
             let idx = 0;
             await Promise.all(
               Array.from({ length: Math.min(concurrency, items.length) }, async () => {
@@ -157,6 +158,8 @@ const MultiSelectFloatingBarInner: React.FC = () => {
                 }
               })
             );
+            const entries = await defaultPlatformBridge.offlineStorage.listOfflineIds().catch(() => null);
+            if (entries) usePMusicStore.setState({ offlineEntries: entries });
             showToast(`${items.length} canciones descargadas offline`);
           }}
           className="pm-hover inline-flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-semibold text-white"

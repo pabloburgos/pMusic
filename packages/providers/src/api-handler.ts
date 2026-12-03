@@ -25,11 +25,14 @@ const textEncoder = new TextEncoder();
 
 function setCorsHeaders(res: ServerResponse): void {
   res.setHeader('Access-Control-Allow-Origin', '*');
-  res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Range, Content-Type, Authorization, X-PMusic-Token, Lrclib-Client');
+  res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS');
+  res.setHeader(
+    'Access-Control-Allow-Headers',
+    'Range, Content-Type, Authorization, X-PMusic-Token, Lrclib-Client, apikey, Prefer, X-Client-Info, Accept-Profile, Content-Profile, X-Supabase-Api-Version, Accept, Cache-Control'
+  );
   res.setHeader(
     'Access-Control-Expose-Headers',
-    'Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Source, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Stream-SampleRate'
+    'Content-Range, Content-Length, Content-Type, Content-Profile, X-Total-Count, Accept-Ranges, X-PMusic-Stream-Source, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Stream-SampleRate'
   );
 }
 
@@ -403,6 +406,244 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         return true;
       }
 
+      if (pathname === '/api/supabase-proxy') {
+        const rawTarget = (urlObj.searchParams.get('target') ?? '').trim();
+        let parsedTarget: URL;
+        try {
+          parsedTarget = new URL(rawTarget);
+        } catch {
+          sendJson(res, 400, { error: 'URL destino inválida para proxy Supabase' });
+          return true;
+        }
+        const host = parsedTarget.hostname.toLowerCase();
+        if (parsedTarget.protocol !== 'https:' || (!host.endsWith('.supabase.co') && host !== 'supabase.co')) {
+          sendJson(res, 403, { error: 'Host destino no permitido' });
+          return true;
+        }
+
+        const method = (req.method ?? 'GET').toUpperCase();
+        let bodyBytes: Buffer | undefined;
+        if (method !== 'GET' && method !== 'HEAD') {
+          const chunks: Buffer[] = [];
+          let totalBytes = 0;
+          for await (const chunk of req) {
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            totalBytes += buf.byteLength;
+            if (totalBytes > 8 * 1024 * 1024) {
+              sendJson(res, 413, { error: 'Payload demasiado grande' });
+              return true;
+            }
+            chunks.push(buf);
+          }
+          bodyBytes = Buffer.concat(chunks);
+        }
+
+        const forwardHeaders: Record<string, string> = {};
+        const allowHeaderNames = [
+          'apikey',
+          'authorization',
+          'content-type',
+          'accept',
+          'prefer',
+          'range',
+          'x-client-info',
+          'accept-profile',
+          'content-profile',
+          'x-supabase-api-version',
+        ];
+        for (const hName of allowHeaderNames) {
+          const hVal = req.headers[hName];
+          if (typeof hVal === 'string' && hVal.length > 0) {
+            forwardHeaders[hName] = hVal;
+          } else if (Array.isArray(hVal) && hVal.length > 0) {
+            forwardHeaders[hName] = hVal.join(', ');
+          }
+        }
+
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 15000);
+        try {
+          const upstream = await fetch(parsedTarget.toString(), {
+            method,
+            headers: forwardHeaders,
+            body: bodyBytes && bodyBytes.byteLength > 0 ? new Uint8Array(bodyBytes) : undefined,
+            signal: ac.signal,
+          });
+          setCorsHeaders(res);
+          res.statusCode = upstream.status;
+          const upCtype = upstream.headers.get('content-type');
+          if (upCtype) res.setHeader('Content-Type', upCtype);
+          const upRange = upstream.headers.get('content-range');
+          if (upRange) res.setHeader('Content-Range', upRange);
+          const upProfile = upstream.headers.get('content-profile');
+          if (upProfile) res.setHeader('Content-Profile', upProfile);
+          const resBuf = Buffer.from(await upstream.arrayBuffer());
+          res.setHeader('Content-Length', resBuf.byteLength);
+          res.end(resBuf);
+          return true;
+        } catch (proxyErr) {
+          sendJson(res, 502, {
+            error: proxyErr instanceof Error ? proxyErr.message : 'Error conectando con Supabase',
+          });
+          return true;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
+      if (pathname === '/api/tauri-update-download') {
+        const rawUrl = (urlObj.searchParams.get('url') ?? '').trim();
+        const rawVer = (urlObj.searchParams.get('version') ?? 'latest').trim();
+        let parsedTarget: URL;
+        try {
+          parsedTarget = new URL(rawUrl);
+        } catch {
+          sendJson(res, 400, { error: 'URL de actualización inválida' });
+          return true;
+        }
+        const host = parsedTarget.hostname.toLowerCase();
+        const allowedHost =
+          host === 'github.com' ||
+          host.endsWith('.github.com') ||
+          host.endsWith('.githubusercontent.com');
+        if (parsedTarget.protocol !== 'https:' || !allowedHost) {
+          sendJson(res, 403, { error: 'Origen de descarga no permitido' });
+          return true;
+        }
+
+        const [{ createWriteStream, unlinkSync }, { tmpdir }, { join }] = await Promise.all([
+          import('node:fs'),
+          import('node:os'),
+          import('node:path'),
+        ]);
+        const safeVer = rawVer.replace(/[^a-zA-Z0-9._-]/g, '').slice(0, 32) || 'latest';
+        const destPath = join(tmpdir(), `pMusic-Setup-${safeVer}.exe`);
+        const ac = new AbortController();
+        const timer = setTimeout(() => ac.abort(), 180000);
+        let headersSent = false;
+        let fileStream: ReturnType<typeof createWriteStream> | null = null;
+        const emitLine = (payload: Record<string, unknown>) => {
+          if (!res.writableEnded) {
+            res.write(`${JSON.stringify(payload)}\n`);
+          }
+        };
+
+        try {
+          const dlFetch = fetchFn ?? fetch;
+          const upstream = await dlFetch(parsedTarget.toString(), {
+            redirect: 'follow',
+            signal: ac.signal,
+          });
+          if (!upstream.ok || !upstream.body) {
+            sendJson(res, upstream.status || 502, {
+              error: `Error descargando instalador (${upstream.status})`,
+            });
+            return true;
+          }
+
+          setCorsHeaders(res);
+          res.statusCode = 200;
+          res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+          res.setHeader('Cache-Control', 'no-cache');
+          res.flushHeaders?.();
+          headersSent = true;
+
+          const totalBytes = Number(upstream.headers.get('content-length') ?? 0) || 0;
+          let downloadedBytes = 0;
+          let lastPct = -1;
+          let lastEmitMs = 0;
+
+          fileStream = createWriteStream(destPath);
+          const streamErrorPromise = new Promise<never>((_, reject) => {
+            fileStream?.once('error', reject);
+          });
+
+          emitLine({
+            percent: 6,
+            message: `Actualizando a pMusic v${safeVer} · Descargando…`,
+            ready: false,
+          });
+
+          const reader = upstream.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            if (!value || value.byteLength === 0) continue;
+            downloadedBytes += value.byteLength;
+            const canContinue = fileStream.write(value);
+            if (!canContinue) {
+              await Promise.race([
+                new Promise<void>((resolve) => fileStream?.once('drain', resolve)),
+                streamErrorPromise,
+              ]);
+            }
+            const pct =
+              totalBytes > 0
+                ? Math.min(96, Math.max(6, Math.round((downloadedBytes / totalBytes) * 94)))
+                : Math.min(92, 8 + Math.round(downloadedBytes / (1024 * 1024)));
+            const now = Date.now();
+            if (pct !== lastPct && (pct - lastPct >= 2 || now - lastEmitMs >= 320)) {
+              lastPct = pct;
+              lastEmitMs = now;
+              emitLine({
+                percent: pct,
+                message: `Actualizando a pMusic v${safeVer} · Descargando (${pct}%)`,
+                ready: false,
+              });
+            }
+          }
+
+          await new Promise<void>((resolve, reject) => {
+            fileStream?.once('error', reject);
+            fileStream?.end(() => resolve());
+          });
+          fileStream = null;
+
+          if (downloadedBytes <= 0) {
+            try {
+              unlinkSync(destPath);
+            } catch {
+              // ignore
+            }
+            emitLine({ percent: 0, ready: false, error: 'El instalador descargado está vacío' });
+            res.end();
+            return true;
+          }
+
+          emitLine({
+            percent: 100,
+            message: `Instalando actualización v${safeVer}…`,
+            ready: true,
+            path: destPath,
+          });
+          res.end();
+          return true;
+        } catch (dlErr) {
+          if (fileStream) {
+            try {
+              fileStream.destroy();
+            } catch {
+              // ignore
+            }
+          }
+          try {
+            unlinkSync(destPath);
+          } catch {
+            // ignore
+          }
+          const msg = dlErr instanceof Error ? dlErr.message : 'Error descargando actualización';
+          if (!headersSent) {
+            sendJson(res, 502, { error: msg });
+          } else {
+            emitLine({ percent: 0, ready: false, error: msg });
+            res.end();
+          }
+          return true;
+        } finally {
+          clearTimeout(timer);
+        }
+      }
+
       if (pathname === '/api/search') {
         const q = urlObj.searchParams.get('q') ?? '';
         const filter = (urlObj.searchParams.get('filter') ?? 'all') as SearchFilter;
@@ -551,10 +792,10 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           return true;
         }
 
-        const maxParam = Number(urlObj.searchParams.get('max') ?? 1500);
+        const maxParam = Number(urlObj.searchParams.get('max') ?? 50000);
         const maxTracks = Number.isFinite(maxParam)
-          ? Math.max(50, Math.min(2000, Math.round(maxParam)))
-          : 1500;
+          ? Math.max(50, Math.min(50000, Math.round(maxParam)))
+          : 50000;
         const embedUrl = `https://open.spotify.com/embed/${parsed.kind}/${parsed.id}`;
         try {
           let html = '';

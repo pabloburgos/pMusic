@@ -26,7 +26,7 @@ struct DesktopTrayPrefs {
 impl Default for DesktopTrayPrefs {
     fn default() -> Self {
         Self {
-            minimize_to_tray_on_close: true,
+            minimize_to_tray_on_close: false,
             notify_on_track_change: false,
         }
     }
@@ -52,8 +52,21 @@ fn show_and_focus_main_window(app: &AppHandle) {
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
+        // Force WebView2 DirectComposition swapchain buffer re-allocation & paint on Windows
+        if let Ok(sz) = win.inner_size() {
+            if sz.width > 421 && sz.height > 541 {
+                let _ = win.set_size(tauri::Size::Physical(tauri::PhysicalSize {
+                    width: sz.width - 1,
+                    height: sz.height,
+                }));
+                let _ = win.set_size(tauri::Size::Physical(sz));
+            }
+        }
         let _ = win.set_focus();
-        let _ = win.eval("window.dispatchEvent(new Event('resize'));");
+        let _ = app.emit("pmusic:window-restored", true);
+        let _ = win.eval(
+            "try{window.dispatchEvent(new Event('resize'));window.dispatchEvent(new CustomEvent('pmusic:window-restored'));document.documentElement.style.opacity='0.998';requestAnimationFrame(()=>{document.documentElement.style.opacity='';});}catch(e){}",
+        );
     }
 }
 
@@ -242,6 +255,43 @@ fn window_toggle_maximize(window: Window) -> bool {
         let _ = window.maximize();
         true
     }
+}
+
+#[tauri::command]
+fn launch_installer_and_exit(app: AppHandle, installer_path: String) -> Result<bool, String> {
+    let raw_path = PathBuf::from(installer_path.trim());
+    let canonical = fs::canonicalize(&raw_path).map_err(|e| format!("Instalador inválido: {}", e))?;
+    let temp_dir = fs::canonicalize(std::env::temp_dir()).unwrap_or_else(|_| std::env::temp_dir());
+    if !canonical.starts_with(&temp_dir) {
+        return Err("Ruta de instalador fuera del directorio temporal".to_string());
+    }
+    let is_exe = canonical
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.eq_ignore_ascii_case("exe"))
+        .unwrap_or(false);
+    if !is_exe || !canonical.exists() {
+        return Err("El archivo de actualización .exe no existe".to_string());
+    }
+
+    let state = app.state::<AppState>();
+    state.is_quitting.store(true, Ordering::SeqCst);
+    if let Ok(mut guard) = state.sidecar_child.lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+        }
+    }
+
+    Command::new(&canonical)
+        .spawn()
+        .map_err(|e| format!("No se pudo iniciar el instalador: {}", e))?;
+
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(120));
+        app_handle.exit(0);
+    });
+    Ok(true)
 }
 
 #[tauri::command]
@@ -609,6 +659,7 @@ pub fn run() {
             clear_auth_state,
             get_desktop_tray_prefs,
             set_desktop_tray_prefs,
+            launch_installer_and_exit,
         ])
         .build(tauri::generate_context!())
         .expect("error while building pMusic Tauri shell");

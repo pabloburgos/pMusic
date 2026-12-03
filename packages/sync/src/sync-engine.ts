@@ -35,6 +35,7 @@ export interface SyncEngineOptions {
   platform?: DevicePlatform;
   preferencesStorage?: IPreferencesStorageBridge;
   libraryStore?: LibraryStore;
+  customFetch?: typeof fetch;
 }
 
 const PRESENCE_THROTTLE_MS = 8_000;
@@ -62,8 +63,14 @@ export class SupabaseSyncBackend {
   public readonly mode: SyncMode = 'supabase';
   public readonly client: SupabaseClient;
 
-  public constructor(url: string, anonKey: string, storage?: IPreferencesStorageBridge) {
+  public constructor(
+    url: string,
+    anonKey: string,
+    storage?: IPreferencesStorageBridge,
+    customFetch?: typeof fetch
+  ) {
     this.client = createClient(url, anonKey, {
+      ...(customFetch ? { global: { fetch: customFetch } } : {}),
       auth: {
         persistSession: true,
         autoRefreshToken: true,
@@ -81,6 +88,7 @@ export class SyncEngine implements ISyncEngine {
   private deviceName: string;
   private readonly platform: DevicePlatform;
   private readonly preferencesStorage: IPreferencesStorageBridge;
+  private readonly customFetch?: typeof fetch;
   public readonly libraryStore: LibraryStore;
 
   private supabaseUrl = '';
@@ -115,6 +123,7 @@ export class SyncEngine implements ISyncEngine {
   public constructor(options: SyncEngineOptions = {}) {
     this.preferencesStorage = options.preferencesStorage ?? createDefaultPreferencesStorage();
     this.libraryStore = options.libraryStore ?? new LibraryStore(this.preferencesStorage);
+    this.customFetch = options.customFetch;
     this.platform = options.platform ?? this.detectPlatform();
     this.deviceId =
       options.deviceId ??
@@ -149,7 +158,8 @@ export class SyncEngine implements ISyncEngine {
         this.supabaseBackend = new SupabaseSyncBackend(
           this.supabaseUrl,
           this.supabaseAnonKey,
-          this.preferencesStorage
+          this.preferencesStorage,
+          this.customFetch
         );
       }
     }
@@ -215,7 +225,12 @@ export class SyncEngine implements ISyncEngine {
       this.supabaseAnonKey = key;
       await this.preferencesStorage.setItem('pmusic.sync.supabaseUrl', url);
       await this.preferencesStorage.setItem('pmusic.sync.supabaseAnonKey', key);
-      this.supabaseBackend = new SupabaseSyncBackend(url, key, this.preferencesStorage);
+      this.supabaseBackend = new SupabaseSyncBackend(
+        url,
+        key,
+        this.preferencesStorage,
+        this.customFetch
+      );
       this.currentMode = 'supabase';
     } else if (config.supabaseUrl !== undefined && url === '') {
       await this.disconnectRealtime();
@@ -1626,6 +1641,28 @@ export class SyncEngine implements ISyncEngine {
         if (upsertLikeErr) hadError = true;
       }
 
+      const fetchAllPlaylistTrackRows = async () => {
+        const pageSize = 1000;
+        const maxRows = 25000;
+        const allRows: any[] = [];
+        for (let from = 0; from < maxRows; from += pageSize) {
+          const baseQuery: any = client
+            .from('playlist_tracks')
+            .select('playlist_id,track_id,position,track_data')
+            .eq('user_id', userId)
+            .order('position', { ascending: true });
+          const res =
+            typeof baseQuery.range === 'function'
+              ? await baseQuery.range(from, from + pageSize - 1)
+              : await baseQuery.limit(maxRows);
+          if (res.error) return { data: allRows, error: res.error };
+          const batch = Array.isArray(res.data) ? res.data : [];
+          allRows.push(...batch);
+          if (typeof baseQuery.range !== 'function' || batch.length < pageSize) break;
+        }
+        return { data: allRows, error: null };
+      };
+
       const [likesPullRes, plPullRes, tracksPullRes] = await Promise.all([
         client
           .from('liked_tracks')
@@ -1639,12 +1676,7 @@ export class SyncEngine implements ISyncEngine {
           .eq('user_id', userId)
           .order('updated_at', { ascending: false })
           .limit(60),
-        client
-          .from('playlist_tracks')
-          .select('playlist_id,track_id,position,track_data')
-          .eq('user_id', userId)
-          .order('position', { ascending: true })
-          .limit(2000),
+        fetchAllPlaylistTrackRows(),
       ]);
 
       const { data: remoteLikes, error: pullLikeErr } = likesPullRes;
@@ -1735,15 +1767,17 @@ export class SyncEngine implements ISyncEngine {
 
         if (mergedRemoteTracks.length > origKeeperTracks.length) {
           remoteTracksByPlaylistId.set(keeperId, mergedRemoteTracks);
-          const upsertRows = mergedRemoteTracks.slice(0, 300).map((t, idx) => ({
+          const upsertRows = mergedRemoteTracks.map((t, idx) => ({
             playlist_id: keeperId,
             user_id: userId,
             track_id: t.id,
             position: idx,
             track_data: t,
           }));
-          if (upsertRows.length > 0) {
-            await client.from('playlist_tracks').upsert(upsertRows, { onConflict: 'playlist_id,track_id' });
+          for (let c = 0; c < upsertRows.length; c += 500) {
+            await client
+              .from('playlist_tracks')
+              .upsert(upsertRows.slice(c, c + 500), { onConflict: 'playlist_id,track_id' });
           }
         }
         canonicalRemotes.push(keeper);
@@ -1798,7 +1832,14 @@ export class SyncEngine implements ISyncEngine {
             continue;
           }
 
-          if (remoteIsNewer || (pl.tracks.length === 0 && remoteTracks.length > 0)) {
+          const localTrackIdSet = new Set(pl.tracks.map((lt) => lt.id));
+          const isLegacyTruncatedRemoteSnapshot =
+            remoteTracks.length > 0 &&
+            remoteTracks.length <= 300 &&
+            pl.tracks.length > 300 &&
+            remoteTracks.every((rt) => localTrackIdSet.has(rt.id));
+
+          if ((remoteIsNewer && !isLegacyTruncatedRemoteSnapshot) || (pl.tracks.length === 0 && remoteTracks.length > 0)) {
             // Remote snapshot is newer (e.g. deleted track or updated cover on companion device)
             await this.libraryStore.upsertRemotePlaylist({
               id: cloudId,
@@ -1815,7 +1856,7 @@ export class SyncEngine implements ISyncEngine {
             continue;
           }
 
-          if (remoteTracks.length > 0 && remoteIdsSig !== localIdsSig) {
+          if (remoteTracks.length > 0 && remoteIdsSig !== localIdsSig && !isLegacyTruncatedRemoteSnapshot) {
             // Ambiguous near-simultaneous edits without local pending flag: keep superset merge
             const primaryList = pl.tracks.length >= remoteTracks.length ? pl.tracks : remoteTracks;
             const secondaryList = pl.tracks.length >= remoteTracks.length ? remoteTracks : pl.tracks;
@@ -1873,17 +1914,19 @@ export class SyncEngine implements ISyncEngine {
         }
 
         if (tracksToPush.length > 0) {
-          const trackRows = tracksToPush.slice(0, 300).map((t, idx) => ({
+          const trackRows = tracksToPush.map((t, idx) => ({
             playlist_id: cloudId,
             user_id: userId,
             track_id: t.id,
             position: idx,
             track_data: t,
           }));
-          const { error: ptErr } = await client
-            .from('playlist_tracks')
-            .upsert(trackRows, { onConflict: 'playlist_id,track_id' });
-          if (ptErr) hadError = true;
+          for (let c = 0; c < trackRows.length; c += 500) {
+            const { error: ptErr } = await client
+              .from('playlist_tracks')
+              .upsert(trackRows.slice(c, c + 500), { onConflict: 'playlist_id,track_id' });
+            if (ptErr) hadError = true;
+          }
         }
 
         if (hasPendingUpsert && remoteTracks.length > 0) {
@@ -1891,13 +1934,13 @@ export class SyncEngine implements ISyncEngine {
           const removedIds = remoteTracks
             .map((t) => t.id)
             .filter((tid) => !keepIds.has(tid));
-          if (removedIds.length > 0) {
+          for (let c = 0; c < removedIds.length; c += 200) {
             const { error: delTrackErr } = await client
               .from('playlist_tracks')
               .delete()
               .eq('playlist_id', cloudId)
               .eq('user_id', userId)
-              .in('track_id', removedIds);
+              .in('track_id', removedIds.slice(c, c + 200));
             if (delTrackErr) hadError = true;
           }
         }

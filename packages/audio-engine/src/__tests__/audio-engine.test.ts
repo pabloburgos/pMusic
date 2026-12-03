@@ -278,9 +278,11 @@ describe('@pmusic/audio-engine', () => {
 
   it('applies a perceptual logarithmic volume curve for quiet low-volume playback', async () => {
     expect(volumeToPerceptualGain(0)).toBe(0);
-    expect(volumeToPerceptualGain(1)).toBe(1);
+    expect(volumeToPerceptualGain(1, 'normal')).toBeCloseTo(0.78, 5);
+    expect(volumeToPerceptualGain(1, 'off')).toBe(1);
     expect(volumeToPerceptualGain(0.1)).toBeLessThan(0.005);
-    expect(volumeToPerceptualGain(0.05)).toBeLessThan(0.001);
+    expect(volumeToPerceptualGain(0.05)).toBeLessThan(0.0015);
+    expect(volumeToPerceptualGain(0.05, 'quiet')).toBeLessThan(0.001);
 
     const engine = new DualDeckAudioEngine();
     await engine.init();
@@ -1145,6 +1147,30 @@ describe('@pmusic/audio-engine', () => {
       await engine.dispose();
       (globalThis as { window?: unknown }).window = prevWindow;
       (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('reloadCurrentTrackSeamless preserves perceptual volume and keeps active track without skipping', async () => {
+    const engine = new DualDeckAudioEngine({
+      resolveStreamUrl: async (t) => `https://stream.test/${t.id}?q=switched`,
+    });
+    const endedCalls: string[] = [];
+    engine.onTrackEnded((deckId) => endedCalls.push(deckId));
+
+    try {
+      await engine.init();
+      engine.setVolume(0.5);
+      await engine.loadAndPlay(SAMPLE_TRACKS[0]!, 12);
+      const beforeState = engine.getState();
+      expect(beforeState.volume).toBe(0.5);
+
+      await engine.reloadCurrentTrackSeamless(SAMPLE_TRACKS[0]!, 12, true);
+      const afterState = engine.getState();
+      expect(afterState.activeDeck).toBeTruthy();
+      expect(endedCalls).toHaveLength(0);
+      expect(afterState.volume).toBe(0.5);
+    } finally {
+      await engine.dispose();
     }
   });
 });

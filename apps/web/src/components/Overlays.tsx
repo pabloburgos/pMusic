@@ -2,7 +2,6 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowLeft,
-  Bookmark,
   Check,
   ChevronDown,
   Clock,
@@ -27,7 +26,6 @@ import {
   Radio,
   Repeat,
   Repeat1,
-  Scissors,
   Search,
   Share2,
   Shuffle,
@@ -3170,42 +3168,6 @@ const AudioStudioSheetInner: React.FC = () => {
     );
 
   const isGuestInJam = Boolean(activeJamSession?.active && activeJamRole === 'guest');
-  const guestCanControlPlayback = Boolean(activeJamSession?.allowGuestPlaybackControls);
-  const lockGuestPlayback = isGuestInJam && !guestCanControlPlayback;
-  const {
-    abLoop,
-    trackBookmarksById,
-    trackTrimById,
-    durationSec: studioDurationSec,
-    seekTo: seekToMoments,
-    setAbLoopPointA,
-    setAbLoopPointB,
-    clearAbLoop,
-    addTrackBookmark,
-    removeTrackBookmark,
-    setTrackTrim,
-    clearTrackTrim,
-  } = usePMusicStore(
-    useShallow((s) => ({
-      abLoop: s.abLoop,
-      trackBookmarksById: s.trackBookmarksById,
-      trackTrimById: s.trackTrimById,
-      durationSec: s.durationSec,
-      seekTo: s.seekTo,
-      setAbLoopPointA: s.setAbLoopPointA,
-      setAbLoopPointB: s.setAbLoopPointB,
-      clearAbLoop: s.clearAbLoop,
-      addTrackBookmark: s.addTrackBookmark,
-      removeTrackBookmark: s.removeTrackBookmark,
-      setTrackTrim: s.setTrackTrim,
-      clearTrackTrim: s.clearTrackTrim,
-    }))
-  );
-  const [bookmarkLabelDraft, setBookmarkLabelDraft] = useState('');
-
-  React.useEffect(() => {
-    setBookmarkLabelDraft('');
-  }, [currentTrack.id]);
 
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
@@ -3271,9 +3233,7 @@ const AudioStudioSheetInner: React.FC = () => {
             ? nowPlayingOpen
               ? 'Ajustes de pantalla completa'
               : 'Estilo de barra de reproducción'
-            : audioPanelTab === 'moments'
-              ? 'Momentos, bucle A-B y recorte'
-              : 'Ecualizador y Crossfade'
+            : 'Ecualizador y Crossfade'
         }
         data-testid="eq-sheet"
         className={
@@ -3297,13 +3257,7 @@ const AudioStudioSheetInner: React.FC = () => {
               className="pm-pressable inline-flex h-10 items-center gap-2 rounded-full px-2 text-sm font-semibold pm-text-primary hover:bg-white/[0.08]"
             >
               <ArrowLeft className="h-5 w-5" />
-              <span>
-                {audioPanelTab === 'display'
-  ? 'Pantalla y Barra'
-  : audioPanelTab === 'moments'
-    ? 'Momentos'
-    : 'Audio y Ecualizador'}
-              </span>
+              <span>{audioPanelTab === 'display' ? 'Pantalla y Barra' : 'Audio y Ecualizador'}</span>
             </button>
           </header>
         ) : (
@@ -3321,7 +3275,7 @@ const AudioStudioSheetInner: React.FC = () => {
           </div>
         )}
 
-        {/* Frosted Segmented Switcher: Audio y EQ | Momentos | Barra / Pantalla */}
+        {/* Frosted Segmented Switcher: Audio y EQ | Barra / Pantalla */}
         <div
           data-testid="audio-studio-sheet"
           className="mb-4 flex items-center justify-between gap-1 rounded-full bg-white/[0.08] p-1"
@@ -3331,26 +3285,13 @@ const AudioStudioSheetInner: React.FC = () => {
             data-testid="audio-panel-tab-eq"
             onClick={() => setAudioPanelTab('eq')}
             className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-bold transition-colors ${
-              audioPanelTab === 'eq' || audioPanelTab === 'dj'
+              audioPanelTab !== 'display'
                 ? 'bg-white text-[#070709] shadow-sm'
                 : 'text-white/75 hover:text-white'
             }`}
           >
             <Sliders className="h-3.5 w-3.5 shrink-0" />
             <span>Audio y EQ</span>
-          </button>
-          <button
-            type="button"
-            data-testid="audio-panel-tab-moments"
-            onClick={() => setAudioPanelTab('moments')}
-            className={`flex flex-1 items-center justify-center gap-1 rounded-full py-1.5 text-[11px] font-bold transition-colors ${
-              audioPanelTab === 'moments'
-                ? 'bg-white text-[#070709] shadow-sm'
-                : 'text-white/75 hover:text-white'
-            }`}
-          >
-            <Bookmark className="h-3.5 w-3.5 shrink-0" />
-            <span>Momentos</span>
           </button>
           <button
             type="button"
@@ -3367,251 +3308,7 @@ const AudioStudioSheetInner: React.FC = () => {
           </button>
         </div>
 
-        {audioPanelTab === 'moments' ? (() => {
-          const activeLoop = abLoop && abLoop.trackId === currentTrack.id ? abLoop : null;
-          const trackBookmarks = trackBookmarksById[currentTrack.id] ?? [];
-          const trackTrim = trackTrimById[currentTrack.id] ?? null;
-          const trackDurEff = Math.max(1, studioDurationSec || currentTrack.durationSec || 1);
-          return (
-            <div data-testid="moments-panel" className="space-y-3.5">
-              <div>
-                <h2 className="text-[15px] font-bold leading-tight">Momentos de la canción</h2>
-                <p className="mt-0.5 text-[11.5px] opacity-70">
-                  Bucle A-B, marcadores guardados y recorte intro/outro
-                </p>
-              </div>
-
-              {/* 1. Bucle A-B */}
-              <div className="rounded-[14px] border border-white/10 bg-white/[0.06] p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Repeat className="h-3.5 w-3.5 text-sky-300" />
-                    <span className="text-xs font-bold">Bucle A-B</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="tabular-nums text-[11px] font-semibold text-white/75">
-                      {activeLoop
-                        ? activeLoop.endSec !== null
-                          ? `${formatDurationSec(activeLoop.startSec)} → ${formatDurationSec(activeLoop.endSec)}`
-                          : `A: ${formatDurationSec(activeLoop.startSec)}`
-                        : 'Sin bucle'}
-                    </span>
-                    {activeLoop && (
-                      <button
-                        type="button"
-                        onClick={clearAbLoop}
-                        className="rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] font-semibold text-white/85 transition-colors hover:bg-white/20"
-                      >
-                        Quitar
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    disabled={lockGuestPlayback}
-                    onClick={() => setAbLoopPointA()}
-                    className={`flex items-center justify-between rounded-[10px] px-2.5 py-2 text-xs font-semibold transition-all disabled:opacity-45 ${
-                      activeLoop
-                        ? 'bg-sky-400/20 text-sky-100 ring-1 ring-sky-300/45'
-                        : 'bg-white/[0.08] text-white/90 hover:bg-white/[0.14]'
-                    }`}
-                  >
-                    <span>Fijar A</span>
-                    <span className="tabular-nums text-[11px] opacity-80">
-                      {activeLoop ? formatDurationSec(activeLoop.startSec) : '--:--'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={lockGuestPlayback}
-                    onClick={() => setAbLoopPointB()}
-                    className={`flex items-center justify-between rounded-[10px] px-2.5 py-2 text-xs font-semibold transition-all disabled:opacity-45 ${
-                      activeLoop?.endSec !== null && activeLoop?.endSec !== undefined
-                        ? 'bg-sky-400/20 text-sky-100 ring-1 ring-sky-300/45'
-                        : 'bg-white/[0.08] text-white/90 hover:bg-white/[0.14]'
-                    }`}
-                  >
-                    <span>Fijar B</span>
-                    <span className="tabular-nums text-[11px] opacity-80">
-                      {activeLoop?.endSec !== null && activeLoop?.endSec !== undefined
-                        ? formatDurationSec(activeLoop.endSec)
-                        : '--:--'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              {/* 2. Marcadores («Mi parte») */}
-              <div className="rounded-[14px] border border-white/10 bg-white/[0.06] p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Bookmark className="h-3.5 w-3.5 text-white/85" />
-                    <span className="text-xs font-bold">Marcadores</span>
-                  </div>
-                  <span className="text-[11px] text-white/60">
-                    {trackBookmarks.length} {trackBookmarks.length === 1 ? 'guardado' : 'guardados'}
-                  </span>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <input
-                    type="text"
-                    value={bookmarkLabelDraft}
-                    maxLength={40}
-                    onChange={(e) => setBookmarkLabelDraft(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        addTrackBookmark(undefined, bookmarkLabelDraft);
-                        setBookmarkLabelDraft('');
-                      }
-                    }}
-                    placeholder="Etiqueta (ej. Drop, Solo...)"
-                    className="min-w-0 flex-1 rounded-[10px] border border-white/10 bg-black/25 px-2.5 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-white/30 focus:outline-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => {
-                      addTrackBookmark(undefined, bookmarkLabelDraft);
-                      setBookmarkLabelDraft('');
-                    }}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-[10px] bg-white px-2.5 py-1.5 text-[11.5px] font-bold text-[#070709] transition-transform active:scale-95"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Guardar</span>
-                  </button>
-                </div>
-                {trackBookmarks.length > 0 ? (
-                  <div className="mt-2.5 max-h-[124px] space-y-1 overflow-y-auto pr-0.5 pm-no-scrollbar">
-                    {trackBookmarks.map((bm) => (
-                      <div
-                        key={bm.id}
-                        className="flex items-center justify-between gap-2 rounded-[10px] bg-white/[0.06] px-2.5 py-1.5"
-                      >
-                        <button
-                          type="button"
-                          disabled={lockGuestPlayback}
-                          onClick={() => seekToMoments(bm.timeSec)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left transition-opacity hover:opacity-85 disabled:opacity-45"
-                        >
-                          <span className="tabular-nums shrink-0 rounded-md bg-white/15 px-1.5 py-0.5 text-[10.5px] font-bold text-white">
-                            {formatDurationSec(bm.timeSec)}
-                          </span>
-                          <span className="truncate text-xs font-medium text-white/90">
-                            {bm.label || 'Momento'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Eliminar marcador ${bm.label || formatDurationSec(bm.timeSec)}`}
-                          onClick={() => removeTrackBookmark(currentTrack.id, bm.id)}
-                          className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-white/55 transition-colors hover:bg-white/10 hover:text-white"
-                        >
-                          <X className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="mt-2 text-[11px] text-white/55">
-                    Guarda minutos clave para saltar al instante desde aquí o la barra.
-                  </p>
-                )}
-              </div>
-
-              {/* 3. Recorte automático intro / outro */}
-              <div className="rounded-[14px] border border-white/10 bg-white/[0.06] p-3">
-                <div className="mb-2 flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5">
-                    <Scissors className="h-3.5 w-3.5 text-amber-300" />
-                    <span className="text-xs font-bold">Recorte intro / outro</span>
-                  </div>
-                  {(trackTrim?.startSec !== undefined || trackTrim?.endSec !== undefined) && (
-                    <button
-                      type="button"
-                      onClick={() => clearTrackTrim(currentTrack.id)}
-                      className="rounded-full bg-white/10 px-2 py-0.5 text-[10.5px] font-semibold text-white/85 transition-colors hover:bg-white/20"
-                    >
-                      Restablecer
-                    </button>
-                  )}
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="rounded-[10px] bg-white/[0.06] p-2">
-                    <div className="flex items-center justify-between gap-1 text-[10.5px] text-white/65">
-                      <span>Empezar en</span>
-                      {trackTrim?.startSec !== undefined && (
-                        <button
-                          type="button"
-                          aria-label="Quitar recorte de inicio"
-                          onClick={() => setTrackTrim(currentTrack.id, { startSec: null })}
-                          className="rounded p-0.5 hover:bg-white/10 hover:text-white"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-1.5">
-                      <span className="tabular-nums text-xs font-bold text-white">
-                        {trackTrim?.startSec !== undefined
-                          ? formatDurationSec(trackTrim.startSec)
-                          : '0:00'}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTrackTrim(currentTrack.id, {
-                            startSec: Math.max(0, Math.round(getLivePlaybackPosition().positionSec)),
-                          })
-                        }
-                        className="rounded-md bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold text-white transition-colors hover:bg-white/25"
-                      >
-                        Actual
-                      </button>
-                    </div>
-                  </div>
-                  <div className="rounded-[10px] bg-white/[0.06] p-2">
-                    <div className="flex items-center justify-between gap-1 text-[10.5px] text-white/65">
-                      <span>Terminar en</span>
-                      {trackTrim?.endSec !== undefined && (
-                        <button
-                          type="button"
-                          aria-label="Quitar recorte de fin"
-                          onClick={() => setTrackTrim(currentTrack.id, { endSec: null })}
-                          className="rounded p-0.5 hover:bg-white/10 hover:text-white"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      )}
-                    </div>
-                    <div className="mt-1 flex items-center justify-between gap-1.5">
-                      <span className="tabular-nums text-xs font-bold text-white">
-                        {trackTrim?.endSec !== undefined
-                          ? formatDurationSec(trackTrim.endSec)
-                          : formatDurationSec(trackDurEff)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setTrackTrim(currentTrack.id, {
-                            endSec: Math.min(
-                              trackDurEff,
-                              Math.max(1, Math.round(getLivePlaybackPosition().positionSec))
-                            ),
-                          })
-                        }
-                        className="rounded-md bg-white/15 px-2 py-0.5 text-[10.5px] font-semibold text-white transition-colors hover:bg-white/25"
-                      >
-                        Actual
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })() : audioPanelTab !== 'display' ? (
+        {audioPanelTab !== 'display' ? (
           <div>
             {isGuestInJam && (
               <div
@@ -5146,7 +4843,14 @@ const ImportPlaylistModalInner: React.FC = () => {
   const [importMode, setImportMode] = useState<'url' | 'csv'>('url');
   const [csvPlaylistName, setCsvPlaylistName] = useState('Playlist importada');
   const [csvRawText, setCsvRawText] = useState('');
+  const [matchFilter, setMatchFilter] = useState<'all' | 'low50' | 'unmatched'>('all');
+  const [excludedIndices, setExcludedIndices] = useState<number[]>([]);
   const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setMatchFilter('all');
+    setExcludedIndices([]);
+  }, [importResult]);
 
   if (!importModalOpen) return null;
 
@@ -5310,31 +5014,70 @@ const ImportPlaylistModalInner: React.FC = () => {
             </div>
           )}
 
-          {importProgress && importProgress.phase !== 'done' && (
-            <div
-              data-surface="content"
-              className="pm-surface-card space-y-2 rounded-[14px] p-4"
-            >
-              <div className="flex items-center justify-between text-xs font-semibold pm-text-primary">
-                <span>
-                  Fase: {importProgress.phase}{' '}
-                  {importProgress.currentTrackTitle
-                    ? `— ${importProgress.currentTrackTitle}`
-                    : ''}
-                </span>
-                <span className="tabular-nums">
-                  {importProgress.completed}/{Math.max(1, importProgress.total)}
-                </span>
-              </div>
-              <button
-                type="button"
-                onClick={() => cancelPlaylistImport()}
-                className="pm-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-semibold text-rose-500"
+          {importProgress && importProgress.phase !== 'done' && (() => {
+            const phaseLabel =
+              importProgress.phase === 'resolving_url'
+                ? 'Conectando con la playlist…'
+                : importProgress.phase === 'extracting_source'
+                  ? 'Obteniendo lista completa de canciones…'
+                  : 'Buscando coincidencias en pMusic';
+            const totalItems = Math.max(1, importProgress.total);
+            const pct =
+              importProgress.phase === 'resolving_url'
+                ? 8
+                : importProgress.phase === 'extracting_source'
+                  ? 18
+                  : Math.max(18, Math.min(99, Math.round(18 + (importProgress.completed / totalItems) * 81)));
+            return (
+              <div
+                data-surface="content"
+                className="pm-surface-card space-y-3 rounded-[16px] p-4"
               >
-                Cancelar importación
-              </button>
-            </div>
-          )}
+                <div className="flex items-center justify-between gap-2 text-xs font-semibold pm-text-primary">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white/80" />
+                    <span className="truncate">{phaseLabel}</span>
+                  </div>
+                  <span className="tabular-nums shrink-0 font-bold text-white">
+                    {pct}% · {importProgress.completed}/{importProgress.total > 1 ? importProgress.total : '…'}
+                  </span>
+                </div>
+
+                <div
+                  data-testid="import-progress-bar"
+                  role="progressbar"
+                  aria-valuenow={pct}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  className="h-2 w-full overflow-hidden rounded-full bg-white/[0.10]"
+                >
+                  <div
+                    className="h-full rounded-full bg-white transition-[width] duration-200 ease-out"
+                    style={{ width: `${pct}%` }}
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[11px] pm-text-secondary">
+                  <span className="truncate">
+                    {importProgress.currentTrackTitle
+                      ? `Procesando: ${importProgress.currentTrackTitle}`
+                      : 'Preparando canciones en paralelo…'}
+                  </span>
+                  <span className="tabular-nums shrink-0 text-emerald-400 font-semibold">
+                    {importProgress.matchedCount} encontradas
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => cancelPlaylistImport()}
+                  className="pm-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-semibold text-rose-400 hover:text-rose-300"
+                >
+                  Cancelar importación
+                </button>
+              </div>
+            );
+          })()}
 
           {importError && (
             <div
@@ -5345,52 +5088,146 @@ const ImportPlaylistModalInner: React.FC = () => {
             </div>
           )}
 
-          {importResult && (
-            <div
-              data-surface="content"
-              className="pm-surface-card space-y-3 rounded-[16px] p-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-base font-bold pm-text-primary">
-                    {importResult.name}
-                  </h3>
-                  <p className="text-xs pm-text-secondary">
-                    {importResult.items.length} canciones encontradas
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => void saveImportedPlaylistToLibrary()}
-                  className="pm-btn-primary rounded-full px-4 py-2 text-xs font-bold"
-                >
-                  Guardar en Biblioteca
-                </button>
-              </div>
+          {importResult && (() => {
+            const indexedItems = importResult.items.map((item, idx) => ({ item, idx }));
+            const low50Items = indexedItems.filter(
+              ({ item }) => !item.match || item.confidence <= 0.5 || item.status === 'unmatched'
+            );
+            const unmatchedItems = indexedItems.filter(
+              ({ item }) => !item.match || item.status === 'unmatched'
+            );
+            const visibleItems =
+              matchFilter === 'low50'
+                ? low50Items
+                : matchFilter === 'unmatched'
+                  ? unmatchedItems
+                  : indexedItems;
+            const excludedSet = new Set(excludedIndices);
+            const selectedIndicesToSave = indexedItems
+              .filter(({ item, idx }) => Boolean(item.match) && !excludedSet.has(idx))
+              .map(({ idx }) => idx);
 
-              {importResult.truncated && importResult.warning && (
-                <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs font-medium pm-text-primary">
-                  {importResult.warning}
-                </div>
-              )}
-
-              <div className="max-h-48 space-y-1.5 overflow-y-auto">
-                {importResult.items.map((item, i) => (
-                  <div
-                    key={`${item.source.title}-${i}`}
-                    className="flex items-center justify-between rounded-lg border pm-border pm-elevated px-3 py-2 text-xs"
-                  >
-                    <span className="truncate font-semibold pm-text-primary">
-                      {item.source.title} — {item.source.artists.join(', ')}
-                    </span>
-                    <span className="ml-2 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-500">
-                      {Math.round(item.confidence * 100)}%
-                    </span>
+            return (
+              <div
+                data-surface="content"
+                className="pm-surface-card space-y-3 rounded-[16px] p-4"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="truncate text-base font-bold pm-text-primary">
+                      {importResult.name}
+                    </h3>
+                    <p className="text-xs pm-text-secondary">
+                      {selectedIndicesToSave.length} de {importResult.items.length} canciones listas para guardar
+                    </p>
                   </div>
-                ))}
+                  <button
+                    type="button"
+                    disabled={selectedIndicesToSave.length === 0}
+                    onClick={() => void saveImportedPlaylistToLibrary(selectedIndicesToSave)}
+                    className="pm-btn-primary rounded-full px-4 py-2 text-xs font-bold disabled:opacity-45"
+                  >
+                    Guardar en Biblioteca ({selectedIndicesToSave.length})
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setMatchFilter('all')}
+                    className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                      matchFilter === 'all' ? 'pm-btn-primary' : 'pm-btn-secondary'
+                    }`}
+                  >
+                    Todas ({indexedItems.length})
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="import-filter-low-confidence"
+                    onClick={() => setMatchFilter('low50')}
+                    className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                      matchFilter === 'low50'
+                        ? 'bg-rose-500 text-white'
+                        : 'border border-rose-500/35 bg-rose-500/12 text-rose-200 hover:bg-rose-500/20'
+                    }`}
+                  >
+                    Revisar ≤ 50% ({low50Items.length})
+                  </button>
+                  {unmatchedItems.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setMatchFilter('unmatched')}
+                      className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
+                        matchFilter === 'unmatched' ? 'pm-btn-primary' : 'pm-btn-secondary'
+                      }`}
+                    >
+                      Sin coincidencia ({unmatchedItems.length})
+                    </button>
+                  )}
+                </div>
+
+                {importResult.truncated && importResult.warning && (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs font-medium pm-text-primary">
+                    {importResult.warning}
+                  </div>
+                )}
+
+                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
+                  {visibleItems.length === 0 ? (
+                    <div className="rounded-xl border pm-border bg-white/[0.03] px-3 py-4 text-center text-xs pm-text-secondary">
+                      No hay canciones en este filtro.
+                    </div>
+                  ) : (
+                    visibleItems.map(({ item, idx }) => {
+                      const pct = Math.round(item.confidence * 100);
+                      const hasMatch = Boolean(item.match);
+                      const isKept = hasMatch && !excludedSet.has(idx);
+                      const badgeCls =
+                        !hasMatch || pct <= 50
+                          ? 'bg-rose-500/15 text-rose-400'
+                          : pct < 75
+                            ? 'bg-amber-500/15 text-amber-300'
+                            : 'bg-emerald-500/15 text-emerald-400';
+                      return (
+                        <div
+                          key={`${item.source.title}-${idx}`}
+                          className="flex items-center justify-between gap-2 rounded-lg border pm-border pm-elevated px-3 py-2 text-xs"
+                        >
+                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
+                            <input
+                              type="checkbox"
+                              disabled={!hasMatch}
+                              checked={isKept}
+                              onChange={(e) => {
+                                const keep = e.target.checked;
+                                setExcludedIndices((prev) =>
+                                  keep ? prev.filter((x) => x !== idx) : [...prev, idx]
+                                );
+                              }}
+                              className="h-4 w-4 shrink-0 accent-emerald-400 disabled:opacity-35"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="truncate font-semibold pm-text-primary">
+                                {item.source.title} — {item.source.artists.join(', ')}
+                              </div>
+                              {item.match && pct <= 74 && (
+                                <div className="truncate text-[11px] pm-text-secondary">
+                                  Coincidencia: {item.match.title} — {item.match.artists.map((a) => a.name).join(', ')}
+                                </div>
+                              )}
+                            </div>
+                          </label>
+                          <span className={`tabular-nums ml-2 shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeCls}`}>
+                            {hasMatch ? `${pct}%` : 'Sin resultado'}
+                          </span>
+                        </div>
+                      );
+                    })
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
     </div>

@@ -19,8 +19,6 @@ import {
   Lock,
   Maximize2,
   Mic2,
-  Minimize2,
-  Minus,
   MoreHorizontal,
   PictureInPicture2,
   PanelLeftClose,
@@ -35,7 +33,6 @@ import {
   Search,
   Settings,
   Sliders,
-  Square,
   Timer,
   Users,
   Volume2,
@@ -63,10 +60,12 @@ import {
   isDesktopRuntime,
   isDesktopWindowMaximized,
   isElectronDesktopRuntime,
+  isTauriDesktopRuntime,
   minimizeDesktopWindow,
   onDesktopMiniPlayerOpenChanged,
   onDesktopWindowMaximizedChanged,
   onRealFullscreenChange,
+  onTauriWindowRestored,
   supportsCustomDesktopWindowControls,
   supportsDesktopMiniPlayer,
   toggleDesktopMiniPlayer,
@@ -377,6 +376,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     setLibraryCategory,
     openLocalPlaylistDetail,
     openSharedPlaylistDetail,
+    openFriendProfile,
     openPlaylistContextMenu,
     closeDetailView,
     navigateBack,
@@ -497,6 +497,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       setLibraryCategory: s.setLibraryCategory,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openSharedPlaylistDetail: s.openSharedPlaylistDetail,
+      openFriendProfile: s.openFriendProfile,
       openPlaylistContextMenu: s.openPlaylistContextMenu,
       closeDetailView: s.closeDetailView,
       navigateBack: s.navigateBack,
@@ -639,12 +640,16 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       ? { width: window.innerWidth, height: window.innerHeight }
       : { width: 1280, height: 800 }
   );
-  const isMobileViewport = !isElectronDesktop && viewportSize.width < 768;
+  const isDesktopWindowApp = isDesktopRuntime();
+  const isMobileViewport = !isDesktopWindowApp && viewportSize.width < 768;
+  const isExtraSmallDesktop = !isMobileViewport && viewportSize.width < 680;
   const isShortViewport = !isMobileViewport && viewportSize.height <= 740;
   const autoCollapseLeftSidebar = !isMobileViewport && viewportSize.width < 1260;
   const [manualSidebarExpandedBelow1260, setManualSidebarExpandedBelow1260] = useState(false);
   const sidebarCollapsed =
-    storedSidebarCollapsed || (autoCollapseLeftSidebar && !manualSidebarExpandedBelow1260);
+    isExtraSmallDesktop ||
+    storedSidebarCollapsed ||
+    (autoCollapseLeftSidebar && !manualSidebarExpandedBelow1260);
   const wasBelow1260Ref = useRef(autoCollapseLeftSidebar);
   const topSearchPlaceholder = useRotatingSearchPlaceholder({ paused: spotlightOpen });
   const [sidebarDropTargetId, setSidebarDropTargetId] = useState<string | null>(null);
@@ -653,8 +658,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   const [heartBurst, setHeartBurst] = useState(false);
   const [dockHeartBurstKey, setDockHeartBurstKey] = useState(0);
   const [dockHeartPhase, setDockHeartPhase] = useState<'idle' | 'fading-in'>('idle');
-  const [sidebarDragFromIdx, setSidebarDragFromIdx] = useState<number | null>(null);
   const [sidebarDragOverIdx, setSidebarDragOverIdx] = useState<number | null>(null);
+  const [sidebarPointerDragKey, setSidebarPointerDragKey] = useState<string | null>(null);
+  const [sidebarPointerDeltaY, setSidebarPointerDeltaY] = useState(0);
+  const sidebarQueueRef = useRef<HTMLDivElement | null>(null);
   const [sidebarQueueDropPos, setSidebarQueueDropPos] = useState<{
     idx: number;
     edge: 'top' | 'bottom';
@@ -1340,10 +1347,20 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   };
 
   const [splashUpdating, setSplashUpdating] = useState(false);
+  const [tauriSplashCheckPending, setTauriSplashCheckPending] = useState<boolean>(
+    () =>
+      typeof window !== 'undefined' &&
+      isTauriDesktopRuntime() &&
+      (typeof navigator === 'undefined' || navigator.onLine !== false)
+  );
   const [desktopUpdateBanner, setDesktopUpdateBanner] = useState<{
     message: string;
     percent: number;
   } | null>(null);
+
+  useEffect(() => onTauriWindowRestored(() => {
+    usePMusicStore.getState().setAppHidden(false);
+  }), []);
 
   useEffect(() => {
     void initApp();
@@ -1352,6 +1369,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       !Boolean((import.meta as any).vitest) &&
       (import.meta as any).env?.MODE !== 'test'
     ) {
+      const isTauri = isTauriDesktopRuntime();
+      const failsafe = isTauri
+        ? setTimeout(() => setTauriSplashCheckPending(false), 2100)
+        : null;
       const timer = setTimeout(() => {
         void runSplashAutoUpdateCheck((stUp) => {
           if (stUp.updating) {
@@ -1361,15 +1382,23 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               percent: typeof stUp.percent === 'number' ? stUp.percent : 8,
             });
           }
-        }).then((res) => {
-          if (!res.updating) {
-            setSplashUpdating(false);
-            setDesktopUpdateBanner(null);
-          }
-        });
-      }, 1500);
-      return () => clearTimeout(timer);
+        })
+          .then((res) => {
+            if (!res.updating) {
+              setSplashUpdating(false);
+              setDesktopUpdateBanner(null);
+            }
+          })
+          .finally(() => {
+            if (isTauri) setTauriSplashCheckPending(false);
+          });
+      }, isTauri ? 0 : 1500);
+      return () => {
+        clearTimeout(timer);
+        if (failsafe) clearTimeout(failsafe);
+      };
     }
+    setTauriSplashCheckPending(false);
   }, [initApp]);
 
   const [visitedTabs, setVisitedTabs] = useState<Record<MainNavTab, boolean>>(() => ({
@@ -1400,7 +1429,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       Boolean((import.meta as any).vitest) || (import.meta as any).env?.MODE === 'test';
     let cancelled = false;
     const dismissSplash = () => {
-      if (cancelled || splashUpdating) return;
+      if (cancelled || splashUpdating || tauriSplashCheckPending) return;
       const el = document.getElementById('pm-boot-splash');
       if (!el || el.classList.contains('pm-splash-hide')) return;
       el.classList.add('pm-splash-hide');
@@ -1408,9 +1437,17 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     };
     const isOfflineStart = typeof navigator !== 'undefined' && navigator.onLine === false;
     const isJamBoot = Boolean(initialJamCode);
-    const maxCapMs = isTestEnv ? 0 : isJamBoot ? 400 : isOfflineStart ? 250 : 450;
+    const maxCapMs = isTestEnv
+      ? 0
+      : tauriSplashCheckPending
+        ? 2150
+        : isJamBoot
+          ? 400
+          : isOfflineStart
+            ? 250
+            : 450;
     const safetyTimer = splashUpdating ? null : setTimeout(dismissSplash, maxCapMs);
-    if (!appReady || (!homeFeedReady && !isJamBoot) || splashUpdating) {
+    if (!appReady || (!homeFeedReady && !isJamBoot) || splashUpdating || tauriSplashCheckPending) {
       return () => {
         cancelled = true;
         if (safetyTimer) clearTimeout(safetyTimer);
@@ -1434,7 +1471,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       cancelAnimationFrame(rafId);
       if (safetyTimer) clearTimeout(safetyTimer);
     };
-  }, [appReady, homeFeedReady, splashUpdating]);
+  }, [appReady, homeFeedReady, splashUpdating, tauriSplashCheckPending]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1976,10 +2013,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         <header
           data-testid="desktop-top-header"
           data-tauri-drag-region
-          className={`pm-canvas pm-drag-region relative z-30 flex h-12 w-full shrink-0 items-center justify-between gap-2 pl-3 ${
+          className={`pm-canvas pm-drag-region relative z-30 flex h-10 w-full shrink-0 items-center justify-between gap-1.5 pl-2.5 ${
             isElectronDesktop && !hasCustomWindowControls && !isRealFullscreen
-              ? 'pr-[148px]'
-              : 'pr-3'
+              ? 'pr-[142px]'
+              : 'pr-1.5'
           } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
         >
           <div className="pm-no-drag relative z-20 flex shrink-0 items-center gap-1.5">
@@ -1988,12 +2025,15 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               aria-label="Ir al inicio"
               title="Inicio"
               onClick={() => setActiveTab('Inicio')}
-              className="pm-no-drag pm-hover pointer-events-auto relative z-20 flex items-center rounded-[10px] px-1.5 py-1"
+              className="pm-no-drag pm-hover pointer-events-auto relative z-20 flex items-center rounded-[10px] px-1 py-1"
             >
-              <PMusicLogo size={26} variant="wordmark-only" />
+              <PMusicLogo
+                size={isExtraSmallDesktop ? 20 : 25}
+                variant={isExtraSmallDesktop ? 'mark' : 'wordmark-only'}
+              />
             </button>
 
-            <div className="pm-no-drag flex items-center gap-1">
+            <div className="pm-no-drag flex items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 aria-label="Atrás"
@@ -2001,7 +2041,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 data-testid="back-detail-btn"
                 disabled={!canGoBack && !activeDetailView}
                 onClick={() => navigateBack()}
-                className="pm-no-drag pm-btn-secondary pm-pressable pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full disabled:cursor-default disabled:opacity-35"
+                className="pm-no-drag pm-btn-secondary pm-pressable pointer-events-auto inline-flex h-7 w-7 sm:h-8 sm:w-8 items-center justify-center rounded-full disabled:cursor-default disabled:opacity-35"
               >
                 <ChevronLeft className="h-4 w-4" />
               </button>
@@ -2012,7 +2052,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 data-testid="forward-nav-btn"
                 disabled={!canGoForward}
                 onClick={() => navigateForward()}
-                className="pm-no-drag pm-btn-secondary pm-pressable pointer-events-auto inline-flex h-8 w-8 items-center justify-center rounded-full disabled:cursor-default disabled:opacity-35"
+                className="pm-no-drag pm-btn-secondary pm-pressable pointer-events-auto hidden h-8 w-8 items-center justify-center rounded-full disabled:cursor-default disabled:opacity-35 min-[540px]:inline-flex"
               >
                 <ChevronRight className="h-4 w-4" />
               </button>
@@ -2021,14 +2061,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
 
           <div
             data-tauri-drag-region
-            className="pm-drag-region flex min-w-0 flex-1 items-center justify-center px-1 lg:px-3"
+            className="pm-drag-region flex min-w-0 flex-1 items-center justify-center px-0.5 sm:px-1 lg:px-3"
           >
             <button
               type="button"
               data-testid="top-center-search-btn"
               aria-label="Buscar canciones, artistas o álbumes"
               onClick={() => setSpotlightOpen(true)}
-              className="pm-no-drag pm-input pm-text-tertiary pointer-events-auto flex w-full min-w-[130px] max-w-[380px] items-center justify-between gap-2 rounded-full px-3 py-1.5 text-xs transition-colors hover:border-[var(--pm-border-strong)] hover:text-[var(--pm-text-primary)]"
+              className="pm-no-drag pm-input pm-text-tertiary pointer-events-auto flex w-full min-w-[84px] max-w-[380px] items-center justify-between gap-2 rounded-full px-2.5 sm:px-3 py-1 sm:py-1.5 text-xs transition-colors hover:border-[var(--pm-border-strong)] hover:text-[var(--pm-text-primary)]"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <Search className="h-3.5 w-3.5 shrink-0 pm-text-secondary" />
@@ -2080,13 +2120,19 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               <button
                 type="button"
                 data-testid="desktop-profile-btn"
-                aria-label={userProfile?.username ? `@${userProfile.username}` : 'Tu cuenta'}
-                onClick={() => setSettingsOpen(true)}
+                aria-label={userProfile?.username ? `@${userProfile.username}` : 'Tu perfil pMusic'}
+                onClick={() => {
+                  if (authState.userId) {
+                    void openFriendProfile(authState.userId);
+                  } else {
+                    setSettingsOpen(true);
+                  }
+                }}
                 className="pm-no-drag pm-btn-secondary pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full"
                 title={
                   userProfile?.username
-                    ? `@${userProfile.username} · Ajustes`
-                    : authState.email ?? 'Tu cuenta pMusic'
+                    ? `@${userProfile.username} · Ver tu perfil`
+                    : authState.email ?? 'Tu perfil pMusic'
                 }
               >
                 <UserAvatar
@@ -2112,7 +2158,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             {hasCustomWindowControls && !isRealFullscreen && (
               <div
                 data-testid="desktop-window-controls"
-                className="pm-no-drag ml-1.5 flex items-center gap-1 border-l border-white/[0.08] pl-2"
+                className="pm-no-drag ml-0.5 flex items-center gap-0.5"
               >
                 <button
                   type="button"
@@ -2120,9 +2166,22 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   aria-label="Minimizar ventana"
                   title="Minimizar"
                   onClick={() => void minimizeDesktopWindow()}
-                  className="pm-no-drag inline-flex h-8 w-8 items-center justify-center rounded-[10px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-white/[0.11] hover:text-[var(--pm-text-primary)] active:scale-90"
+                  className="pm-no-drag inline-flex h-7 w-8 items-center justify-center rounded-[9px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-white/[0.11] hover:text-[var(--pm-text-primary)] active:scale-90"
                 >
-                  <Minus className="h-3.5 w-3.5" />
+                  <svg
+                    className="h-[18px] w-[18px]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    shapeRendering="geometricPrecision"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M5.5 12.25H18.5"
+                      stroke="currentColor"
+                      strokeWidth="2.15"
+                      strokeLinecap="round"
+                    />
+                  </svg>
                 </button>
                 <button
                   type="button"
@@ -2132,12 +2191,53 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   onClick={() =>
                     void toggleMaximizeDesktopWindow().then((m) => setIsWindowMaximized(m))
                   }
-                  className="pm-no-drag inline-flex h-8 w-8 items-center justify-center rounded-[10px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-white/[0.11] hover:text-[var(--pm-text-primary)] active:scale-90"
+                  className="pm-no-drag inline-flex h-7 w-8 items-center justify-center rounded-[9px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-white/[0.11] hover:text-[var(--pm-text-primary)] active:scale-90"
                 >
                   {isWindowMaximized ? (
-                    <Minimize2 className="h-3.5 w-3.5" />
+                    <svg
+                      className="h-[18px] w-[18px]"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      shapeRendering="geometricPrecision"
+                      aria-hidden="true"
+                    >
+                      <rect
+                        x="4.5"
+                        y="7.75"
+                        width="11.25"
+                        height="11.25"
+                        rx="3"
+                        stroke="currentColor"
+                        strokeWidth="2.05"
+                        strokeLinejoin="round"
+                      />
+                      <path
+                        d="M8.5 7.75V6.5C8.5 5.12 9.62 4 11 4H17.25C18.63 4 19.75 5.12 19.75 6.5V12.75C19.75 14.13 18.63 15.25 17.25 15.25H15.75"
+                        stroke="currentColor"
+                        strokeWidth="2.05"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                   ) : (
-                    <Square className="h-3 w-3" />
+                    <svg
+                      className="h-[18px] w-[18px]"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      shapeRendering="geometricPrecision"
+                      aria-hidden="true"
+                    >
+                      <rect
+                        x="5"
+                        y="5"
+                        width="14"
+                        height="14"
+                        rx="3.5"
+                        stroke="currentColor"
+                        strokeWidth="2.05"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                   )}
                 </button>
                 <button
@@ -2146,9 +2246,23 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   aria-label="Cerrar pMusic"
                   title="Cerrar"
                   onClick={() => void closeDesktopWindow()}
-                  className="pm-no-drag inline-flex h-8 w-8 items-center justify-center rounded-[10px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-rose-500/85 hover:text-white active:scale-90"
+                  className="pm-no-drag inline-flex h-7 w-9 items-center justify-center rounded-[9px] pm-text-secondary transition-[background-color,color,transform] duration-150 hover:bg-[#E11D48] hover:text-white active:scale-90"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  <svg
+                    className="h-[18px] w-[18px]"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    shapeRendering="geometricPrecision"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M6.5 6.5L17.5 17.5M17.5 6.5L6.5 17.5"
+                      stroke="currentColor"
+                      strokeWidth="2.15"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
                 </button>
               </div>
             )}
@@ -2242,21 +2356,21 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         className={`relative z-10 flex min-h-0 flex-1 ${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
           !isMobileViewport
             ? playerBarStyle === 'floating-island'
-              ? 'gap-3 px-3 pt-3 pb-3'
+              ? 'gap-1.5 px-1.5 pt-1.5 pb-2 sm:gap-3 sm:px-3 sm:pt-3 sm:pb-3'
               : playerBarStyle === 'classic-center'
-                ? 'gap-3 px-3 pt-3 pb-[104px]'
-                : 'gap-3 px-3 pt-3 pb-[98px]'
+                ? 'gap-1.5 px-1.5 pt-1.5 pb-[78px] sm:gap-3 sm:px-3 sm:pt-3 sm:pb-[104px]'
+                : 'gap-1.5 px-1.5 pt-1.5 pb-[76px] sm:gap-3 sm:px-3 sm:pt-3 sm:pb-[98px]'
             : ''
         }`}
       >
-        {/* Desktop Floating Collapsible Liquid Glass Sidebar (>= 768px) */}
+        {/* Desktop Floating Collapsible Liquid Glass Sidebar */}
         {!isMobileViewport && (
           <aside
             aria-label="Navegación principal"
             data-testid="desktop-sidebar"
-            className={`pm-glass-regular z-30 flex h-full shrink-0 flex-col justify-between overflow-hidden rounded-[20px] transition-[width] duration-200 ${
+            className={`pm-glass-regular z-30 flex h-full shrink-0 flex-col justify-between overflow-hidden rounded-[14px] sm:rounded-[20px] transition-[width] duration-200 ${
               sidebarCollapsed
-                ? 'w-[68px] items-center px-2 py-2.5'
+                ? 'w-[54px] items-center px-1 py-2 sm:w-[68px] sm:px-2 sm:py-2.5'
                 : 'w-[208px] p-3 lg:w-[236px] xl:w-[244px]'
             }`}
           >
@@ -2899,17 +3013,17 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         ) : (
           <div
             data-testid="main-content-frame"
-            className="pm-canvas relative h-full min-w-0 flex-1 overflow-hidden rounded-[20px]"
+            className="pm-canvas relative h-full min-w-0 flex-1 overflow-hidden rounded-[14px] sm:rounded-[20px]"
           >
             <main
               ref={mainScrollRef}
               data-surface="content"
               className={
                 isDesktopChatView
-                  ? 'pm-canvas flex h-full w-full flex-col overflow-hidden px-4 md:px-5 xl:px-7 pt-4 pb-3'
-                  : `pm-canvas pm-no-scrollbar h-full w-full overflow-y-auto overflow-x-hidden px-4 md:px-5 xl:px-7 ${
-                      isFullBleedHeroView ? 'pt-0' : 'pt-5'
-                    } ${playerBarStyle === 'floating-island' ? 'pb-28' : 'pb-8'}`
+                  ? 'pm-canvas flex h-full w-full flex-col overflow-hidden px-2.5 sm:px-4 md:px-5 xl:px-7 pt-3 sm:pt-4 pb-3'
+                  : `pm-canvas pm-no-scrollbar h-full w-full overflow-y-auto overflow-x-hidden px-2.5 sm:px-4 md:px-5 xl:px-7 ${
+                      isFullBleedHeroView ? 'pt-0' : 'pt-3 sm:pt-5'
+                    } ${playerBarStyle === 'floating-island' ? 'pb-24 sm:pb-28' : 'pb-6 sm:pb-8'}`
               }
             >
               <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
@@ -2969,12 +3083,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           </div>
         )}
 
-        {/* Desktop Collapsible Right "En Reproducción" Panel (>= 920px, shrinks last after left sidebar & center canvas) */}
+        {/* Desktop Collapsible Right "En Reproducción" Panel (>= 1140px) */}
         {!isMobileViewport && rightPanelOpen && (
           <aside
             data-testid="desktop-right-panel"
             aria-label="En reproducción y siguiente"
-            className={`pm-glass-surface hidden h-full w-[248px] shrink-0 flex-col gap-4 overflow-y-auto rounded-[20px] p-3.5 pm-no-scrollbar min-[920px]:flex lg:w-[272px] lg:p-4 xl:w-[304px] ${
+            className={`pm-glass-surface hidden h-full w-[264px] shrink-0 flex-col gap-4 overflow-y-auto rounded-[20px] p-3.5 pm-no-scrollbar min-[1140px]:flex lg:p-4 xl:w-[304px] ${
               playerBarStyle === 'floating-island' ? 'pb-24' : ''
             }`}
           >
@@ -3200,10 +3314,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               <div
                 onDragOver={(e) => {
                   const hasExtTrack =
-                    sidebarDragFromIdx === null &&
-                    (Boolean(getDraggedTrack()) ||
-                      e.dataTransfer.types.includes('application/x-pmusic-track') ||
-                      e.dataTransfer.types.includes('application/x-pmusic-tracks'));
+                    Boolean(getDraggedTrack()) ||
+                    e.dataTransfer.types.includes('application/x-pmusic-track') ||
+                    e.dataTransfer.types.includes('application/x-pmusic-tracks');
                   if (!hasExtTrack) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = 'copy';
@@ -3218,7 +3331,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 }}
                 onDrop={(e) => {
                   setSidebarQueueHeaderDrop(false);
-                  if (sidebarDragFromIdx !== null) return;
                   const dropped = readTracksFromDropEvent(e);
                   if (dropped.length === 0) return;
                   e.preventDefault();
@@ -3383,36 +3495,35 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 </div>
               )}
 
-              <div className="space-y-1">
+              <div ref={sidebarQueueRef} className="space-y-1">
                 {(isGuestInJam
                   ? activeJamSession!.queue.filter((t) => t.id !== (activeJamSession?.currentTrack?.id ?? '')).slice(0, 24)
                   : upNextQueue
                 ).map((track, offset, arr) => {
                   const realIdx = queueIndex + 1 + offset;
-                  const isDropTarget =
-                    sidebarDragOverIdx === realIdx && sidebarDragFromIdx !== realIdx;
+                  const rowKey = `${track.id}-${offset}`;
+                  const isDropTarget = false;
+                  const isSidebarPtrDragging = sidebarPointerDragKey === `${track.id}#${realIdx}` || sidebarPointerDragKey === track.id;
                   const extDropEdge =
-                    sidebarDragFromIdx === null && sidebarQueueDropPos?.idx === realIdx
+                    sidebarQueueDropPos?.idx === realIdx
                       ? sidebarQueueDropPos.edge
                       : null;
                   return (
                     <div
                       key={`${track.id}-${realIdx}`}
                       data-testid={`sidebar-queue-item-${track.id}`}
-                      draggable
-                      onDragStart={(e) => {
-                        setSidebarDragFromIdx(realIdx);
-                        setDraggedTrack(e, track);
-                      }}
+                      data-sidebar-q-idx={realIdx}
+                      style={
+                        isSidebarPtrDragging
+                          ? {
+                              transform: `translate3d(0, ${sidebarPointerDeltaY.toFixed(1)}px, 0) scale(1.02)`,
+                              zIndex: 30,
+                              backgroundColor: 'rgba(255,255,255,0.14)',
+                              boxShadow: '0 10px 24px rgba(0,0,0,0.45)',
+                            }
+                          : undefined
+                      }
                       onDragOver={(e) => {
-                        if (sidebarDragFromIdx !== null) {
-                          e.preventDefault();
-                          e.dataTransfer.dropEffect = 'move';
-                          if (sidebarDragOverIdx !== realIdx) {
-                            setSidebarDragOverIdx(realIdx);
-                          }
-                          return;
-                        }
                         const hasExtTrack =
                           Boolean(getDraggedTrack()) ||
                           e.dataTransfer.types.includes('application/x-pmusic-track') ||
@@ -3441,21 +3552,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         setSidebarQueueDropPos(null);
                         setSidebarQueueHeaderDrop(false);
                         setSidebarQueueEndDrop(false);
-                        if (sidebarDragFromIdx !== null) {
-                          e.preventDefault();
-                          if (isGuestInJam) {
-                            const fromOffset = sidebarDragFromIdx - (queueIndex + 1);
-                            const draggedItem = arr[fromOffset];
-                            if (draggedItem) {
-                              void modifyJamQueueAsGuest('move', draggedItem.id, offset);
-                            }
-                          } else {
-                            moveQueueItem(sidebarDragFromIdx, realIdx);
-                          }
-                          setSidebarDragFromIdx(null);
-                          setSidebarDragOverIdx(null);
-                          return;
-                        }
                         const dropped = readTracksFromDropEvent(e);
                         if (dropped.length === 0) return;
                         e.preventDefault();
@@ -3476,15 +3572,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           clearTrackSelection();
                         }
                       }}
-                      onDragEnd={() => {
-                        setSidebarDragFromIdx(null);
-                        setSidebarDragOverIdx(null);
-                        setSidebarQueueDropPos(null);
-                        setSidebarQueueHeaderDrop(false);
-                        setSidebarQueueEndDrop(false);
-                        clearDraggedTrack();
-                      }}
-                      className={`pm-hover group/q flex w-full cursor-grab items-center gap-2 rounded-[8px] p-1.5 transition-colors active:cursor-grabbing ${
+                      className={`pm-hover group/q flex w-full items-center gap-2 rounded-[8px] p-1.5 transition-colors ${
                         extDropEdge === 'top'
                           ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
                           : extDropEdge === 'bottom'
@@ -3492,12 +3580,96 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             : isDropTarget
                               ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.8)] bg-white/[0.06]'
                               : ''
-                      } ${sidebarDragFromIdx === realIdx ? 'opacity-50' : ''}`}
+                      }`}
                     >
-                      <GripVertical
-                        aria-hidden="true"
-                        className="h-3.5 w-3.5 shrink-0 pm-text-tertiary opacity-40 transition-opacity group-hover/q:opacity-90"
-                      />
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`Reordenar ${track.title} en la cola`}
+                        onPointerDown={(e) => {
+                          if (e.pointerType === 'mouse' && e.button !== 0) return;
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const activeKey = track.id;
+                          let curIdx = realIdx;
+                          let startY = e.clientY;
+                          let lastSwapAt = 0;
+                          setSidebarPointerDragKey(activeKey);
+                          setSidebarPointerDeltaY(0);
+                          document.body.style.cursor = 'grabbing';
+
+                          const onMove = (ev: PointerEvent) => {
+                            ev.preventDefault();
+                            const listEl = sidebarQueueRef.current;
+                            if (listEl) {
+                              const nowMs = performance.now();
+                              if (nowMs - lastSwapAt >= 48) {
+                                const nodes = Array.from(
+                                  listEl.querySelectorAll<HTMLElement>('[data-sidebar-q-idx]')
+                                );
+                                let targetIdx: number | null = null;
+                                let targetRect: DOMRect | null = null;
+                                let curRect: DOMRect | null = null;
+                                for (const n of nodes) {
+                                  const idxVal = Number(n.dataset.sidebarQIdx);
+                                  if (!Number.isFinite(idxVal)) continue;
+                                  const r = n.getBoundingClientRect();
+                                  if (idxVal === curIdx) {
+                                    curRect = r;
+                                    continue;
+                                  }
+                                  if (idxVal > queueIndex) {
+                                    const midY = r.top + r.height * 0.5;
+                                    if (idxVal < curIdx && ev.clientY < midY) {
+                                      targetIdx = idxVal;
+                                      targetRect = r;
+                                      break;
+                                    }
+                                    if (idxVal > curIdx && ev.clientY > midY) {
+                                      targetIdx = idxVal;
+                                      targetRect = r;
+                                    }
+                                  }
+                                }
+                                if (targetIdx !== null && targetIdx !== curIdx) {
+                                  const stepEst =
+                                    targetRect && curRect
+                                      ? targetRect.top - (curRect.top - (ev.clientY - startY))
+                                      : (targetIdx - curIdx) * 52;
+                                  const fromIdx = curIdx;
+                                  curIdx = targetIdx;
+                                  startY += stepEst;
+                                  lastSwapAt = nowMs;
+                                  if (isGuestInJam) {
+                                    const fromOff = fromIdx - (queueIndex + 1);
+                                    const toOff = targetIdx - (queueIndex + 1);
+                                    const item = arr[fromOff];
+                                    if (item) void modifyJamQueueAsGuest('move', item.id, Math.max(0, toOff));
+                                  } else {
+                                    moveQueueItem(fromIdx, targetIdx);
+                                  }
+                                }
+                              }
+                            }
+                            setSidebarPointerDeltaY(ev.clientY - startY);
+                          };
+                          const onEnd = () => {
+                            window.removeEventListener('pointermove', onMove);
+                            window.removeEventListener('pointerup', onEnd);
+                            window.removeEventListener('pointercancel', onEnd);
+                            document.body.style.cursor = '';
+                            setSidebarPointerDragKey(null);
+                            setSidebarPointerDeltaY(0);
+                          };
+                          window.addEventListener('pointermove', onMove, { passive: false });
+                          window.addEventListener('pointerup', onEnd, { once: true });
+                          window.addEventListener('pointercancel', onEnd, { once: true });
+                        }}
+                        data-row-k={rowKey}
+                        className="inline-flex touch-none select-none cursor-grab items-center justify-center rounded p-1 -ml-0.5 text-[var(--pm-text-tertiary)] opacity-55 transition-opacity hover:text-white group-hover/q:opacity-100 active:cursor-grabbing"
+                      >
+                        <GripVertical aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                      </span>
                       <button
                         type="button"
                         aria-label={`Reproducir ${track.title}`}
@@ -3578,10 +3750,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 <div
                   onDragOver={(e) => {
                     const hasExtTrack =
-                      sidebarDragFromIdx === null &&
-                      (Boolean(getDraggedTrack()) ||
-                        e.dataTransfer.types.includes('application/x-pmusic-track') ||
-                        e.dataTransfer.types.includes('application/x-pmusic-tracks'));
+                      Boolean(getDraggedTrack()) ||
+                      e.dataTransfer.types.includes('application/x-pmusic-track') ||
+                      e.dataTransfer.types.includes('application/x-pmusic-tracks');
                     if (!hasExtTrack) return;
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'copy';
@@ -3674,14 +3845,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               clearDockHover();
             }
           }}
-          className={`pm-glass-regular fixed z-40 grid select-none items-center gap-2 lg:gap-4 overflow-visible ${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
+          className={`pm-glass-regular fixed z-40 grid select-none items-center gap-1.5 min-[700px]:gap-2 lg:gap-4 overflow-visible ${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
             playerBarStyle === 'floating-island'
-              ? 'left-1/2 bottom-3.5 h-[72px] w-[min(880px,calc(100%-20px))] -translate-x-1/2 cursor-pointer grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] rounded-full px-3 sm:px-5'
+              ? 'left-1/2 bottom-2.5 min-[700px]:bottom-3.5 h-[66px] min-[700px]:h-[72px] w-[min(880px,calc(100%-14px))] min-[700px]:w-[min(880px,calc(100%-20px))] -translate-x-1/2 cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] rounded-full px-2.5 min-[700px]:px-5'
               : playerBarStyle === 'minimal-wave'
-                ? 'inset-x-2.5 lg:inset-x-3 bottom-2.5 lg:bottom-3 h-[76px] cursor-pointer grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[18px] px-3 lg:px-5'
+                ? 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[68px] min-[700px]:h-[76px] cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[16px] min-[700px]:rounded-[18px] px-2.5 min-[700px]:px-3 lg:px-5'
                 : playerBarStyle === 'ambient-dock'
-                  ? 'inset-x-2.5 lg:inset-x-3 bottom-2.5 lg:bottom-3 h-[80px] cursor-pointer grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[20px] px-3 lg:px-5'
-                  : 'inset-x-2.5 lg:inset-x-3 bottom-2.5 lg:bottom-3 h-[84px] grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[20px] px-3 lg:px-5'
+                  ? 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[70px] min-[700px]:h-[80px] cursor-pointer grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[18px] min-[700px]:rounded-[20px] px-2.5 min-[700px]:px-3 lg:px-5'
+                  : 'inset-x-1.5 min-[700px]:inset-x-2.5 lg:inset-x-3 bottom-1.5 min-[700px]:bottom-2.5 lg:bottom-3 h-[72px] min-[700px]:h-[84px] grid-cols-[minmax(0,1fr)_auto_auto] min-[700px]:grid-cols-[minmax(140px,1fr)_minmax(210px,360px)_minmax(140px,1fr)] lg:grid-cols-[minmax(190px,1fr)_minmax(290px,460px)_minmax(190px,1fr)] xl:grid-cols-[minmax(210px,1fr)_minmax(320px,540px)_minmax(210px,1fr)] rounded-[18px] min-[700px]:rounded-[20px] px-2.5 min-[700px]:px-3 lg:px-5'
           }`}
         >
           <div
@@ -4169,7 +4340,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   triggerDockTransportAnim('shuffle');
                   toggleShuffle();
                 }}
-                className={`pm-pressable pm-hover relative inline-flex h-8 w-8 items-center justify-center overflow-visible rounded-full transition-colors ${
+                className={`pm-pressable pm-hover relative hidden min-[700px]:inline-flex h-8 w-8 items-center justify-center overflow-visible rounded-full transition-colors ${
                   isGuestInJam ? 'cursor-not-allowed opacity-40' : ''
                 } ${
                   shuffleEnabled
@@ -4274,7 +4445,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   triggerDockTransportAnim('repeat');
                   cycleRepeatMode();
                 }}
-                className={`pm-pressable pm-hover relative inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                className={`pm-pressable pm-hover relative hidden min-[700px]:inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                   isGuestInJam ? 'cursor-not-allowed opacity-40' : ''
                 } ${
                   repeatMode !== 'off'
@@ -4314,7 +4485,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             </div>
 
             {playerBarStyle === 'classic-center' ? (
-              <div className="pm-dock-interactive pointer-events-auto flex w-full max-w-[500px] items-center gap-2.5">
+              <div className="pm-dock-interactive pointer-events-auto hidden w-full max-w-[500px] items-center gap-2.5 min-[700px]:flex">
                 <span
                   ref={classicTimeRef}
                   className="tabular-nums w-9 shrink-0 select-none text-right text-[11px] font-medium pm-text-tertiary"
@@ -4413,7 +4584,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 </span>
               </div>
             ) : (
-              <div className="tabular-nums flex items-center justify-center gap-2 select-none text-[11px] font-medium pm-text-tertiary">
+              <div className="tabular-nums hidden items-center justify-center gap-2 select-none text-[11px] font-medium pm-text-tertiary min-[700px]:flex">
                 <span ref={dockTimeRef}>{formatDurationSec(liveDockPosSec)}</span>
                 <span aria-hidden="true" className="opacity-50">
                   ·
@@ -4596,8 +4767,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 )}
               </div>
             ) : (
-            <div className="pm-dock-interactive pm-dock-cluster pointer-events-auto flex items-center gap-0.5 lg:gap-1 rounded-full px-1.5 lg:px-2 py-1">
-              <span className="hidden sm:inline-flex">
+            <div className="pm-dock-interactive pm-dock-cluster pointer-events-auto flex items-center gap-0.5 lg:gap-1 rounded-full px-1 lg:px-2 py-1">
+              <span className="hidden min-[700px]:inline-flex">
                 <AudioQualityBadge quality={currentAudioQuality} compact align="right" />
               </span>
               <button
@@ -4622,7 +4793,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 aria-label="Dispositivos conectados (pMusic Connect)"
                 aria-pressed={devicesSheetOpen || Boolean(remoteControlledDeviceId)}
                 onClick={() => setDevicesSheetOpen(!devicesSheetOpen)}
-                className={`pm-pressable inline-flex h-8 w-8 items-center justify-center gap-1.5 rounded-full text-[11px] font-bold transition-colors xl:w-auto xl:px-2 ${
+                className={`pm-pressable hidden h-8 w-8 items-center justify-center gap-1.5 rounded-full text-[11px] font-bold transition-colors min-[700px]:inline-flex xl:w-auto xl:px-2 ${
                   remoteControlledDeviceId
                     ? 'bg-emerald-500/20 text-emerald-400 ring-1 ring-emerald-400/40'
                     : onlineDevices.length > 1
@@ -4645,7 +4816,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   setNowPlayingOpen(true);
                   setNowPlayingTab('Letras');
                 }}
-                className="pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full pm-text-secondary transition-colors hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)]"
+                className="pm-pressable hidden h-8 w-8 items-center justify-center rounded-full pm-text-secondary transition-colors hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)] min-[700px]:inline-flex"
               >
                 <Mic2 className="h-3.5 w-3.5" />
               </button>
@@ -4667,7 +4838,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   title="Mini-reproductor flotante (Ctrl+Shift+M)"
                   aria-pressed={miniPlayerOpen}
                   onClick={() => void toggleDesktopMiniPlayer()}
-                  className={`pm-pressable hidden h-8 w-8 items-center justify-center rounded-full transition-colors sm:inline-flex ${
+                  className={`pm-pressable hidden h-8 w-8 items-center justify-center rounded-full transition-colors min-[700px]:inline-flex ${
                     miniPlayerOpen
                       ? 'bg-white/[0.16] pm-text-primary'
                       : 'pm-text-secondary hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)]'
@@ -4692,7 +4863,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   rightPanelOpen ? 'Ocultar panel de cola' : 'Mostrar panel de cola'
                 }
                 onClick={() => setRightPanelOpen(!rightPanelOpen)}
-                className="pm-pressable hidden h-8 w-8 items-center justify-center rounded-full pm-text-secondary transition-colors hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)] min-[920px]:inline-flex"
+                className="pm-pressable hidden h-8 w-8 items-center justify-center rounded-full pm-text-secondary transition-colors hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)] min-[1140px]:inline-flex"
               >
                 {rightPanelOpen ? (
                   <PanelRightClose className="h-3.5 w-3.5" />
