@@ -5,12 +5,9 @@ import type {
   WrappedListenEvent,
 } from '@pmusic/core';
 import {
-  inferTrackGenre,
   MONTHS_ES,
-  splitArtistCredits,
   WEEKDAY_NAMES_PLURAL,
   type WrappedGenreItem,
-  type WrappedRankedItem,
   type WrappedSummary,
 } from './wrapped-stats.ts';
 
@@ -29,6 +26,14 @@ export type RecapSlideId =
   | 'top-albums'
   | 'final-card';
 
+export type RecapStorySlideId =
+  | RecapSlideId
+  | 'first-track'
+  | 'quiz'
+  | 'timeline-habits'
+  | 'personality'
+  | 'playlist-cta';
+
 export type RecapPersonalityId =
   | 'guardian-loop'
   | 'radar-sin-fronteras'
@@ -44,6 +49,8 @@ export interface RecapRankedItem {
   thumbnailUrl?: string;
   plays: number;
   minutes: number;
+  exactMinutes?: number;
+  durationSec?: number;
   firstListenAt: string;
   peakHour: number;
   topTrackTitle?: string;
@@ -104,11 +111,16 @@ export interface RecapSummary {
   periodLabel: string;
   startedFromLabel: string | null;
   hasAnyData: boolean;
+  hasEnoughDataForFirstTrack: boolean;
+  hasClassifiedGenres: boolean;
   firstListenAt: string | null;
   lastListenAt: string | null;
   firstTrack: RecapFirstTrackInfo | null;
+  totalSeconds: number;
   totalMinutes: number;
+  totalMinutesFormatted: string;
   totalHours: number;
+  totalHoursExact: number;
   totalPlays: number;
   uniqueTracks: number;
   uniqueArtists: number;
@@ -117,6 +129,7 @@ export interface RecapSummary {
   activeDays: number;
   longestStreakDays: number;
   minutesComparison: string;
+  topTrackDurationMs: number | null;
   topTracks: RecapRankedItem[];
   topArtists: RecapRankedItem[];
   topGenres: WrappedGenreItem[];
@@ -124,13 +137,160 @@ export interface RecapSummary {
   hasEnoughAlbums: boolean;
   quizGuessTopTrack: RecapQuizData | null;
   timeline: RecapTimelineEntry[];
+  peakTimelineEntry: RecapTimelineEntry | null;
   hasTimeline: boolean;
   habits: RecapHabits;
   personality: RecapPersonality | null;
   eligibleSlides: RecapSlideId[];
 }
 
+export type RecapStats = RecapSummary;
+
 const WEEKDAY_SHORT_MON_FIRST = ['L', 'M', 'X', 'J', 'V', 'S', 'D'] as const;
+
+const PROTECTED_AMPERSAND_ARTISTS = new Set([
+  'wisin & yandel',
+  'zion & lennox',
+  'alexis & fido',
+  'jowell & randy',
+  'rakim & ken-y',
+  'rkm & ken-y',
+  'simon & garfunkel',
+  'hall & oates',
+  'natos & waor',
+  'brooks & dunn',
+  'marcus & martinus',
+  'florence & the machine',
+  'mumford & sons',
+  'tegan & sara',
+  'angus & julia stone',
+  'belle & sebastian',
+  'chase & status',
+  'above & beyond',
+  'earth, wind & fire',
+]);
+
+const RECAP_GENRE_KEYWORDS: Array<{ genre: string; patterns: RegExp[] }> = [
+  {
+    genre: 'Reggaeton / Urbano',
+    patterns: [
+      /bad bunny|quevedo|feid|rauw|karol g|myke towers|eladio|mora|ozuna|anuel|daddy yankee|j balvin|maluma|tainy|saiko|jc reyes|omar courtz|dei v|yandel|wisin|arcangel|chencho|plan b|young miko|blessd|ryan castro|nicki nicole|bizarrap|dillom|duki|emilia|tiago pzk|maria becerra|trueno|rel[s]? b/i,
+      /reggaeton|perreo|dembow|urbano|bellakeo/i,
+    ],
+  },
+  {
+    genre: 'Trap / Hip-Hop',
+    patterns: [
+      /travis scott|drake|kendrick|kanye|playboi carti|future|metro boomin|21 savage|lil baby|gunna|don toliver|asap rocky|j\.?\s*cole|eminem|50 cent|snoop|tupac|biggie|post malone|central cee|dave|morad|beny jr|c\.?\s*tangana|kidd keo|yung beef|natos y waor|ayax|kase\.?o/i,
+      /\btrap\b|\brap\b|hip[\s-]?hop|freestyle|drill/i,
+    ],
+  },
+  {
+    genre: 'Pop',
+    patterns: [
+      /taylor swift|the weeknd|dua lipa|billie eilish|ariana grande|olivia rodrigo|sabrina carpenter|harry styles|ed sheeran|bruno mars|justin bieber|shawn mendes|katy perry|lady gaga|rihanna|beyonce|aitana|rosalia|lola indigo|melendi|estopa|david bisbal|sebastian yatra|morat|camilo/i,
+      /\bpop\b/i,
+    ],
+  },
+  {
+    genre: 'Electrónica / House',
+    patterns: [
+      /daft punk|calvin harris|david guetta|martin garrix|avicii|fred again|skrillex|tiesto|kygo|marshmello|fisher|peggy gou|disclosure|rufus du sol|bicep|anyma|keinemusik|dom dolla|john summit|alesso|swedish house mafia/i,
+      /house|techno|edm|electro|club|trance|dubstep|synth/i,
+    ],
+  },
+  {
+    genre: 'Rock / Indie',
+    patterns: [
+      /arctic monkeys|tame impala|coldplay|radiohead|nirvana|queen|pink floyd|linkin park|green day|red hot chili|metallica|ac\/dc|the strokes|oasis|blur|gorillaz|the neighbourhood|cigarettes after sex|mac demarco|extremoduro|fito|hombres g|vetusta morla|iz[aá]l|ar[de] bogot[aá]/i,
+      /\brock\b|\bindie\b|\bpunk\b|\bmetal\b|alternative/i,
+    ],
+  },
+  {
+    genre: 'R&B / Soul',
+    patterns: [
+      /frank ocean|sza|daniel caesar|brent faiyaz|the mar[ií]as|kali uchis|summer walker|bryson tiller|partynextdoor|steve lacy|giveon|khalid|alicia keys|usher|chris brown/i,
+      /r&b|rnb|soul|neo-soul/i,
+    ],
+  },
+  {
+    genre: 'Latina / Bachata / Corridos',
+    patterns: [
+      /peso pluma|natanael cano|junior h|fuerza regida|grupo frontera|carin leon|romeo santos|aventura|prince royce|marc anthony|juan luis guerra|luis miguel|man[aá]|shakira/i,
+      /bachata|salsa|cumbia|corrido|mariachi|flamenco/i,
+    ],
+  },
+];
+
+function isUnclassifiedGenreLabel(raw?: string): boolean {
+  const low = (raw ?? '').trim().toLowerCase();
+  return !low || low === 'unknown' || low === 'music' || low === 'sin género' || low === 'sin genero';
+}
+
+export function resolveTrackGenreForRecap(
+  track: Partial<Track> & { genre?: string }
+): string {
+  if (Array.isArray(track.genres)) {
+    const explicitArr = track.genres.find((g) => !isUnclassifiedGenreLabel(g));
+    if (explicitArr) return explicitArr.trim();
+  }
+  const explicitSingle = (track.genre ?? '').trim();
+  if (!isUnclassifiedGenreLabel(explicitSingle)) {
+    return explicitSingle;
+  }
+  const artistNames = Array.isArray(track.artists)
+    ? track.artists.map((a) => a.name).join(' ')
+    : '';
+  const haystack = `${artistNames} ${track.title ?? ''} ${track.album?.name ?? ''}`;
+  for (const rule of RECAP_GENRE_KEYWORDS) {
+    if (rule.patterns.some((re) => re.test(haystack))) {
+      return rule.genre;
+    }
+  }
+  return 'Sin género';
+}
+
+export function splitArtistCreditsForRecap(rawArtist: string | undefined): string[] {
+  const clean = (rawArtist ?? '').trim();
+  if (!clean) return ['Artista'];
+
+  // Split strong collaboration delimiters first, keeping permanent "&" duos intact
+  const primaryChunks = clean
+    .split(/\s*(?:,|•|\b(?:feat|ft)\b\.?|\b(?:featuring|with)\b)\s*/i)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const expanded: string[] = [];
+  for (const chunk of primaryChunks) {
+    const low = chunk.toLowerCase();
+    if (PROTECTED_AMPERSAND_ARTISTS.has(low)) {
+      expanded.push(chunk);
+      continue;
+    }
+    const ampParts = chunk.split(/\s+&\s+/).map((p) => p.trim()).filter(Boolean);
+    for (const part of ampParts) {
+      // Only split on "x" / "×" when BOTH sides are >= 2 chars (protects "Lil Nas X", "X Ambassadors")
+      const xParts = part.split(/\s+[x×]\s+/i).map((p) => p.trim()).filter(Boolean);
+      if (xParts.length > 1 && xParts.every((p) => p.replace(/[^a-z0-9áéíóúüñ]/gi, '').length >= 2)) {
+        expanded.push(...xParts);
+      } else {
+        expanded.push(part);
+      }
+    }
+  }
+
+  if (expanded.length === 0) return [clean];
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const part of expanded) {
+    const k = part.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      unique.push(part);
+    }
+  }
+  return unique;
+}
 
 function pickBestArtwork(a?: string, b?: string): string | undefined {
   const cleanA = (a ?? '').trim();
@@ -218,18 +378,21 @@ export function fuseRecapListenEvents(
   catalogTracks?: Iterable<Track>,
   defaultDevice: DevicePlatform = 'web'
 ): WrappedListenEvent[] {
-  const trackMetaById = new Map<string, { album?: string; thumbnailUrl?: string; genre?: string }>();
+  const trackMetaById = new Map<string, { album?: string; thumbnailUrl?: string; genre?: string; durationSec?: number }>();
 
   const registerTrackMeta = (t?: Partial<Track> & { genre?: string }) => {
     if (!t?.id) return;
     const prev = trackMetaById.get(t.id) ?? {};
     const albumName = (t.album?.name ?? '').trim();
     const cover = pickBestArtwork(t.thumbnailHighUrl, t.thumbnailUrl);
-    const genre = (t.genre ?? '').trim();
+    const resolvedGenre = resolveTrackGenreForRecap(t);
+    const cleanGenre = !isUnclassifiedGenreLabel(resolvedGenre) ? resolvedGenre : undefined;
+    const dur = typeof t.durationSec === 'number' && t.durationSec > 0 ? Math.round(t.durationSec) : undefined;
     trackMetaById.set(t.id, {
       album: prev.album || (albumName || undefined),
       thumbnailUrl: pickBestArtwork(prev.thumbnailUrl, cover),
-      genre: prev.genre || (genre || undefined),
+      genre: prev.genre || cleanGenre,
+      durationSec: prev.durationSec || dur,
     });
   };
 
@@ -250,10 +413,17 @@ export function fuseRecapListenEvents(
     const meta = trackMetaById.get(ev.trackId);
     const cleanAlbum = (ev.album ?? '').trim() || meta?.album;
     const cleanCover = pickBestArtwork(ev.thumbnailUrl, meta?.thumbnailUrl);
+    const evGenre = (ev.genre ?? '').trim();
+    const cleanGenre = !isUnclassifiedGenreLabel(evGenre)
+      ? evGenre
+      : meta?.genre ?? resolveTrackGenreForRecap({ title: ev.title, artists: [{ name: ev.artist }], album: cleanAlbum ? { name: cleanAlbum } : undefined });
+    const cleanDurationSec = ev.durationSec > 0 ? ev.durationSec : (meta?.durationSec ?? 0);
     return {
       ...ev,
       album: cleanAlbum,
       thumbnailUrl: cleanCover,
+      genre: cleanGenre,
+      durationSec: cleanDurationSec,
     };
   };
 
@@ -292,7 +462,7 @@ export function fuseRecapListenEvents(
         artistId: rec.track.artists?.[0]?.id,
         album: rec.track.album?.name,
         thumbnailUrl: pickBestArtwork(rec.track.thumbnailHighUrl, rec.track.thumbnailUrl),
-        genre: inferTrackGenre(rec.track as Track & { genre?: string }),
+        genre: resolveTrackGenreForRecap(rec.track as Track & { genre?: string }),
         durationSec: durSec,
         playedSec,
         completionRatio: Math.min(1.5, Math.max(0, rec.completionRatio || playedSec / durSec)),
@@ -481,7 +651,7 @@ export function computeRecapSummary(
     .filter((ev) => !Number.isNaN(new Date(ev.playedAt).getTime()))
     .sort((a, b) => (a.playedAt > b.playedAt ? 1 : -1));
   for (const ev of historicalAllAsc) {
-    for (const artistName of splitArtistCredits(ev.artist)) {
+    for (const artistName of splitArtistCreditsForRecap(ev.artist)) {
       const ak = artistName.toLowerCase();
       if (!historicalArtistFirstListen.has(ak)) {
         historicalArtistFirstListen.set(ak, ev.playedAt);
@@ -502,6 +672,7 @@ export function computeRecapSummary(
     thumbnailUrl?: string;
     plays: number;
     sec: number;
+    durationSec?: number;
     firstListenAt: string;
     hourBuckets: number[];
     trackCounts?: Map<string, { title: string; plays: number }>;
@@ -547,10 +718,12 @@ export function computeRecapSummary(
     );
 
     // Tracks
+    const evDurSec = typeof ev.durationSec === 'number' && ev.durationSec > 0 ? ev.durationSec : undefined;
     const tAcc = trackAccMap.get(ev.trackId);
     if (tAcc) {
       tAcc.plays += 1;
       tAcc.sec += sec;
+      tAcc.durationSec = tAcc.durationSec || evDurSec;
       tAcc.thumbnailUrl = pickBestArtwork(tAcc.thumbnailUrl, ev.thumbnailUrl);
       if (ev.playedAt < tAcc.firstListenAt) tAcc.firstListenAt = ev.playedAt;
       tAcc.hourBuckets[hr] = (tAcc.hourBuckets[hr] ?? 0) + sec;
@@ -564,14 +737,14 @@ export function computeRecapSummary(
         thumbnailUrl: ev.thumbnailUrl,
         plays: 1,
         sec,
+        durationSec: evDurSec,
         firstListenAt: ev.playedAt,
-        peakHour: hr,
         hourBuckets: hb,
-      } as MutableRankAcc);
+      });
     }
 
-    // Artists (split credits individually)
-    for (const artistName of splitArtistCredits(ev.artist)) {
+    // Artists (split credits safely)
+    for (const artistName of splitArtistCreditsForRecap(ev.artist)) {
       const ak = artistName.toLowerCase();
       const aAcc = artistAccMap.get(ak);
       if (aAcc) {
@@ -603,7 +776,7 @@ export function computeRecapSummary(
     // Albums (strictly real non-empty album names)
     const rawAlbum = (ev.album ?? '').trim();
     if (rawAlbum && rawAlbum.toLowerCase() !== 'unknown') {
-      const primaryArtist = splitArtistCredits(ev.artist)[0] ?? 'Artista';
+      const primaryArtist = splitArtistCreditsForRecap(ev.artist)[0] ?? 'Artista';
       const albumKey = `${rawAlbum.toLowerCase()}::${primaryArtist.toLowerCase()}`;
       const alAcc = albumAccMap.get(albumKey);
       if (alAcc) {
@@ -628,12 +801,14 @@ export function computeRecapSummary(
       }
     }
 
-    // Genres
-    const genre = (ev.genre ?? '').trim() || 'Pop / Urbano';
-    const gEntry = genreAccMap.get(genre) ?? { plays: 0, sec: 0 };
-    gEntry.plays += 1;
-    gEntry.sec += sec;
-    genreAccMap.set(genre, gEntry);
+    // Genres (only count real classified genres; never inflate a fake default)
+    const rawGenre = (ev.genre ?? '').trim();
+    if (!isUnclassifiedGenreLabel(rawGenre)) {
+      const gEntry = genreAccMap.get(rawGenre) ?? { plays: 0, sec: 0 };
+      gEntry.plays += 1;
+      gEntry.sec += sec;
+      genreAccMap.set(rawGenre, gEntry);
+    }
 
     // Timeline buckets (month index for year mode, week of month for month mode)
     const bucketIdx =
@@ -671,7 +846,7 @@ export function computeRecapSummary(
         thumbnailUrl: ev.thumbnailUrl,
       });
     }
-    for (const artistName of splitArtistCredits(ev.artist)) {
+    for (const artistName of splitArtistCreditsForRecap(ev.artist)) {
       const ak = artistName.toLowerCase();
       const tlArt = tlAcc.artists.get(ak);
       if (tlArt) tlArt.sec += sec;
@@ -691,17 +866,19 @@ export function computeRecapSummary(
       subtitle: acc.subtitle,
       thumbnailUrl: acc.thumbnailUrl,
       plays: acc.plays,
-      minutes: Math.max(1, Math.round(acc.sec / 60)),
+      minutes: acc.sec > 0 ? Math.max(1, Math.round(acc.sec / 60)) : 0,
+      exactMinutes: Math.round((acc.sec / 60) * 10) / 10,
+      durationSec: acc.durationSec,
       firstListenAt: acc.firstListenAt,
       peakHour: getPeakHourFromBuckets(acc.hourBuckets),
       topTrackTitle,
     };
   };
 
-  const topTracks = Array.from(trackAccMap.values())
-    .sort((a, b) => b.plays - a.plays || b.sec - a.sec)
-    .slice(0, 10)
-    .map(finalizeAcc);
+  const sortedTrackAccs = Array.from(trackAccMap.values()).sort(
+    (a, b) => b.plays - a.plays || b.sec - a.sec
+  );
+  const topTracks = sortedTrackAccs.slice(0, 10).map(finalizeAcc);
 
   const topArtists = Array.from(artistAccMap.values())
     .sort((a, b) => b.sec - a.sec || b.plays - a.plays)
@@ -714,15 +891,39 @@ export function computeRecapSummary(
     .map(finalizeAcc);
 
   const totalPlays = periodEventsAsc.length;
-  const topGenres: WrappedGenreItem[] = Array.from(genreAccMap.entries())
-    .map(([genre, v]) => ({
+  const genreSortedEntries = Array.from(genreAccMap.entries()).sort(
+    (a, b) => b[1].sec - a[1].sec || b[1].plays - a[1].plays
+  );
+  const totalGenreSec = genreSortedEntries.reduce((acc, [, v]) => acc + v.sec, 0);
+  const totalGenrePlays = genreSortedEntries.reduce((acc, [, v]) => acc + v.plays, 0);
+  const genreMetricTotal = totalGenreSec > 0 ? totalGenreSec : totalGenrePlays;
+
+  // Unified metric + largest-remainder rounding so percentages match visual weights cleanly
+  const rawPercents = genreSortedEntries.map(([, v]) => {
+    if (genreMetricTotal <= 0) return 0;
+    const val = totalGenreSec > 0 ? v.sec : v.plays;
+    return (val / genreMetricTotal) * 100;
+  });
+  const floorPercents = rawPercents.map((p) => Math.floor(p));
+  let remainderPct = Math.max(0, 100 - floorPercents.reduce((a, b) => a + b, 0));
+  const remainderOrder = rawPercents
+    .map((p, idx) => ({ idx, frac: p - floorPercents[idx]! }))
+    .sort((a, b) => b.frac - a.frac);
+  for (let i = 0; i < remainderOrder.length && remainderPct > 0; i++) {
+    if (rawPercents[remainderOrder[i]!.idx]! > 0) {
+      floorPercents[remainderOrder[i]!.idx]! += 1;
+      remainderPct -= 1;
+    }
+  }
+
+  const topGenres: WrappedGenreItem[] = genreSortedEntries
+    .slice(0, 5)
+    .map(([genre, v], idx) => ({
       genre,
       plays: v.plays,
-      minutes: Math.max(1, Math.round(v.sec / 60)),
-      percent: totalPlays > 0 ? Math.max(1, Math.round((v.plays / totalPlays) * 100)) : 0,
-    }))
-    .sort((a, b) => b.plays - a.plays || b.minutes - a.minutes)
-    .slice(0, 5);
+      minutes: v.sec > 0 ? Math.max(1, Math.round(v.sec / 60)) : 0,
+      percent: floorPercents[idx] ?? 0,
+    }));
 
   const timeline: RecapTimelineEntry[] = Array.from(timelineAccMap.values())
     .sort((a, b) => (a.key < b.key ? -1 : 1))
@@ -732,7 +933,7 @@ export function computeRecapSummary(
       return {
         key: b.key,
         label: b.label,
-        minutes: Math.max(1, Math.round(b.sec / 60)),
+        minutes: b.sec > 0 ? Math.max(1, Math.round(b.sec / 60)) : 0,
         plays: b.plays,
         topTrackTitle: bestTrack?.title ?? '',
         topArtistName: bestArtist?.title ?? bestTrack?.artist ?? '',
@@ -740,7 +941,14 @@ export function computeRecapSummary(
       };
     });
 
+  const peakTimelineEntry: RecapTimelineEntry | null =
+    timeline.length > 0
+      ? [...timeline].sort((a, b) => b.minutes - a.minutes || b.plays - a.plays)[0] ?? null
+      : null;
+
+  const totalSeconds = Math.round(totalSec);
   const totalMinutes = Math.round(totalSec / 60);
+  const totalHoursExact = Math.round((totalSec / 3600) * 10) / 10;
   const peakHour = getPeakHourFromBuckets(hourSecBuckets, 21);
   const peakSlot: RecapHabits['peakSlot'] =
     peakHour >= 6 && peakHour < 12
@@ -778,8 +986,9 @@ export function computeRecapSummary(
       ? `desde ${(MONTHS_ES[firstMonthIdx] ?? '').toLowerCase()}`
       : null;
 
+  const hasEnoughDataForFirstTrack = totalPlays >= 2 && Boolean(firstEvent);
   const firstTrack: RecapFirstTrackInfo | null =
-    totalPlays >= 2 && firstEvent
+    hasEnoughDataForFirstTrack && firstEvent
       ? {
           trackId: firstEvent.trackId,
           title: firstEvent.title,
@@ -791,18 +1000,37 @@ export function computeRecapSummary(
         }
       : null;
 
-  const top3Unique = trackAccMap.size >= 3 && topTracks.length >= 3;
-  const quizGuessTopTrack: RecapQuizData | null = top3Unique
-    ? {
-        correctKey: topTracks[0]!.key,
-        options: [topTracks[0]!, topTracks[1]!, topTracks[2]!].sort(
-          (a, b) => deterministicScore(a.key) - deterministicScore(b.key)
-        ),
-      }
-    : null;
+  // Quiz: require 3 distinct song titles and avoid an exact 3-way 1-play tie
+  const distinctQuizCandidates: MutableRankAcc[] = [];
+  const seenQuizTitleKeys = new Set<string>();
+  for (const acc of sortedTrackAccs) {
+    const tk = `${acc.title.trim().toLowerCase()}::${(acc.subtitle ?? '').trim().toLowerCase()}`;
+    if (seenQuizTitleKeys.has(tk)) continue;
+    seenQuizTitleKeys.add(tk);
+    distinctQuizCandidates.push(acc);
+    if (distinctQuizCandidates.length >= 3) break;
+  }
+  const isExactThreeWayOnePlayTie =
+    distinctQuizCandidates.length === 3 &&
+    distinctQuizCandidates[0]!.plays === 1 &&
+    distinctQuizCandidates[1]!.plays === 1 &&
+    distinctQuizCandidates[2]!.plays === 1 &&
+    Math.round(distinctQuizCandidates[0]!.sec) === Math.round(distinctQuizCandidates[2]!.sec);
+
+  const quizTop3Items = distinctQuizCandidates.map(finalizeAcc);
+  const quizGuessTopTrack: RecapQuizData | null =
+    quizTop3Items.length === 3 && !isExactThreeWayOnePlayTie
+      ? {
+          correctKey: quizTop3Items[0]!.key,
+          options: [...quizTop3Items].sort(
+            (a, b) => deterministicScore(a.key) - deterministicScore(b.key)
+          ),
+        }
+      : null;
 
   const hasEnoughAlbums = topAlbums.length >= 1;
   const hasTimeline = timeline.length >= 2;
+  const hasClassifiedGenres = topGenres.length > 0;
   const personality = computePersonality({
     events: periodEventsAsc,
     topArtists,
@@ -818,7 +1046,7 @@ export function computeRecapSummary(
   const eligibleSlides: RecapSlideId[] = ['intro'];
   if (totalPlays > 0) {
     eligibleSlides.push('minutes');
-    if (topGenres.length > 0) eligibleSlides.push('genres');
+    if (hasClassifiedGenres) eligibleSlides.push('genres');
     if (topTracks[0]) eligibleSlides.push('top-track');
     if (topTracks.length >= 2) eligibleSlides.push('top-tracks');
     if (topArtists[0]) eligibleSlides.push('top-artist');
@@ -827,16 +1055,26 @@ export function computeRecapSummary(
     eligibleSlides.push('final-card');
   }
 
+  const topTrackDurationMs =
+    topTracks[0]?.durationSec && topTracks[0].durationSec > 0
+      ? Math.round(topTracks[0].durationSec * 1000)
+      : null;
+
   return {
     period,
     periodLabel,
     startedFromLabel,
     hasAnyData: totalPlays > 0,
+    hasEnoughDataForFirstTrack,
+    hasClassifiedGenres,
     firstListenAt: firstEvent?.playedAt ?? null,
     lastListenAt: lastEvent?.playedAt ?? null,
     firstTrack,
+    totalSeconds,
     totalMinutes,
-    totalHours: Math.round((totalMinutes / 60) * 10) / 10,
+    totalMinutesFormatted: totalMinutes.toLocaleString('es-ES'),
+    totalHours: totalHoursExact,
+    totalHoursExact,
     totalPlays,
     uniqueTracks: trackAccMap.size,
     uniqueArtists: artistAccMap.size,
@@ -845,6 +1083,7 @@ export function computeRecapSummary(
     activeDays: activeDaySet.size,
     longestStreakDays,
     minutesComparison: formatMinutesComparison(totalMinutes),
+    topTrackDurationMs,
     topTracks,
     topArtists,
     topGenres,
@@ -852,6 +1091,7 @@ export function computeRecapSummary(
     hasEnoughAlbums,
     quizGuessTopTrack,
     timeline,
+    peakTimelineEntry,
     hasTimeline,
     habits: {
       peakHour,
@@ -864,6 +1104,30 @@ export function computeRecapSummary(
     personality,
     eligibleSlides,
   };
+}
+
+/**
+ * Returns the full 14-screen honest story sequence for the 2D Recap redesign,
+ * omitting any screen whose real underlying data is missing.
+ */
+export function getEligibleRecapStorySlides(summary: RecapSummary): RecapStorySlideId[] {
+  const slides: RecapStorySlideId[] = ['intro'];
+  if (!summary.hasAnyData) return slides;
+
+  if (summary.hasEnoughDataForFirstTrack && summary.firstTrack) slides.push('first-track');
+  slides.push('minutes');
+  if (summary.hasClassifiedGenres && summary.topGenres.length > 0) slides.push('genres');
+  if (summary.quizGuessTopTrack) slides.push('quiz');
+  if (summary.topTracks[0]) slides.push('top-track');
+  if (summary.topTracks.length >= 2) slides.push('top-tracks');
+  if (summary.topArtists[0]) slides.push('top-artist');
+  if (summary.topArtists.length >= 2) slides.push('top-artists');
+  if (summary.hasEnoughAlbums && summary.topAlbums.length >= 1) slides.push('top-albums');
+  if (summary.hasTimeline || summary.totalPlays >= 3) slides.push('timeline-habits');
+  if (summary.personality) slides.push('personality');
+  if (summary.topTracks.length >= 1) slides.push('playlist-cta');
+  slides.push('final-card');
+  return slides;
 }
 
 /**
@@ -935,14 +1199,15 @@ export function buildDistinctSlideTracks(
 
 /**
  * Picks the exact soundtrack track for a given 2D Recap story slide.
- * - `quiz` avoids spoiling the #1 song.
+ * - `intro` and `quiz` avoid spoiling the #1 song whenever alternatives exist.
  * - `top-track` and `final-card` play the #1 song.
  * - `top-artist` prefers a song by the #1 artist.
  */
 export function getTrackForRecapSlide(
-  slideId: RecapSlideId,
+  slideId: RecapStorySlideId,
   summary: RecapSummary | null,
-  soundtrack: readonly Track[]
+  soundtrack: readonly Track[],
+  preferredTrackKey?: string
 ): Track | null {
   if (soundtrack.length === 0) return null;
 
@@ -966,17 +1231,54 @@ export function getTrackForRecapSlide(
     );
   };
 
+  if (preferredTrackKey) {
+    const explicitTrack = soundtrack.find((t) => t.id === preferredTrackKey);
+    if (explicitTrack) return explicitTrack;
+  }
+
   const top1Track = findByRanked(summary?.topTracks[0]);
   const top2Track = findByRanked(summary?.topTracks[1]);
   const top3Track = findByRanked(summary?.topTracks[2]);
+  const isTop1 = (t?: Track | null): boolean => Boolean(t && top1Track && t.id === top1Track.id);
+  const nonTop1Track =
+    (!isTop1(top2Track) ? top2Track : null) ??
+    (!isTop1(top3Track) ? top3Track : null) ??
+    soundtrack.find((t) => !isTop1(t)) ??
+    soundtrack[0] ??
+    null;
+  const pickSafeNonTop1 = (...candidates: Array<Track | null | undefined>): Track | null => {
+    for (const c of candidates) {
+      if (c && !isTop1(c)) return c;
+    }
+    return nonTop1Track;
+  };
 
   switch (slideId) {
     case 'intro':
-      return top2Track ?? soundtrack[1] ?? soundtrack[0] ?? null;
+      return pickSafeNonTop1(top2Track, top3Track, soundtrack[1]);
+    case 'first-track': {
+      const ft = summary?.firstTrack;
+      if (ft) {
+        const match = soundtrack.find(
+          (t) => t.id === ft.trackId || t.title.trim().toLowerCase() === ft.title.trim().toLowerCase()
+        );
+        if (match) return match;
+      }
+      return nonTop1Track;
+    }
     case 'minutes':
-      return top3Track ?? soundtrack[2] ?? soundtrack[0] ?? null;
-    case 'genres':
-      return soundtrack[3] ?? top2Track ?? soundtrack[0] ?? null;
+      return pickSafeNonTop1(top3Track, soundtrack[2], top2Track);
+    case 'genres': {
+      const topGenreLow = (summary?.topGenres[0]?.genre ?? '').trim().toLowerCase();
+      const genreMatch = topGenreLow
+        ? soundtrack.find(
+            (t) => !isTop1(t) && resolveTrackGenreForRecap(t).trim().toLowerCase() === topGenreLow
+          )
+        : null;
+      return pickSafeNonTop1(genreMatch, soundtrack[3], top2Track, top3Track);
+    }
+    case 'quiz':
+      return pickSafeNonTop1(top3Track, top2Track, soundtrack[1], soundtrack[2]);
     case 'top-track':
       return top1Track ?? soundtrack[0] ?? null;
     case 'top-tracks':
@@ -992,6 +1294,17 @@ export function getTrackForRecapSlide(
         : null;
       return albumMatch ?? soundtrack[4] ?? soundtrack[0] ?? null;
     }
+    case 'timeline-habits': {
+      const peakTrackLow = (summary?.peakTimelineEntry?.topTrackTitle ?? '').trim().toLowerCase();
+      const peakMatch = peakTrackLow
+        ? soundtrack.find((t) => t.title.trim().toLowerCase() === peakTrackLow)
+        : null;
+      return peakMatch ?? top2Track ?? soundtrack[0] ?? null;
+    }
+    case 'personality':
+      return top2Track ?? soundtrack[1] ?? soundtrack[0] ?? null;
+    case 'playlist-cta':
+      return top1Track ?? soundtrack[0] ?? null;
     case 'final-card':
       return top1Track ?? soundtrack[0] ?? null;
     default:

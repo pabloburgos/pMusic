@@ -45,6 +45,7 @@ const AuthOnboardingModalInner: React.FC = () => {
     signUpSupabase: signUpCloud,
     continueAsGuest,
     saveUserProfile,
+    recheckUserProfile,
     checkUsernameAvailable,
     setAuthOnboardingOpen,
   } = usePMusicStore();
@@ -92,7 +93,24 @@ const AuthOnboardingModalInner: React.FC = () => {
       const ok = await checkUsernameAvailable(clean);
       if (!cancelled) setUsernameStatus(ok ? 'ok' : 'taken');
     }, 320);
-    return () => {
+    const handleRecheckProfile = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const status = await recheckUserProfile();
+      if (status === 'error') {
+        setErrorMsg('No se pudo comprobar tu perfil sin conexión. Inténtalo de nuevo.');
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo comprobar tu perfil en el servidor.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
@@ -107,7 +125,24 @@ const AuthOnboardingModalInner: React.FC = () => {
       if (e.key === 'Escape') setAuthOnboardingOpen(false);
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    const handleRecheckProfile = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const status = await recheckUserProfile();
+      if (status === 'error') {
+        setErrorMsg('No se pudo comprobar tu perfil sin conexión. Inténtalo de nuevo.');
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo comprobar tu perfil en el servidor.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return () => window.removeEventListener('keydown', onKey);
   }, [authOnboardingOpen, needsProfileSetup, setAuthOnboardingOpen]);
 
   if (!authOnboardingOpen && !needsProfileSetup) return null;
@@ -154,6 +189,23 @@ const AuthOnboardingModalInner: React.FC = () => {
       });
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'No se pudo guardar tu perfil.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRecheckProfile = async () => {
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const status = await recheckUserProfile();
+      if (status === 'error') {
+        setErrorMsg('No se pudo comprobar tu perfil sin conexión. Inténtalo de nuevo.');
+      }
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'No se pudo comprobar tu perfil en el servidor.'
+      );
     } finally {
       setBusy(false);
     }
@@ -269,6 +321,15 @@ const AuthOnboardingModalInner: React.FC = () => {
               {busy && <Loader2 className="h-4 w-4 animate-spin" />}
               Continuar
             </button>
+
+            <button
+              type="button"
+              onClick={() => void handleRecheckProfile()}
+              disabled={busy}
+              className="w-full cursor-pointer py-1.5 text-center text-xs font-medium text-white/55 transition hover:text-white disabled:opacity-50"
+            >
+              ¿Ya tienes cuenta? Comprobar de nuevo
+            </button>
           </form>
         ) : step === 'google_waiting' ? (
           <div
@@ -294,7 +355,7 @@ const AuthOnboardingModalInner: React.FC = () => {
                 Autentícate en Google
               </h2>
               <p className="text-sm leading-relaxed text-white/65">
-                Hemos abierto una ventana nueva para iniciar sesión de forma segura. Al terminar, volverás automáticamente a pMusic.
+                Hemos abierto tu navegador para que elijas tu cuenta de Google. Al terminar, volverás automáticamente a pMusic.
               </p>
             </div>
 

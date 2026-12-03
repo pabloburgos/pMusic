@@ -264,6 +264,50 @@ export async function setDesktopTrayPrefs(patch: {
   return win.pmusicDesktop.setDesktopTrayPrefs(patch);
 }
 
+export async function startDesktopOAuthLoopback(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    pmusicDesktop?: ElectronDesktopWindowBridge & {
+      getOAuthRedirectUrl?: () => Promise<string>;
+    };
+  };
+  if (win.pmusicDesktop?.getOAuthRedirectUrl) {
+    try {
+      const url = await win.pmusicDesktop.getOAuthRedirectUrl();
+      if (typeof url === 'string' && url.length > 0) return url;
+    } catch {
+      // fall through
+    }
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    try {
+      const url = await tauriInvoke<string>('start_oauth_loopback');
+      if (typeof url === 'string' && url.length > 0) return url;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+export async function consumeDesktopPendingAuthCallback(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as {
+    pmusicDesktop?: ElectronDesktopWindowBridge & {
+      consumePendingAuthCallback?: () => Promise<string | null>;
+    };
+  };
+  if (win.pmusicDesktop?.consumePendingAuthCallback) {
+    return win.pmusicDesktop.consumePendingAuthCallback().catch(() => null);
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return tauriInvoke<string | null>('consume_pending_auth_callback').catch(() => null);
+  }
+  return null;
+}
+
 export async function openExternalUrl(url: string): Promise<void> {
   if (typeof window === 'undefined' || !/^https?:\/\//i.test(url)) return;
   const tauriInvoke = getTauriInvoke();

@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Window, WindowEvent};
@@ -42,6 +44,7 @@ struct AppState {
     sidecar_child: Arc<Mutex<Option<Child>>>,
     is_quitting: Arc<AtomicBool>,
     last_maximized: Arc<AtomicBool>,
+    pending_auth_callback: Arc<Mutex<Option<String>>>,
 }
 
 fn app_data_file(app: &AppHandle, filename: &str) -> Option<PathBuf> {
@@ -241,6 +244,164 @@ fn get_fullscreen(window: Window) -> bool {
     window.is_fullscreen().unwrap_or(false)
 }
 
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn extract_query_param(query: &str, key: &str) -> Option<String> {
+    for pair in query.split('&') {
+        let mut parts = pair.splitn(2, '=');
+        let k = parts.next().unwrap_or("");
+        if k == key {
+            let v = parts.next().unwrap_or("");
+            return Some(percent_decode_utf8(v));
+        }
+    }
+    None
+}
+
+fn write_http_response(stream: &mut TcpStream, status: &str, content_type: &str, body: &str) {
+    let header = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+        status,
+        content_type,
+        body.as_bytes().len()
+    );
+    let _ = stream.write_all(header.as_bytes());
+    let _ = stream.write_all(body.as_bytes());
+    let _ = stream.flush();
+}
+
+fn handle_oauth_callback_hit(app: &AppHandle, callback_url: String) {
+    {
+        let state = app.state::<AppState>();
+        let guard_res = state.pending_auth_callback.lock();
+        if let Ok(mut guard) = guard_res {
+            *guard = Some(callback_url.clone());
+        }
+    }
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        if let Ok(json_url) = serde_json::to_string(&callback_url) {
+            let script = format!(
+                "if (typeof window.__pmusicHandleAuthCallback === 'function') {{ window.__pmusicHandleAuthCallback({}); }}",
+                json_url
+            );
+            let _ = win.eval(&script);
+        }
+    }
+}
+
+#[tauri::command]
+fn start_oauth_loopback(app: AppHandle) -> Result<String, String> {
+    let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    let _ = listener.set_nonblocking(true);
+    let redirect_url = format!("http://127.0.0.1:{}/auth/callback", port);
+    let app_handle = app.clone();
+
+    std::thread::spawn(move || {
+        let deadline = Instant::now() + Duration::from_secs(300);
+        let mut handled = 0usize;
+        let success_html = r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><title>pMusic</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070709;color:#fff;font-family:system-ui,sans-serif}div{text-align:center;padding:32px}h1{font-size:22px;margin:0 0 8px}p{color:rgba(255,255,255,.65);font-size:14px;margin:0}</style></head><body><div><h1>¡Sesión iniciada correctamente!</h1><p>Ya puedes cerrar esta pestaña y volver a pMusic.</p></div></body></html>"#;
+        let hash_bridge_html = r#"<!doctype html><html lang="es"><head><meta charset="utf-8"><title>pMusic</title><style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#070709;color:#fff;font-family:system-ui,sans-serif}div{text-align:center;padding:32px}p{color:rgba(255,255,255,.72);font-size:14px}</style></head><body><div><p id="msg">Completando acceso con pMusic…</p></div><script>(function(){var href=window.location.href;fetch('/auth/complete?url='+encodeURIComponent(href)).then(function(){document.getElementById('msg').textContent='¡Sesión iniciada correctamente! Ya puedes cerrar esta pestaña y volver a pMusic.';}).catch(function(){document.getElementById('msg').textContent='Vuelve a pMusic para completar el acceso.';});})();</script></body></html>"#;
+
+        while Instant::now() < deadline && handled < 6 {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    handled += 1;
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut buf = [0u8; 8192];
+                    let n = stream.read(&mut buf).unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let first_line = req.lines().next().unwrap_or("");
+                    let target = first_line.split_whitespace().nth(1).unwrap_or("/");
+                    let (path, query) = match target.split_once('?') {
+                        Some((p, q)) => (p, q),
+                        None => (target, ""),
+                    };
+
+                    if path == "/favicon.ico" {
+                        write_http_response(&mut stream, "204 No Content", "text/plain; charset=utf-8", "");
+                        continue;
+                    }
+                    if path == "/auth/complete" {
+                        if let Some(cb) = extract_query_param(query, "url") {
+                            if cb.starts_with("http://127.0.0.1:") || cb.starts_with("pmusic://") {
+                                handle_oauth_callback_hit(&app_handle, cb);
+                            }
+                        }
+                        write_http_response(&mut stream, "200 OK", "text/plain; charset=utf-8", "ok");
+                        break;
+                    }
+                    if path == "/auth/callback" {
+                        let has_code_or_err = extract_query_param(query, "code").is_some()
+                            || extract_query_param(query, "error").is_some()
+                            || extract_query_param(query, "error_description").is_some();
+                        if has_code_or_err {
+                            let full_cb = format!("http://127.0.0.1:{}{}", port, target);
+                            handle_oauth_callback_hit(&app_handle, full_cb);
+                            write_http_response(
+                                &mut stream,
+                                "200 OK",
+                                "text/html; charset=utf-8",
+                                success_html,
+                            );
+                            break;
+                        }
+                        write_http_response(
+                            &mut stream,
+                            "200 OK",
+                            "text/html; charset=utf-8",
+                            hash_bridge_html,
+                        );
+                        continue;
+                    }
+
+                    write_http_response(&mut stream, "404 Not Found", "text/plain; charset=utf-8", "not found");
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    Ok(redirect_url)
+}
+
+#[tauri::command]
+fn consume_pending_auth_callback(state: State<'_, AppState>) -> Option<String> {
+    if let Ok(mut guard) = state.pending_auth_callback.lock() {
+        return guard.take();
+    }
+    None
+}
+
 #[tauri::command]
 fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     if !url.starts_with("http://") && !url.starts_with("https://") {
@@ -316,6 +477,7 @@ pub fn run() {
         sidecar_child: Arc::new(Mutex::new(None)),
         is_quitting: Arc::new(AtomicBool::new(false)),
         last_maximized: Arc::new(AtomicBool::new(false)),
+        pending_auth_callback: Arc::new(Mutex::new(None)),
     };
 
     let sidecar_for_exit = Arc::clone(&app_state.sidecar_child);
@@ -420,6 +582,8 @@ pub fn run() {
             toggle_fullscreen,
             get_fullscreen,
             open_external_url,
+            start_oauth_loopback,
+            consume_pending_auth_callback,
             vault_get,
             vault_set,
             vault_remove,

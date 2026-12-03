@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { WrappedListenEvent } from '@pmusic/core';
+import type { ProfileLookupResult, WrappedListenEvent } from '@pmusic/core';
 import {
   clearOfflineCovers,
   deleteOfflineCover,
@@ -304,6 +304,7 @@ import {
 import {
   computeRecapSummary,
   fuseRecapListenEvents,
+  splitArtistCreditsForRecap,
   type RecapPeriod,
   type RecapSummary,
 } from '../lib/recap-stats.ts';
@@ -386,13 +387,17 @@ import {
 } from '../services/social-service.ts';
 import {
   clearDesktopAuthState,
+  consumeDesktopPendingAuthCallback,
   defaultPlatformBridge,
   getDesktopTrayPrefs,
   isDesktopRuntime,
   isElectronDesktopRuntime,
+  isTauriDesktopRuntime,
+  openExternalUrl,
   readDesktopPrefsFile,
   setDesktopTrayPrefs,
   showNativeReleaseNotification,
+  startDesktopOAuthLoopback,
   syncAndroidReleaseArtists,
   writeDesktopPrefsFile,
 } from '../platform/web-bridge.ts';
@@ -966,11 +971,16 @@ interface RecapPlaybackSnapshot {
   positionSec: number;
   queue: Track[];
   unshuffledQueue: Track[];
+  queueIndex: number;
+  userQueueCount: number;
   isPlaying: boolean;
   shuffleEnabled: boolean;
   repeatMode: RepeatMode;
+  volume: number;
 }
 let recapPlaybackSnapshot: RecapPlaybackSnapshot | null = null;
+let recapNeedsTrackReloadOnPlay = false;
+let suppressNextWrappedListenTrackId = '';
 const RECAP_REMOTE_CACHE_TTL_MS = 5 * 60_000;
 const recapRemoteEventsCache = new Map<number, { fetchedAt: number; events: WrappedListenEvent[] }>();
 let recapOpenSeq = 0;
@@ -990,6 +1000,7 @@ function recordWrappedListenIfEligible(
   isRepeatLoop = false
 ): void {
   if (!track || !track.id) return;
+  if (usePMusicStore.getState().isRecapPlayback) return;
   const dur = Math.max(1, track.durationSec || 180);
   const minThreshold = dur < 60 ? dur * 0.5 : 30;
   if (playedSec < minThreshold) return;
@@ -1865,6 +1876,9 @@ export interface PMusicStoreState {
   globalActiveJams: JamSessionRecord[];
   wrappedModalOpen: boolean;
   recapLoading: boolean;
+  isRecapPlayback: boolean;
+  recapAudioSilent: boolean;
+  recapMuted: boolean;
   wrappedSummary: WrappedSummary | null;
   recapSummary: RecapSummary | null;
   recapPeriod: RecapPeriod;
@@ -2185,9 +2199,16 @@ export interface PMusicStoreState {
     displayName: string;
     avatarUrl?: string | null;
   }) => Promise<void>;
+  recheckUserProfile: () => Promise<'found' | 'not_found' | 'error'>;
   checkUsernameAvailable: (username: string) => Promise<boolean>;
   openRecapModal: (period?: RecapPeriod) => Promise<void>;
   closeRecapModal: () => void;
+  enterRecapPreview: (
+    track: Track | null,
+    options?: { startSec?: number; silentOnOfflineMiss?: boolean }
+  ) => Promise<'playing' | 'silent_offline' | 'muted' | 'none'>;
+  restorePlaybackAfterRecap: () => Promise<void>;
+  setRecapMuted: (muted: boolean) => void;
   openWrappedModal: (year?: number) => Promise<void>;
   closeWrappedModal: () => void;
   setMinimizeToTrayOnClose: (enabled: boolean) => void;
@@ -2274,6 +2295,14 @@ const initialBundle = {
 let initialized = false;
 let previousVolumeBeforeMute = 0.85;
 let pendingNextUserQueueCount: number | null = null;
+
+async function fetchCloudProfileStatus(): Promise<ProfileLookupResult> {
+  if (typeof syncEngine.getProfileStatus === 'function') {
+    return syncEngine.getProfileStatus();
+  }
+  const prof = (await syncEngine.getProfile?.()) ?? null;
+  return prof ? { status: 'found', profile: prof } : { status: 'not_found' };
+}
 
 export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   let mediaController: MediaSessionController | null = null;
@@ -2696,6 +2725,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         return;
       }
       lastAutoAdvanceGuard = { trackId: st.currentTrack.id, atMs: nowMs };
+      if (st.isRecapPlayback) {
+        if (st.wrappedModalOpen) {
+          audioEngine.seek(0);
+          void audioEngine.play().catch(() => {});
+        }
+        return;
+      }
       recordWrappedListenIfEligible(
         st.currentTrack,
         Math.max(st.positionSec, st.durationSec || st.currentTrack.durationSec || 0),
@@ -5283,6 +5319,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   globalActiveJams: [],
   wrappedModalOpen: false,
   recapLoading: false,
+  isRecapPlayback: false,
+  recapAudioSilent: false,
+  recapMuted: false,
   wrappedSummary: null,
   recapSummary: null,
   recapPeriod: { mode: 'year', year: new Date().getFullYear() },
@@ -5585,7 +5624,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           : {}),
       authState: restoredAuth,
       userProfile: cachedProfile,
-      needsProfileSetup: restoredAuth.connected && !cachedProfile,
+      needsProfileSetup: false,
       savedAccounts,
       sharedPlaylists: cachedSharedPlaylists,
       ...(cachedFriends.length > 0 ? { friends: cachedFriends } : {}),
@@ -5837,7 +5876,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             set((prev) => ({
               authState: lateAuth,
               userProfile: prev.userProfile ?? lateProfile,
-              needsProfileSetup: !prev.userProfile && !lateProfile,
+              needsProfileSetup: false,
               ...(lateShared.length > 0 && prev.sharedPlaylists.length === 0
                 ? { sharedPlaylists: lateShared }
                 : {}),
@@ -5863,10 +5902,25 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                   })),
                 });
               }),
-              syncEngine.getProfile?.().then((prof) => {
-                if (prof) {
-                  set({ userProfile: prof, needsProfileSetup: false });
-                  void writeCachedProfile(prof.userId, prof);
+              (syncEngine.getProfileStatus
+                ? syncEngine.getProfileStatus()
+                : syncEngine.getProfile?.().then((prof) =>
+                    prof
+                      ? ({ status: 'found', profile: prof } as const)
+                      : ({ status: 'not_found' } as const)
+                  )
+              )?.then((res) => {
+                if (!res) return;
+                if (res.status === 'found') {
+                  set({ userProfile: res.profile, needsProfileSetup: false });
+                  void writeCachedProfile(res.profile.userId, res.profile);
+                } else if (res.status === 'not_found') {
+                  set((prev) => ({ needsProfileSetup: !prev.userProfile }));
+                } else {
+                  set((prev) => ({
+                    userProfile: prev.userProfile ?? res.cachedProfile ?? null,
+                    needsProfileSetup: false,
+                  }));
                 }
               }),
               get().hydrateSocialAndSubscribe(),
@@ -6043,8 +6097,17 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             });
             syncAndroidAutoLibrarySnapshot();
           }),
-          syncEngine.getProfile?.().then(async (prof) => {
-            if (prof) {
+          (syncEngine.getProfileStatus
+            ? syncEngine.getProfileStatus()
+            : syncEngine.getProfile?.().then((prof) =>
+                prof
+                  ? ({ status: 'found', profile: prof } as const)
+                  : ({ status: 'not_found' } as const)
+              )
+          )?.then(async (res) => {
+            if (!res) return;
+            if (res.status === 'found') {
+              const prof = res.profile;
               set({ userProfile: prof, needsProfileSetup: false });
               void writeCachedProfile(prof.userId, prof);
               const slots = await syncEngine.rememberCurrentAccountSession({
@@ -6053,8 +6116,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                 avatarUrl: prof.avatarUrl,
               });
               set({ savedAccounts: slots });
-            } else {
+            } else if (res.status === 'not_found') {
               set({ needsProfileSetup: !cachedProfile });
+            } else {
+              set((prev) => ({
+                userProfile: prev.userProfile ?? res.cachedProfile ?? cachedProfile ?? null,
+                needsProfileSetup: false,
+              }));
             }
           }),
           syncEngine.loadAccountPreferences?.().then(async (cloudPrefs) => {
@@ -7232,6 +7300,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   closeTrackMenu: () => set({ trackMenu: null }),
 
   playTrack: async (rawTrack, newQueue, startSec, direction = 'next') => {
+    recapNeedsTrackReloadOnPlay = false;
     const requestedTrack = canonicalizeTrackArtists(rawTrack);
     ensureAudioEngineBindings();
     if (seekAutoTriggerTimer) {
@@ -7258,22 +7327,39 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               : st.queue.map(canonicalizeTrackArtists);
           const firstAvailable = pool.find((t) => st.offlineDownloads[t.id] === 'downloaded');
           if (firstAvailable && newQueue && newQueue.length > 1) {
-            st.showToast(`Sin conexión: saltando a «${firstAvailable.title}»`);
+            if (!st.isRecapPlayback) {
+              st.showToast(`Sin conexión: saltando a «${firstAvailable.title}»`);
+            }
             track = firstAvailable;
           } else {
-            st.showToast('Sin conexión: esta canción no está descargada');
+            if (!st.isRecapPlayback) {
+              st.showToast('Sin conexión: esta canción no está descargada');
+            }
             return;
           }
         }
       }
-      recordSessionPlayedTrack(track);
-      if (st.currentTrack && st.currentTrack.id !== track.id && st.positionSec >= 30) {
-        recordWrappedListenIfEligible(
-          st.currentTrack,
-          st.positionSec,
-          st.activeTab.toLowerCase(),
-          false
-        );
+      if (!st.isRecapPlayback) {
+        recordSessionPlayedTrack(track);
+        const isSuppressedExitTrack =
+          Boolean(suppressNextWrappedListenTrackId) &&
+          st.currentTrack?.id === suppressNextWrappedListenTrackId;
+        suppressNextWrappedListenTrackId = '';
+        if (
+          !isSuppressedExitTrack &&
+          st.currentTrack &&
+          st.currentTrack.id !== track.id &&
+          st.positionSec >= 30
+        ) {
+          recordWrappedListenIfEligible(
+            st.currentTrack,
+            st.positionSec,
+            st.activeTab.toLowerCase(),
+            false
+          );
+        }
+      } else {
+        suppressNextWrappedListenTrackId = '';
       }
       const rawQueue =
         newQueue && newQueue.length > 0
@@ -7376,12 +7462,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       );
       void analyzeTrackAudioInBackground(track);
 
-      // Lazy full-credits contributor hydration & presence only when online
-      if (!offlineNow) {
+      // Lazy full-credits contributor hydration & presence only when online (and not in Recap preview)
+      if (!offlineNow && !get().isRecapPlayback) {
         void hydrateTrackContributorsIfNeeded(track);
       }
 
-      if (!offlineNow) {
+      if (!offlineNow && !get().isRecapPlayback) {
         void syncEngine.updatePresence({
           is_active: true,
           is_playing: true,
@@ -7395,6 +7481,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (
         isLiveRuntime() &&
         !offlineNow &&
+        !get().isRecapPlayback &&
         resolveEffectiveStreamQuality(get().streamQuality) !== 'low' &&
         (get().recommendedQueue.length < 5 || (newQueue && newQueue.length === 1))
       ) {
@@ -7527,7 +7614,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           ? Array.from(document.querySelectorAll('audio'))
           : [];
       const hasLoadedSrc = snapshots.some((a) => Boolean(a.src));
-      if (!hasLoadedSrc) {
+      if (!hasLoadedSrc || recapNeedsTrackReloadOnPlay) {
+        recapNeedsTrackReloadOnPlay = false;
         await st.playTrack(st.currentTrack, st.queue, st.positionSec);
       } else {
         await audioEngine.play();
@@ -11549,7 +11637,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     } catch {
       // ignore
     }
-    const profile = (await syncEngine.getProfile?.()) ?? null;
+    const profileRes = await fetchCloudProfileStatus();
+    const profile =
+      profileRes.status === 'found'
+        ? profileRes.profile
+        : profileRes.status === 'error'
+          ? profileRes.cachedProfile
+          : null;
+    const confirmedMissingProfile = profileRes.status === 'not_found';
     try {
       const cloudPrefs = await syncEngine.loadAccountPreferences?.();
       if (cloudPrefs) {
@@ -11573,7 +11668,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       authState: syncEngine.getAuthState(),
       userProfile: profile,
       authOnboardingOpen: false,
-      needsProfileSetup: !profile,
+      needsProfileSetup: confirmedMissingProfile,
       onlineDevices: syncEngine.getOnlineDevices(),
       likedTracks: libraryStore.getLikedTracks(),
       playlists: getOrderedPlaylists(),
@@ -11601,7 +11696,17 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   signUpSupabase: async (email, password) => {
     const res = await syncEngine.signUp(email, password);
     const auth = syncEngine.getAuthState();
-    const profile = auth.connected ? ((await syncEngine.getProfile?.()) ?? null) : null;
+    const profileRes = auth.connected ? await fetchCloudProfileStatus() : null;
+    const profile = !auth.connected || !profileRes
+      ? null
+      : profileRes.status === 'found'
+        ? profileRes.profile
+        : profileRes.status === 'error'
+          ? profileRes.cachedProfile
+          : null;
+    const confirmedMissingProfile = Boolean(
+      auth.connected && profileRes?.status === 'not_found'
+    );
     if (auth.connected) {
       persistPrefsFromStore();
     }
@@ -11616,7 +11721,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       authState: auth,
       userProfile: profile,
       authOnboardingOpen: false,
-      needsProfileSetup: auth.connected && !profile,
+      needsProfileSetup: confirmedMissingProfile,
       onlineDevices: syncEngine.getOnlineDevices(),
       likedTracks: libraryStore.getLikedTracks(),
       playlists: getOrderedPlaylists(),
@@ -11645,14 +11750,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       typeof window !== 'undefined' && window.location?.hostname === 'appassets.pmusic.local';
 
     let redirectTo = 'pmusic://auth/callback';
-    if (desktopBridge?.getOAuthRedirectUrl) {
-      try {
-        const loopbackRedirect = await desktopBridge.getOAuthRedirectUrl();
-        if (typeof loopbackRedirect === 'string' && loopbackRedirect.startsWith('http://127.0.0.1:')) {
-          redirectTo = loopbackRedirect;
-        }
-      } catch {
-        redirectTo = 'pmusic://auth/callback';
+    if (isDesktopRuntime()) {
+      const loopbackRedirect = await startDesktopOAuthLoopback();
+      if (loopbackRedirect && loopbackRedirect.startsWith('http://127.0.0.1:')) {
+        redirectTo = loopbackRedirect;
       }
     } else if (!isAndroidApp && typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')) {
       redirectTo = `${window.location.origin}${window.location.pathname}`;
@@ -11664,14 +11765,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
     if (typeof window !== 'undefined') {
       const androidNative = (window as any).PMusicNative;
-      if (desktopBridge?.openAuthWindow) {
-        await desktopBridge.openAuthWindow(res.url);
-        get().showToast('Autentícate con Google en la ventana nueva…');
+      if (isTauriDesktopRuntime()) {
+        await openExternalUrl(res.url);
+        get().showToast('Completa el inicio con Google en tu navegador…');
         return;
       }
       if (desktopBridge?.openExternalUrl) {
         await desktopBridge.openExternalUrl(res.url);
-        get().showToast('Completa el inicio con Google en tu navegador...');
+        get().showToast('Completa el inicio con Google en tu navegador…');
+        return;
+      }
+      if (desktopBridge?.openAuthWindow) {
+        await desktopBridge.openAuthWindow(res.url);
+        get().showToast('Autentícate con Google en la ventana nueva…');
         return;
       }
       if (androidNative?.openExternalUrl) {
@@ -11737,14 +11843,30 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         get().showToast('Sesión iniciada con Google');
 
         void Promise.allSettled([
-          syncEngine.getProfile?.().then(async (profile) => {
+          (syncEngine.getProfileStatus
+            ? syncEngine.getProfileStatus()
+            : syncEngine.getProfile?.().then((prof) =>
+                prof
+                  ? ({ status: 'found', profile: prof } as const)
+                  : ({ status: 'not_found' } as const)
+              )
+          )?.then(async (res) => {
+            if (!res) return;
+            const profile =
+              res.status === 'found'
+                ? res.profile
+                : res.status === 'error'
+                  ? res.cachedProfile
+                  : null;
             set({
-              userProfile: profile ?? null,
-              needsProfileSetup: !profile,
+              userProfile: profile,
+              needsProfileSetup: res.status === 'not_found',
             });
             if (profile) {
               void writeCachedProfile(profile.userId, profile);
               get().showToast(`¡Bienvenido, @${profile.username}!`);
+            } else if (res.status === 'error') {
+              get().showToast(res.error);
             }
             const slots = await syncEngine.rememberCurrentAccountSession(
               profile
@@ -11953,11 +12075,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return;
     }
 
-    const [profile, cloudPrefs, nextSlots] = await Promise.all([
-      syncEngine.getProfile?.() ?? Promise.resolve(null),
+    const [profileRes, cloudPrefs, nextSlots] = await Promise.all([
+      syncEngine.getProfileStatus
+        ? syncEngine.getProfileStatus()
+        : syncEngine.getProfile?.().then((p) =>
+            p ? ({ status: 'found', profile: p } as const) : ({ status: 'not_found' } as const)
+          ) ?? Promise.resolve({ status: 'not_found' } as const),
       syncEngine.loadAccountPreferences?.() ?? Promise.resolve(null),
       syncEngine.listSavedAccounts(),
     ]);
+    const profile =
+      profileRes.status === 'found'
+        ? profileRes.profile
+        : profileRes.status === 'error'
+          ? profileRes.cachedProfile
+          : null;
     if (cloudPrefs) {
       applyPreferencesPayload(cloudPrefs);
       void defaultPlatformBridge.preferencesStorage
@@ -11971,7 +12103,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       authState: syncEngine.getAuthState(),
       userProfile: profile,
       savedAccounts: nextSlots,
-      needsProfileSetup: !profile,
+      needsProfileSetup: profileRes.status === 'not_found',
       mobileHubOpen: false,
       onlineDevices: syncEngine.getOnlineDevices(),
       playlists: getOrderedPlaylists().map((pl) => ({
@@ -12027,6 +12159,29 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
   },
 
+  recheckUserProfile: async () => {
+    const res = await fetchCloudProfileStatus();
+    if (res.status === 'found') {
+      set({
+        userProfile: res.profile,
+        needsProfileSetup: false,
+        authOnboardingOpen: false,
+      });
+      void writeCachedProfile(res.profile.userId, res.profile);
+      get().showToast(`¡Bienvenido de nuevo, @${res.profile.username}!`);
+      return 'found';
+    }
+    if (res.status === 'not_found') {
+      set({ needsProfileSetup: true });
+      return 'not_found';
+    }
+    set((prev) => ({
+      userProfile: prev.userProfile ?? res.cachedProfile ?? null,
+    }));
+    get().showToast(res.error);
+    return 'error';
+  },
+
   checkUsernameAvailable: async (username) => {
     return (await syncEngine.isUsernameAvailable?.(username)) ?? true;
   },
@@ -12036,6 +12191,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const targetPeriod: RecapPeriod = period ?? { mode: 'year', year: now.getFullYear() };
     const st = get();
     const reqSeq = ++recapOpenSeq;
+    recapNeedsTrackReloadOnPlay = false;
 
     if (!recapPlaybackSnapshot && !st.wrappedModalOpen && st.currentTrack?.id) {
       const livePos = audioEngine.getLivePositionSec() ?? st.positionSec;
@@ -12044,14 +12200,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         positionSec: Math.max(0, Number.isFinite(livePos) ? livePos : 0),
         queue: [...st.queue],
         unshuffledQueue: [...st.unshuffledQueue],
+        queueIndex: st.queueIndex,
+        userQueueCount: st.userQueueCount,
         isPlaying: st.isPlaying,
         shuffleEnabled: st.shuffleEnabled,
         repeatMode: st.repeatMode,
+        volume: st.volume,
       };
     }
 
     const buildRecapPayload = (remoteEvents: WrappedListenEvent[]) => {
       const currentState = get();
+      const offlineNow =
+        currentState.isOfflineNetwork ||
+        (typeof navigator !== 'undefined' && navigator.onLine === false);
       const localEvents = loadLocalWrappedEvents();
       const mergedWrapped = mergeWrappedEvents(localEvents, remoteEvents);
 
@@ -12061,6 +12223,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
       for (const h of currentState.playHistory) {
         if (h.track?.id) catalogPool.set(h.track.id, canonicalizeTrackArtists(h.track));
+      }
+      for (const t of Object.values(currentState.offlineTrackMeta)) {
+        if (t?.id) catalogPool.set(t.id, canonicalizeTrackArtists(t));
       }
       for (const p of currentState.playlists) {
         for (const t of p.tracks) {
@@ -12079,30 +12244,60 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         catalogPool.values(),
         detectDevicePlatform()
       );
+      for (const ev of fused) {
+        if (!ev?.trackId || catalogPool.has(ev.trackId)) continue;
+        const artists = splitArtistCreditsForRecap(ev.artist).map((name, idx) => ({
+          id: idx === 0 ? ev.artistId : undefined,
+          name,
+        }));
+        catalogPool.set(
+          ev.trackId,
+          canonicalizeTrackArtists({
+            id: ev.trackId,
+            title: ev.title || 'Desconocido',
+            artists: artists.length > 0 ? artists : [{ name: 'Artista' }],
+            album: ev.album ? { name: ev.album } : undefined,
+            durationSec: ev.durationSec > 0 ? ev.durationSec : 180,
+            thumbnailUrl: ev.thumbnailUrl || '',
+            thumbnailHighUrl: ev.thumbnailUrl || undefined,
+            source: 'ytmusic',
+            ...(ev.genre && ev.genre !== 'Sin género' ? { genres: [ev.genre] } : {}),
+          })
+        );
+      }
       const recapSummary = computeRecapSummary(fused, targetPeriod);
       const summary = computeWrappedSummary(fused, targetPeriod.year);
 
       const soundtrack: Track[] = [];
       const seenIds = new Set<string>();
       const seenKeys = new Set<string>();
+      const isAllowedForNetwork = (t: Track) =>
+        !offlineNow || currentState.offlineDownloads[t.id] === 'downloaded';
+
       const pushDistinctTrack = (raw: Track | undefined) => {
         if (!raw?.id || seenIds.has(raw.id)) return;
-        const key = `${raw.title.trim().toLowerCase()}::${(raw.artists[0]?.name ?? '').trim().toLowerCase()}`;
+        const canonical = canonicalizeTrackArtists(raw);
+        if (!isAllowedForNetwork(canonical)) return;
+        const key = `${canonical.title.trim().toLowerCase()}::${(canonical.artists[0]?.name ?? '').trim().toLowerCase()}`;
         if (seenKeys.has(key)) return;
-        seenIds.add(raw.id);
+        seenIds.add(canonical.id);
         seenKeys.add(key);
-        soundtrack.push(canonicalizeTrackArtists(raw));
+        soundtrack.push(canonical);
       };
       const allPool = Array.from(catalogPool.values());
 
-      // 1. Prioritize top Recap tracks if present in pool
+      // 1. Prioritize top Recap tracks (from catalogPool + fused history; downloaded only when offline)
       for (const top of recapSummary.topTracks.slice(0, 10)) {
         const hit =
           catalogPool.get(top.key) ??
           allPool.find(
             (t) =>
               t.id === top.key ||
-              t.title.trim().toLowerCase() === top.title.trim().toLowerCase()
+              (t.title.trim().toLowerCase() === top.title.trim().toLowerCase() &&
+                (!top.subtitle ||
+                  t.artists.some((a) =>
+                    top.subtitle!.toLowerCase().includes(a.name.trim().toLowerCase())
+                  )))
           );
         pushDistinctTrack(hit);
       }
@@ -12117,8 +12312,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         if (soundtrack.length >= 12) break;
       }
 
-      // 3. Offline-safe fallback queue (never blocks modal open on slow search)
-      if (soundtrack.length < 7) {
+      // 3. Offline-safe fallback (include downloaded offline tracks when offline, else canonical fallback)
+      if (offlineNow) {
+        for (const t of Object.values(currentState.offlineTrackMeta)) {
+          pushDistinctTrack(t);
+          if (soundtrack.length >= 12) break;
+        }
+      } else if (soundtrack.length < 7) {
         for (const t of canonicalFallbackQueue) {
           pushDistinctTrack(t);
           if (soundtrack.length >= 10) break;
@@ -12132,6 +12332,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const hasFreshCache =
       Boolean(cachedEntry) && Date.now() - cachedEntry!.fetchedAt < RECAP_REMOTE_CACHE_TTL_MS;
     const canFetchRemote =
+      !st.isOfflineNetwork &&
       (typeof navigator === 'undefined' || navigator.onLine !== false) &&
       typeof syncEngine.fetchYearListenEvents === 'function';
 
@@ -12145,6 +12346,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         wrappedSoundtrackTracks: soundtrack,
         recapLoading: false,
         wrappedModalOpen: true,
+        isRecapPlayback: true,
+        recapAudioSilent: false,
       });
       return;
     }
@@ -12158,6 +12361,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       wrappedSoundtrackTracks: localPayload.soundtrack,
       recapLoading: true,
       wrappedModalOpen: true,
+      isRecapPlayback: true,
+      recapAudioSilent: false,
     });
 
     const remoteEvents = await Promise.race<WrappedListenEvent[]>([
@@ -12183,35 +12388,168 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
   },
 
-  closeRecapModal: () => {
-    recapOpenSeq++;
-    set({ wrappedModalOpen: false, recapLoading: false });
+  enterRecapPreview: async (track, options) => {
+    const st = get();
+    if (!st.wrappedModalOpen) return 'none';
+
+    const silentOnOfflineMiss = options?.silentOnOfflineMiss ?? true;
+    const offlineNow =
+      st.isOfflineNetwork || (typeof navigator !== 'undefined' && navigator.onLine === false);
+
+    if (!track?.id) {
+      audioEngine.pause();
+      set({ isRecapPlayback: true, isPlaying: false, recapAudioSilent: true });
+      return 'none';
+    }
+
+    if (offlineNow) {
+      let hasOfflineAudio = st.offlineDownloads[track.id] === 'downloaded';
+      if (!hasOfflineAudio) {
+        const directUrl = await defaultPlatformBridge.offlineStorage.getAudioUrl(track.id);
+        hasOfflineAudio = Boolean(directUrl);
+      }
+      if (!hasOfflineAudio) {
+        if (silentOnOfflineMiss) {
+          audioEngine.pause();
+          set({ isRecapPlayback: true, isPlaying: false, recapAudioSilent: true });
+          return 'silent_offline';
+        }
+        return 'none';
+      }
+    }
+
+    set({ isRecapPlayback: true, recapAudioSilent: false });
+    if (st.recapMuted) {
+      audioEngine.setVolume(0);
+    }
+
+    if (st.currentTrack?.id === track.id) {
+      if (!st.isPlaying) {
+        try {
+          await audioEngine.play();
+          set({ isPlaying: true });
+        } catch {
+          set({ isPlaying: false, recapAudioSilent: offlineNow });
+          return offlineNow ? 'silent_offline' : 'none';
+        }
+      }
+      return get().recapMuted ? 'muted' : 'playing';
+    }
+
+    try {
+      const recapQueue = [
+        track,
+        ...st.wrappedSoundtrackTracks.filter((t) => t.id !== track.id),
+      ];
+      await st.playTrack(track, recapQueue, options?.startSec ?? 0);
+      return get().recapMuted ? 'muted' : 'playing';
+    } catch {
+      audioEngine.pause();
+      set({ isPlaying: false, recapAudioSilent: offlineNow });
+      return offlineNow ? 'silent_offline' : 'none';
+    }
+  },
+
+  setRecapMuted: (muted) => {
+    const st = get();
+    const restoreVol =
+      recapPlaybackSnapshot && recapPlaybackSnapshot.volume > 0.01
+        ? recapPlaybackSnapshot.volume
+        : previousVolumeBeforeMute > 0.01
+          ? previousVolumeBeforeMute
+          : 0.85;
+    if (muted) {
+      if (st.volume > 0.01) previousVolumeBeforeMute = st.volume;
+      audioEngine.setVolume(0);
+      set({ recapMuted: true, volume: 0 });
+    } else {
+      audioEngine.setVolume(restoreVol);
+      set({ recapMuted: false, volume: restoreVol });
+    }
+  },
+
+  restorePlaybackAfterRecap: async () => {
     const snap = recapPlaybackSnapshot;
     recapPlaybackSnapshot = null;
-    if (!snap) return;
 
-    const stNow = get();
+    const currentTrackId = get().currentTrack?.id ?? '';
+    set({
+      wrappedModalOpen: false,
+      recapLoading: false,
+      isRecapPlayback: false,
+      recapAudioSilent: false,
+      recapMuted: false,
+    });
+
+    if (!snap) {
+      if (get().isPlaying) {
+        audioEngine.pause();
+        set({ isPlaying: false });
+      }
+      return;
+    }
+
+    const restoredVolume = Number.isFinite(snap.volume) ? snap.volume : get().volume;
+    audioEngine.setVolume(restoredVolume);
     set({
       queue: snap.queue,
       unshuffledQueue: snap.unshuffledQueue,
+      queueIndex: snap.queueIndex,
+      userQueueCount: snap.userQueueCount,
       shuffleEnabled: snap.shuffleEnabled,
       repeatMode: snap.repeatMode,
+      volume: restoredVolume,
     });
 
-    if (snap.track?.id && snap.track.id !== stNow.currentTrack.id) {
-      void stNow.playTrack(snap.track, snap.queue).then(() => {
-        if (snap.positionSec > 1) {
-          get().seekTo(snap.positionSec);
-        }
-        if (!snap.isPlaying && get().isPlaying) {
-          void get().togglePlayPause();
-        }
-      });
-    } else if (!snap.isPlaying && stNow.isPlaying) {
-      void stNow.togglePlayPause();
-    } else if (snap.isPlaying && !stNow.isPlaying) {
-      void stNow.togglePlayPause();
+    if (!snap.track?.id) {
+      audioEngine.pause();
+      set({ isPlaying: false });
+      return;
     }
+
+    if (snap.track.id === currentTrackId) {
+      if (Math.abs(get().positionSec - snap.positionSec) > 1.2) {
+        get().seekTo(snap.positionSec);
+      }
+      if (!snap.isPlaying) {
+        audioEngine.pause();
+        set({ isPlaying: false, positionSec: snap.positionSec });
+      } else if (!get().isPlaying) {
+        try {
+          await audioEngine.play();
+          set({ isPlaying: true });
+        } catch {
+          set({ isPlaying: false });
+        }
+      }
+      return;
+    }
+
+    // Track changed during Recap
+    if (!snap.isPlaying) {
+      // Restore paused state cleanly with zero audible flash or wasted network fetch
+      audioEngine.pause();
+      recapNeedsTrackReloadOnPlay = true;
+      set({
+        currentTrack: snap.track,
+        positionSec: snap.positionSec,
+        durationSec: snap.track.durationSec,
+        isPlaying: false,
+        isBuffering: false,
+      });
+      return;
+    }
+
+    suppressNextWrappedListenTrackId = currentTrackId;
+    await get().playTrack(snap.track, snap.queue, snap.positionSec);
+    if (snap.positionSec > 1 && Math.abs(get().positionSec - snap.positionSec) > 2) {
+      get().seekTo(snap.positionSec);
+    }
+  },
+
+  closeRecapModal: () => {
+    recapOpenSeq++;
+    void get().restorePlaybackAfterRecap();
   },
 
   openWrappedModal: async (year) => {
@@ -12846,14 +13184,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       typeof window !== 'undefined' && window.location?.hostname === 'appassets.pmusic.local';
 
     let redirectTo = 'pmusic://auth/callback';
-    if (desktopBridge?.getOAuthRedirectUrl) {
-      try {
-        const loopbackRedirect = await desktopBridge.getOAuthRedirectUrl();
-        if (typeof loopbackRedirect === 'string' && loopbackRedirect.startsWith('http://127.0.0.1:')) {
-          redirectTo = loopbackRedirect;
-        }
-      } catch {
-        redirectTo = 'pmusic://auth/callback';
+    if (isDesktopRuntime()) {
+      const loopbackRedirect = await startDesktopOAuthLoopback();
+      if (loopbackRedirect && loopbackRedirect.startsWith('http://127.0.0.1:')) {
+        redirectTo = loopbackRedirect;
       }
     } else if (!isAndroidApp && typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')) {
       redirectTo = `${window.location.origin}${window.location.pathname}`;
@@ -12868,14 +13202,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
     if (typeof window !== 'undefined') {
       const androidNative = (window as any).PMusicNative;
-      if (desktopBridge?.openAuthWindow) {
-        await desktopBridge.openAuthWindow(res.url);
-        get().showToast('Autoriza el acceso de lectura a Google Drive…');
+      if (isTauriDesktopRuntime()) {
+        await openExternalUrl(res.url);
+        get().showToast('Autoriza Google Drive en tu navegador…');
         return;
       }
       if (desktopBridge?.openExternalUrl) {
         await desktopBridge.openExternalUrl(res.url);
         get().showToast('Autoriza Google Drive en tu navegador…');
+        return;
+      }
+      if (desktopBridge?.openAuthWindow) {
+        await desktopBridge.openAuthWindow(res.url);
+        get().showToast('Autoriza el acceso de lectura a Google Drive…');
         return;
       }
       if (androidNative?.openExternalUrl) {
@@ -13495,11 +13834,9 @@ if (typeof window !== 'undefined') {
   if (desktopBridge?.onAuthCallback) {
     desktopBridge.onAuthCallback(dispatchOAuthOnce);
   }
-  if (desktopBridge?.consumePendingAuthCallback) {
-    void desktopBridge.consumePendingAuthCallback().then((pending: string | null) => {
-      if (pending) dispatchOAuthOnce(pending);
-    });
-  }
+  void consumeDesktopPendingAuthCallback().then((pending) => {
+    if (pending) dispatchOAuthOnce(pending);
+  });
   const androidNative = (window as any).PMusicNative;
   if (androidNative?.consumePendingAuthCallback) {
     try {

@@ -265,4 +265,48 @@ describe('@pmusic/sync', () => {
     expect(kv.has('pmusic_user_prefs_v1')).toBe(false);
     expect(engine.getAuthState().connected).toBe(false);
   });
+
+  it('returns status error instead of not_found on transient fetch failure in getProfileStatus', async () => {
+    const engine = new SyncEngine({
+      supabaseUrl: 'https://zlaxnxkfwngmwqnqnqtu.supabase.co',
+      supabaseAnonKey: 'sb_publishable_FksjG7J-ZnFPpsT07uLg3g_kzCzgBdJ',
+    });
+    (engine as unknown as { authState: { userId: string; email: string; connected: boolean } }).authState = {
+      userId: 'user-fetch-err',
+      email: 'test@pmusic.app',
+      connected: true,
+    };
+    (engine as unknown as {
+      supabaseBackend: {
+        client: {
+          from: () => {
+            select: () => {
+              eq: () => {
+                maybeSingle: () => Promise<{ data: null; error: { message: string } }>;
+              };
+            };
+          };
+        };
+      };
+    }).supabaseBackend = {
+      client: {
+        from: () => ({
+          select: () => ({
+            eq: () => ({
+              maybeSingle: async () => ({
+                data: null,
+                error: { message: 'TypeError: Failed to fetch' },
+              }),
+            }),
+          }),
+        }),
+      },
+    };
+
+    const res = await engine.getProfileStatus();
+    expect(res.status).toBe('error');
+    if (res.status === 'error') {
+      expect(res.error.toLowerCase()).toContain('conexión');
+    }
+  });
 });

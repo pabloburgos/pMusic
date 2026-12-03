@@ -10,10 +10,11 @@
 ### 1.1. Reglas de Identidad y Prohibiciones Estrictas
 1. **100% 2D plano, gráfico y tipográfico (CERO 3D):**
    - Se eliminan por completo la metáfora *Space-to-Earth* (`RecapSpaceDescentWorld.tsx`), las partículas espaciales (`RecapMagicCanvas.tsx`), la cinta sinusoidal gigante (`RecapOrganicRibbon`), `Cover3D` (`perspective: 1100px` + inclinación al ratón) y `text3DStyle` (6 capas de `textShadow` oscuro).
-   - La profundidad se construye exclusivamente mediante **escala tipográfica**, **contraste cromático**, **superposición limpia de capas 2D** (tarjetas, cápsulas, anillos concéntricos vectoriales) y **movimiento elástico/resortes en X/Y/Scale/Opacity**.
-2. **Cero copia de Spotify / Wrapped:**
-   - Prohibido replicar logotipos, isotipos, tipografía *Spotify Mix*, paleta verde ácido (`#1DB954` / `#D2F763`), shaders térmicos de calor o metáforas/textos de los clips de referencia (estuche de cerezas, piscina de California, *Listening Age*, *Audio Twin*, *Wrapped Party*).
+   - La profundidad se construye exclusivamente mediante **escala tipográfica**, **contraste cromático**, **superposición limpia de capas 2D** (manchas térmicas pictóricas, tarjetas, cápsulas, anillos concéntricos vectoriales) y **movimiento elástico/resortes en X/Y/Scale/Opacity**.
+2. **Cero copia de Spotify / Wrapped (prohibida la metáfora del sobre o invitaciones ajenas):**
+   - Prohibido replicar logotipos, isotipos, tipografía *Spotify Mix*, paleta verde ácido (`#1DB954` / `#D2F763`), shaders térmicos de calor propios de Spotify o metáforas/textos de los clips de referencia (prohibido cualquier **sobre coleccionable/desgarro**, estuche de cerezas, piscina de California, *Listening Age*, *Audio Twin* o *Wrapped Party*).
    - De las referencias ([recap-analisis.md](file:///C:/Users/pable/.gemini/antigravity/scratch/pMusic/docs/recap-analisis.md)) se adopta **únicamente** la gramática audiovisual que funciona: ritmo en micro-capítulos (**teaser → puente → revelación → acción**), jerarquía máxima de 3 niveles, aire visual amplio (`35–45%` de lienzo respirado), una idea visual única por pantalla, interactividad directa y banda sonora viva por capítulo.
+   - **Nota técnica obligatoria sobre Motion:** `@pmusic/web` usa `framer-motion@^14.14.0`. Todos los componentes del Recap deben importar **siempre desde `'framer-motion'`** (NUNCA `'motion/react'`).
 3. **Prohibido el aspecto de dashboard o plantilla repetida:**
    - Prohibido repetir el mismo layout de `eyebrow + título + divide-y` en múltiples pantallas. Cada pantalla tiene una metáfora gráfica 2D propia y un formato distinto de lectura/interacción.
    - Prohibido inventar métricas sociales o comparativas con terceros (*"Top 0.1% mundial"*, *"Más que el 94% de oyentes"*). Todo número mostrado proviene de datos reales auditables del usuario.
@@ -63,7 +64,16 @@ El Recap utiliza un **lienzo oscuro OLED unificado** (`#060608` / `#070709`, en 
 
 > **Regla de contraste:** Todo texto secundario sobre fondo oscuro tintado debe mantener contraste `>= 4.5:1` (`rgba(245, 245, 247, 0.78)` o superior). En tarjetas de color sólido claro (como `final-card` o pastillas CTA `#FFFFFF`), la tinta siempre será `#060608`.
 
-### 2.2. Tokens y Reglas en Tailwind CSS v4 (`@import "tailwindcss";`)
+### 2.2. Sistema Térmico / Pictórico 2D ("Pintura al escuchar") — `RecapThermalBackdrop`
+En lugar de fondos planos muertos o escenas 3D, cada pantalla del Recap vive sobre un **lienzo pictórico térmico 2D vivo** que reacciona al pulso de la música (`beatProgress: 0..1`):
+- **Arquitectura GPU ligera (cero `backdrop-blur-3xl` costoso):**
+  1. **Base OLED `#060608`** que garantiza contraste AAA para tipografía globo blanca y carátulas.
+  2. **Tres manchas térmicas radiales / cónicas 2D** compuestas mediante `radial-gradient` y `conic-gradient` suaves, animadas únicamente con `transform: translate3d(...) scale(...)` y `opacity`. En `vertical` (`9:16`) se equilibran arriba/abajo para dejar aire central; en `wide` (`16:9`) se distribuyen en diagonal panorámica acompañando las 12 columnas.
+  3. **Halo central reactivo al audio (`beatProgress` `0..1`):** modula exclusivamente `transform: scale(...)` y `opacity` de un anillo/mancha focal sin disparar reflows ni bucles JS pesados.
+  4. **Textura pictórica estática ligera:** grano SVG (`feTurbulence` estático al `4%` de opacidad) sobre capa fija `pointer-events-none` que aporta calidez de serigrafía/pintura musical sin coste por frame.
+- **Pausa y Reducir Movimiento:** cuando `paused || reducedMotion` es verdadero, las derivas CSS se congelan al instante (`animation-play-state: paused` o sin animación) y `beatProgress` no aplica desplazamiento/escala, evitando cualquier fuga de CPU/GPU.
+
+### 2.3. Tokens y Reglas en Tailwind CSS v4 (`@import "tailwindcss";`)
 En [index.css](file:///C:/Users/pable/.gemini/antigravity/scratch/pMusic/apps/web/src/styles/index.css#L1) el proyecto ya usa **Tailwind CSS v4 (`@tailwindcss/vite` 4.3.5)**. Los tokens del Recap deben declararse dentro de `@theme` y variables de ámbito `.pm-recap-root` (sin archivos `tailwind.config.js` heredados):
 
 ```css
@@ -168,9 +178,9 @@ En el nuevo Recap:
 
 ### Especificación Visual Única de Cada Pantalla (Cero Plantillas Repetidas)
 
-#### 1. `intro` — Portada Viva pMusic (GSAP Signature)
-- **Concepto visual:** El squircle `#060608` con el isotipo `p`-auricular ocupa el centro de gravedad como un sello sonoro vivo; el wordmark globo (`pMusic`) y la palabra **`Recap`** + periodo (`2026` o nombre del mes) en `Baloo 2` entran con inflado elástico 2D y un estallido contenido de 6–8 cápsulas planas de los 5 colores de pMusic alrededor.
-- **Estado vacío (`totalPlays === 0`):** El squircle aparece sereno sin confetti; titular honesto *"Tu año sonoro está por empezar"* + explicación breve + botón pill blanco `"Volver a pMusic"`.
+#### 1. `intro` — Pulso Térmico del Auricular `'p'` (GSAP Signature)
+- **Concepto visual (100% pMusic, cero sobres ni copias):** El squircle `#060608` con el isotipo **`p`-auricular** actúa como un **sello térmico sonoro**: al activarse irradia ondas concéntricas 2D de calor cromático que tiñen el lienzo oscuro (`RecapThermalBackdrop`), mientras el wordmark globo (`pMusic`) y la palabra **`Recap`** + periodo (`2026` o nombre del mes) en `Baloo 2` se inflan en 2D con cápsulas de acento pMusic orbitando en plano.
+- **Estado vacío (`totalPlays === 0`):** El sello aparece sereno con un único halo tenue sin ondas ni cápsulas; titular honesto *"Tu año sonoro está por empezar"* + explicación breve + botón pill blanco `"Volver a pMusic"`.
 - **Si `startedFromLabel` existe:** Cápsula sutil bajo el periodo: `"Registro real desde <mes>"`.
 
 #### 2. `first-track` — La Primera Chispa (Boleto Cronológico 2D)
@@ -191,9 +201,11 @@ En el nuevo Recap:
   - El temporizador de historia se **pausa automáticamente** hasta que el usuario responde.
   - Al tocar una opción: las dos descartadas bajan a `opacity: 0.32` y `scale(0.96)`; la elegida pulsa con un aro plano Violeta `#C084FC`; arriba aparece una cápsula de confirmación (`"¡Acertaste!"` o `"¡Casi! Era esta"`), manteniendo el suspense o invitando a avanzar inmediatamente a `top-track`.
 
-#### 6. `top-track` — Clímax: Tu Canción #1 (GSAP Signature)
-- **Concepto visual:** Escenario de portada de sencillo 2D en Rosa Carmesí `#FB7185`. Tras una micro-pausa de cortina (`0.45s` con `clip-path`), entra la carátula cuadrada en alta resolución (resuelta offline-first) rodeada por **3 anillos concéntricos planos 2D** que laten suavemente al pulso visual de la música (pausados en `reducedMotion`).
-- **Datos reales:** Insignia `N.º 1` en `Baloo 2`, título en grande, artista y conteo real (`X escuchas · Y min`).
+#### 6. `top-track` — Clímax: Disco Térmico y Espectro 2D (GSAP Signature)
+- **Concepto visual (exótico y 100% pMusic):** Escenario de revelación en Rosa Carmesí `#FB7185` + Ámbar cálido `#F59E0B`:
+  - **Cortina líquida térmica (`clip-path: inset(...)` en `0.45s`):** abre el escenario revelando un **disco/lámina térmica 2D** con espectro radial plano detrás de la carátula cuadrada en alta resolución (resuelta offline-first).
+  - **Cifra gigante a sangre (`N.º 1`)** en `Baloo 2` junto a anillos de espectro 2D que reaccionan al pulso de la música (`beatProgress`, pausados en `reducedMotion`).
+- **Datos reales:** Título en grande, artista y conteo real (`X escuchas · Y min`), sin inventar percentiles.
 
 #### 7. `top-tracks` — Escaparate Interactivo de Canciones (Abanico / Selector 2D)
 - **Concepto visual:** Inspirado en la mecánica de exploración de `g-3`, sin listas `divide-y` estáticas. Las **2 a 5 carátulas** forman un **escaparate interactivo**: al tocar cualquiera (#1–#5), esa carátula crece al foco (sin perspectiva 3D), cambia el tema sonoro de fondo al instante y muestra sus métricas exactas (`plays` y `minutes`).
@@ -201,9 +213,9 @@ En el nuevo Recap:
 #### 8. `top-artist` — Artista #1 (Póster Editorial Monolito)
 - **Concepto visual:** Retrato/carátula circular en anillo plano 2D con el nombre del artista en tipografía muy ancha y contundente (`Fredoka` / `Bricolage Grotesque`), acompañado por el **sello histórico real** que ya calcula el motor pero no se mostraba: `"Contigo desde <mes y año de firstListenAt>"` + minutos y escuchas reales (sin atribuir minutos duplicados por co-autoría ni partir nombres como `"Lil Nas X"`).
 
-#### 9. `top-artists` — Tus Artistas Protagonistas (Cromos Coleccionables 2D)
-- **Concepto visual:** Inspirado en la estructura coleccionable de `g-6`, 100% 2D plano. Cada artista (#1–#5 o #2–#5) es una **tarjeta cromo pMusic** (`rounded-[28px]`, pestaña lateral vertical coloreada según rango, foto circular sobre fondo `#0B0B10`, nombre en `Fredoka` y dos datos reales: `minutos` y `reproducciones`).
-- **Interacción:** En móvil `9:16`, mazo deslizable horizontal con **flip/reverso 2D** al tocar (crossfade con `clip-path` o escala horizontal limpia para ver su `topTrackTitle` y fecha de primer encuentro); en `16:9`, los cromos se despliegan en fila panorámica.
+#### 9. `top-artists` — Tus Artistas Protagonistas (Baraja de Cromos 2D pMusic)
+- **Concepto visual:** Colección propia de **cromos musicales 2D planos pMusic** (sin sobre previo ni estética de Spotify). Cada artista (#1–#5 o #2–#5) es una **tarjeta cromo pMusic** (`rounded-[28px]`, pestaña lateral vertical coloreada según rango, foto circular sobre fondo `#0B0B10`, nombre en `Fredoka` y dos datos reales: `minutos` y `reproducciones`).
+- **Interacción:** En móvil `9:16`, mazo deslizable horizontal con **reverso 2D** al tocar (crossfade con `clip-path` o escala horizontal limpia para ver su `topTrackTitle` y fecha de primer encuentro); en `16:9`, los cromos se despliegan en fila panorámica.
 
 #### 10. `top-albums` — Estantería de Álbumes en Bucle
 - **Concepto visual:** **Fundas de vinilo/álbum 2D** escalonadas (cuadrado limpio de portada + una pestaña circular lateral asomando `24px` que sugiere el disco plano en `#18181F` con etiqueta del color acento Ámbar). Si solo existe `1` álbum real, el titular cambia a singular (*"Tu álbum en bucle"*).
@@ -226,8 +238,8 @@ En el nuevo Recap:
 #### 13. `playlist-cta` — Tu Banda Sonora Recap
 - **Concepto visual:** Mosaico plano `2×2` con las portadas de las primeras 4 canciones del Top 10, listado compacto de los títulos incluidos (scroll no necesario, máx. 5–6 visibles + `"+ X más"`), y botón pill blanco de guardado único por periodo (`"Guardar playlist Recap"` → cambia a `"Guardada en tu biblioteca"` persistido en store para evitar playlists duplicadas).
 
-#### 14. `final-card` — Póster Coleccionable y Exportación Dual
-- **Concepto visual:** Escenario de cierre limpio sobre `#060608`: previsualización nítida del **póster pMusic Recap** con cambio en vivo entre formato **Vertical (`9:16`)** y **Panorámico (`16:9`)** (en desktop por defecto previsualiza `16:9` con toggle rápido a `9:16`; en móvil por defecto `9:16` con toggle a `16:9`). Dos botones claros: `"Descargar imagen"` y `"Compartir"` (Web Share API cuando aplique, con fallback a descarga PNG).
+#### 14. `final-card` — Lámina Coleccionable de Alto Contraste y Exportación Dual
+- **Concepto visual:** Escenario de cierre sobre lienzo térmico sereno `#060608`: previsualización nítida de una **lámina coleccionable de alto contraste pMusic** (tipografía globo `Baloo 2`, isotipo `'p'`-auricular y datos reales depurados) con selector en vivo entre formato **Vertical (`9:16`)** y **Panorámico (`16:9`)** (en desktop por defecto previsualiza `16:9` con toggle rápido a `9:16`; en móvil por defecto `9:16` con toggle a `16:9`). Dos botones claros de alto contraste: `"Descargar PNG"` y `"Compartir"` (Web Share API cuando aplique, con fallback a descarga PNG).
 
 ---
 

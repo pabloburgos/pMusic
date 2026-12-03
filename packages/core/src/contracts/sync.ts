@@ -191,6 +191,11 @@ export type RemoteCommandInput = DistributiveOmit<
   'cmdId' | 'originDeviceId' | 'seq'
 >;
 
+export type ProfileLookupResult =
+  | { status: 'found'; profile: UserProfile }
+  | { status: 'not_found' }
+  | { status: 'error'; error: string; cachedProfile: UserProfile | null };
+
 export interface ISyncEngine {
   readonly mode: SyncMode;
   readonly deviceId: string;
@@ -209,6 +214,7 @@ export interface ISyncEngine {
   restoreSession?(): Promise<SyncAuthState>;
   getAuthState(): SyncAuthState;
   getProfile?(): Promise<UserProfile | null>;
+  getProfileStatus?(): Promise<ProfileLookupResult>;
   upsertProfile?(input: {
     username: string;
     displayName: string;

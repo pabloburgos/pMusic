@@ -1,5 +1,35 @@
 @import "tailwindcss";
 
+@custom-variant pm-reduced (&:where(html.pm-reduced-motion *, .pm-reduced-motion *));
+
+@theme {
+  --font-recap-hero: "Baloo 2 Variable", "Baloo 2", "Fredoka Variable", "Fredoka", sans-serif;
+  --font-recap-display: "Fredoka Variable", "Fredoka", "Baloo 2 Variable", sans-serif;
+  --font-recap-editorial: "Bricolage Grotesque", sans-serif;
+  --font-recap-body: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-recap-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --ease-recap-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-recap-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-recap-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+
+  --color-recap-canvas: #060608;
+  --color-recap-surface: #0E0E14;
+  --color-recap-ink: #F5F5F7;
+  --color-recap-ink-muted: #B8B8C4;
+  --color-recap-ink-dark: #12100E;
+  --color-recap-amber: #F59E0B;
+  --color-recap-gold: #FFB703;
+  --color-recap-cyan: #38BDF8;
+  --color-recap-violet: #C084FC;
+  --color-recap-emerald: #34D399;
+  --color-recap-rose: #FB7185;
+  --color-recap-magenta: #FF1F7A;
+  --color-recap-lime: #DDFC46;
+  --color-recap-cream: #FFF4E4;
+  --color-recap-terracotta: #E76F51;
+}
+
 @property --pm-ambient-1 {
   syntax: '<color>';
   inherits: true;
@@ -1443,19 +1473,7 @@ input[type="range"].pm-eq-vertical {
 }
 
 /* Apple HIG Hit-Target Enforcement: 44x44px mobile (<768px), 28x28px desktop (>=768px) */
-button:not([role="switch"]):not(.pm-text-btn):not(.pm-compact-btn),
-[role="button"]:not(.pm-text-btn):not(.pm-compact-btn),
-[role="tab"],
-input[type="range"],
-input[type="search"],
-input[type="text"],
-input[type="email"],
-input[type="password"] {
-  min-width: 28px;
-  min-height: 28px;
-}
-
-@media (max-width: 767px) {
+@layer base {
   button:not([role="switch"]):not(.pm-text-btn):not(.pm-compact-btn),
   [role="button"]:not(.pm-text-btn):not(.pm-compact-btn),
   [role="tab"],
@@ -1464,15 +1482,29 @@ input[type="password"] {
   input[type="text"],
   input[type="email"],
   input[type="password"] {
-    min-width: 44px;
-    min-height: 44px;
+    min-width: 28px;
+    min-height: 28px;
   }
-}
 
-[role="switch"].pm-switch-control,
-.pm-text-btn {
-  min-width: 0 !important;
-  min-height: 0 !important;
+  @media (max-width: 767px) {
+    button:not([role="switch"]):not(.pm-text-btn):not(.pm-compact-btn),
+    [role="button"]:not(.pm-text-btn):not(.pm-compact-btn),
+    [role="tab"],
+    input[type="range"],
+    input[type="search"],
+    input[type="text"],
+    input[type="email"],
+    input[type="password"] {
+      min-width: 44px;
+      min-height: 44px;
+    }
+  }
+
+  [role="switch"].pm-switch-control,
+  .pm-text-btn {
+    min-width: 0 !important;
+    min-height: 0 !important;
+  }
 }
 
 /* Hide duplicate native WebKit search clear button inside styled search bars */
@@ -3687,6 +3719,18 @@ html.pm-np-canvas-open {
   }
 }
 
+html.pm-reduced-motion .pm-recap-balloon-letter,
+html.pm-reduced-motion .pm-recap-dot-drop,
+html.pm-reduced-motion .pm-recap-confetti-pill,
+html.pm-reduced-motion .pm-recap-float-idle,
+html.pm-reduced-motion .pm-recap-vinyl-spin,
+html.pm-reduced-motion .pm-recap-wave-drift,
+html.pm-reduced-motion .pm-recap-pulse-ring {
+  animation: none !important;
+  opacity: 1 !important;
+  transform: none !important;
+}
+
 /* ── Liquid-Fill Heart Animation ── */
 @keyframes pmusic-liquid-wave {
   0% {
@@ -4043,4 +4087,195 @@ html.pm-reduced-motion .pm-heart-liquid-pop {
   .pm-recap-bar-fill {
     transition: none !important;
   }
+}
+
+html.pm-reduced-motion .pm-recap-reveal,
+html.pm-reduced-motion .pm-recap-reveal-left,
+html.pm-reduced-motion .pm-recap-reveal-pop {
+  opacity: 1 !important;
+  transform: none !important;
+  transition: none !important;
+}
+
+html.pm-reduced-motion .pm-recap-bar-fill {
+  transition: none !important;
+}
+
+/* ============================================================================
+   PMUSIC RECAP 2D — THERMAL PICTORIAL SYSTEM ("PINTURA AL ESCUCHAR") & CHROME
+   Strictly GPU transform + opacity (zero 3D, zero backdrop-blur-3xl, zero idle rAF)
+   ============================================================================ */
+@utility recap-safe-stage {
+  padding-top: max(14px, env(safe-area-inset-top));
+  padding-bottom: max(16px, env(safe-area-inset-bottom));
+  padding-left: max(16px, env(safe-area-inset-left));
+  padding-right: max(16px, env(safe-area-inset-right));
+}
+
+.pm-recap-editorial-font {
+  font-family: var(--font-recap-editorial);
+}
+
+.pm-recap-body-font {
+  font-family: var(--font-recap-body);
+}
+
+.pm-recap-pressable {
+  transition: transform 150ms var(--ease-recap-out), opacity 150ms var(--ease-recap-out);
+}
+
+.pm-recap-pressable:active {
+  transform: scale(0.97);
+}
+
+.pm-recap-wordmark-ink .pm-text-primary {
+  color: inherit !important;
+}
+
+@keyframes pmRecapThermalDriftA {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(4%, -3%, 0) scale(1.06);
+  }
+}
+
+@keyframes pmRecapThermalDriftB {
+  0%, 100% {
+    transform: translate3d(0%, 0%, 0) scale(1.02);
+  }
+  50% {
+    transform: translate3d(-4%, 3.5%, 0) scale(0.96);
+  }
+}
+
+@keyframes pmRecapThermalWaveRing {
+  0%, 100% {
+    transform: scale(0.98);
+    opacity: 0.24;
+  }
+  50% {
+    transform: scale(1.04);
+    opacity: 0.42;
+  }
+}
+
+.pm-recap-thermal-blob-a {
+  will-change: transform, opacity;
+  animation: pmRecapThermalDriftA 13s ease-in-out infinite;
+}
+
+.pm-recap-thermal-blob-b {
+  will-change: transform, opacity;
+  animation: pmRecapThermalDriftB 16s ease-in-out infinite;
+}
+
+.pm-recap-thermal-ring {
+  will-change: transform, opacity;
+  animation: pmRecapThermalWaveRing 5.4s ease-in-out infinite;
+}
+
+@keyframes pmRecapRibbonFlowA {
+  0%, 100% {
+    transform: translate3d(-2%, 0%, 0) rotate(-3deg) scale(1);
+  }
+  50% {
+    transform: translate3d(3%, -3%, 0) rotate(4deg) scale(1.07);
+  }
+}
+
+@keyframes pmRecapRibbonFlowB {
+  0%, 100% {
+    transform: translate3d(2%, 1%, 0) rotate(3deg) scale(1.04);
+  }
+  50% {
+    transform: translate3d(-3%, 3%, 0) rotate(-4deg) scale(0.97);
+  }
+}
+
+@keyframes pmRecapPlasmaOrbit {
+  0% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(1.06);
+  }
+  50% {
+    transform: translate3d(0, 0, 0) rotate(180deg) scale(1.12);
+  }
+  100% {
+    transform: translate3d(0, 0, 0) rotate(360deg) scale(1.06);
+  }
+}
+
+.pm-recap-ribbon-a {
+  will-change: transform, opacity;
+  animation: pmRecapRibbonFlowA 11s ease-in-out infinite;
+}
+
+.pm-recap-ribbon-b {
+  will-change: transform, opacity;
+  animation: pmRecapRibbonFlowB 14s ease-in-out infinite;
+}
+
+.pm-recap-plasma-orbit {
+  will-change: transform;
+  animation: pmRecapPlasmaOrbit 28s linear infinite;
+}
+
+[data-recap-paused="true"] .pm-recap-thermal-blob-a,
+[data-recap-paused="true"] .pm-recap-thermal-blob-b,
+[data-recap-paused="true"] .pm-recap-thermal-ring,
+[data-recap-paused="true"] .pm-recap-ribbon-a,
+[data-recap-paused="true"] .pm-recap-ribbon-b,
+[data-recap-paused="true"] .pm-recap-plasma-orbit,
+[data-recap-paused="true"] .pm-eq-bar {
+  animation-play-state: paused !important;
+}
+
+.pm-recap-grain-2d {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 180px 180px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-recap-thermal-blob-a,
+  .pm-recap-thermal-blob-b,
+  .pm-recap-thermal-ring,
+  .pm-recap-ribbon-a,
+  .pm-recap-ribbon-b,
+  .pm-recap-plasma-orbit,
+  .pm-recap-pressable,
+  .pm-eq-bar {
+    animation: none !important;
+    transition: opacity 160ms var(--ease-recap-out) !important;
+  }
+  .pm-recap-thermal-blob-a,
+  .pm-recap-thermal-blob-b,
+  .pm-recap-thermal-ring,
+  .pm-recap-ribbon-a,
+  .pm-recap-ribbon-b,
+  .pm-recap-plasma-orbit {
+    transform: none !important;
+  }
+}
+
+html.pm-reduced-motion .pm-recap-thermal-blob-a,
+html.pm-reduced-motion .pm-recap-thermal-blob-b,
+html.pm-reduced-motion .pm-recap-thermal-ring,
+html.pm-reduced-motion .pm-recap-ribbon-a,
+html.pm-reduced-motion .pm-recap-ribbon-b,
+html.pm-reduced-motion .pm-recap-plasma-orbit,
+html.pm-reduced-motion .pm-recap-pressable,
+html.pm-reduced-motion .pm-eq-bar {
+  animation: none !important;
+  transition: opacity 160ms var(--ease-recap-out) !important;
+}
+
+html.pm-reduced-motion .pm-recap-thermal-blob-a,
+html.pm-reduced-motion .pm-recap-thermal-blob-b,
+html.pm-reduced-motion .pm-recap-thermal-ring,
+html.pm-reduced-motion .pm-recap-ribbon-a,
+html.pm-reduced-motion .pm-recap-ribbon-b,
+html.pm-reduced-motion .pm-recap-plasma-orbit {
+  transform: none !important;
 }

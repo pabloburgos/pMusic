@@ -7,6 +7,7 @@ import type {
   IPreferencesStorageBridge,
   ISyncEngine,
   PlaybackTransferSnapshot,
+  ProfileLookupResult,
   RemoteCommand,
   RemoteCommandInput,
   SyncAuthState,
@@ -232,6 +233,16 @@ export class SyncEngine implements ISyncEngine {
   private formatAuthError(rawMessage?: string, fallback = 'Error de autenticación'): string {
     const msg = (rawMessage ?? '').trim();
     const low = msg.toLowerCase();
+    if (
+      low.includes('failed to fetch') ||
+      low.includes('unable to fetch') ||
+      low.includes('load failed') ||
+      low.includes('networkerror') ||
+      low.includes('err_name_not_resolved') ||
+      low.includes('network request failed')
+    ) {
+      return 'Sin conexión con el servidor en este momento. Comprueba tu red e inténtalo de nuevo.';
+    }
     if (low.includes('email signups are disabled') || low.includes('email_provider_disabled') || low.includes('email logins are disabled')) {
       return 'El inicio/registro con email está desactivado en tu panel de Supabase. Activa Authentication → Providers → Email.';
     }
@@ -659,17 +670,26 @@ export class SyncEngine implements ISyncEngine {
     return this.getAuthState();
   }
 
-  public async getProfile(): Promise<UserProfile | null> {
-    if (!this.authState.userId) return null;
+  public async getProfileStatus(): Promise<ProfileLookupResult> {
+    if (!this.authState.userId) return { status: 'not_found' };
+    let cachedProfile: UserProfile | null = null;
+    try {
+      const cached = await this.preferencesStorage.getItem(
+        `pmusic.profile.${this.authState.userId}`
+      );
+      cachedProfile = cached ? (JSON.parse(cached) as UserProfile) : null;
+    } catch {
+      cachedProfile = null;
+    }
+
     if (!this.supabaseBackend || !this.authState.connected) {
-      try {
-        const cached = await this.preferencesStorage.getItem(
-          `pmusic.profile.${this.authState.userId}`
-        );
-        return cached ? (JSON.parse(cached) as UserProfile) : null;
-      } catch {
-        return null;
-      }
+      return cachedProfile
+        ? { status: 'found', profile: cachedProfile }
+        : {
+            status: 'error',
+            error: 'No hay conexión activa con el servidor.',
+            cachedProfile: null,
+          };
     }
 
     try {
@@ -678,11 +698,20 @@ export class SyncEngine implements ISyncEngine {
         .select('user_id,username,display_name,avatar_url,created_at,updated_at')
         .eq('user_id', this.authState.userId)
         .maybeSingle();
-      if (error || !data) {
-        const cached = await this.preferencesStorage.getItem(
-          `pmusic.profile.${this.authState.userId}`
-        );
-        return cached ? (JSON.parse(cached) as UserProfile) : null;
+      if (error) {
+        if (error.code === '42P01' || error.message?.toLowerCase().includes('does not exist')) {
+          return cachedProfile
+            ? { status: 'found', profile: cachedProfile }
+            : { status: 'not_found' };
+        }
+        return {
+          status: 'error',
+          error: this.formatAuthError(error.message, 'No se pudo comprobar tu perfil en el servidor.'),
+          cachedProfile,
+        };
+      }
+      if (!data) {
+        return { status: 'not_found' };
       }
       const profile: UserProfile = {
         userId: String(data.user_id),
@@ -696,10 +725,24 @@ export class SyncEngine implements ISyncEngine {
         `pmusic.profile.${this.authState.userId}`,
         JSON.stringify(profile)
       );
-      return profile;
-    } catch {
-      return null;
+      return { status: 'found', profile };
+    } catch (err) {
+      return {
+        status: 'error',
+        error: this.formatAuthError(
+          err instanceof Error ? err.message : undefined,
+          'Sin conexión con el servidor en este momento.'
+        ),
+        cachedProfile,
+      };
     }
+  }
+
+  public async getProfile(): Promise<UserProfile | null> {
+    const res = await this.getProfileStatus();
+    if (res.status === 'found') return res.profile;
+    if (res.status === 'error') return res.cachedProfile;
+    return null;
   }
 
   public async isUsernameAvailable(username: string): Promise<boolean> {
@@ -749,22 +792,36 @@ export class SyncEngine implements ISyncEngine {
     };
 
     if (this.supabaseBackend && this.authState.connected) {
-      const { error } = await this.supabaseBackend.client.from('profiles').upsert(
-        {
-          user_id: userId,
-          username: cleanUsername,
-          display_name: cleanDisplayName,
-          avatar_url: avatarUrl,
-        },
-        { onConflict: 'user_id' }
-      );
-      if (error) {
-        if (error.code === '23505' || error.message.toLowerCase().includes('unique')) {
+      let upsertError: { code?: string; message?: string } | null = null;
+      try {
+        const { error } = await this.supabaseBackend.client.from('profiles').upsert(
+          {
+            user_id: userId,
+            username: cleanUsername,
+            display_name: cleanDisplayName,
+            avatar_url: avatarUrl,
+          },
+          { onConflict: 'user_id' }
+        );
+        upsertError = error;
+      } catch (err) {
+        throw new Error(
+          this.formatAuthError(
+            err instanceof Error ? err.message : undefined,
+            'Sin conexión con el servidor al guardar tu perfil.'
+          )
+        );
+      }
+      if (upsertError) {
+        const rawErrMsg = upsertError.message ?? '';
+        if (upsertError.code === '23505' || rawErrMsg.toLowerCase().includes('unique')) {
           throw new Error(`@${cleanUsername} ya está en uso. Prueba otro.`);
         }
         // If profiles table wasn't created yet on Supabase, still persist locally so user isn't blocked
-        if (!error.message.toLowerCase().includes('does not exist') && error.code !== '42P01') {
-          throw new Error(error.message || 'No se pudo guardar el perfil en Supabase.');
+        if (!rawErrMsg.toLowerCase().includes('does not exist') && upsertError.code !== '42P01') {
+          throw new Error(
+            this.formatAuthError(rawErrMsg, 'No se pudo guardar el perfil en Supabase.')
+          );
         }
       }
       // Keep auth metadata in sync so display name/avatar survive reloads even offline
