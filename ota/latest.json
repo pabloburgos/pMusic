@@ -1,9 +1,9 @@
 {
-  "version": "0.35.1",
+  "version": "0.35.2",
   "minNativeVersion": "0.26.0",
   "bundleUrl": "https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/pMusic-web-bundle.zip",
   "apkUrl": "https://github.com/pabloburgos/pMusic/releases/download/v0.26.0/pMusic-Android.apk",
-  "exeUrl": "https://github.com/pabloburgos/pMusic/releases/download/v0.35.1/pMusic_0.35.1_x64-setup.exe",
-  "sizeBytes": 2717019,
-  "publishedAt": "2026-12-03T21:04:36.376Z"
+  "exeUrl": "https://github.com/pabloburgos/pMusic/releases/download/v0.35.2/pMusic_0.35.2_x64-setup.exe",
+  "sizeBytes": 2716955,
+  "publishedAt": "2026-12-04T23:00:55.579Z"
 }

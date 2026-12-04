@@ -18,8 +18,8 @@ interface ExoticBackdropCanvasProps {
   throttleFps?: boolean;
 }
 
-const TEX_SIZE = 256;
-const NOISE_TEX_SIZE = 256;
+const TEX_SIZE = 128;
+const NOISE_TEX_SIZE = 64;
 
 // Pre-computed deterministic 64x64 2-channel RGBA noise buffer (zero sin() in fragment shaders!)
 let cachedNoiseBytes: Uint8Array | null = null;
@@ -55,11 +55,7 @@ void main() {
 // Hardware-filtered 2-channel texture fBm painterly flow:
 // ZERO sin() noise evaluations per pixel (~25x faster GPU ALU than procedural hash fBm).
 const PAINT_FRAGMENT_SRC = `
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
 precision mediump float;
-#endif
 varying vec2 v_uv;
 uniform float u_time;
 uniform vec2 u_res;
@@ -157,11 +153,7 @@ void main() {
 
 // Smooth organic breathing pulse waves using hardware-filtered noise texture (zero sin() hash loops)
 const PULSE_FRAGMENT_SRC = `
-#ifdef GL_FRAGMENT_PRECISION_HIGH
-precision highp float;
-#else
 precision mediump float;
-#endif
 varying vec2 v_uv;
 uniform float u_time;
 uniform vec2 u_res;
@@ -568,15 +560,15 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
           rect.height || (typeof window !== 'undefined' ? window.innerHeight : 640)
         );
         if (glProg && gl) {
-          // Higher desktop fillrate eliminates subtle banding/pixelation in painterly transitions while keeping mobile fluid
-          const scale = isMobileLike ? 0.35 : 0.62;
-          canvas.width = Math.min(isMobileLike ? 320 : 960, Math.max(isMobileLike ? 160 : 320, Math.round(baseW * scale)));
-          canvas.height = Math.min(isMobileLike ? 420 : 720, Math.max(isMobileLike ? 160 : 320, Math.round(baseH * scale)));
+          // Soft 18-22px painterly field looks identical at low fillrate; mobile keeps <=200x240 for silky WebGL FPS
+          const scale = isMobileLike ? 0.22 : 0.30;
+          canvas.width = Math.min(isMobileLike ? 200 : 320, Math.max(isMobileLike ? 128 : 160, Math.round(baseW * scale)));
+          canvas.height = Math.min(isMobileLike ? 240 : 320, Math.max(isMobileLike ? 128 : 160, Math.round(baseH * scale)));
           gl.viewport(0, 0, canvas.width, canvas.height);
         } else {
-          const scale = isMobileLike ? 0.42 : 0.65;
-          canvas.width = Math.min(isMobileLike ? 420 : 960, Math.round(baseW * scale));
-          canvas.height = Math.min(isMobileLike ? 520 : 720, Math.round(baseH * scale));
+          const scale = isMobileLike ? 0.34 : 0.52;
+          canvas.width = Math.min(isMobileLike ? 360 : 640, Math.round(baseW * scale));
+          canvas.height = Math.min(isMobileLike ? 480 : 640, Math.round(baseH * scale));
         }
       };
       resize();
