@@ -35,7 +35,11 @@ function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   let node = el?.parentElement ?? null;
   while (node && node !== document.body && node !== document.documentElement) {
     const style = window.getComputedStyle(node);
-    if (style.overflowY === 'auto' || style.overflowY === 'scroll') {
+    if (
+      style.overflowY === 'auto' ||
+      style.overflowY === 'scroll' ||
+      style.overflowY === 'overlay'
+    ) {
       return node;
     }
     node = node.parentElement;
@@ -105,10 +109,9 @@ export function VirtualizedTrackList<T>({
 
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || items.length === 0) return;
+    if (!container || items.length === 0 || isHydrating) return;
 
     const scrollParent = findScrollParent(container);
-    const scrollTarget: HTMLElement | Window = scrollParent ?? window;
 
     const measure = () => {
       rafIdRef.current = null;
@@ -202,11 +205,13 @@ export function VirtualizedTrackList<T>({
     };
 
     measure();
-    scrollTarget.addEventListener('scroll', onScrollOrResize, { passive: true });
+    scrollParent?.addEventListener('scroll', onScrollOrResize, { passive: true });
+    window.addEventListener('scroll', onScrollOrResize, { passive: true });
     window.addEventListener('resize', onScrollOrResize, { passive: true });
 
     return () => {
-      scrollTarget.removeEventListener('scroll', onScrollOrResize);
+      scrollParent?.removeEventListener('scroll', onScrollOrResize);
+      window.removeEventListener('scroll', onScrollOrResize);
       window.removeEventListener('resize', onScrollOrResize);
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
@@ -217,7 +222,7 @@ export function VirtualizedTrackList<T>({
         settleTimerRef.current = null;
       }
     };
-  }, [items.length, rowHeight, overscan, initialChunk]);
+  }, [items.length, rowHeight, overscan, initialChunk, isHydrating]);
 
   if (items.length === 0) {
     return <div ref={containerRef} data-testid={testId} className={className} />;

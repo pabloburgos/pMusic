@@ -1,9 +1,5 @@
 import { ImageResponse } from '@vercel/og';
-import { getJamBannerTheme, upgradeTo500Artwork } from './jam-theme.js';
-
-export const config = {
-  runtime: 'edge',
-};
+import { getJamBannerTheme, upgradeTo500Artwork } from './_jam-theme.js';
 
 const SUPABASE_URL = 'https://zlaxnxkfwngmwqnqnqtu.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_FksjG7J-ZnFPpsT07uLg3g_kzCzgBdJ';
@@ -79,8 +75,8 @@ async function fetchCoverAsDataUrl(coverUrl, timeoutMs = 1200) {
   }
 }
 
-export default async function handler(req) {
-  const url = new URL(req.url);
+export default async function handler(req, res) {
+  const url = new URL(req?.url || '/', 'https://pmusic-olive.vercel.app');
   const rawCode = url.searchParams.get('code') || 'PMUSIC';
   const cleanCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 16) || 'PMUSIC';
   const theme = getJamBannerTheme(cleanCode);
@@ -407,11 +403,22 @@ export default async function handler(req) {
     )
   );
 
-  return new ImageResponse(tree, {
+  const imgRes = new ImageResponse(tree, {
     width: 1200,
     height: 630,
     headers: {
       'Cache-Control': 'public, max-age=30, s-maxage=60, stale-while-revalidate=300',
     },
   });
+
+  if (res && typeof res.setHeader === 'function') {
+    const buf = Buffer.from(await imgRes.arrayBuffer());
+    res.statusCode = 200;
+    res.setHeader('Content-Type', 'image/png');
+    res.setHeader('Cache-Control', 'public, max-age=30, s-maxage=60, stale-while-revalidate=300');
+    res.end(buf);
+    return;
+  }
+
+  return imgRes;
 }

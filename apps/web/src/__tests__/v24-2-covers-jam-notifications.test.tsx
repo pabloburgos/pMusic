@@ -26,7 +26,7 @@ import { usePMusicStore } from '../store/usePMusicStore.ts';
 // @ts-expect-error ESM route helper without declaration file
 import { injectJamMetaTags } from '../../../../api/jam-page.js';
 // @ts-expect-error Pure ESM theme helper without declaration file
-import { getJamBannerTheme } from '../../../../api/jam-theme.js';
+import { getJamBannerTheme } from '../../../../api/_jam-theme.js';
 
 function makeTrack(id: string, title: string, artistName: string, artistId?: string): Track {
   return {

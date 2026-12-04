@@ -123,7 +123,7 @@ const manifest = {
   version,
   minNativeVersion,
   bundleUrl: 'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/pMusic-web-bundle.zip',
-  apkUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${minNativeVersion}/pMusic-Android.apk`,
+  apkUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${version}/pMusic-Android.apk`,
   exeUrl: `https://github.com/pabloburgos/pMusic/releases/download/v${version}/pMusic_${version}_x64-setup.exe`,
   sizeBytes: zipBuf.length,
   publishedAt: new Date().toISOString(),

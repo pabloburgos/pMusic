@@ -14,7 +14,111 @@ import type {
   PlatformRuntime,
   Unsubscribe,
 } from '@pmusic/core';
+import { openDB, type IDBPDatabase } from 'idb';
 import { createDefaultPreferencesStorage } from '@pmusic/sync';
+
+const LARGE_IDB_PREF_KEYS = new Set<string>([
+  'pmusic.lib.playlists',
+  'pmusic.lib.liked',
+  'pmusic.lib.history',
+  'pmusic.lib.outbox',
+  'pmusic.lib.affinity',
+]);
+
+let libraryKvDbPromise: Promise<IDBPDatabase> | null = null;
+function getLibraryKvDb(): Promise<IDBPDatabase> | null {
+  if (typeof indexedDB === 'undefined') return null;
+  if (!libraryKvDbPromise) {
+    libraryKvDbPromise = openDB('pmusic_library_kv_v1', 1, {
+      upgrade(db) {
+        if (!db.objectStoreNames.contains('kv')) {
+          db.createObjectStore('kv');
+        }
+      },
+    }).catch((err) => {
+      libraryKvDbPromise = null;
+      throw err;
+    });
+  }
+  return libraryKvDbPromise;
+}
+
+/**
+ * Persists large library JSON blobs (e.g. multi-thousand track playlists) in IndexedDB so
+ * Android WebView & Web browsers never silently drop playlists at the 5 MB localStorage cap.
+ */
+function createIdbBackedPreferencesStorage(
+  fallback: IPreferencesStorageBridge
+): IPreferencesStorageBridge {
+  return {
+    async getItem(key: string): Promise<string | null> {
+      if (!LARGE_IDB_PREF_KEYS.has(key)) {
+        return fallback.getItem(key);
+      }
+      try {
+        const db = await getLibraryKvDb();
+        if (db) {
+          const stored = await db.get('kv', key);
+          if (typeof stored === 'string') {
+            return stored;
+          }
+        }
+      } catch {
+        // fallback to localStorage
+      }
+      const legacyVal = await fallback.getItem(key);
+      if (legacyVal !== null) {
+        try {
+          const db = await getLibraryKvDb();
+          if (db) {
+            await db.put('kv', legacyVal, key);
+          }
+        } catch {
+          // ignore migration error
+        }
+      }
+      return legacyVal;
+    },
+    async setItem(key: string, value: string): Promise<void> {
+      if (!LARGE_IDB_PREF_KEYS.has(key)) {
+        return fallback.setItem(key, value);
+      }
+      let wroteIdb = false;
+      try {
+        const db = await getLibraryKvDb();
+        if (db) {
+          await db.put('kv', value, key);
+          wroteIdb = true;
+        }
+      } catch {
+        wroteIdb = false;
+      }
+      if (!wroteIdb || value.length < 300_000) {
+        try {
+          await fallback.setItem(key, value);
+        } catch {
+          // quota exceeded in localStorage; safe when IDB succeeded
+        }
+      } else {
+        // Free localStorage quota when multi-hundred-KB playlists already live in IDB
+        await fallback.removeItem(key).catch(() => {});
+      }
+    },
+    async removeItem(key: string): Promise<void> {
+      if (LARGE_IDB_PREF_KEYS.has(key)) {
+        try {
+          const db = await getLibraryKvDb();
+          if (db) {
+            await db.delete('kv', key);
+          }
+        } catch {
+          // ignore
+        }
+      }
+      await fallback.removeItem(key);
+    },
+  };
+}
 
 interface StoredOfflineBlobRecord {
   trackId: string;
@@ -907,7 +1011,7 @@ export function createPlatformBridge(): IPlatformBridge {
       : 'web';
 
   const preferencesStorage = createElectronVaultPreferencesStorage(
-    createDefaultPreferencesStorage(),
+    createIdbBackedPreferencesStorage(createDefaultPreferencesStorage()),
     desktopBridge
   );
   const offlineStorage = new BrowserOfflineStorageBridge(preferencesStorage);
