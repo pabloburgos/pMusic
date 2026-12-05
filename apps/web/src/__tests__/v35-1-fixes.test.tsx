@@ -6,6 +6,7 @@ import type { IPreferencesStorageBridge } from '@pmusic/core';
 import { PlaylistImporter } from '@pmusic/providers';
 import { LibraryStore, SyncEngine } from '@pmusic/sync';
 import { useRecapReducedMotion } from '../components/recap/recap-motion.ts';
+import { createResilientSupabaseFetch } from '../platform/web-bridge.ts';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 
 function createMemoryPrefs(): IPreferencesStorageBridge {
@@ -238,5 +239,36 @@ describe('v0.35.1 fixes', () => {
     expect(resolved.map((t) => t.id)).toEqual(['alb_tr_1', 'alb_tr_2']);
     usePMusicStore.getState().clearTrackSelection();
     expect(usePMusicStore.getState().selectedCollections).toHaveLength(0);
+  });
+
+  it('falls back to Vercel /api/supabase-proxy when direct Supabase fetch fails even on non-desktop runtimes', async () => {
+    const calls: string[] = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      calls.push(url);
+      if (url.startsWith('https://zlaxnxkfwngmwqnqnqtu.supabase.co/')) {
+        throw new TypeError('Failed to fetch');
+      }
+      if (url.startsWith('https://pmusic-olive.vercel.app/api/supabase-proxy?target=')) {
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const resilientFetch = createResilientSupabaseFetch();
+    const res = await resilientFetch(
+      'https://zlaxnxkfwngmwqnqnqtu.supabase.co/rest/v1/profiles?select=user_id&limit=1',
+      {
+        headers: { apikey: 'test-key' },
+      }
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(calls.some((u) => u.startsWith('https://pmusic-olive.vercel.app/api/supabase-proxy?target='))).toBe(
+      true
+    );
   });
 });

@@ -1184,10 +1184,16 @@ function isResilientFetchNetworkError(err: unknown): boolean {
   );
 }
 
+const CLOUD_SUPABASE_PROXY_BASE = 'https://pmusic-olive.vercel.app';
+let preferCloudSupabaseProxyUntilMs = 0;
+
 /**
  * Wrapper resiliente de `fetch` para clientes Supabase:
- * intenta el fetch directo del WebView/navegador y, si WebView2 bloquea o falla por red/CORS,
- * reintenta transparentemente por el proxy local `/api/supabase-proxy` del sidecar en escritorio.
+ * 1) Intenta fetch directo (rápido sin esperas cuando Cloudflare/Supabase es accesible).
+ * 2) En escritorio, si falla por red/CORS, intenta el sidecar local `/api/supabase-proxy`.
+ * 3) Como red de seguridad multiplataforma (PC, Android y Web), si también falla o estamos en
+ *    móvil/navegador con bloqueo ISP/firewall a Cloudflare Supabase, reintenta por el relay
+ *    de Vercel `/api/supabase-proxy` y lo memoriza 5 min para no bloquear llamadas seguidas.
  */
 export function createResilientSupabaseFetch(): typeof fetch {
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -1198,55 +1204,105 @@ export function createResilientSupabaseFetch(): typeof fetch {
           ? input.toString()
           : input.url;
 
+    const isSupabaseTarget = /^https:\/\/[a-z0-9-]+\.supabase\.co\b/i.test(rawUrl);
+
     const clonedReq =
       typeof Request !== 'undefined' && input instanceof Request && !init?.body
         ? input.clone()
         : null;
 
-    try {
-      return await fetch(input, init);
-    } catch (directErr) {
-      if (
-        !isDesktopRuntime() ||
-        !isResilientFetchNetworkError(directErr) ||
-        !/^https:\/\/[a-z0-9-]+\.supabase\.co\b/i.test(rawUrl)
-      ) {
-        throw directErr;
-      }
-
-      const [baseUrl, bridgeHeaders] = await Promise.all([
-        defaultPlatformBridge.getApiBaseUrl(),
-        defaultPlatformBridge.getAuthHeaders(),
-      ]);
-      if (!baseUrl || !/^https?:\/\//i.test(baseUrl)) {
-        throw directErr;
-      }
-
-      const mergedHeaders = new Headers();
+    const buildForwardPayload = async () => {
+      const supabaseHeaders = new Headers();
       if (clonedReq) {
-        clonedReq.headers.forEach((v, k) => mergedHeaders.set(k, v));
+        clonedReq.headers.forEach((v, k) => supabaseHeaders.set(k, v));
       }
       if (init?.headers) {
-        new Headers(init.headers).forEach((v, k) => mergedHeaders.set(k, v));
+        new Headers(init.headers).forEach((v, k) => supabaseHeaders.set(k, v));
       }
-      for (const [hk, hv] of Object.entries(bridgeHeaders)) {
-        mergedHeaders.set(hk, hv);
-      }
-
       const method = (init?.method ?? (clonedReq ? clonedReq.method : 'GET')).toUpperCase();
       let bodyToSend: BodyInit | undefined = init?.body ?? undefined;
       if (bodyToSend === undefined && clonedReq && method !== 'GET' && method !== 'HEAD') {
         const buf = await clonedReq.arrayBuffer().catch(() => new ArrayBuffer(0));
         if (buf.byteLength > 0) bodyToSend = buf;
       }
+      return { supabaseHeaders, method, bodyToSend };
+    };
 
-      const proxyUrl = `${baseUrl}/api/supabase-proxy?target=${encodeURIComponent(rawUrl)}`;
-      return fetch(proxyUrl, {
+    const callCloudRelay = async (
+      supabaseHeaders: Headers,
+      method: string,
+      bodyToSend: BodyInit | undefined
+    ): Promise<Response> => {
+      const cloudUrl = `${CLOUD_SUPABASE_PROXY_BASE}/api/supabase-proxy?target=${encodeURIComponent(rawUrl)}`;
+      return fetch(cloudUrl, {
         method,
-        headers: mergedHeaders,
+        headers: supabaseHeaders,
         body: bodyToSend,
         signal: init?.signal,
       });
+    };
+
+    if (isSupabaseTarget && Date.now() < preferCloudSupabaseProxyUntilMs) {
+      try {
+        const { supabaseHeaders, method, bodyToSend } = await buildForwardPayload();
+        const relayRes = await callCloudRelay(supabaseHeaders, method, bodyToSend);
+        if (relayRes.status !== 502) {
+          return relayRes;
+        }
+      } catch {
+        // Cloud relay cache expired or transient glitch; fall back to normal direct attempt below
+        preferCloudSupabaseProxyUntilMs = 0;
+      }
+    }
+
+    let directErr: unknown = null;
+    try {
+      return await fetch(input, init);
+    } catch (err) {
+      directErr = err;
+    }
+
+    if (!isResilientFetchNetworkError(directErr) || !isSupabaseTarget) {
+      throw directErr;
+    }
+
+    const { supabaseHeaders, method, bodyToSend } = await buildForwardPayload();
+
+    if (isDesktopRuntime()) {
+      try {
+        const [baseUrl, bridgeHeaders] = await Promise.all([
+          defaultPlatformBridge.getApiBaseUrl(),
+          defaultPlatformBridge.getAuthHeaders(),
+        ]);
+        if (baseUrl && /^https?:\/\//i.test(baseUrl)) {
+          const desktopHeaders = new Headers(supabaseHeaders);
+          for (const [hk, hv] of Object.entries(bridgeHeaders)) {
+            desktopHeaders.set(hk, hv);
+          }
+          const proxyUrl = `${baseUrl}/api/supabase-proxy?target=${encodeURIComponent(rawUrl)}`;
+          const localRes = await fetch(proxyUrl, {
+            method,
+            headers: desktopHeaders,
+            body: bodyToSend,
+            signal: init?.signal,
+          });
+          if (localRes.status !== 502) {
+            return localRes;
+          }
+        }
+      } catch {
+        // Local sidecar unreachable or also blocked — fall through to Vercel relay
+      }
+    }
+
+    try {
+      const cloudRes = await callCloudRelay(supabaseHeaders, method, bodyToSend);
+      if (cloudRes.status !== 502) {
+        preferCloudSupabaseProxyUntilMs = Date.now() + 5 * 60 * 1000;
+      }
+      return cloudRes;
+    } catch {
+      throw directErr;
     }
   };
 }
