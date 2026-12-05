@@ -4,7 +4,7 @@ import {
   launchTauriInstallerAndExit,
 } from '../platform/web-bridge.ts';
 
-export const APP_VERSION = '0.35.4';
+export const APP_VERSION = '0.35.5';
 
 const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json';
@@ -38,6 +38,43 @@ export function compareSemver(remoteRaw: string, localRaw: string): number {
     if (rv < lv) return -1;
   }
   return 0;
+}
+
+async function fetchLatestGithubReleaseAssets(timeoutMs = 3200): Promise<{
+  version: string;
+  apkUrl?: string;
+  exeUrl?: string;
+} | null> {
+  const ac = new AbortController();
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  try {
+    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
+      signal: ac.signal,
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (res.ok) {
+      const data = (await res.json()) as {
+        tag_name?: string;
+        assets?: Array<{ name?: string; browser_download_url?: string }>;
+      };
+      const tag = (data?.tag_name ?? '').trim();
+      if (tag) {
+        const assets = Array.isArray(data.assets) ? data.assets : [];
+        const apk = assets.find((a) => /android.*\.apk$|^pMusic-Android\.apk$/i.test(a.name ?? ''));
+        const exe = assets.find((a) => /pMusic.*(?:Setup|-setup).*\.exe$|\.exe$/i.test(a.name ?? ''));
+        return {
+          version: tag.replace(/^v/i, ''),
+          apkUrl: apk?.browser_download_url,
+          exeUrl: exe?.browser_download_url,
+        };
+      }
+    }
+  } catch {
+    // Fallback to raw package.json check
+  } finally {
+    clearTimeout(timer);
+  }
+  return null;
 }
 
 async function fetchLatestReleaseInfo(timeoutMs = 3200): Promise<{
@@ -82,35 +119,8 @@ async function fetchLatestReleaseInfo(timeoutMs = 3200): Promise<{
   }
 
   // 2. GitHub Releases API fallback (for native binary upgrades)
-  const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
-  try {
-    const res = await fetch(GITHUB_LATEST_RELEASE_URL, {
-      signal: ac.signal,
-      headers: { Accept: 'application/vnd.github+json' },
-    });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        tag_name?: string;
-        assets?: Array<{ name?: string; browser_download_url?: string }>;
-      };
-      const tag = (data?.tag_name ?? '').trim();
-      if (tag) {
-        const assets = Array.isArray(data.assets) ? data.assets : [];
-        const apk = assets.find((a) => /android.*\.apk$|^pMusic-Android\.apk$/i.test(a.name ?? ''));
-        const exe = assets.find((a) => /pMusic.*(?:Setup|-setup).*\.exe$/i.test(a.name ?? ''));
-        return {
-          version: tag.replace(/^v/i, ''),
-          apkUrl: apk?.browser_download_url,
-          exeUrl: exe?.browser_download_url,
-        };
-      }
-    }
-  } catch {
-    // Fallback to raw package.json check
-  } finally {
-    clearTimeout(timer);
-  }
+  const ghRelease = await fetchLatestGithubReleaseAssets(timeoutMs);
+  if (ghRelease) return ghRelease;
 
   const ac2 = new AbortController();
   const t2 = setTimeout(() => ac2.abort(), 1100);
@@ -207,62 +217,77 @@ export async function runSplashAutoUpdateCheck(
   }
 
   // 2a. Tauri Desktop native NSIS .exe updater via local sidecar downloader (runs in splash before entering)
-  if (isTauriDesktopRuntime() && remote.exeUrl) {
+  if (isTauriDesktopRuntime()) {
     const startMsg = `Actualizando a pMusic v${remote.version}…`;
     onStateChange?.({ updating: true, message: startMsg, percent: 6 });
     setSplashUpdateBanner(startMsg, 6);
-    try {
-      const [baseUrl, authHeaders] = await Promise.all([
-        defaultPlatformBridge.getApiBaseUrl(),
-        defaultPlatformBridge.getAuthHeaders(),
-      ]);
-      const dlUrl = `${baseUrl}/api/tauri-update-download?url=${encodeURIComponent(remote.exeUrl)}&version=${encodeURIComponent(remote.version)}`;
-      const dlRes = await fetch(dlUrl, { headers: authHeaders });
-      if (!dlRes.ok || !dlRes.body) {
-        return { updating: false };
-      }
-      const reader = dlRes.body.getReader();
-      const decoder = new TextDecoder();
-      let buf = '';
-      let readyPath = '';
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buf += decoder.decode(value, { stream: true });
-        const lines = buf.split('\n');
-        buf = lines.pop() ?? '';
-        for (const rawLine of lines) {
-          const line = rawLine.trim();
-          if (!line) continue;
-          try {
-            const evt = JSON.parse(line) as {
-              percent?: number;
-              message?: string;
-              ready?: boolean;
-              path?: string;
-              error?: string;
-            };
-            if (evt.error) {
-              return { updating: false };
+    const tryDownloadExe = async (exeUrl: string, targetVersion: string): Promise<string | null> => {
+      try {
+        const [baseUrl, authHeaders] = await Promise.all([
+          defaultPlatformBridge.getApiBaseUrl(),
+          defaultPlatformBridge.getAuthHeaders(),
+        ]);
+        const dlUrl = `${baseUrl}/api/tauri-update-download?url=${encodeURIComponent(exeUrl)}&version=${encodeURIComponent(targetVersion)}`;
+        const dlRes = await fetch(dlUrl, { headers: authHeaders });
+        if (!dlRes.ok || !dlRes.body) return null;
+        const reader = dlRes.body.getReader();
+        const decoder = new TextDecoder();
+        let buf = '';
+        let readyPath = '';
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buf += decoder.decode(value, { stream: true });
+          const lines = buf.split('\n');
+          buf = lines.pop() ?? '';
+          for (const rawLine of lines) {
+            const line = rawLine.trim();
+            if (!line) continue;
+            try {
+              const evt = JSON.parse(line) as {
+                percent?: number;
+                message?: string;
+                ready?: boolean;
+                path?: string;
+                error?: string;
+              };
+              if (evt.error) return null;
+              const pct = typeof evt.percent === 'number' ? evt.percent : 12;
+              const msg = evt.message || `Actualizando a pMusic v${targetVersion}…`;
+              onStateChange?.({ updating: true, message: msg, percent: pct });
+              setSplashUpdateBanner(msg, pct);
+              if (evt.ready && evt.path) {
+                readyPath = evt.path;
+              }
+            } catch {
+              // ignore malformed progress chunk
             }
-            const pct = typeof evt.percent === 'number' ? evt.percent : 12;
-            const msg = evt.message || startMsg;
-            onStateChange?.({ updating: true, message: msg, percent: pct });
-            setSplashUpdateBanner(msg, pct);
-            if (evt.ready && evt.path) {
-              readyPath = evt.path;
-            }
-          } catch {
-            // ignore malformed progress chunk
           }
         }
+        if (buf.trim()) {
+          try {
+            const evt = JSON.parse(buf.trim()) as { ready?: boolean; path?: string };
+            if (evt.ready && evt.path) readyPath = evt.path;
+          } catch {
+            // ignore
+          }
+        }
+        return readyPath || null;
+      } catch {
+        return null;
       }
-      if (buf.trim()) {
-        try {
-          const evt = JSON.parse(buf.trim()) as { ready?: boolean; path?: string };
-          if (evt.ready && evt.path) readyPath = evt.path;
-        } catch {
-          // ignore
+    };
+
+    try {
+      let readyPath = remote.exeUrl ? await tryDownloadExe(remote.exeUrl, remote.version) : null;
+      if (!readyPath) {
+        const ghLatest = await fetchLatestGithubReleaseAssets(3500);
+        if (
+          ghLatest?.exeUrl &&
+          ghLatest.exeUrl !== remote.exeUrl &&
+          compareSemver(ghLatest.version, APP_VERSION) > 0
+        ) {
+          readyPath = await tryDownloadExe(ghLatest.exeUrl, ghLatest.version);
         }
       }
       if (readyPath) {

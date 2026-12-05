@@ -1411,6 +1411,56 @@ export function diversifyAndShuffleTracks(
 ): Track[] {
   if (tracks.length <= 1) return [...tracks];
 
+  // For very large queues (> 2,000 tracks), skip regex title normalization and O(N*B^2) bucket passes.
+  // Instead run O(N) ID dedupe + Fisher-Yates shuffle + O(1)-bounded 80-track head de-clustering.
+  if (tracks.length > 2000) {
+    const dedupedFast: Track[] = [];
+    const seenIdsFast = new Set<string>();
+    for (let i = 0; i < tracks.length; i++) {
+      const t = tracks[i];
+      if (!t?.id || seenIdsFast.has(t.id)) continue;
+      seenIdsFast.add(t.id);
+      dedupedFast.push(t);
+    }
+    if (dedupedFast.length <= 1) return dedupedFast;
+
+    const shuffled = fisherYatesShuffle(dedupedFast);
+    const headLimit = Math.min(80, shuffled.length);
+    for (let i = 1; i < headLimit; i++) {
+      const prev = shuffled[i - 1]!;
+      const cur = shuffled[i]!;
+      const prevAlbum = prev.album?.id || prev.album?.name?.toLowerCase().trim() || '';
+      const curAlbum = cur.album?.id || cur.album?.name?.toLowerCase().trim() || '';
+      const prevArtist = prev.artists[0]?.name?.toLowerCase().trim() || '';
+      const curArtist = cur.artists[0]?.name?.toLowerCase().trim() || '';
+      const sameAlbum = Boolean(prevAlbum && curAlbum && prevAlbum === curAlbum);
+      const sameArtist = Boolean(prevArtist && curArtist && prevArtist === curArtist);
+      if (sameAlbum || sameArtist) {
+        const searchEnd = Math.min(shuffled.length, i + 40);
+        for (let j = i + 1; j < searchEnd; j++) {
+          const cand = shuffled[j]!;
+          const candAlbum = cand.album?.id || cand.album?.name?.toLowerCase().trim() || '';
+          const candArtist = cand.artists[0]?.name?.toLowerCase().trim() || '';
+          if (
+            (!prevAlbum || candAlbum !== prevAlbum) &&
+            (!prevArtist || candArtist !== prevArtist)
+          ) {
+            shuffled[i] = cand;
+            shuffled[j] = cur;
+            break;
+          }
+        }
+      }
+    }
+    if (avoidFirstTrackId && shuffled[0]?.id === avoidFirstTrackId && shuffled.length > 1) {
+      const altIdx = 1 + Math.floor(Math.random() * (shuffled.length - 1));
+      const tmp = shuffled[0]!;
+      shuffled[0] = shuffled[altIdx]!;
+      shuffled[altIdx] = tmp;
+    }
+    return shuffled;
+  }
+
   const deduped: Track[] = [];
   const seenIds = new Set<string>();
   const seenTitleArtist = new Set<string>();
@@ -1425,6 +1475,47 @@ export function diversifyAndShuffleTracks(
     deduped.push(t);
   }
   if (deduped.length <= 1) return deduped;
+
+  // For medium-large queues (251..2000 tracks), keep full title+artist dedupe above,
+  // then Fisher-Yates shuffle + 80-track head de-clustering in O(N).
+  if (deduped.length > 250) {
+    const shuffled = fisherYatesShuffle(deduped);
+    const headLimit = Math.min(80, shuffled.length);
+    for (let i = 1; i < headLimit; i++) {
+      const prev = shuffled[i - 1]!;
+      const cur = shuffled[i]!;
+      const prevAlbum = prev.album?.id || prev.album?.name?.toLowerCase().trim() || '';
+      const curAlbum = cur.album?.id || cur.album?.name?.toLowerCase().trim() || '';
+      const prevArtist = prev.artists[0]?.name?.toLowerCase().trim() || '';
+      const curArtist = cur.artists[0]?.name?.toLowerCase().trim() || '';
+      if (
+        (prevAlbum && curAlbum && prevAlbum === curAlbum) ||
+        (prevArtist && curArtist && prevArtist === curArtist)
+      ) {
+        const searchEnd = Math.min(shuffled.length, i + 40);
+        for (let j = i + 1; j < searchEnd; j++) {
+          const cand = shuffled[j]!;
+          const candAlbum = cand.album?.id || cand.album?.name?.toLowerCase().trim() || '';
+          const candArtist = cand.artists[0]?.name?.toLowerCase().trim() || '';
+          if (
+            (!prevAlbum || candAlbum !== prevAlbum) &&
+            (!prevArtist || candArtist !== prevArtist)
+          ) {
+            shuffled[i] = cand;
+            shuffled[j] = cur;
+            break;
+          }
+        }
+      }
+    }
+    if (avoidFirstTrackId && shuffled[0]?.id === avoidFirstTrackId && shuffled.length > 1) {
+      const altIdx = 1 + Math.floor(Math.random() * (shuffled.length - 1));
+      const tmp = shuffled[0]!;
+      shuffled[0] = shuffled[altIdx]!;
+      shuffled[altIdx] = tmp;
+    }
+    return shuffled;
+  }
 
   const buckets = new Map<string, Track[]>();
   for (const t of deduped) {
@@ -1449,17 +1540,28 @@ export function diversifyAndShuffleTracks(
     const eligible = allKeys.filter((k) => k !== prevAlbumKey);
     const basePoolKeys = eligible.length > 0 ? eligible : allKeys;
 
-    // Prevent exhausting smaller buckets early and stranding >=2 tracks of one album at the tail.
+    // Prevent exhausting smaller buckets early and stranding >=2 tracks of one album at the tail (O(B) check).
     const remainingAfterPick = totalRemaining - 1;
     const maxOtherAfterPick = Math.ceil(remainingAfterPick / 2);
-    const safeKeys = basePoolKeys.filter((candidateKey) => {
-      for (const [otherKey, otherList] of buckets.entries()) {
-        if (otherKey !== candidateKey && otherList.length > maxOtherAfterPick) {
-          return false;
-        }
+    let largestKey: string | null = null;
+    let largestLen = 0;
+    let secondLargestLen = 0;
+    for (const [k, list] of buckets.entries()) {
+      const len = list.length;
+      if (len > largestLen) {
+        secondLargestLen = largestLen;
+        largestLen = len;
+        largestKey = k;
+      } else if (len > secondLargestLen) {
+        secondLargestLen = len;
       }
-      return true;
-    });
+    }
+    const safeKeys =
+      largestLen > maxOtherAfterPick
+        ? basePoolKeys.filter((k) =>
+            k === largestKey ? secondLargestLen <= maxOtherAfterPick : false
+          )
+        : basePoolKeys;
     const poolKeys = safeKeys.length > 0 ? safeKeys : basePoolKeys;
 
     let totalWeight = 0;
@@ -7419,11 +7521,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           hasOfflineAudio = Boolean(directUrl);
         }
         if (!hasOfflineAudio) {
-          const pool =
-            newQueue && newQueue.length > 0
-              ? newQueue.map(canonicalizeTrackArtists)
-              : st.queue.map(canonicalizeTrackArtists);
-          const firstAvailable = pool.find((t) => st.offlineDownloads[t.id] === 'downloaded');
+          const pool = newQueue && newQueue.length > 0 ? newQueue : st.queue;
+          const rawAvailable = pool.find((t) => st.offlineDownloads[t.id] === 'downloaded');
+          const firstAvailable = rawAvailable ? canonicalizeTrackArtists(rawAvailable) : undefined;
           if (firstAvailable && newQueue && newQueue.length > 1) {
             if (!st.isRecapPlayback) {
               st.showToast(`Sin conexión: saltando a «${firstAvailable.title}»`);
@@ -7459,19 +7559,31 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       } else {
         suppressNextWrappedListenTrackId = '';
       }
-      const rawQueue =
-        newQueue && newQueue.length > 0
-          ? newQueue.map(canonicalizeTrackArtists)
-          : st.queue.map(canonicalizeTrackArtists);
+      track = canonicalizeTrackArtists(track);
       const hasNewQueue = Boolean(newQueue && newQueue.length > 0);
-      let queue = [...rawQueue];
-      let unshuffledQueue = hasNewQueue ? [...rawQueue] : st.unshuffledQueue;
+      const sourceQueue = hasNewQueue ? newQueue! : st.queue;
+      const rawQueue =
+        sourceQueue.length <= 250
+          ? sourceQueue.map(canonicalizeTrackArtists)
+          : sourceQueue;
+      let queue = rawQueue === st.queue ? st.queue : [...rawQueue];
+      let unshuffledQueue = hasNewQueue
+        ? rawQueue.length <= 250
+          ? [...rawQueue]
+          : rawQueue
+        : st.unshuffledQueue;
       let nextShuffleEnabled = st.alwaysShuffle ? true : st.shuffleEnabled;
 
       if (nextShuffleEnabled && queue.length > 1 && (hasNewQueue || (st.alwaysShuffle && !st.shuffleEnabled))) {
-        const others = queue.filter((t) => t.id !== track.id);
+        const others: Track[] = [];
+        for (let i = 0; i < queue.length; i++) {
+          const item = queue[i]!;
+          if (item.id !== track.id) others.push(item);
+        }
         unshuffledQueue = hasNewQueue
-          ? [...rawQueue]
+          ? rawQueue.length <= 250
+            ? [...rawQueue]
+            : rawQueue
           : st.unshuffledQueue.length > 0
             ? st.unshuffledQueue
             : [...queue];
@@ -7480,8 +7592,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
       let idx = queue.findIndex((t) => t.id === track.id);
       if (idx === -1) {
-        queue.unshift(track);
+        queue = [track, ...queue];
         idx = 0;
+      } else if (queue[idx] !== track) {
+        if (queue === st.queue) queue = [...queue];
+        queue[idx] = track;
       }
 
       const rawUserQueueCount =
@@ -7627,15 +7742,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   playCollection: async (rawTracks, options) => {
-    const tracks = rawTracks.filter((t) => Boolean(t?.id)).map(canonicalizeTrackArtists);
-    if (tracks.length === 0) return;
+    const validRaw = rawTracks.filter((t) => Boolean(t?.id));
+    if (validRaw.length === 0) return;
+    const tracks = validRaw.length <= 250 ? validRaw.map(canonicalizeTrackArtists) : validRaw;
     if (options?.isPlaylist) {
       activePlaylistExcludedIds.clear();
       activePlaylistExcludedKeys.clear();
-      for (const t of tracks) {
+      const idCap = Math.min(tracks.length, 20000);
+      const keyCap = Math.min(tracks.length, 500);
+      for (let i = 0; i < idCap; i++) {
+        const t = tracks[i]!;
         activePlaylistExcludedIds.add(t.id);
-        const mk = normalizeTrackMetaKey(t);
-        if (mk !== '::') activePlaylistExcludedKeys.add(mk);
+        if (i < keyCap) {
+          const mk = normalizeTrackMetaKey(t);
+          if (mk !== '::') activePlaylistExcludedKeys.add(mk);
+        }
       }
     }
     const st = get();
@@ -8354,20 +8475,26 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (!force && (st.streamQuality === 'low' ? st.recommendedQueue.length >= 2 : st.recommendedQueue.length >= 6)) return;
     set({ isLoadingRecommendedQueue: true });
     try {
-      const excludedIds = new Set<string>([
-        st.currentTrack.id,
-        ...st.queue.map((t) => t.id),
-        ...st.sessionPrevStack.map((t) => t.id),
-        ...sessionPlayedTrackIds,
-        ...activePlaylistExcludedIds,
-      ]);
-      const excludedKeys = new Set<string>([
-        normalizeTrackMetaKey(st.currentTrack),
-        ...st.queue.map(normalizeTrackMetaKey),
-        ...st.sessionPrevStack.map(normalizeTrackMetaKey),
-        ...sessionPlayedTrackKeys,
-        ...activePlaylistExcludedKeys,
-      ]);
+      const queueWindowStart = Math.max(0, st.queueIndex - 50);
+      const queueWindowEnd = Math.min(st.queue.length, st.queueIndex + 250);
+      const excludedIds = new Set<string>([st.currentTrack.id]);
+      const excludedKeys = new Set<string>([normalizeTrackMetaKey(st.currentTrack)]);
+      for (let i = queueWindowStart; i < queueWindowEnd; i++) {
+        const t = st.queue[i];
+        if (!t) continue;
+        excludedIds.add(t.id);
+        excludedKeys.add(normalizeTrackMetaKey(t));
+      }
+      for (let i = 0; i < st.sessionPrevStack.length && i < 200; i++) {
+        const t = st.sessionPrevStack[i];
+        if (!t) continue;
+        excludedIds.add(t.id);
+        excludedKeys.add(normalizeTrackMetaKey(t));
+      }
+      for (const id of sessionPlayedTrackIds) excludedIds.add(id);
+      for (const id of activePlaylistExcludedIds) excludedIds.add(id);
+      for (const mk of sessionPlayedTrackKeys) excludedKeys.add(mk);
+      for (const mk of activePlaylistExcludedKeys) excludedKeys.add(mk);
       const baseExisting = force ? [] : st.recommendedQueue;
       for (const t of baseExisting) {
         excludedIds.add(t.id);

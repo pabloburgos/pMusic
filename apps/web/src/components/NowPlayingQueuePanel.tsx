@@ -37,6 +37,9 @@ import {
   setDraggedTrack,
 } from '../utils/track-dnd.ts';
 
+const QUEUE_INITIAL_RENDER_LIMIT = 60;
+const QUEUE_RENDER_CHUNK = 60;
+
 const ROW_PERF_STYLE: React.CSSProperties = {
   contentVisibility: 'auto',
   containIntrinsicSize: 'auto 60px',
@@ -446,8 +449,10 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const [jamLinkCopied, setJamLinkCopied] = useState(false);
   const [recentlyMovedKey, setRecentlyMovedKey] = useState<string | null>(null);
   const [recentlyDisplacedKey, setRecentlyDisplacedKey] = useState<string | null>(null);
+  const [visibleUpNextLimit, setVisibleUpNextLimit] = useState<number>(QUEUE_INITIAL_RENDER_LIMIT);
 
   const listContainerRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
   const prevRowTopsRef = useRef<Map<string, number>>(new Map());
   const movedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pointerDragSessionRef = useRef<{
@@ -527,21 +532,53 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const activeQueueTrack = isGuestInJam
     ? (activeJamSession?.currentTrack ?? queue[queueIndex] ?? currentTrack)
     : (queue[queueIndex] ?? currentTrack);
-  const upNextTracks = useMemo(
+  const guestUpNextTracks = useMemo(() => {
+    if (!isGuestInJam) return [] as Track[];
+    return (activeJamSession?.queue ?? []).filter((t) => t.id !== activeQueueTrack.id);
+  }, [isGuestInJam, activeJamSession?.queue, activeQueueTrack.id]);
+
+  const totalUpNextCount = isGuestInJam
+    ? guestUpNextTracks.length
+    : Math.max(0, queue.length - (queueIndex + 1));
+
+  useEffect(() => {
+    setVisibleUpNextLimit(QUEUE_INITIAL_RENDER_LIMIT);
+  }, [activeQueueTrack.id, queueIndex]);
+
+  useEffect(() => {
+    if (visibleUpNextLimit >= totalUpNextCount) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setVisibleUpNextLimit((prev) =>
+            Math.min(totalUpNextCount, prev + QUEUE_RENDER_CHUNK)
+          );
+        }
+      },
+      { root: listContainerRef.current, rootMargin: '240px 0px' }
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [visibleUpNextLimit, totalUpNextCount]);
+
+  const visibleUpNextTracks = useMemo(
     () =>
       isGuestInJam
-        ? (activeJamSession?.queue ?? []).filter((t) => t.id !== activeQueueTrack.id)
-        : queue.slice(queueIndex + 1),
-    [isGuestInJam, activeJamSession?.queue, activeQueueTrack.id, queue, queueIndex]
+        ? guestUpNextTracks.slice(0, visibleUpNextLimit)
+        : queue.slice(queueIndex + 1, queueIndex + 1 + visibleUpNextLimit),
+    [isGuestInJam, guestUpNextTracks, queue, queueIndex, visibleUpNextLimit]
   );
+
   const rowKeys = useMemo(() => {
     const occMap = new Map<string, number>();
-    return upNextTracks.map((t) => {
+    return visibleUpNextTracks.map((t) => {
       const occ = occMap.get(t.id) ?? 0;
       occMap.set(t.id, occ + 1);
       return `${t.id}#next#${occ}`;
     });
-  }, [upNextTracks]);
+  }, [visibleUpNextTracks]);
 
   const activeAna = trackAnalyses[activeQueueTrack.id];
   const activeLiked = likedIdSet.has(activeQueueTrack.id);
@@ -601,7 +638,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
     if (isGuestInJam) {
       const fromRel = fromRealIdx - (queueIndex + 1);
       const toRel = toRealIdx - (queueIndex + 1);
-      const target = upNextTracks[fromRel];
+      const target = visibleUpNextTracks[fromRel];
       if (target) {
         void modifyJamQueueAsGuest('move', target.id, Math.max(0, toRel));
       }
@@ -612,7 +649,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const handleQueueRemove = (realIdx: number) => {
     if (isGuestInJam) {
       const rel = realIdx - (queueIndex + 1);
-      const target = upNextTracks[rel];
+      const target = visibleUpNextTracks[rel];
       if (target) {
         void modifyJamQueueAsGuest('remove', target.id);
       }
@@ -763,8 +800,8 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
           </div>
           <p className="text-xs text-[#D4D4E0]">
             {isJamActive && activeJamSession
-              ? `Anfitrión: ${activeJamSession.hostName} · ${upNextTracks.length} en cola compartida`
-              : `${upNextTracks.length} en tu cola · ${recommendedQueue.length} recomendadas infinitas`}
+              ? `Anfitrión: ${activeJamSession.hostName} · ${totalUpNextCount} en cola compartida`
+              : `${totalUpNextCount} en tu cola · ${recommendedQueue.length} recomendadas infinitas`}
           </p>
         </div>
 
@@ -829,7 +866,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
               </button>
             </>
           )}
-          {upNextTracks.length > 0 && !isGuestInJam && (
+          {totalUpNextCount > 0 && !isGuestInJam && (
             <button
               type="button"
               onClick={() => clearUpNextQueue()}
@@ -1250,64 +1287,86 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
               Tu cola · Siguiente
             </span>
             <span className="tabular-nums rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-[#D4D4E0]">
-              {upNextTracks.length}
+              {totalUpNextCount}
             </span>
           </div>
 
-          {upNextTracks.length === 0 ? (
+          {totalUpNextCount === 0 ? (
             <div className="rounded-[12px] border border-dashed border-white/15 bg-white/[0.03] px-3.5 py-3 text-xs text-[#B4B4BE]">
               No hay canciones pendientes en tu cola. Busca arriba o sube pistas con{' '}
               <span className="font-semibold text-white">+</span> desde tus recomendadas.
             </div>
           ) : (
-            upNextTracks.map((track, relIdx) => {
-              const realIdx = queueIndex + 1 + relIdx;
-              const rowKey = rowKeys[relIdx]!;
-              const prevRowKey = relIdx > 0 ? rowKeys[relIdx - 1] ?? null : null;
-              const showUserQueueBadge = !isGuestInJam && userQueueCount > 0 && relIdx === 0;
-              const showContextQueueDivider =
-                !isGuestInJam && userQueueCount > 0 && relIdx === userQueueCount;
-              return (
-                <React.Fragment key={rowKey}>
-                  {showUserQueueBadge && (
-                    <div className="pm-jam-queue-accent px-1 pt-0.5 text-[10px] font-bold uppercase tracking-[0.09em]">
-                      Añadidas a tu cola ({Math.min(userQueueCount, upNextTracks.length)})
-                    </div>
-                  )}
-                  {showContextQueueDivider && (
-                    <div className="mt-1 border-t border-white/[0.08] px-1 pt-2 text-[10px] font-bold uppercase tracking-[0.09em] text-[#B4B4BE]">
-                      Siguiente de la lista
-                    </div>
-                  )}
-                  <QueueTrackRow
-                    track={track}
-                    realIdx={realIdx}
-                    relIdx={relIdx}
-                    rowKey={rowKey}
-                    prevRowKey={prevRowKey}
-                    queueLength={queue.length}
-                    trackLiked={likedIdSet.has(track.id)}
-                    djEnabled={false}
-                    bpm={trackAnalyses[track.id]?.bpm ?? 120}
-                    isDragOver={dragOverQueueIdx === realIdx}
-                    isPointerDragging={pointerDragKey === rowKey}
-                    pointerDeltaY={pointerDragKey === rowKey ? pointerDragDeltaY : 0}
-                    isMoved={recentlyMovedKey === rowKey}
-                    isDisplaced={recentlyDisplacedKey === rowKey}
-                    onPlayAt={handlePlayAt}
-                    onCloseSheet={handleCloseSheet}
-                    onToggleLike={handleToggleLike}
-                    onMoveWithFlip={handleQueueMove}
-                    onOpenMenu={openTrackMenu}
-                    onRemoveAt={handleQueueRemove}
-                    onDragOverIdx={handleDragOverIdx}
-                    onDragLeaveIdx={handleDragLeaveIdx}
-                    onDropIdx={handleDropIdx}
-                    onPointerDragHandleDown={handlePointerDragHandleDown}
-                  />
-                </React.Fragment>
-              );
-            })
+            <>
+              {visibleUpNextTracks.map((track, relIdx) => {
+                const realIdx = queueIndex + 1 + relIdx;
+                const rowKey = rowKeys[relIdx]!;
+                const prevRowKey = relIdx > 0 ? rowKeys[relIdx - 1] ?? null : null;
+                const showUserQueueBadge = !isGuestInJam && userQueueCount > 0 && relIdx === 0;
+                const showContextQueueDivider =
+                  !isGuestInJam && userQueueCount > 0 && relIdx === userQueueCount;
+                return (
+                  <React.Fragment key={rowKey}>
+                    {showUserQueueBadge && (
+                      <div className="pm-jam-queue-accent px-1 pt-0.5 text-[10px] font-bold uppercase tracking-[0.09em]">
+                        Añadidas a tu cola ({Math.min(userQueueCount, totalUpNextCount)})
+                      </div>
+                    )}
+                    {showContextQueueDivider && (
+                      <div className="mt-1 border-t border-white/[0.08] px-1 pt-2 text-[10px] font-bold uppercase tracking-[0.09em] text-[#B4B4BE]">
+                        Siguiente de la lista
+                      </div>
+                    )}
+                    <QueueTrackRow
+                      track={track}
+                      realIdx={realIdx}
+                      relIdx={relIdx}
+                      rowKey={rowKey}
+                      prevRowKey={prevRowKey}
+                      queueLength={queue.length}
+                      trackLiked={likedIdSet.has(track.id)}
+                      djEnabled={false}
+                      bpm={trackAnalyses[track.id]?.bpm ?? 120}
+                      isDragOver={dragOverQueueIdx === realIdx}
+                      isPointerDragging={pointerDragKey === rowKey}
+                      pointerDeltaY={pointerDragKey === rowKey ? pointerDragDeltaY : 0}
+                      isMoved={recentlyMovedKey === rowKey}
+                      isDisplaced={recentlyDisplacedKey === rowKey}
+                      onPlayAt={handlePlayAt}
+                      onCloseSheet={handleCloseSheet}
+                      onToggleLike={handleToggleLike}
+                      onMoveWithFlip={handleQueueMove}
+                      onOpenMenu={openTrackMenu}
+                      onRemoveAt={handleQueueRemove}
+                      onDragOverIdx={handleDragOverIdx}
+                      onDragLeaveIdx={handleDragLeaveIdx}
+                      onDropIdx={handleDropIdx}
+                      onPointerDragHandleDown={handlePointerDragHandleDown}
+                    />
+                  </React.Fragment>
+                );
+              })}
+              {visibleUpNextTracks.length < totalUpNextCount && (
+                <div
+                  ref={loadMoreSentinelRef}
+                  className="flex flex-col items-center gap-1.5 pt-2"
+                >
+                  <button
+                    type="button"
+                    data-testid="queue-load-more-btn"
+                    onClick={() =>
+                      setVisibleUpNextLimit((prev) =>
+                        Math.min(totalUpNextCount, prev + QUEUE_RENDER_CHUNK)
+                      )
+                    }
+                    className="pm-pressable inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.07] px-3.5 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/[0.14]"
+                  >
+                    Mostrar {Math.min(QUEUE_RENDER_CHUNK, totalUpNextCount - visibleUpNextTracks.length)} más (
+                    {totalUpNextCount - visibleUpNextTracks.length} restantes)
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
 
