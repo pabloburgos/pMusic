@@ -4,7 +4,7 @@ import {
   launchTauriInstallerAndExit,
 } from '../platform/web-bridge.ts';
 
-export const APP_VERSION = '0.35.5';
+export const APP_VERSION = '0.35.6';
 
 const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json';
