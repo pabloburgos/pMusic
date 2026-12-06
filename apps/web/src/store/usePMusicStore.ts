@@ -2137,6 +2137,7 @@ export interface PMusicStoreState {
   wrappedSoundtrackTracks: Track[];
   wrappedSeasonActive: boolean;
   wrappedLocalCount: number;
+  artistHeroMetaById: Record<string, { bannerUrl?: string; subscribersText?: string; topSong?: Track }>;
 
   // Actions
   initApp: () => Promise<void>;
@@ -4684,19 +4685,25 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         const allReal = Array.from(
           new Map(freshShelves.flatMap((s) => s.tracks ?? []).map((t) => [t.id, t])).values()
         );
-        set((prev) => ({
-          homeShelves: allReal.length > 0 ? freshShelves : prev.homeShelves,
-          ...(allReal.length > 0 && !prev.isPlaying
-            ? {
-                currentTrack: allReal[0]!,
-                queue: allReal.slice(0, 10),
-                recommendedQueue: allReal.slice(10, 20),
-                queueIndex: 0,
-                durationSec: allReal[0]!.durationSec,
-                positionSec: 0,
-              }
-            : {}),
-        }));
+        set((prev) => {
+          const isFallbackNow =
+            !prev.isPlaying &&
+            prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
+            !readLastPlaybackSnapshot();
+          return {
+            homeShelves: allReal.length > 0 ? freshShelves : prev.homeShelves,
+            ...(allReal.length > 0 && isFallbackNow
+              ? {
+                  currentTrack: allReal[0]!,
+                  queue: allReal.slice(0, 10),
+                  recommendedQueue: allReal.slice(10, 20),
+                  queueIndex: 0,
+                  durationSec: allReal[0]!.durationSec,
+                  positionSec: 0,
+                }
+              : {}),
+          };
+        });
         if (isLiveRuntime()) {
           void get().refreshExploreDiscovery(true);
         }
@@ -4912,6 +4919,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         Object.entries(st.trackTrimById).slice(0, 150)
       ),
       tasteProfile,
+      ...(st.currentTrack?.id && st.currentTrack.id !== canonicalFallbackQueue[0]!.id
+        ? {
+            lastPlayedTrack: st.currentTrack,
+            lastPlayedPositionSec: Math.round(st.positionSec || 0),
+          }
+        : {}),
       ...(activeEditorialMixesState ? { editorialMixes: activeEditorialMixesState } : {}),
     };
     const compactJson = JSON.stringify(payload);
@@ -5169,6 +5182,31 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             ),
           }
         : {}),
+      ...(() => {
+        const lp = prefs.lastPlayedTrack as Track | undefined;
+        if (
+          !lp?.id ||
+          !lp.title ||
+          prev.isPlaying ||
+          prev.currentTrack.id !== canonicalFallbackQueue[0]!.id ||
+          readLastPlaybackSnapshot()
+        ) {
+          return {};
+        }
+        const cleanLp = canonicalizeTrackArtists(lp);
+        const lpPos =
+          typeof prefs.lastPlayedPositionSec === 'number' && Number.isFinite(prefs.lastPlayedPositionSec)
+            ? Math.max(0, prefs.lastPlayedPositionSec)
+            : 0;
+        writeLastPlaybackSnapshot(cleanLp, lpPos, [cleanLp], 0);
+        return {
+          currentTrack: cleanLp,
+          queue: [cleanLp],
+          queueIndex: 0,
+          positionSec: lpPos,
+          durationSec: cleanLp.durationSec,
+        };
+      })(),
     }));
     if (Array.isArray(prefs.favoriteArtists)) {
       recommendationEngine.setFavoriteArtists(
@@ -5672,6 +5710,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   wrappedSoundtrackTracks: [],
   wrappedSeasonActive: isWrappedSeason(),
   wrappedLocalCount: loadLocalWrappedEvents().length,
+  artistHeroMetaById: {},
 
   initApp: async () => {
     ensureAudioEngineBindings();
@@ -5977,13 +6016,41 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       likedTracks: canonicalLiked,
       playHistory: canonicalHistory,
       ...(() => {
-        const shouldRestoreHistoryTrack =
-          !restoredPlaybackSnapshot &&
-          canonicalHistory.length > 0 &&
-          !prev.isPlaying &&
-          prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
-          prev.positionSec <= 0.5;
-        if (!shouldRestoreHistoryTrack) return {};
+        if (
+          restoredPlaybackSnapshot ||
+          prev.isPlaying ||
+          prev.currentTrack.id !== canonicalFallbackQueue[0]!.id ||
+          prev.positionSec > 0.5
+        ) {
+          return {};
+        }
+        const prefLastTrack = (hydratedPrefs as Record<string, any> | null)?.lastPlayedTrack as Track | undefined;
+        if (prefLastTrack?.id && prefLastTrack.title && prefLastTrack.id !== canonicalFallbackQueue[0]!.id) {
+          const cleanPref = canonicalizeTrackArtists(prefLastTrack);
+          const prefPos =
+            typeof (hydratedPrefs as Record<string, any> | null)?.lastPlayedPositionSec === 'number'
+              ? Math.max(0, Number((hydratedPrefs as Record<string, any>).lastPlayedPositionSec))
+              : 0;
+          const prefQueue =
+            canonicalHistory.length > 0
+              ? Array.from(
+                  new Map(
+                    [cleanPref, ...canonicalHistory.slice(0, 19).map((h) => h.track)]
+                      .filter((t): t is Track => Boolean(t?.id))
+                      .map((t) => [t.id, t])
+                  ).values()
+                )
+              : [cleanPref];
+          writeLastPlaybackSnapshot(cleanPref, prefPos, prefQueue, 0);
+          return {
+            currentTrack: cleanPref,
+            queue: prefQueue,
+            queueIndex: 0,
+            positionSec: prefPos,
+            durationSec: cleanPref.durationSec,
+          };
+        }
+        if (canonicalHistory.length === 0) return {};
         const historyQueue = Array.from(
           new Map(
             canonicalHistory
@@ -5995,6 +6062,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         );
         const historyTrack = historyQueue[0];
         if (!historyTrack) return {};
+        writeLastPlaybackSnapshot(historyTrack, 0, historyQueue, 0);
         return {
           currentTrack: historyTrack,
           queue: historyQueue,
@@ -6286,19 +6354,51 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             await Promise.allSettled([
               syncEngine.syncNow().then(() => {
                 syncUserLibraryContextToEngine();
-                set({
-                  playlists: getOrderedPlaylists().map((pl) => ({
-                    ...pl,
-                    tracks: pl.tracks.map(canonicalizeTrackArtists),
-                  })),
-                  likedTracks: libraryStore.getLikedTracks().map((l) => ({
-                    ...l,
-                    track: canonicalizeTrackArtists(l.track),
-                  })),
-                  playHistory: libraryStore.getPlayHistory().map((h) => ({
-                    ...h,
-                    track: canonicalizeTrackArtists(h.track),
-                  })),
+                const syncedHist = libraryStore.getPlayHistory().map((h) => ({
+                  ...h,
+                  track: canonicalizeTrackArtists(h.track),
+                }));
+                set((prev) => {
+                  const canUpgradeFromSync =
+                    !prev.isPlaying &&
+                    prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
+                    !readLastPlaybackSnapshot() &&
+                    syncedHist.length > 0;
+                  const syncHistTrack = canUpgradeFromSync ? syncedHist[0]?.track : undefined;
+                  const syncHistQueue = syncHistTrack
+                    ? Array.from(
+                        new Map(
+                          syncedHist
+                            .slice(0, 20)
+                            .map((h) => h.track)
+                            .filter((t): t is Track => Boolean(t?.id))
+                            .map((t) => [t.id, t])
+                        ).values()
+                      )
+                    : [];
+                  if (syncHistTrack) {
+                    writeLastPlaybackSnapshot(syncHistTrack, 0, syncHistQueue, 0);
+                  }
+                  return {
+                    playlists: getOrderedPlaylists().map((pl) => ({
+                      ...pl,
+                      tracks: pl.tracks.map(canonicalizeTrackArtists),
+                    })),
+                    likedTracks: libraryStore.getLikedTracks().map((l) => ({
+                      ...l,
+                      track: canonicalizeTrackArtists(l.track),
+                    })),
+                    playHistory: syncedHist,
+                    ...(syncHistTrack
+                      ? {
+                          currentTrack: syncHistTrack,
+                          queue: syncHistQueue,
+                          queueIndex: 0,
+                          positionSec: 0,
+                          durationSec: syncHistTrack.durationSec,
+                        }
+                      : {}),
+                  };
                 });
               }),
               (syncEngine.getProfileStatus
@@ -6480,19 +6580,51 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         await Promise.allSettled([
           syncEngine.syncNow().then(() => {
             syncUserLibraryContextToEngine();
-            set({
-              playlists: getOrderedPlaylists().map((pl) => ({
-                ...pl,
-                tracks: pl.tracks.map(canonicalizeTrackArtists),
-              })),
-              likedTracks: libraryStore.getLikedTracks().map((l) => ({
-                ...l,
-                track: canonicalizeTrackArtists(l.track),
-              })),
-              playHistory: libraryStore.getPlayHistory().map((h) => ({
-                ...h,
-                track: canonicalizeTrackArtists(h.track),
-              })),
+            const syncedHist = libraryStore.getPlayHistory().map((h) => ({
+              ...h,
+              track: canonicalizeTrackArtists(h.track),
+            }));
+            set((prev) => {
+              const canUpgradeFromSync =
+                !prev.isPlaying &&
+                prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
+                !readLastPlaybackSnapshot() &&
+                syncedHist.length > 0;
+              const syncHistTrack = canUpgradeFromSync ? syncedHist[0]?.track : undefined;
+              const syncHistQueue = syncHistTrack
+                ? Array.from(
+                    new Map(
+                      syncedHist
+                        .slice(0, 20)
+                        .map((h) => h.track)
+                        .filter((t): t is Track => Boolean(t?.id))
+                        .map((t) => [t.id, t])
+                    ).values()
+                  )
+                : [];
+              if (syncHistTrack) {
+                writeLastPlaybackSnapshot(syncHistTrack, 0, syncHistQueue, 0);
+              }
+              return {
+                playlists: getOrderedPlaylists().map((pl) => ({
+                  ...pl,
+                  tracks: pl.tracks.map(canonicalizeTrackArtists),
+                })),
+                likedTracks: libraryStore.getLikedTracks().map((l) => ({
+                  ...l,
+                  track: canonicalizeTrackArtists(l.track),
+                })),
+                playHistory: syncedHist,
+                ...(syncHistTrack
+                  ? {
+                      currentTrack: syncHistTrack,
+                      queue: syncHistQueue,
+                      queueIndex: 0,
+                      positionSec: 0,
+                      durationSec: syncHistTrack.durationSec,
+                    }
+                  : {}),
+              };
             });
             syncAndroidAutoLibrarySnapshot();
           }),
@@ -7091,6 +7223,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       writePersistedArtistCache(normKey, detail);
       writePersistedArtistCache(`artist:${detail.artist.id.toLowerCase()}`, detail);
       writePersistedArtistCache(`artist:${detail.artist.name.trim().toLowerCase()}`, detail);
+      const heroMeta = {
+        bannerUrl: detail.bannerUrl ?? detail.artist.thumbnailUrl,
+        subscribersText: detail.artist.subscribersText,
+        topSong: detail.topSongs[0],
+      };
+      set((s) => ({
+        artistHeroMetaById: {
+          ...s.artistHeroMetaById,
+          [cleanId]: heroMeta,
+          [detail.artist.id]: heroMeta,
+          [detail.artist.name.trim().toLowerCase()]: heroMeta,
+        },
+      }));
     };
 
     const isFallbackArtist = (detail: ArtistDetail) =>
@@ -7315,11 +7460,46 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const normKey = `artist:${cleanId.toLowerCase()}`;
     const nameKey = effectiveHintName ? `artist:${effectiveHintName.trim().toLowerCase()}` : null;
     if (readClientCache(artistClientCache, normKey) || (nameKey && readClientCache(artistClientCache, nameKey))) {
+      const mem =
+        readClientCache(artistClientCache, normKey) ??
+        (nameKey ? readClientCache(artistClientCache, nameKey) : null);
+      if (mem) {
+        const heroMeta = {
+          bannerUrl: mem.bannerUrl ?? mem.artist.thumbnailUrl,
+          subscribersText: mem.artist.subscribersText,
+          topSong: mem.topSongs[0],
+        };
+        const existing = get().artistHeroMetaById[cleanId];
+        if (!existing || existing.bannerUrl !== heroMeta.bannerUrl) {
+          set((s) => ({
+            artistHeroMetaById: {
+              ...s.artistHeroMetaById,
+              [cleanId]: heroMeta,
+              [mem.artist.id]: heroMeta,
+              [mem.artist.name.trim().toLowerCase()]: heroMeta,
+            },
+          }));
+        }
+      }
       return;
     }
     const persisted =
       readPersistedArtistCache(normKey) ?? (nameKey ? readPersistedArtistCache(nameKey) : null);
     if (persisted && Date.now() - persisted.at < DETAIL_STALE_REFRESH_MS) {
+      const pData = persisted.data;
+      const heroMeta = {
+        bannerUrl: pData.bannerUrl ?? pData.artist.thumbnailUrl,
+        subscribersText: pData.artist.subscribersText,
+        topSong: pData.topSongs[0],
+      };
+      set((s) => ({
+        artistHeroMetaById: {
+          ...s.artistHeroMetaById,
+          [cleanId]: heroMeta,
+          [pData.artist.id]: heroMeta,
+          [pData.artist.name.trim().toLowerCase()]: heroMeta,
+        },
+      }));
       return;
     }
     if (inFlightArtistPrefetch.has(normKey)) return;
@@ -7339,6 +7519,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         writePersistedArtistCache(normKey, data);
         writePersistedArtistCache(`artist:${data.artist.id.toLowerCase()}`, data);
         writePersistedArtistCache(`artist:${data.artist.name.trim().toLowerCase()}`, data);
+        const heroMeta = {
+          bannerUrl: data.bannerUrl ?? data.artist.thumbnailUrl,
+          subscribersText: data.artist.subscribersText,
+          topSong: data.topSongs[0],
+        };
+        set((s) => ({
+          artistHeroMetaById: {
+            ...s.artistHeroMetaById,
+            [cleanId]: heroMeta,
+            [data.artist.id]: heroMeta,
+            [data.artist.name.trim().toLowerCase()]: heroMeta,
+          },
+        }));
         const heroUrl = optimizeArtworkUrl(data.bannerUrl ?? data.artist.thumbnailUrl, 'banner');
         if (heroUrl && typeof Image !== 'undefined') {
           const pre = new Image();
@@ -11408,21 +11601,27 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const allRealTracks = Array.from(
       new Map(shelves.flatMap((s) => s.tracks ?? []).map((t) => [t.id, t])).values()
     );
-    set((prev) => ({
-      playHistory: libraryStore.getPlayHistory(),
-      affinityProfile: recommendationEngine.getAffinityProfile(),
-      homeShelves: shelves,
-      ...(allRealTracks.length > 0 && !prev.isPlaying
-        ? {
-            currentTrack: allRealTracks[0]!,
-            queue: allRealTracks.slice(0, 10),
-            recommendedQueue: allRealTracks.slice(10, 20),
-            queueIndex: 0,
-            durationSec: allRealTracks[0]!.durationSec,
-            positionSec: 0,
-          }
-        : {}),
-    }));
+    set((prev) => {
+      const canSeedDefault =
+        !prev.isPlaying &&
+        prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
+        !readLastPlaybackSnapshot();
+      return {
+        playHistory: libraryStore.getPlayHistory(),
+        affinityProfile: recommendationEngine.getAffinityProfile(),
+        homeShelves: shelves,
+        ...(allRealTracks.length > 0 && canSeedDefault
+          ? {
+              currentTrack: allRealTracks[0]!,
+              queue: allRealTracks.slice(0, 10),
+              recommendedQueue: allRealTracks.slice(10, 20),
+              queueIndex: 0,
+              durationSec: allRealTracks[0]!.durationSec,
+              positionSec: 0,
+            }
+          : {}),
+      };
+    });
     get().showToast(
       clearHistory
         ? 'Historial y recomendaciones de inicio reiniciados'

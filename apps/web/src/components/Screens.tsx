@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -5605,6 +5605,118 @@ export const ExploreScreen: React.FC = React.memo(() => {
 });
 ExploreScreen.displayName = 'ExploreScreen';
 
+const SearchInputBar: React.FC = React.memo(() => {
+  const { spotlightOpen, setSpotlightOpen, searchQuery, isSearching, setSearchQuery, submitSearch } =
+    usePMusicStore(
+      useShallow((s) => ({
+        spotlightOpen: s.spotlightOpen,
+        setSpotlightOpen: s.setSpotlightOpen,
+        searchQuery: s.searchQuery,
+        isSearching: s.isSearching,
+        setSearchQuery: s.setSearchQuery,
+        submitSearch: s.submitSearch,
+      }))
+    );
+
+  const [inputValue, setInputValue] = useState(searchQuery);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const rotatingSearchPlaceholder = useRotatingSearchPlaceholder({
+    paused: Boolean(inputValue.trim()),
+  });
+
+  useEffect(() => {
+    if (!typingTimerRef.current) {
+      setInputValue(searchQuery);
+    }
+  }, [searchQuery]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    };
+  }, []);
+
+  const handleInputChange = (nextVal: string) => {
+    setInputValue(nextVal);
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (!nextVal.trim()) {
+      startTransition(() => {
+        void setSearchQuery(nextVal, true);
+      });
+      return;
+    }
+    typingTimerRef.current = setTimeout(() => {
+      typingTimerRef.current = null;
+      startTransition(() => {
+        void setSearchQuery(nextVal);
+      });
+    }, 55);
+  };
+
+  if (spotlightOpen) {
+    return (
+      <button
+        type="button"
+        onClick={() => setSpotlightOpen(true)}
+        className="pm-glass-search flex h-11 w-full items-center gap-3 rounded-full px-4 text-left text-[14px] pm-text-tertiary"
+      >
+        <Search className="h-4 w-4 shrink-0 pm-text-secondary" />
+        <span className="truncate">{inputValue || rotatingSearchPlaceholder}</span>
+      </button>
+    );
+  }
+
+  return (
+    <form
+      role="search"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (typingTimerRef.current) {
+          clearTimeout(typingTimerRef.current);
+          typingTimerRef.current = null;
+        }
+        void submitSearch(inputValue);
+      }}
+      className="pm-glass-search flex h-11 items-center gap-2.5 rounded-full px-4 ring-1 ring-white/10 transition-all focus-within:ring-2 focus-within:ring-white/30"
+    >
+      <Search className="h-4 w-4 shrink-0 pm-text-secondary" />
+      <input
+        type="search"
+        role="searchbox"
+        aria-label="Buscar canciones, artistas o álbumes"
+        placeholder={rotatingSearchPlaceholder}
+        value={inputValue}
+        onChange={(e) => handleInputChange(e.target.value)}
+        className="pm-text-btn pm-input-frameless min-w-0 flex-1 bg-transparent py-1 text-[14px] font-medium pm-text-primary placeholder:pm-text-tertiary focus:outline-none"
+      />
+      {isSearching && (
+        <Loader2 className="h-4 w-4 shrink-0 animate-spin pm-text-secondary" />
+      )}
+      {inputValue && (
+        <button
+          type="button"
+          aria-label="Limpiar búsqueda"
+          onClick={() => {
+            if (typingTimerRef.current) {
+              clearTimeout(typingTimerRef.current);
+              typingTimerRef.current = null;
+            }
+            setInputValue('');
+            void setSearchQuery('', true);
+          }}
+          className="pm-compact-btn pm-pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 hover:text-white"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </form>
+  );
+});
+SearchInputBar.displayName = 'SearchInputBar';
+
 export const SearchScreen: React.FC = React.memo(() => {
   const {
     spotlightOpen,
@@ -5614,6 +5726,7 @@ export const SearchScreen: React.FC = React.memo(() => {
     searchScope,
     searchResults,
     bestResult,
+    artistHeroMetaById,
     recentSearches,
     recentSearchItems,
     likedTracks,
@@ -5626,7 +5739,6 @@ export const SearchScreen: React.FC = React.memo(() => {
     exploreEmergingArtists,
     isLoadingExplore,
     refreshExploreDiscovery,
-    setSearchQuery,
     submitSearch,
     setSearchScope,
     clearRecentSearches,
@@ -5651,6 +5763,7 @@ export const SearchScreen: React.FC = React.memo(() => {
       searchScope: s.searchScope,
       searchResults: s.searchResults,
       bestResult: s.bestResult,
+      artistHeroMetaById: s.artistHeroMetaById,
       recentSearches: s.recentSearches,
       recentSearchItems: s.recentSearchItems,
       likedTracks: s.likedTracks,
@@ -5663,7 +5776,6 @@ export const SearchScreen: React.FC = React.memo(() => {
       exploreEmergingArtists: s.exploreEmergingArtists,
       isLoadingExplore: s.isLoadingExplore,
       refreshExploreDiscovery: s.refreshExploreDiscovery,
-      setSearchQuery: s.setSearchQuery,
       submitSearch: s.submitSearch,
       setSearchScope: s.setSearchScope,
       clearRecentSearches: s.clearRecentSearches,
@@ -5683,6 +5795,27 @@ export const SearchScreen: React.FC = React.memo(() => {
   );
 
   const hasSearchText = Boolean(searchQuery.trim());
+
+  const bestArtistKey =
+    bestResult?.kind === 'artist' ? bestResult.item.id : null;
+  const bestArtistName =
+    bestResult?.kind === 'artist' ? bestResult.item.name : undefined;
+  const bestArtistThumb =
+    bestResult?.kind === 'artist' ? bestResult.item.thumbnailUrl : undefined;
+
+  useEffect(() => {
+    if (!hasSearchText || !bestArtistKey) return;
+    prefetchArtistDetail(bestArtistKey, {
+      name: bestArtistName,
+      thumbnailUrl: bestArtistThumb,
+    });
+  }, [hasSearchText, bestArtistKey, bestArtistName, bestArtistThumb, prefetchArtistDetail]);
+
+  const bestArtistHeroMeta =
+    bestResult?.kind === 'artist'
+      ? artistHeroMetaById[bestResult.item.id] ??
+        artistHeroMetaById[bestResult.item.name.trim().toLowerCase()]
+      : undefined;
 
   const { mergedRecommendedTracks, mergedRecommendedArtists } = useMemo(() => {
     if (hasSearchText) {
@@ -5736,7 +5869,6 @@ export const SearchScreen: React.FC = React.memo(() => {
   ]);
 
   const discoverySpotlightTrack = exploreSimilarTracks[0] ?? mergedRecommendedTracks[0] ?? null;
-  const rotatingSearchPlaceholder = useRotatingSearchPlaceholder({ paused: hasSearchText });
 
   const scopes: readonly SearchScopeTab[] = [
     'Todo',
@@ -5798,50 +5930,8 @@ export const SearchScreen: React.FC = React.memo(() => {
         </div>
       </div>
 
-      {/* Authentic pMusic Liquid Glass Search Pill */}
-      {spotlightOpen ? (
-        <button
-          type="button"
-          onClick={() => setSpotlightOpen(true)}
-          className="pm-glass-search flex h-11 w-full items-center gap-3 rounded-full px-4 text-left text-[14px] pm-text-tertiary"
-        >
-          <Search className="h-4 w-4 shrink-0 pm-text-secondary" />
-          <span className="truncate">{searchQuery || rotatingSearchPlaceholder}</span>
-        </button>
-      ) : (
-        <form
-          role="search"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void submitSearch();
-          }}
-          className="pm-glass-search flex h-11 items-center gap-2.5 rounded-full px-4 ring-1 ring-white/10 transition-all focus-within:ring-2 focus-within:ring-white/30"
-        >
-          <Search className="h-4 w-4 shrink-0 pm-text-secondary" />
-          <input
-            type="search"
-            role="searchbox"
-            aria-label="Buscar canciones, artistas o álbumes"
-            placeholder={rotatingSearchPlaceholder}
-            value={searchQuery}
-            onChange={(e) => void setSearchQuery(e.target.value)}
-            className="pm-text-btn pm-input-frameless min-w-0 flex-1 bg-transparent py-1 text-[14px] font-medium pm-text-primary placeholder:pm-text-tertiary focus:outline-none"
-          />
-          {isSearching && (
-            <Loader2 className="h-4 w-4 shrink-0 animate-spin pm-text-secondary" />
-          )}
-          {searchQuery && (
-            <button
-              type="button"
-              aria-label="Limpiar búsqueda"
-              onClick={() => void setSearchQuery('', true)}
-              className="pm-compact-btn pm-pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </form>
-      )}
+      {/* Authentic pMusic Liquid Glass Search Pill (isolated so typing never stutters) */}
+      <SearchInputBar />
 
       {/* Recent Query Chips when idle (quick autocomplete pills removed) */}
       {!hasSearchText && recentSearches.length > 0 && (
@@ -6174,9 +6264,11 @@ export const SearchScreen: React.FC = React.memo(() => {
                     thumbnailUrl: bestResult.item.thumbnailUrl,
                   });
                   const heroSong =
+                    bestArtistHeroMeta?.topSong ??
                     searchResults.songs.find((s) =>
                       s.artists.some((a) => a.name.toLowerCase() === bestResult.item.name.toLowerCase())
-                    ) ?? searchResults.songs[0];
+                    ) ??
+                    searchResults.songs[0];
                   if (heroSong) prefetchTrackStream(heroSong);
                 }}
                 onClick={() => {
@@ -6199,69 +6291,87 @@ export const SearchScreen: React.FC = React.memo(() => {
                     });
                   }
                 }}
-                className="pm-hover group relative flex flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.11] bg-gradient-to-br from-white/[0.08] via-white/[0.04] to-black/30 p-5 shadow-2xl sm:p-6"
+                className="group relative flex min-h-[250px] flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.12] bg-[#0B0B0E] p-5 shadow-2xl sm:p-6 lg:min-h-[296px]"
               >
-                {bestResult.item.thumbnailUrl && (
+                {/* Full-bleed thematic Artist Banner matching ArtistDetail hero aesthetic */}
+                {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
                   <img
-                    src={optimizeArtworkUrl(bestResult.item.thumbnailUrl, 'avatar')}
+                    data-testid="best-result-artist-banner"
+                    src={optimizeArtworkUrl(
+                      bestArtistHeroMeta?.bannerUrl ?? bestResult.item.thumbnailUrl,
+                      'banner'
+                    )}
                     alt=""
                     aria-hidden="true"
-                    className="pointer-events-none absolute -right-10 -top-10 h-56 w-56 rounded-full object-cover opacity-20 blur-3xl transition-opacity duration-300 group-hover:opacity-30"
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-[1.03] object-cover object-[50%_20%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
                   />
                 )}
-                <div className="relative z-10 flex items-center gap-4">
-                  <img
-                    src={optimizeArtworkUrl(bestResult.item.thumbnailUrl, 'avatar')}
-                    alt={bestResult.item.name}
-                    className="h-20 w-20 shrink-0 rounded-full object-cover object-[50%_20%] shadow-2xl ring-2 ring-white/15 sm:h-24 sm:w-24"
-                  />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/15"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
+                />
+                <div className="relative z-10 flex items-center justify-between">
+                  <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white backdrop-blur-md">
+                    Artista
+                  </span>
+                </div>
+                <div className="relative z-10 mt-auto flex flex-wrap items-end justify-between gap-3 pt-12">
                   <div className="min-w-0 flex-1">
-                    <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.09] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/85">
-                      Artista
-                    </span>
-                    <h3 className="mt-2 truncate text-[24px] font-black leading-none tracking-tight pm-text-primary sm:text-[28px]">
+                    <h3 className="truncate text-[28px] font-black leading-[1.02] tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)] sm:text-[34px]">
                       {bestResult.item.name}
                     </h3>
-                    <p className="mt-1.5 truncate text-xs font-medium pm-text-secondary">
-                      {bestResult.item.subscribersText ?? 'Perfil oficial de artista'}
+                    <p className="mt-1 truncate text-xs font-medium text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+                      {bestArtistHeroMeta?.subscribersText ??
+                        bestResult.item.subscribersText ??
+                        'Perfil oficial de artista'}
                     </p>
                   </div>
-                </div>
-                <div className="relative z-10 mt-5 flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    aria-label={`Reproducir ${bestResult.item.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const song =
-                        searchResults.songs.find((s) =>
-                          s.artists.some((a) => a.name.toLowerCase() === bestResult.item.name.toLowerCase())
-                        ) ?? searchResults.songs[0];
-                      if (song) void playTrack(song, searchResults.songs);
-                    }}
-                    className="pm-btn-primary pm-compact-btn pm-pressable inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-bold shadow-lg"
-                  >
-                    <Play className="h-4 w-4 fill-current" />
-                    <span>Reproducir</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      addRecentSearchArtist({
-                        id: bestResult.item.id,
-                        name: bestResult.item.name,
-                        thumbnailUrl: bestResult.item.thumbnailUrl,
-                      });
-                      void openArtistDetail(bestResult.item.id, {
-                        name: bestResult.item.name,
-                        thumbnailUrl: bestResult.item.thumbnailUrl,
-                      });
-                    }}
-                    className="pm-btn-secondary pm-compact-btn pm-pressable inline-flex h-10 items-center rounded-full px-4 text-xs font-semibold"
-                  >
-                    Ver artista
-                  </button>
+                  <div className="flex shrink-0 items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        addRecentSearchArtist({
+                          id: bestResult.item.id,
+                          name: bestResult.item.name,
+                          thumbnailUrl: bestResult.item.thumbnailUrl,
+                        });
+                        void openArtistDetail(bestResult.item.id, {
+                          name: bestResult.item.name,
+                          thumbnailUrl: bestResult.item.thumbnailUrl,
+                        });
+                      }}
+                      className="pm-compact-btn pm-pressable inline-flex h-10 items-center rounded-full border border-white/25 bg-black/45 px-4 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/65"
+                    >
+                      Ver artista
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Reproducir ${bestResult.item.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const song =
+                          bestArtistHeroMeta?.topSong ??
+                          searchResults.songs.find((s) =>
+                            s.artists.some((a) => a.name.toLowerCase() === bestResult.item.name.toLowerCase())
+                          ) ??
+                          searchResults.songs[0];
+                        if (song) {
+                          const pool = searchResults.songs.some((s) => s.id === song.id)
+                            ? searchResults.songs
+                            : [song, ...searchResults.songs];
+                          void playTrack(song, pool);
+                        }
+                      }}
+                      className="pm-btn-primary pm-compact-btn pm-pressable flex h-11 w-11 items-center justify-center rounded-full shadow-2xl"
+                    >
+                      <Play className="h-4.5 w-4.5 translate-x-[1px] fill-current" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -6387,35 +6497,68 @@ export const SearchScreen: React.FC = React.memo(() => {
               className="flex items-center justify-between gap-3.5 rounded-[16px] border border-white/[0.08] bg-white/[0.04] p-3.5 sm:p-4"
             >
               {bestResult.kind === 'artist' ? (
-                <>
-                  <div className="flex min-w-0 items-center gap-3.5">
-                    <img
-                      src={optimizeArtworkUrl(bestResult.item.thumbnailUrl, 'avatar')}
-                      alt={bestResult.item.name}
-                      className="h-16 w-16 shrink-0 rounded-full object-cover object-[50%_20%] sm:h-20 sm:w-20"
-                    />
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-bold uppercase tracking-[0.12em] pm-text-tertiary">
-                        Artista
-                      </span>
-                      <h3 className="mt-0.5 truncate text-[18px] font-extrabold pm-text-primary sm:text-[21px]">
-                        {bestResult.item.name}
-                      </h3>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() =>
+                    void openArtistDetail(bestResult.item.id, {
+                      name: bestResult.item.name,
+                      thumbnailUrl: bestResult.item.thumbnailUrl,
+                    })
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
                       void openArtistDetail(bestResult.item.id, {
                         name: bestResult.item.name,
                         thumbnailUrl: bestResult.item.thumbnailUrl,
-                      })
+                      });
                     }
-                    className="pm-btn-primary pm-compact-btn pm-pressable shrink-0 rounded-full px-4 py-2 text-xs font-bold"
+                  }}
+                  className="group relative flex min-h-[160px] w-full cursor-pointer items-end justify-between gap-4 overflow-hidden rounded-[18px] bg-[#0B0B0E] p-5"
+                >
+                  {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
+                    <img
+                      src={optimizeArtworkUrl(
+                        bestArtistHeroMeta?.bannerUrl ?? bestResult.item.thumbnailUrl,
+                        'banner'
+                      )}
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%] transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+                    />
+                  )}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/15"
+                  />
+                  <div className="relative z-10 min-w-0">
+                    <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white backdrop-blur-md">
+                      Artista
+                    </span>
+                    <h3 className="mt-1.5 truncate text-[24px] font-black text-white drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] sm:text-[28px]">
+                      {bestResult.item.name}
+                    </h3>
+                    <p className="truncate text-xs text-white/80">
+                      {bestArtistHeroMeta?.subscribersText ??
+                        bestResult.item.subscribersText ??
+                        'Perfil oficial de artista'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void openArtistDetail(bestResult.item.id, {
+                        name: bestResult.item.name,
+                        thumbnailUrl: bestResult.item.thumbnailUrl,
+                      });
+                    }}
+                    className="pm-btn-primary pm-compact-btn pm-pressable relative z-10 shrink-0 rounded-full px-4 py-2 text-xs font-bold shadow-xl"
                   >
                     Ver perfil
                   </button>
-                </>
+                </div>
               ) : (
                 bestResult.kind === 'song' && (
                   <>

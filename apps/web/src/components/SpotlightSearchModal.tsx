@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Compass,
   Disc3,
@@ -129,16 +129,51 @@ const SpotlightSearchModalInner: React.FC = () => {
   ]);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
-  const sbSearchPlaceholder = useRotatingSearchPlaceholder({ paused: Boolean(searchQuery) });
+  const [inputValue, setInputValue] = useState(searchQuery);
+  const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const sbSearchPlaceholder = useRotatingSearchPlaceholder({ paused: Boolean(inputValue) });
+
+  useEffect(() => {
+    if (!typingTimerRef.current) {
+      setInputValue(searchQuery);
+    }
+  }, [searchQuery]);
+
+  useEffect(() => {
+    return () => {
+      if (typingTimerRef.current) clearTimeout(typingTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!spotlightOpen) return;
+    setInputValue(usePMusicStore.getState().searchQuery);
     const id = setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
     }, 20);
     return () => clearTimeout(id);
   }, [spotlightOpen]);
+
+  const handleInputChange = (nextVal: string) => {
+    setInputValue(nextVal);
+    if (typingTimerRef.current) {
+      clearTimeout(typingTimerRef.current);
+      typingTimerRef.current = null;
+    }
+    if (!nextVal.trim()) {
+      startTransition(() => {
+        void setSearchQuery(nextVal, true);
+      });
+      return;
+    }
+    typingTimerRef.current = setTimeout(() => {
+      typingTimerRef.current = null;
+      startTransition(() => {
+        void setSearchQuery(nextVal);
+      });
+    }, 55);
+  };
 
   if (!spotlightOpen) return null;
 
@@ -164,7 +199,11 @@ const SpotlightSearchModalInner: React.FC = () => {
           role="search"
           onSubmit={(e) => {
             e.preventDefault();
-            void submitSearch(searchQuery);
+            if (typingTimerRef.current) {
+              clearTimeout(typingTimerRef.current);
+              typingTimerRef.current = null;
+            }
+            void submitSearch(inputValue);
             setSpotlightOpen(false);
             setActiveTab('Buscar');
           }}
@@ -177,18 +216,23 @@ const SpotlightSearchModalInner: React.FC = () => {
             role="searchbox"
             aria-label="Buscar canciones, artistas o álbumes"
             placeholder={sbSearchPlaceholder}
-            value={searchQuery}
-            onChange={(e) => void setSearchQuery(e.target.value)}
+            value={inputValue}
+            onChange={(e) => handleInputChange(e.target.value)}
             className="pm-input-frameless flex-1 bg-transparent text-[14px] font-medium pm-text-primary placeholder:text-[var(--pm-text-tertiary)] focus:outline-none"
           />
           {isSearching && (
             <Loader2 className="h-4 w-4 shrink-0 animate-spin pm-text-secondary" />
           )}
-          {hasQuery && (
+          {inputValue.trim().length > 0 && (
             <button
               type="button"
               aria-label="Limpiar búsqueda"
               onClick={() => {
+                if (typingTimerRef.current) {
+                  clearTimeout(typingTimerRef.current);
+                  typingTimerRef.current = null;
+                }
+                setInputValue('');
                 void setSearchQuery('', true);
                 inputRef.current?.focus();
               }}
