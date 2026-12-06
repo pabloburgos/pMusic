@@ -325,6 +325,34 @@ export async function probeGoogleDriveFlacMetadata(
   }
 }
 
+interface DriveMatchIndex {
+  byExactTitle: Map<string, Array<{ entry: DriveFlacEntry; haystack: string }>>;
+  allEntries: Array<{ entry: DriveFlacEntry; haystack: string }>;
+}
+
+const driveMatchIndexCache = new WeakMap<readonly DriveFlacEntry[], DriveMatchIndex>();
+
+function getDriveMatchIndex(entries: readonly DriveFlacEntry[]): DriveMatchIndex {
+  const cached = driveMatchIndexCache.get(entries);
+  if (cached) return cached;
+  const byExactTitle = new Map<string, Array<{ entry: DriveFlacEntry; haystack: string }>>();
+  const allEntries: Array<{ entry: DriveFlacEntry; haystack: string }> = [];
+  for (const entry of entries) {
+    if (!entry.normalizedTitle) continue;
+    const item = {
+      entry,
+      haystack: `${entry.normalizedArtist} ${normalizeSearchText(entry.fileName)}`,
+    };
+    allEntries.push(item);
+    const list = byExactTitle.get(entry.normalizedTitle);
+    if (list) list.push(item);
+    else byExactTitle.set(entry.normalizedTitle, [item]);
+  }
+  const built = { byExactTitle, allEntries };
+  driveMatchIndexCache.set(entries, built);
+  return built;
+}
+
 export function matchTrackToDriveFlac(
   track: Pick<Track, 'title' | 'artists'>,
   entries: readonly DriveFlacEntry[]
@@ -349,49 +377,58 @@ export function matchTrackToDriveFlac(
     }
   }
 
-  let best: DriveFlacEntry | null = null;
-  let bestScore = 0;
+  const index = getDriveMatchIndex(entries);
+  const exactBucket = index.byExactTitle.get(trackTitleNorm);
+  const scorePool = (
+    pool: Array<{ entry: DriveFlacEntry; haystack: string }>,
+    exactOnly: boolean
+  ): DriveFlacEntry | null => {
+    let best: DriveFlacEntry | null = null;
+    let bestScore = 0;
+    for (const { entry, haystack } of pool) {
+      const entryTitle = entry.normalizedTitle;
+      let titleScore = 0;
+      if (entryTitle === trackTitleNorm) {
+        titleScore = 100;
+      } else if (
+        !exactOnly &&
+        entryTitle.length >= 4 &&
+        trackTitleNorm.length >= 4 &&
+        (entryTitle.includes(trackTitleNorm) || trackTitleNorm.includes(entryTitle))
+      ) {
+        titleScore = 72;
+      }
+      if (titleScore === 0) continue;
 
-  for (const entry of entries) {
-    const entryTitle = entry.normalizedTitle;
-    if (!entryTitle) continue;
-
-    let titleScore = 0;
-    if (entryTitle === trackTitleNorm) {
-      titleScore = 100;
-    } else if (
-      entryTitle.length >= 4 &&
-      trackTitleNorm.length >= 4 &&
-      (entryTitle.includes(trackTitleNorm) || trackTitleNorm.includes(entryTitle))
-    ) {
-      titleScore = 72;
-    }
-    if (titleScore === 0) continue;
-
-    const fullEntryHaystack = `${entry.normalizedArtist} ${normalizeSearchText(entry.fileName)}`;
-    let artistScore = 0;
-    if (artistNames.length === 0) {
-      artistScore = 10;
-    } else {
-      for (let i = 0; i < artistNames.length; i++) {
-        const a = artistNames[i]!;
-        if (entry.normalizedArtist === a) {
-          artistScore = Math.max(artistScore, i === 0 ? 50 : 38);
-        } else if (fullEntryHaystack.includes(a)) {
-          artistScore = Math.max(artistScore, 32);
+      let artistScore = 0;
+      if (artistNames.length === 0) {
+        artistScore = 10;
+      } else {
+        for (let i = 0; i < artistNames.length; i++) {
+          const a = artistNames[i]!;
+          if (entry.normalizedArtist === a) {
+            artistScore = Math.max(artistScore, i === 0 ? 50 : 38);
+          } else if (haystack.includes(a)) {
+            artistScore = Math.max(artistScore, 32);
+          }
         }
       }
-    }
 
-    if (artistNames.length > 0 && artistScore === 0) continue;
-    const totalScore = titleScore + artistScore;
-    if (totalScore > bestScore) {
-      bestScore = totalScore;
-      best = entry;
+      if (artistNames.length > 0 && artistScore === 0) continue;
+      const totalScore = titleScore + artistScore;
+      if (totalScore > bestScore) {
+        bestScore = totalScore;
+        best = entry;
+      }
     }
+    return best;
+  };
+
+  if (exactBucket && exactBucket.length > 0) {
+    const exactHit = scorePool(exactBucket, true);
+    if (exactHit) return exactHit;
   }
-
-  return best;
+  return scorePool(index.allEntries, false);
 }
 
 export function buildDriveFlacQualityInfo(

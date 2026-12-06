@@ -760,11 +760,24 @@ export function preferExactArtistTopResult(
       .replace(/\s+/g, ' ')
       .trim();
   const qNorm = norm(query);
+  const artists = bundle.artists ?? [];
+  const songs = bundle.songs ?? [];
   if (qNorm.length >= 2) {
-    const exactArtist = (bundle.artists ?? []).find((a) => norm(a?.name) === qNorm);
-    const exactSong = (bundle.songs ?? []).find((s) => norm(s?.title) === qNorm);
-    if (exactArtist && !exactSong) {
+    // 1. Exact artist name match ALWAYS surfaces the Artist card as "Mejor resultado"
+    const exactArtist = artists.find((a) => norm(a?.name) === qNorm);
+    if (exactArtist) {
       return { kind: 'artist', item: exactArtist };
+    }
+    // 2. Strong artist prefix match promotes Artist when no exact song title matches qNorm
+    if (qNorm.length >= 3) {
+      const exactSong = songs.find((s) => norm(s?.title) === qNorm);
+      const prefixArtist = artists.find((a) => {
+        const aNorm = norm(a?.name);
+        return aNorm.startsWith(qNorm) || aNorm.split(' ').some((w) => w.startsWith(qNorm));
+      });
+      if (prefixArtist && !exactSong) {
+        return { kind: 'artist', item: prefixArtist };
+      }
     }
   }
   return candidate ?? bundle.topResult;
@@ -774,6 +787,14 @@ export function mergeSearchBundles(
   local: SearchResultBundle,
   remote: SearchResultBundle
 ): SearchResultBundle {
+  const remoteSongById = new Map<string, Track>();
+  const remoteSongByKey = new Map<string, Track>();
+  for (const t of remote.songs ?? []) {
+    if (!t?.id) continue;
+    remoteSongById.set(t.id, t);
+    remoteSongByKey.set(dedupeTrackKey(t), t);
+  }
+
   const seenSongIds = new Set<string>();
   const seenSongKeys = new Set<string>();
   const songs: Track[] = [];
@@ -785,8 +806,31 @@ export function mergeSearchBundles(
     seenSongKeys.add(key);
     songs.push(t);
   };
-  for (const t of remote.songs ?? []) pushSong(t);
-  for (const t of local.songs ?? []) pushSong(t);
+
+  // Anchor instant local hits first (upgrading artwork/album in-place from remote) so visible rows never jump
+  for (const lt of local.songs ?? []) {
+    if (!lt?.id) continue;
+    const rt = remoteSongById.get(lt.id) ?? remoteSongByKey.get(dedupeTrackKey(lt));
+    if (rt) {
+      pushSong({
+        ...lt,
+        thumbnailUrl: rt.thumbnailUrl || lt.thumbnailUrl,
+        thumbnailHighUrl: rt.thumbnailHighUrl || lt.thumbnailHighUrl || rt.thumbnailUrl || lt.thumbnailUrl,
+        album: lt.album?.name ? lt.album : rt.album,
+        isExplicit: lt.isExplicit || rt.isExplicit,
+      });
+    } else {
+      pushSong(lt);
+    }
+  }
+  for (const rt of remote.songs ?? []) pushSong(rt);
+
+  const remoteArtistByKey = new Map<string, ArtistSummary>();
+  for (const a of remote.artists ?? []) {
+    if (!a?.id || !a.name) continue;
+    const key = normalizeArtistKey(a.name) || a.id;
+    if (!remoteArtistByKey.has(key)) remoteArtistByKey.set(key, a);
+  }
 
   const seenArtistKeys = new Set<string>();
   const artists: ArtistSummary[] = [];
@@ -797,30 +841,66 @@ export function mergeSearchBundles(
     seenArtistKeys.add(key);
     artists.push(a);
   };
-  for (const a of remote.artists ?? []) pushArtist(a);
-  for (const a of local.artists ?? []) pushArtist(a);
+  for (const la of local.artists ?? []) {
+    if (!la?.name) continue;
+    const key = normalizeArtistKey(la.name) || la.id;
+    const ra = remoteArtistByKey.get(key);
+    if (ra) {
+      pushArtist({
+        ...la,
+        id: ra.id || la.id,
+        thumbnailUrl: ra.thumbnailUrl || la.thumbnailUrl,
+        subscribersText: ra.subscribersText || la.subscribersText,
+      });
+    } else {
+      pushArtist(la);
+    }
+  }
+  for (const ra of remote.artists ?? []) pushArtist(ra);
 
   const seenAlbumIds = new Set<string>();
   const albums: AlbumSummary[] = [];
-  for (const al of [...(remote.albums ?? []), ...(local.albums ?? [])]) {
+  for (const al of [...(local.albums ?? []), ...(remote.albums ?? [])]) {
     if (!al?.id || seenAlbumIds.has(al.id)) continue;
     seenAlbumIds.add(al.id);
     albums.push(al);
   }
 
   const mergedQuery = remote.query || local.query;
-  const preliminaryTop = remote.topResult ?? local.topResult;
+  const localTop = local.topResult;
+  const candidateTop = localTop
+    ? localTop.kind === 'artist'
+      ? {
+          kind: 'artist' as const,
+          item:
+            artists.find(
+              (a) =>
+                a.id === localTop.item.id ||
+                normalizeArtistKey(a.name) === normalizeArtistKey(localTop.item.name)
+            ) ?? localTop.item,
+        }
+      : localTop.kind === 'song'
+        ? {
+            kind: 'song' as const,
+            item:
+              songs.find(
+                (s) => s.id === localTop.item.id || dedupeTrackKey(s) === dedupeTrackKey(localTop.item)
+              ) ?? localTop.item,
+          }
+        : localTop
+    : remote.topResult;
+
   const resolvedTop = preferExactArtistTopResult(
     mergedQuery,
-    { artists, songs, topResult: preliminaryTop },
-    preliminaryTop
+    { artists, songs, topResult: candidateTop },
+    candidateTop
   );
 
   return {
     query: mergedQuery,
     topResult: resolvedTop,
     songs,
-    videos: remote.videos?.length ? remote.videos : songs.slice(0, 4),
+    videos: songs.slice(0, 4),
     artists,
     albums,
     playlists: remote.playlists ?? [],

@@ -5614,7 +5614,6 @@ export const SearchScreen: React.FC = React.memo(() => {
     searchScope,
     searchResults,
     bestResult,
-    autocompleteSuggestions,
     recentSearches,
     recentSearchItems,
     likedTracks,
@@ -5636,6 +5635,7 @@ export const SearchScreen: React.FC = React.memo(() => {
     removeRecentSearchItem,
     clearRecentSearchItems,
     playTrack,
+    prefetchTrackStream,
     openArtistDetail,
     prefetchArtistDetail,
     openAlbumDetail,
@@ -5651,7 +5651,6 @@ export const SearchScreen: React.FC = React.memo(() => {
       searchScope: s.searchScope,
       searchResults: s.searchResults,
       bestResult: s.bestResult,
-      autocompleteSuggestions: s.autocompleteSuggestions,
       recentSearches: s.recentSearches,
       recentSearchItems: s.recentSearchItems,
       likedTracks: s.likedTracks,
@@ -5673,6 +5672,7 @@ export const SearchScreen: React.FC = React.memo(() => {
       removeRecentSearchItem: s.removeRecentSearchItem,
       clearRecentSearchItems: s.clearRecentSearchItems,
       playTrack: s.playTrack,
+      prefetchTrackStream: s.prefetchTrackStream,
       openArtistDetail: s.openArtistDetail,
       prefetchArtistDetail: s.prefetchArtistDetail,
       openAlbumDetail: s.openAlbumDetail,
@@ -5843,48 +5843,29 @@ export const SearchScreen: React.FC = React.memo(() => {
         </form>
       )}
 
-      {/* Clean Autocomplete Chips & (when idle) Recent Query Chips */}
-      {(autocompleteSuggestions.length > 0 || (!hasSearchText && recentSearches.length > 0)) && (
-        <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-          {autocompleteSuggestions.length > 0 && (
-            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 pm-no-scrollbar sm:flex-wrap sm:overflow-visible sm:pb-0">
-              {autocompleteSuggestions.slice(0, 6).map((sug) => (
-                <button
-                  key={sug.text}
-                  type="button"
-                  onClick={() => void submitSearch(sug.text)}
-                  className="pm-btn-secondary pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center rounded-full px-3 text-xs font-medium"
-                >
-                  {sug.text}
-                </button>
-              ))}
-            </div>
-          )}
-
-          {!hasSearchText && recentSearches.length > 0 && (
-            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 pm-no-scrollbar sm:flex-wrap sm:overflow-visible sm:pb-0">
-              <span className="shrink-0 text-[11px] font-semibold pm-text-tertiary">
-                Recientes:
-              </span>
-              {recentSearches.slice(0, 3).map((rec) => (
-                <button
-                  key={rec}
-                  type="button"
-                  onClick={() => void submitSearch(rec)}
-                  className="pm-elevated pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center rounded-full border pm-border px-3 text-xs font-medium pm-text-secondary hover:text-[var(--pm-text-primary)]"
-                >
-                  {rec}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={() => clearRecentSearches()}
-                className="pm-compact-btn shrink-0 px-1.5 text-xs font-medium pm-text-tertiary hover:text-[var(--pm-text-primary)] hover:underline"
-              >
-                Borrar
-              </button>
-            </div>
-          )}
+      {/* Recent Query Chips when idle (quick autocomplete pills removed) */}
+      {!hasSearchText && recentSearches.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="shrink-0 text-[11px] font-semibold pm-text-tertiary">
+            Recientes:
+          </span>
+          {recentSearches.slice(0, 4).map((rec) => (
+            <button
+              key={rec}
+              type="button"
+              onClick={() => void submitSearch(rec)}
+              className="pm-elevated pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center rounded-full border pm-border px-3 text-xs font-medium pm-text-secondary hover:text-[var(--pm-text-primary)]"
+            >
+              {rec}
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={() => clearRecentSearches()}
+            className="pm-compact-btn shrink-0 px-1.5 text-xs font-medium pm-text-tertiary hover:text-[var(--pm-text-primary)] hover:underline"
+          >
+            Borrar
+          </button>
         </div>
       )}
 
@@ -6174,11 +6155,11 @@ export const SearchScreen: React.FC = React.memo(() => {
         </div>
       )}
 
-      {/* Compact Horizontal pMusic "Mejor resultado" + Top 4 Songs */}
+      {/* Epic Hero Spotlight + Top Songs for "Todo" */}
       {searchScope === 'Todo' && bestResult ? (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <section className="space-y-2.5 lg:col-span-5">
-            <h2 className="text-[18px] font-bold pm-text-primary">
+        <div className="grid grid-cols-1 items-stretch gap-5 lg:grid-cols-12 lg:gap-6">
+          <section className="flex flex-col space-y-2.5 lg:col-span-5">
+            <h2 className="text-[18px] font-bold tracking-tight pm-text-primary">
               Mejor resultado
             </h2>
             {bestResult.kind === 'artist' ? (
@@ -6187,6 +6168,17 @@ export const SearchScreen: React.FC = React.memo(() => {
                 data-surface="content"
                 role="button"
                 tabIndex={0}
+                onMouseEnter={() => {
+                  prefetchArtistDetail(bestResult.item.id, {
+                    name: bestResult.item.name,
+                    thumbnailUrl: bestResult.item.thumbnailUrl,
+                  });
+                  const heroSong =
+                    searchResults.songs.find((s) =>
+                      s.artists.some((a) => a.name.toLowerCase() === bestResult.item.name.toLowerCase())
+                    ) ?? searchResults.songs[0];
+                  if (heroSong) prefetchTrackStream(heroSong);
+                }}
                 onClick={() => {
                   addRecentSearchArtist({
                     id: bestResult.item.id,
@@ -6207,39 +6199,70 @@ export const SearchScreen: React.FC = React.memo(() => {
                     });
                   }
                 }}
-                className="pm-text-btn pm-hover group flex cursor-pointer items-center gap-3.5 rounded-[16px] border border-white/[0.08] bg-white/[0.04] p-3.5 sm:p-4"
+                className="pm-hover group relative flex flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.11] bg-gradient-to-br from-white/[0.08] via-white/[0.04] to-black/30 p-5 shadow-2xl sm:p-6"
               >
-                <img
-                  src={optimizeArtworkUrl(bestResult.item.thumbnailUrl, 'avatar')}
-                  alt={bestResult.item.name}
-                  className="h-16 w-16 shrink-0 rounded-full object-cover object-[50%_20%] shadow-xl sm:h-20 sm:w-20"
-                />
-                <div className="min-w-0 flex-1">
-                  <span className="block text-[10px] font-bold uppercase tracking-[0.12em] pm-text-tertiary">
-                    Artista
-                  </span>
-                  <h3 className="mt-0.5 truncate text-[18px] font-extrabold leading-tight pm-text-primary sm:text-[21px]">
-                    {bestResult.item.name}
-                  </h3>
-                  <p className="mt-0.5 truncate text-xs pm-text-secondary">
-                    {bestResult.item.subscribersText ?? 'Perfil de artista'}
-                  </p>
+                {bestResult.item.thumbnailUrl && (
+                  <img
+                    src={optimizeArtworkUrl(bestResult.item.thumbnailUrl, 'avatar')}
+                    alt=""
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -right-10 -top-10 h-56 w-56 rounded-full object-cover opacity-20 blur-3xl transition-opacity duration-300 group-hover:opacity-30"
+                  />
+                )}
+                <div className="relative z-10 flex items-center gap-4">
+                  <img
+                    src={optimizeArtworkUrl(bestResult.item.thumbnailUrl, 'avatar')}
+                    alt={bestResult.item.name}
+                    className="h-20 w-20 shrink-0 rounded-full object-cover object-[50%_20%] shadow-2xl ring-2 ring-white/15 sm:h-24 sm:w-24"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.09] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/85">
+                      Artista
+                    </span>
+                    <h3 className="mt-2 truncate text-[24px] font-black leading-none tracking-tight pm-text-primary sm:text-[28px]">
+                      {bestResult.item.name}
+                    </h3>
+                    <p className="mt-1.5 truncate text-xs font-medium pm-text-secondary">
+                      {bestResult.item.subscribersText ?? 'Perfil oficial de artista'}
+                    </p>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  aria-label={`Reproducir ${bestResult.item.name}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const song =
-                      searchResults.songs.find((s) =>
-                        s.artists.some((a) => a.name === bestResult.item.name)
-                      ) ?? searchResults.songs[0];
-                    if (song) void playTrack(song, searchResults.songs);
-                  }}
-                  className="pm-btn-primary pm-compact-btn pm-pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full shadow-lg"
-                >
-                  <Play className="h-4.5 w-4.5 translate-x-[1px] fill-current" />
-                </button>
+                <div className="relative z-10 mt-5 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    aria-label={`Reproducir ${bestResult.item.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const song =
+                        searchResults.songs.find((s) =>
+                          s.artists.some((a) => a.name.toLowerCase() === bestResult.item.name.toLowerCase())
+                        ) ?? searchResults.songs[0];
+                      if (song) void playTrack(song, searchResults.songs);
+                    }}
+                    className="pm-btn-primary pm-compact-btn pm-pressable inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-bold shadow-lg"
+                  >
+                    <Play className="h-4 w-4 fill-current" />
+                    <span>Reproducir</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      addRecentSearchArtist({
+                        id: bestResult.item.id,
+                        name: bestResult.item.name,
+                        thumbnailUrl: bestResult.item.thumbnailUrl,
+                      });
+                      void openArtistDetail(bestResult.item.id, {
+                        name: bestResult.item.name,
+                        thumbnailUrl: bestResult.item.thumbnailUrl,
+                      });
+                    }}
+                    className="pm-btn-secondary pm-compact-btn pm-pressable inline-flex h-10 items-center rounded-full px-4 text-xs font-semibold"
+                  >
+                    Ver artista
+                  </button>
+                </div>
               </div>
             ) : (
               bestResult.kind === 'song' && (
@@ -6248,6 +6271,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                   data-surface="content"
                   role="button"
                   tabIndex={0}
+                  onMouseEnter={() => prefetchTrackStream(bestResult.item)}
                   onClick={() => {
                     addRecentSearchTrack(bestResult.item);
                     void playTrack(bestResult.item, [bestResult.item]);
@@ -6259,61 +6283,87 @@ export const SearchScreen: React.FC = React.memo(() => {
                       void playTrack(bestResult.item, [bestResult.item]);
                     }
                   }}
-                  className="pm-text-btn pm-hover group flex cursor-pointer items-center gap-3.5 rounded-[16px] border border-white/[0.08] bg-white/[0.04] p-3.5 sm:p-4"
+                  className="pm-hover group relative flex flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.11] bg-gradient-to-br from-white/[0.08] via-white/[0.04] to-black/30 p-5 shadow-2xl sm:p-6"
                 >
-                  <div className="relative h-16 w-16 shrink-0 overflow-hidden rounded-[12px] shadow-xl sm:h-20 sm:w-20">
-                    <TrackArtwork
-                      trackId={bestResult.item.id}
-                      src={
-                        bestResult.item.thumbnailHighUrl ??
-                        bestResult.item.thumbnailUrl
-                      }
-                      title={bestResult.item.title}
-                      artistName={bestResult.item.artists[0]?.name}
-                      artistId={bestResult.item.artists[0]?.id}
-                      alt={bestResult.item.title}
-                      variant="card"
-                      imgClassName="h-full w-full object-cover"
+                  {(bestResult.item.thumbnailHighUrl || bestResult.item.thumbnailUrl) && (
+                    <img
+                      src={bestResult.item.thumbnailHighUrl ?? bestResult.item.thumbnailUrl}
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none absolute -right-10 -top-10 h-56 w-56 rounded-full object-cover opacity-20 blur-3xl transition-opacity duration-300 group-hover:opacity-30"
                     />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <span className="block text-[10px] font-bold uppercase tracking-[0.12em] pm-text-tertiary">
-                      Canción
-                    </span>
-                    <h3 className="mt-0.5 truncate text-[18px] font-extrabold leading-tight pm-text-primary sm:text-[21px]">
-                      {bestResult.item.title}
-                    </h3>
-                    <div
-                      className="mt-0.5 truncate text-xs pm-text-secondary"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <ArtistLinks
-                        artists={bestResult.item.artists}
-                        linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
+                  )}
+                  <div className="relative z-10 flex items-center gap-4">
+                    <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-[14px] shadow-2xl ring-1 ring-white/15 sm:h-24 sm:w-24">
+                      <TrackArtwork
+                        trackId={bestResult.item.id}
+                        src={
+                          bestResult.item.thumbnailHighUrl ??
+                          bestResult.item.thumbnailUrl
+                        }
+                        title={bestResult.item.title}
+                        artistName={bestResult.item.artists[0]?.name}
+                        artistId={bestResult.item.artists[0]?.id}
+                        alt={bestResult.item.title}
+                        variant="card"
+                        imgClassName="h-full w-full object-cover"
                       />
                     </div>
+                    <div className="min-w-0 flex-1">
+                      <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.09] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/85">
+                        Canción
+                      </span>
+                      <h3 className="mt-2 truncate text-[22px] font-black leading-tight tracking-tight pm-text-primary sm:text-[26px]">
+                        {bestResult.item.title}
+                      </h3>
+                      <div
+                        className="mt-1 truncate text-xs font-medium pm-text-secondary"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <ArtistLinks
+                          artists={bestResult.item.artists}
+                          linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
+                        />
+                      </div>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Reproducir ${bestResult.item.title}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      addRecentSearchTrack(bestResult.item);
-                      void playTrack(bestResult.item, [bestResult.item]);
-                    }}
-                    className="pm-btn-primary pm-compact-btn pm-pressable flex h-11 w-11 shrink-0 items-center justify-center rounded-full shadow-lg"
-                  >
-                    <Play className="h-4.5 w-4.5 translate-x-[1px] fill-current" />
-                  </button>
+                  <div className="relative z-10 mt-5 flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      aria-label={`Reproducir ${bestResult.item.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        addRecentSearchTrack(bestResult.item);
+                        void playTrack(bestResult.item, [bestResult.item]);
+                      }}
+                      className="pm-btn-primary pm-compact-btn pm-pressable inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs font-bold shadow-lg"
+                    >
+                      <Play className="h-4 w-4 fill-current" />
+                      <span>Reproducir</span>
+                    </button>
+                  </div>
                 </div>
               )
             )}
           </section>
 
-          <section className="space-y-2 lg:col-span-7">
-            <h2 className="text-[18px] font-bold pm-text-primary">Canciones</h2>
-            <div className="space-y-0.5">
-              {searchResults.songs.slice(0, 4).map((track, idx) => (
+          <section className="space-y-2.5 lg:col-span-7">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[18px] font-bold tracking-tight pm-text-primary">
+                Canciones principales
+              </h2>
+              {searchResults.songs.length > 5 && (
+                <button
+                  type="button"
+                  onClick={() => setSearchScope('Canciones')}
+                  className="pm-compact-btn text-xs font-semibold pm-text-secondary hover:text-[var(--pm-text-primary)] hover:underline"
+                >
+                  Ver todas ({searchResults.songs.length})
+                </button>
+              )}
+            </div>
+            <div className="rounded-[18px] border border-white/[0.07] bg-white/[0.025] p-1.5 sm:p-2">
+              {searchResults.songs.slice(0, 5).map((track, idx) => (
                 <TrackListRow
                   key={track.id}
                   track={track}
@@ -6454,25 +6504,7 @@ export const SearchScreen: React.FC = React.memo(() => {
         </section>
       )}
 
-      {searchScope === 'Todo' && searchResults.songs.length > 4 && (
-        <section className="space-y-2">
-          <h2 className="text-[18px] font-bold pm-text-primary">
-            Más resultados
-          </h2>
-          <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
-            {searchResults.songs.slice(4, 16).map((track, idx) => (
-              <TrackListRow
-                key={track.id}
-                track={track}
-                index={idx + 4}
-                queueContext={[track]}
-              />
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Artists Carousel / Grid */}
+      {/* Artists Carousel — prominently right below Hero */}
       {(searchScope === 'Todo' || searchScope === 'Artistas') &&
         searchResults.artists.length > 0 && (
           <CarouselSection title="Artistas">
@@ -6548,6 +6580,56 @@ export const SearchScreen: React.FC = React.memo(() => {
             ))}
           </CarouselSection>
         )}
+
+      {/* Remaining Songs in Todo — clean single-column virtualized layout */}
+      {searchScope === 'Todo' && searchResults.songs.length > 5 && (
+        <section className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[18px] font-bold tracking-tight pm-text-primary">
+              Más canciones
+            </h2>
+            {searchResults.songs.length > 20 && (
+              <button
+                type="button"
+                onClick={() => setSearchScope('Canciones')}
+                className="pm-compact-btn text-xs font-semibold pm-text-secondary hover:text-[var(--pm-text-primary)] hover:underline"
+              >
+                Ver todas ({searchResults.songs.length})
+              </button>
+            )}
+          </div>
+          {searchResults.songs.length - 5 > 16 ? (
+            <VirtualizedTrackList
+              listKey={`search-more-${searchQuery.trim().toLowerCase()}`}
+              items={searchResults.songs.slice(5)}
+              rowHeight={66}
+              initialChunk={15}
+              overscan={6}
+              getKey={(track) => track.id}
+              className="space-y-0.5 rounded-[18px] border border-white/[0.07] bg-white/[0.02] p-1.5 sm:p-2"
+              renderRow={(track, idx) => (
+                <TrackListRow
+                  key={track.id}
+                  track={track}
+                  index={idx + 5}
+                  queueContext={[track]}
+                />
+              )}
+            />
+          ) : (
+            <div className="space-y-0.5 rounded-[18px] border border-white/[0.07] bg-white/[0.02] p-1.5 sm:p-2">
+              {searchResults.songs.slice(5).map((track, idx) => (
+                <TrackListRow
+                  key={track.id}
+                  track={track}
+                  index={idx + 5}
+                  queueContext={[track]}
+                />
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Playlists Carousel */}
       {(searchScope === 'Todo' || searchScope === 'Playlists') &&

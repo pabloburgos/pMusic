@@ -838,7 +838,11 @@ async function buildDriveProxyStreamUrl(
   accessToken: string | null,
   apiKey: string
 ): Promise<string> {
-  let base = await defaultPlatformBridge.getApiBaseUrl();
+  const [resolvedBase, authHeaders] = await Promise.all([
+    defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
+    defaultPlatformBridge.getAuthHeaders().catch(() => ({} as Record<string, string>)),
+  ]);
+  let base = resolvedBase;
   if (!base && typeof window !== 'undefined') {
     const nativeBridge = (window as unknown as { PMusicNative?: { getStreamBaseUrl?: () => string } }).PMusicNative;
     const nativeBase = nativeBridge?.getStreamBaseUrl?.();
@@ -846,7 +850,6 @@ async function buildDriveProxyStreamUrl(
       base = nativeBase;
     }
   }
-  const authHeaders = await defaultPlatformBridge.getAuthHeaders();
   const loopTok = authHeaders['X-PMusic-Token'] ?? authHeaders['x-pmusic-token'];
   const params = new URLSearchParams();
   if (accessToken?.trim()) {
@@ -2543,8 +2546,82 @@ export interface PMusicStoreState {
   refreshExploreDiscovery: (force?: boolean) => Promise<void>;
 }
 
+export const LAST_PLAYBACK_STORAGE_KEY = 'pmusic_last_playback_v1';
+
+export interface LastPlaybackSnapshot {
+  track: Track;
+  positionSec: number;
+  queue: Track[];
+  queueIndex: number;
+  savedAt: number;
+}
+
+export function readLastPlaybackSnapshot(): LastPlaybackSnapshot | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(LAST_PLAYBACK_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastPlaybackSnapshot>;
+    if (!parsed?.track?.id || !parsed.track.title) return null;
+    const track = canonicalizeTrackArtists(parsed.track);
+    const rawQueue = Array.isArray(parsed.queue)
+      ? parsed.queue.filter((t): t is Track => Boolean(t?.id && t?.title)).map(canonicalizeTrackArtists)
+      : [track];
+    const queue = rawQueue.length > 0 ? rawQueue : [track];
+    let queueIndex =
+      typeof parsed.queueIndex === 'number' && Number.isFinite(parsed.queueIndex)
+        ? Math.max(0, Math.min(queue.length - 1, Math.round(parsed.queueIndex)))
+        : queue.findIndex((t) => t.id === track.id);
+    if (queueIndex < 0) queueIndex = 0;
+    const positionSec =
+      typeof parsed.positionSec === 'number' && Number.isFinite(parsed.positionSec)
+        ? Math.max(0, parsed.positionSec)
+        : 0;
+    return {
+      track,
+      positionSec,
+      queue,
+      queueIndex,
+      savedAt: Number(parsed.savedAt ?? Date.now()),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastPlaybackSnapshot(
+  track: Track | null | undefined,
+  positionSec: number,
+  queue: readonly Track[],
+  queueIndex: number
+): void {
+  try {
+    if (typeof localStorage === 'undefined' || !track?.id) return;
+    // Slice at most 20 tracks around queueIndex so localStorage writes stay tiny (<10KB) even on 100k queues
+    const safeIdx = Math.max(0, Math.min(Math.max(0, queue.length - 1), queueIndex));
+    const sliceStart = Math.max(0, safeIdx - 3);
+    const sliceEnd = Math.min(queue.length, sliceStart + 20);
+    const compactQueue = queue.length > 0 ? queue.slice(sliceStart, sliceEnd) : [track];
+    const compactIdx = Math.max(0, Math.min(compactQueue.length - 1, safeIdx - sliceStart));
+    const payload: LastPlaybackSnapshot = {
+      track,
+      positionSec: Number.isFinite(positionSec) ? Math.max(0, positionSec) : 0,
+      queue: compactQueue,
+      queueIndex: compactIdx,
+      savedAt: Date.now(),
+    };
+    localStorage.setItem(LAST_PLAYBACK_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 const canonicalFallbackQueue = FALLBACK_TRACKS.map(canonicalizeTrackArtists);
-const initialTrack = canonicalFallbackQueue[0]!;
+const restoredPlaybackSnapshot = readLastPlaybackSnapshot();
+const initialTrack = restoredPlaybackSnapshot?.track ?? canonicalFallbackQueue[0]!;
+const initialQueue = restoredPlaybackSnapshot?.queue ?? canonicalFallbackQueue;
+const initialQueueIndex = restoredPlaybackSnapshot?.queueIndex ?? 0;
+const initialPositionSec = restoredPlaybackSnapshot?.positionSec ?? 0;
 const initialBundle = {
   query: '',
   topResult: { kind: 'artist' as const, item: FALLBACK_ARTISTS[0]! },
@@ -3448,6 +3525,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
       suppressedAutoTransitionTrackId = null;
       lastObservedPlayback = { trackId: nextTrack.id, posSec: handoffPosSec };
+      writeLastPlaybackSnapshot(nextTrack, handoffPosSec, nextQueue, nextQueueIndex);
       const settleDelayMs = Math.max(480, Math.round(plan.transitionDurationSec * 520));
       setTimeout(() => {
         if (isCancelled()) return;
@@ -5387,18 +5465,18 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   toastMessage: null,
 
   currentTrack: initialTrack,
-  queue: canonicalFallbackQueue,
+  queue: initialQueue,
   userQueueCount: 0,
   recommendedQueue: [],
   sessionPrevStack: [],
   isLoadingRecommendedQueue: false,
   unshuffledQueue: [],
-  queueIndex: 0,
+  queueIndex: initialQueueIndex,
   shuffleEnabled: false,
   repeatMode: 'off',
   isPlaying: false,
   isBuffering: false,
-  positionSec: 0,
+  positionSec: initialPositionSec,
   durationSec: initialTrack.durationSec,
   volume: 0.85,
   activeDeck: 'A',
@@ -5898,6 +5976,33 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       playlists: canonicalPlaylists,
       likedTracks: canonicalLiked,
       playHistory: canonicalHistory,
+      ...(() => {
+        const shouldRestoreHistoryTrack =
+          !restoredPlaybackSnapshot &&
+          canonicalHistory.length > 0 &&
+          !prev.isPlaying &&
+          prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
+          prev.positionSec <= 0.5;
+        if (!shouldRestoreHistoryTrack) return {};
+        const historyQueue = Array.from(
+          new Map(
+            canonicalHistory
+              .slice(0, 20)
+              .map((h) => h.track)
+              .filter((t): t is Track => Boolean(t?.id))
+              .map((t) => [t.id, t])
+          ).values()
+        );
+        const historyTrack = historyQueue[0];
+        if (!historyTrack) return {};
+        return {
+          currentTrack: historyTrack,
+          queue: historyQueue,
+          queueIndex: 0,
+          positionSec: 0,
+          durationSec: historyTrack.durationSec,
+        };
+      })(),
       seedArtists: recommendationEngine.getSeedArtists(),
       affinityProfile: recommendationEngine.getAffinityProfile(),
       recentSearchItems: hydratedRecentItems,
@@ -6081,19 +6186,41 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           }));
         });
       };
+      const persistActiveSnapshotNow = () => {
+        const cur = get();
+        if (!cur.currentTrack?.id) return;
+        const livePos = audioEngine.getLivePositionSec();
+        const pos = Number.isFinite(livePos) && livePos > 0 ? livePos : cur.positionSec;
+        writeLastPlaybackSnapshot(cur.currentTrack, pos, cur.queue, cur.queueIndex);
+      };
       if (typeof window !== 'undefined') {
-        window.addEventListener('beforeunload', () => flushCloudPrefsNow());
-        window.addEventListener('pagehide', () => flushCloudPrefsNow());
+        window.addEventListener('beforeunload', () => {
+          persistActiveSnapshotNow();
+          flushCloudPrefsNow();
+        });
+        window.addEventListener('pagehide', () => {
+          persistActiveSnapshotNow();
+          flushCloudPrefsNow();
+        });
         window.addEventListener('focus', pullCloudDeltaOnFocus);
       }
       if (typeof document !== 'undefined') {
         document.addEventListener('visibilitychange', () => {
           if (document.hidden) {
+            persistActiveSnapshotNow();
             flushCloudPrefsNow();
           } else {
             pullCloudDeltaOnFocus();
           }
         });
+      }
+      if (liveStartup && get().currentTrack?.id) {
+        setTimeout(() => {
+          const bootTrack = get().currentTrack;
+          if (bootTrack?.id && !get().isPlaying) {
+            get().prefetchTrackStream(bootTrack, true);
+          }
+        }, 350);
       }
     }
 
@@ -7493,6 +7620,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (inFlightStreamPrefetch.has(track.id)) return;
       inFlightStreamPrefetch.add(track.id);
       const quality = resolveEffectiveStreamQuality(curState.streamQuality);
+      const driveMatch =
+        curState.gdriveFlacEnabled &&
+        curState.gdriveIndex.length > 0 &&
+        (curState.streamQuality === 'high' || curState.streamQuality === 'auto')
+          ? matchTrackToDriveFlac(track, curState.gdriveIndex)
+          : null;
       void Promise.all([
         defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
         defaultPlatformBridge.getAuthHeaders().catch(() => ({} as Record<string, string>)),
@@ -7508,16 +7641,33 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               apiBase = nativeBase;
             }
           }
+          const cleanBase = apiBase.replace(/\/+$/, '');
           const token = authHeaders['X-PMusic-Token'] ?? authHeaders['x-pmusic-token'];
-          const artist = track.artists?.[0]?.name ?? '';
-          const duration = Math.round(track.durationSec || 200);
-          const url = `${apiBase.replace(/\/+$/, '')}/api/stream/prefetch/${encodeURIComponent(
-            track.id
-          )}?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
-            artist
-          )}&duration=${duration}&quality=${encodeURIComponent(quality)}${
-            token ? `&token=${encodeURIComponent(token)}` : ''
-          }`;
+          let url: string;
+          if (driveMatch) {
+            const driveParams = new URLSearchParams();
+            if (currentGdriveAccessToken?.trim()) {
+              driveParams.set('accessToken', currentGdriveAccessToken.trim());
+            } else if (curState.gdriveApiKey.trim()) {
+              driveParams.set('apiKey', curState.gdriveApiKey.trim());
+            }
+            if (token) {
+              driveParams.set('token', token);
+            }
+            url = `${cleanBase}/api/drive-prefetch/${encodeURIComponent(
+              driveMatch.fileId
+            )}?${driveParams.toString()}`;
+          } else {
+            const artist = track.artists?.[0]?.name ?? '';
+            const duration = Math.round(track.durationSec || 200);
+            url = `${cleanBase}/api/stream/prefetch/${encodeURIComponent(
+              track.id
+            )}?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
+              artist
+            )}&duration=${duration}&quality=${encodeURIComponent(quality)}${
+              token ? `&token=${encodeURIComponent(token)}` : ''
+            }`;
+          }
           prefetchedStreamMap.set(track.id, Date.now());
           if (prefetchedStreamMap.size > 200) {
             const oldest = prefetchedStreamMap.keys().next().value;
@@ -8050,6 +8200,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       djPreloadedKey = '';
       suppressedAutoTransitionTrackId = null;
       lastObservedPlayback = { trackId: track.id, posSec: effectiveStartSec };
+      writeLastPlaybackSnapshot(track, effectiveStartSec, queue, idx);
       applyAmbientPaletteForTrack(track);
       void get().loadLyricsForTrack(track);
       audioEngine.setPlaybackRate(get().playbackRate, get().preservesPitch);
@@ -8259,6 +8410,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           ? lrcParser.findActiveLineIndex(lyrics.lines, clampedLivePos * 1000)
           : st.activeLyricIndex;
       audioEngine.pause();
+      writeLastPlaybackSnapshot(st.currentTrack, clampedLivePos, st.queue, st.queueIndex);
       set({
         isPlaying: false,
         isBuffering: false,
@@ -9710,24 +9862,26 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       affinityProfile: st.affinityProfile,
       cachedBundles: cachedPrefixBundles,
     });
-    const instantSuggestions = recommendationEngine.rankAutocomplete(query, [], personalSignals);
     const hasInstantHits =
       instantLocal.songs.length > 0 ||
       instantLocal.artists.length > 0 ||
       instantLocal.albums.length > 0;
+    const instantBest = hasInstantHits
+      ? preferExactArtistTopResult(
+          query,
+          instantLocal,
+          instantLocal.topResult ??
+            recommendationEngine.selectBestResult(query, instantLocal, personalSignals)
+        )
+      : undefined;
 
     set({
       searchQuery: query,
-      autocompleteSuggestions: instantSuggestions,
+      autocompleteSuggestions: [],
       ...(hasInstantHits
         ? {
-            searchResults: instantLocal,
-            bestResult: preferExactArtistTopResult(
-              query,
-              instantLocal,
-              instantLocal.topResult ??
-                recommendationEngine.selectBestResult(query, instantLocal, personalSignals)
-            ),
+            searchResults: { ...instantLocal, topResult: instantBest },
+            bestResult: instantBest,
           }
         : {}),
       isSearching: true,
@@ -9741,42 +9895,6 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
     const abortCtrl = new AbortController();
     activeSearchAbort = abortCtrl;
-
-    let latestSuggestions: AutocompleteSuggestion[] = instantSuggestions;
-    const suggestionsPromise =
-      trimmed.length >= 2
-        ? musicProvider
-            .getSearchSuggestions(query, abortCtrl.signal)
-            .catch(() => [] as string[])
-        : null;
-
-    if (suggestionsPromise) {
-      void suggestionsPromise.then((remoteSuggestions) => {
-        if (ticket !== searchTicket || abortCtrl.signal.aborted) return;
-        const latestState = get();
-        const latestSignals = getMemoizedPersonalSearchSignals({
-          likedTracks: latestState.likedTracks,
-          playHistory: latestState.playHistory,
-          recentSearches: latestState.recentSearches,
-          recentSearchItems: latestState.recentSearchItems,
-          favoriteArtists: latestState.favoriteArtists,
-        });
-        const ranked = recommendationEngine.rankAutocomplete(
-          query,
-          remoteSuggestions,
-          latestSignals
-        );
-        latestSuggestions = ranked;
-        const cachedEntry = clientSearchCache.get(cacheKey);
-        if (cachedEntry) {
-          clientSearchCache.set(cacheKey, {
-            ...cachedEntry,
-            suggestions: ranked,
-          });
-        }
-        set({ autocompleteSuggestions: ranked });
-      });
-    }
 
     try {
       const rawBundle = await musicProvider.search(query, 'all', abortCtrl.signal);
@@ -9792,24 +9910,75 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       });
 
       const mergedRaw = mergeSearchBundles(instantLocal, rawBundle);
-      const bundle = recommendationEngine.rerankSearchBundle(query, mergedRaw, latestSignals);
-      const best = preferExactArtistTopResult(
-        query,
-        bundle,
-        bundle.topResult ??
-          recommendationEngine.selectBestResult(query, bundle, latestSignals)
-      );
+      let bundle: SearchResultBundle;
+      let best: SearchResultBundle['topResult'];
+      if (hasInstantHits && instantLocal.songs.length > 0) {
+        // Preserve already-displayed top instant songs in place (zero-jump!),
+        // and only rerank the newly discovered remote tail appended below them.
+        const anchoredCount = Math.min(mergedRaw.songs.length, instantLocal.songs.length);
+        const anchoredSongs = mergedRaw.songs.slice(0, anchoredCount);
+        const tailSongs = mergedRaw.songs.slice(anchoredCount);
+        const rerankedTail =
+          tailSongs.length > 1
+            ? recommendationEngine.rerankSearchBundle(
+                query,
+                { ...mergedRaw, songs: tailSongs },
+                latestSignals
+              ).songs
+            : tailSongs;
+        const stableSongs = [...anchoredSongs, ...rerankedTail];
+        const stableBundleBase: SearchResultBundle = {
+          ...mergedRaw,
+          songs: stableSongs,
+          videos: stableSongs.slice(0, 4),
+        };
+        const upgradedInstantTop =
+          instantBest && instantBest.kind === 'artist'
+            ? {
+                kind: 'artist' as const,
+                item:
+                  stableBundleBase.artists.find(
+                    (a) =>
+                      a.id === instantBest.item.id ||
+                      a.name.trim().toLowerCase() === instantBest.item.name.trim().toLowerCase()
+                  ) ?? instantBest.item,
+              }
+            : instantBest && instantBest.kind === 'song'
+              ? {
+                  kind: 'song' as const,
+                  item:
+                    stableSongs.find((s) => s.id === instantBest.item.id) ?? instantBest.item,
+                }
+              : instantBest;
+        best = preferExactArtistTopResult(
+          query,
+          stableBundleBase,
+          upgradedInstantTop ??
+            stableBundleBase.topResult ??
+            recommendationEngine.selectBestResult(query, stableBundleBase, latestSignals)
+        );
+        bundle = { ...stableBundleBase, topResult: best };
+      } else {
+        bundle = recommendationEngine.rerankSearchBundle(query, mergedRaw, latestSignals);
+        best = preferExactArtistTopResult(
+          query,
+          bundle,
+          bundle.topResult ??
+            recommendationEngine.selectBestResult(query, bundle, latestSignals)
+        );
+      }
 
       clientSearchCache.set(cacheKey, {
         at: Date.now(),
         bundle,
         best,
-        suggestions: latestSuggestions,
+        suggestions: [],
       });
       if (clientSearchCache.size > 80) {
         clientSearchCache.delete(clientSearchCache.keys().next().value as string);
       }
       set({
+        autocompleteSuggestions: [],
         searchResults: bundle,
         bestResult: best,
         isSearching: false,

@@ -153,7 +153,7 @@ describe('v0.36.0 fluidity: 0ms play start, decoupled personalized search, memoi
     expect(getAudioSpy).toHaveBeenCalledWith(dlTrack.id);
   });
 
-  it('decouples musicProvider.search from getSearchSuggestions so searchResults update immediately', async () => {
+  it('skips quick suggestion HTTP calls so musicProvider.search updates searchResults immediately', async () => {
     const songHit = makeTrack('dz:hit-1', 'Eclipse Urbano', 'Saiko');
     const searchBundle: SearchResultBundle = {
       query: 'eclipse',
@@ -167,29 +167,18 @@ describe('v0.36.0 fluidity: 0ms play start, decoupled personalized search, memoi
       .spyOn(HttpProxyMusicProvider.prototype, 'search')
       .mockResolvedValue(searchBundle);
 
-    const pendingSuggestions = deferred<string[]>();
     const suggSpy = vi
       .spyOn(HttpProxyMusicProvider.prototype, 'getSearchSuggestions')
-      .mockReturnValue(pendingSuggestions.promise);
+      .mockResolvedValue(['eclipse saiko']);
 
     await usePMusicStore.getState().setSearchQuery('eclipse', true);
 
-    // Search results and isSearching=false MUST already be committed while suggestions are still pending!
     const midState = usePMusicStore.getState();
     expect(searchSpy).toHaveBeenCalled();
-    expect(suggSpy).toHaveBeenCalled();
+    expect(suggSpy).not.toHaveBeenCalled();
+    expect(midState.autocompleteSuggestions).toEqual([]);
     expect(midState.isSearching).toBe(false);
     expect(midState.searchResults.songs.some((s) => s.id === songHit.id)).toBe(true);
-
-    // Now resolve suggestions independently and verify autocomplete updates
-    pendingSuggestions.resolve(['eclipse saiko', 'eclipse urbano remix']);
-    await vi.waitFor(() => {
-      expect(
-        usePMusicStore
-          .getState()
-          .autocompleteSuggestions.some((s) => s.text === 'eclipse saiko')
-      ).toBe(true);
-    });
   });
 
   it('memoizes buildPersonalSearchSignals across repeated keystrokes with unchanged library refs/lengths', () => {

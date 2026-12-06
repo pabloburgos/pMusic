@@ -31,7 +31,6 @@ const SpotlightSearchModalInner: React.FC = () => {
     isSearching,
     searchResults,
     bestResult,
-    autocompleteSuggestions,
     recentSearches,
     recentSearchItems,
     seedArtists,
@@ -62,7 +61,6 @@ const SpotlightSearchModalInner: React.FC = () => {
       isSearching: s.isSearching,
       searchResults: s.searchResults,
       bestResult: s.bestResult,
-      autocompleteSuggestions: s.autocompleteSuggestions,
       recentSearches: s.recentSearches,
       recentSearchItems: s.recentSearchItems,
       seedArtists: s.seedArtists,
@@ -501,23 +499,6 @@ const SpotlightSearchModalInner: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3 p-1">
-              {autocompleteSuggestions.length > 0 && (
-                <div
-                  data-testid="spotlight-autocomplete-chips"
-                  className="flex flex-nowrap items-center gap-1.5 overflow-x-auto px-1 pt-0.5 pm-no-scrollbar"
-                >
-                  {autocompleteSuggestions.slice(0, 5).map((sug) => (
-                    <button
-                      key={`sp-sug-${sug.text}`}
-                      type="button"
-                      onClick={() => void submitSearch(sug.text)}
-                      className="pm-btn-secondary shrink-0 rounded-full px-3 py-1 text-[11px] font-medium"
-                    >
-                      {sug.text}
-                    </button>
-                  ))}
-                </div>
-              )}
               {bestResult && (
                 <div>
                   <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide pm-text-tertiary">

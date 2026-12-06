@@ -46,6 +46,7 @@ function createMockRes() {
     res: res as any,
     headers,
     ended,
+    getBuffer: () => bodyBuf,
     getJson: () => JSON.parse(bodyBuf.toString('utf8')),
   };
 }
@@ -397,5 +398,68 @@ describe('Search & Catalog Speed Optimizations', () => {
 
     expect(res.songs[0]?.title).toBe('Cayetano');
     expect(elapsedMs).toBeLessThan(2);
+  });
+
+  it('prefetches Google Drive FLAC head bytes via /api/drive-prefetch/:id and flushes immediately on /api/drive-stream/:id', async () => {
+    const flacBytes = new Uint8Array([0x66, 0x4c, 0x61, 0x43, 1, 2, 3, 4, 5, 6, 7, 8]);
+    let upstreamDriveGets = 0;
+    const mockDriveFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('drive.usercontent.google.com') || url.includes('googleapis.com')) {
+        upstreamDriveGets++;
+        return new Response(flacBytes, {
+          status: 206,
+          headers: {
+            'Content-Type': 'audio/flac',
+            'Content-Range': `bytes 0-${flacBytes.byteLength - 1}/${flacBytes.byteLength}`,
+            'Content-Length': String(flacBytes.byteLength),
+          },
+        });
+      }
+      return new Response('', { status: 404 });
+    });
+
+    const handler = createPMusicApiHandler({
+      fetchFn: mockDriveFetch as unknown as typeof fetch,
+      musicProvider: {
+        search: vi.fn(),
+        getSearchSuggestions: vi.fn(),
+        getHomeFeed: vi.fn(),
+        getArtist: vi.fn(),
+        getAlbum: vi.fn(),
+        getPlaylist: vi.fn(),
+        getRelated: vi.fn(),
+        getUpNext: vi.fn(),
+        getPlainLyricsFallback: vi.fn(),
+        resolveAudioStream: vi.fn(),
+      } as any,
+    });
+
+    const preMock = createMockRes();
+    await handler(
+      { url: '/api/drive-prefetch/driveFileIdTest123456', method: 'GET', headers: {} } as any,
+      preMock.res
+    );
+    await preMock.ended;
+    expect(preMock.res.statusCode).toBe(204);
+
+    // Wait a tick for background prefetch to populate memory head-chunk cache
+    await new Promise((r) => setTimeout(r, 40));
+    expect(upstreamDriveGets).toBe(1);
+
+    const streamMock = createMockRes();
+    await handler(
+      {
+        url: '/api/drive-stream/driveFileIdTest123456',
+        method: 'GET',
+        headers: { range: 'bytes=0-11' },
+      } as any,
+      streamMock.res
+    );
+    await streamMock.ended;
+    expect(streamMock.res.statusCode).toBe(206);
+    // Served directly from 512 KB head-chunk memory cache with ZERO extra upstream Drive GET!
+    expect(upstreamDriveGets).toBe(1);
+    expect(streamMock.getBuffer().subarray(0, 4).toString('utf8')).toBe('fLaC');
   });
 });
