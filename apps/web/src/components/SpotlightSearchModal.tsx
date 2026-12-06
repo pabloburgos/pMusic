@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Compass,
   Disc3,
@@ -45,7 +45,10 @@ const SpotlightSearchModalInner: React.FC = () => {
     submitSearch,
     setActiveTab,
     playTrack,
+    prefetchTrackStream,
+    cancelPrefetchTrackStream,
     openArtistDetail,
+    prefetchArtistDetail,
     openTrackMenu,
     addRecentSearchTrack,
     addRecentSearchArtist,
@@ -73,7 +76,10 @@ const SpotlightSearchModalInner: React.FC = () => {
       submitSearch: s.submitSearch,
       setActiveTab: s.setActiveTab,
       playTrack: s.playTrack,
+      prefetchTrackStream: s.prefetchTrackStream,
+      cancelPrefetchTrackStream: s.cancelPrefetchTrackStream,
       openArtistDetail: s.openArtistDetail,
+      prefetchArtistDetail: s.prefetchArtistDetail,
       openTrackMenu: s.openTrackMenu,
       addRecentSearchTrack: s.addRecentSearchTrack,
       addRecentSearchArtist: s.addRecentSearchArtist,
@@ -82,13 +88,38 @@ const SpotlightSearchModalInner: React.FC = () => {
     }))
   );
 
-  const likedTrackIdSet = new Set(likedTracks.map((l) => l.trackId));
-  const recentTrackIdSet = new Set(
-    recentSearchItems
-      .filter((i): i is typeof i & { kind: 'track' } => i.kind === 'track')
-      .map((i) => i.track.id)
+  const trimmedQuery = searchQuery.trim();
+  const hasQuery = trimmedQuery.length > 0;
+
+  const likedTrackIdSet = useMemo(
+    () => new Set(likedTracks.map((l) => l.trackId)),
+    [likedTracks]
   );
-  const { recommendedTracks, recommendedArtists } = buildSearchHomeRecommendations({
+  const recentTrackIdSet = useMemo(
+    () =>
+      new Set(
+        recentSearchItems
+          .filter((i): i is typeof i & { kind: 'track' } => i.kind === 'track')
+          .map((i) => i.track.id)
+      ),
+    [recentSearchItems]
+  );
+  const { recommendedTracks, recommendedArtists } = useMemo(() => {
+    if (hasQuery) {
+      return { recommendedTracks: [], recommendedArtists: [] };
+    }
+    return buildSearchHomeRecommendations({
+      likedTracks,
+      playHistory,
+      playlists,
+      recentSearchItems,
+      recentSearches,
+      favoriteArtists,
+      homeShelves,
+      affinityProfile,
+    });
+  }, [
+    hasQuery,
     likedTracks,
     playHistory,
     playlists,
@@ -97,9 +128,10 @@ const SpotlightSearchModalInner: React.FC = () => {
     favoriteArtists,
     homeShelves,
     affinityProfile,
-  });
+  ]);
 
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const sbSearchPlaceholder = useRotatingSearchPlaceholder({ paused: Boolean(searchQuery) });
 
   useEffect(() => {
     if (!spotlightOpen) return;
@@ -111,11 +143,6 @@ const SpotlightSearchModalInner: React.FC = () => {
   }, [spotlightOpen]);
 
   if (!spotlightOpen) return null;
-
-  const trimmedQuery = searchQuery.trim();
-  const hasQuery = trimmedQuery.length > 0;
-
-  const sbSearchPlaceholder = useRotatingSearchPlaceholder({ paused: Boolean(searchQuery) });
 
   return (
     <div
@@ -251,6 +278,9 @@ const SpotlightSearchModalInner: React.FC = () => {
                       <div
                         key={item.id}
                         role="listitem"
+                        onMouseEnter={() => prefetchTrackStream(t)}
+                        onMouseLeave={() => cancelPrefetchTrackStream(t.id)}
+                        onFocus={() => prefetchTrackStream(t)}
                         className="pm-hover group flex h-14 items-center gap-2 rounded-[10px] px-2 transition-colors"
                       >
                         <button
@@ -415,6 +445,9 @@ const SpotlightSearchModalInner: React.FC = () => {
                         <div
                           key={`rec-tr-${t.id}`}
                           role="listitem"
+                          onMouseEnter={() => prefetchTrackStream(t)}
+                          onMouseLeave={() => cancelPrefetchTrackStream(t.id)}
+                          onFocus={() => prefetchTrackStream(t)}
                           className="pm-hover group flex h-13 items-center gap-2 rounded-[10px] px-2 transition-colors"
                         >
                           <button
@@ -507,6 +540,12 @@ const SpotlightSearchModalInner: React.FC = () => {
                           setSpotlightOpen(false);
                           void openArtistDetail(bestResult.item.id);
                         }}
+                        onMouseEnter={() =>
+                          prefetchArtistDetail(bestResult.item.id, {
+                            name: bestResult.item.name,
+                            thumbnailUrl: bestResult.item.thumbnailUrl,
+                          })
+                        }
                         className="flex min-w-0 flex-1 items-center gap-3 text-left"
                       >
                         <img
@@ -548,6 +587,8 @@ const SpotlightSearchModalInner: React.FC = () => {
                       <div
                         data-testid="best-result-card"
                         data-surface="content"
+                        onMouseEnter={() => prefetchTrackStream(bestResult.item)}
+                        onMouseLeave={() => cancelPrefetchTrackStream(bestResult.item.id)}
                         className="pm-elevated pm-border flex items-center justify-between gap-3 rounded-[12px] border px-3 py-2.5"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -615,6 +656,9 @@ const SpotlightSearchModalInner: React.FC = () => {
                       <div
                         key={t.id}
                         role="listitem"
+                        onMouseEnter={() => prefetchTrackStream(t)}
+                        onMouseLeave={() => cancelPrefetchTrackStream(t.id)}
+                        onFocus={() => prefetchTrackStream(t)}
                         className="pm-hover group flex h-14 items-center gap-2 rounded-[10px] px-2 transition-colors"
                       >
                         <button
@@ -707,6 +751,18 @@ const SpotlightSearchModalInner: React.FC = () => {
                       <button
                         key={ar.id}
                         type="button"
+                        onMouseEnter={() =>
+                          prefetchArtistDetail(ar.id, {
+                            name: ar.name,
+                            thumbnailUrl: ar.thumbnailUrl,
+                          })
+                        }
+                        onFocus={() =>
+                          prefetchArtistDetail(ar.id, {
+                            name: ar.name,
+                            thumbnailUrl: ar.thumbnailUrl,
+                          })
+                        }
                         onClick={() => {
                           addRecentSearchArtist({
                             id: ar.id,

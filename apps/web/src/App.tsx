@@ -108,7 +108,11 @@ const CarModeView = lazy(() =>
     default: m.CarModeView,
   }))
 );
-import { PMusicRecapModal } from './components/recap/PMusicRecapModal.tsx';
+const PMusicRecapModal = lazy(() =>
+  import('./components/recap/PMusicRecapModal.tsx').then((m) => ({
+    default: m.PMusicRecapModal,
+  }))
+);
 const SocialScreen = lazy(() =>
   import('./components/SocialScreen.tsx').then((m) => ({
     default: m.SocialScreen,
@@ -292,6 +296,18 @@ const MobileMiniProgressBar: React.FC = React.memo(() => {
 });
 MobileMiniProgressBar.displayName = 'MobileMiniProgressBar';
 
+const SleepTimerCountdownLabel: React.FC<{ mode: string }> = React.memo(({ mode }) => {
+  const remainingSec = usePMusicStore((s) =>
+    mode === 'end_of_track' ? 0 : s.sleepTimerRemainingSec
+  );
+  return (
+    <span className="tabular-nums">
+      {mode === 'end_of_track' ? 'Fin de pista' : formatDurationSec(remainingSec)}
+    </span>
+  );
+});
+SleepTimerCountdownLabel.displayName = 'SleepTimerCountdownLabel';
+
 const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJamCode = null }) => {
   const {
     initApp,
@@ -348,7 +364,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     isAppHidden,
     marqueeTextEnabled,
     sleepTimerMode,
-    sleepTimerRemainingSec,
     authState,
     userProfile,
     sharedPlaylists,
@@ -469,7 +484,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       isAppHidden: s.isAppHidden,
       marqueeTextEnabled: s.marqueeTextEnabled,
       sleepTimerMode: s.sleepTimerMode,
-      sleepTimerRemainingSec: s.sleepTimerRemainingSec,
       authState: s.authState,
       userProfile: s.userProfile,
       sharedPlaylists: s.sharedPlaylists,
@@ -1347,12 +1361,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   };
 
   const [splashUpdating, setSplashUpdating] = useState(false);
-  const [tauriSplashCheckPending, setTauriSplashCheckPending] = useState<boolean>(
-    () =>
-      typeof window !== 'undefined' &&
-      isTauriDesktopRuntime() &&
-      (typeof navigator === 'undefined' || navigator.onLine !== false)
-  );
   const [desktopUpdateBanner, setDesktopUpdateBanner] = useState<{
     message: string;
     percent: number;
@@ -1370,9 +1378,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       (import.meta as any).env?.MODE !== 'test'
     ) {
       const isTauri = isTauriDesktopRuntime();
-      const failsafe = isTauri
-        ? setTimeout(() => setTauriSplashCheckPending(false), 2100)
-        : null;
+      // Run update check post-first-paint so cold startup never blocks splash dismissal
       const timer = setTimeout(() => {
         void runSplashAutoUpdateCheck((stUp) => {
           if (stUp.updating) {
@@ -1388,17 +1394,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               setSplashUpdating(false);
               setDesktopUpdateBanner(null);
             }
-          })
-          .finally(() => {
-            if (isTauri) setTauriSplashCheckPending(false);
           });
-      }, isTauri ? 0 : 1500);
+      }, isTauri ? 1200 : 1500);
       return () => {
         clearTimeout(timer);
-        if (failsafe) clearTimeout(failsafe);
       };
     }
-    setTauriSplashCheckPending(false);
   }, [initApp]);
 
   const [visitedTabs, setVisitedTabs] = useState<Record<MainNavTab, boolean>>(() => ({
@@ -1429,7 +1430,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       Boolean((import.meta as any).vitest) || (import.meta as any).env?.MODE === 'test';
     let cancelled = false;
     const dismissSplash = () => {
-      if (cancelled || splashUpdating || tauriSplashCheckPending) return;
+      if (cancelled || splashUpdating) return;
       const el = document.getElementById('pm-boot-splash');
       if (!el || el.classList.contains('pm-splash-hide')) return;
       el.classList.add('pm-splash-hide');
@@ -1439,15 +1440,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     const isJamBoot = Boolean(initialJamCode);
     const maxCapMs = isTestEnv
       ? 0
-      : tauriSplashCheckPending
-        ? 2150
-        : isJamBoot
-          ? 400
-          : isOfflineStart
-            ? 250
-            : 450;
+      : isJamBoot
+        ? 400
+        : isOfflineStart
+          ? 250
+          : 450;
     const safetyTimer = splashUpdating ? null : setTimeout(dismissSplash, maxCapMs);
-    if (!appReady || (!homeFeedReady && !isJamBoot) || splashUpdating || tauriSplashCheckPending) {
+    if (!appReady || (!homeFeedReady && !isJamBoot) || splashUpdating) {
       return () => {
         cancelled = true;
         if (safetyTimer) clearTimeout(safetyTimer);
@@ -1471,7 +1470,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       cancelAnimationFrame(rafId);
       if (safetyTimer) clearTimeout(safetyTimer);
     };
-  }, [appReady, homeFeedReady, splashUpdating, tauriSplashCheckPending]);
+  }, [appReady, homeFeedReady, splashUpdating]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -2108,11 +2107,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-xs font-semibold text-amber-500"
               >
                 <Timer className="h-3.5 w-3.5" />
-                <span className="tabular-nums">
-                  {sleepTimerMode === 'end_of_track'
-                    ? 'Fin de pista'
-                    : formatDurationSec(sleepTimerRemainingSec)}
-                </span>
+                <SleepTimerCountdownLabel mode={sleepTimerMode} />
               </button>
             )}
 

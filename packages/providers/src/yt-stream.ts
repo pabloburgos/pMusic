@@ -14,6 +14,22 @@ export interface AudioStreamMeta {
 
 export type StreamSourceKind = 'youtube-full' | 'audius-full';
 
+interface PreopenedUpstream {
+  range: string;
+  response: Response;
+  controller: AbortController;
+}
+
+function discardPreopened(pre?: PreopenedUpstream): void {
+  if (!pre) return;
+  void pre.response.body?.cancel().catch(() => {});
+  try {
+    pre.controller.abort();
+  } catch {
+    // ignore
+  }
+}
+
 interface Resolved {
   url: string;
   mime: string;
@@ -24,6 +40,7 @@ interface Resolved {
   sampleRate?: number;
   itag?: number;
   userAgent?: string;
+  preopened?: PreopenedUpstream;
 }
 
 const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
@@ -434,13 +451,19 @@ export function scoreAudioCandidate(
  * 4) Solo usa fragmento de 30s de Deezer si YouTube falla por completo.
  */
 export class AudioStreamResolver {
+  private static readonly MAX_CACHE_ENTRIES = 80;
+  private static readonly MAX_VIDEO_ID_CACHE_ENTRIES = 500;
+  private static readonly VIDEO_ID_TTL_MS = 24 * 60 * 60_000;
+
   private ytPromise: Promise<any> | null = null;
   private ytCreatedAtMs = 0;
   private readonly cache = new Map<string, Resolved>();
+  private readonly videoIdCache = new Map<string, { videoId: string; cachedAtMs: number }>();
   private readonly inflight = new Map<string, Promise<Resolved | null>>();
   private readonly catalog: DeezerCatalog;
   private lastFailureReason: 'bot_check' | 'not_found' | null = null;
   private botCheckCooldownUntilMs = 0;
+  private preferredDirectClient: 'IOS' | 'ANDROID' | null = null;
 
   public constructor(catalog: DeezerCatalog) {
     this.catalog = catalog;
@@ -448,6 +471,51 @@ export class AudioStreamResolver {
 
   public getLastFailureReason(): 'bot_check' | 'not_found' | null {
     return this.lastFailureReason;
+  }
+
+  /**
+   * Pre-initializes the InnerTube player/cipher lazily in the background on startup
+   * so the first non-YouTube-ID play does not pay the cold-start penalty.
+   */
+  public warmUp(): void {
+    if (Date.now() < this.botCheckCooldownUntilMs) return;
+    void this.yt().catch(() => {});
+  }
+
+  /**
+   * Fire-and-forget pre-resolution of a track's stream URL, deduplicated via `inflight` & `cache`.
+   */
+  public prefetch(trackId: string, meta?: AudioStreamMeta): void {
+    if (!this.canAttemptResolve(trackId, meta)) return;
+    const quality: AudioStreamQuality = meta?.quality ?? 'high';
+    const cacheKey = `${trackId}::${meta?.title ?? ''}::${quality}`;
+    const hit = this.cache.get(cacheKey);
+    if (hit && hit.expiresAt > Date.now()) return;
+    if (this.inflight.has(cacheKey)) return;
+    void this.resolve(trackId, meta).catch(() => {});
+  }
+
+  private getCachedVideoId(trackId: string): string | null {
+    if (YOUTUBE_ID_RE.test(trackId)) return trackId;
+    const hit = this.videoIdCache.get(trackId);
+    if (!hit) return null;
+    if (Date.now() - hit.cachedAtMs > AudioStreamResolver.VIDEO_ID_TTL_MS) {
+      this.videoIdCache.delete(trackId);
+      return null;
+    }
+    this.videoIdCache.delete(trackId);
+    this.videoIdCache.set(trackId, hit);
+    return hit.videoId;
+  }
+
+  private setCachedVideoId(trackId: string, videoId: string): void {
+    if (!trackId || !YOUTUBE_ID_RE.test(videoId) || YOUTUBE_ID_RE.test(trackId)) return;
+    this.videoIdCache.delete(trackId);
+    if (this.videoIdCache.size >= AudioStreamResolver.MAX_VIDEO_ID_CACHE_ENTRIES) {
+      const oldestKey = this.videoIdCache.keys().next().value;
+      if (oldestKey) this.videoIdCache.delete(oldestKey);
+    }
+    this.videoIdCache.set(trackId, { videoId, cachedAtMs: Date.now() });
   }
 
   private async yt(): Promise<any> {
@@ -481,8 +549,28 @@ export class AudioStreamResolver {
     return this.ytPromise;
   }
 
-  private async isStreamableOpenRange(url: string, userAgent?: string, timeoutMs = 1800): Promise<boolean> {
+  private async probeStreamableOpenRange(
+    url: string,
+    userAgent?: string,
+    timeoutMs = 1200,
+    parentSignal?: AbortSignal,
+    retainResponse = false
+  ): Promise<{ ok: boolean; response?: Response; controller: AbortController }> {
     const controller = new AbortController();
+    const onParentAbort = () => {
+      try {
+        controller.abort();
+      } catch {
+        // ignore
+      }
+    };
+    if (parentSignal) {
+      if (parentSignal.aborted) {
+        onParentAbort();
+      } else {
+        parentSignal.addEventListener('abort', onParentAbort, { once: true });
+      }
+    }
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const fetchImpl = getLargeHeaderFetch();
@@ -492,54 +580,147 @@ export class AudioStreamResolver {
         headers,
         signal: controller.signal,
       });
+      clearTimeout(timer);
       const ok = res.status === 200 || res.status === 206;
-      void res.body?.cancel().catch(() => {});
-      return ok;
+      if (!ok || !retainResponse) {
+        void res.body?.cancel().catch(() => {});
+        return { ok, controller };
+      }
+      return { ok: true, response: res, controller };
     } catch {
-      return false;
+      return { ok: false, controller };
     } finally {
       clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', onParentAbort);
     }
+  }
+
+  private async isStreamableOpenRange(url: string, userAgent?: string, timeoutMs = 1200): Promise<boolean> {
+    const res = await this.probeStreamableOpenRange(url, userAgent, timeoutMs, undefined, false);
+    return res.ok;
   }
 
   private async pickFirstStreamableFormat<T extends StreamFormatLike>(
     rankedFormats: readonly T[],
     resolveUrl: (fmt: T) => Promise<string | undefined> | string | undefined,
-    userAgent?: string
-  ): Promise<{ fmt: T; url: string } | null> {
+    userAgent?: string,
+    retainResponse = false
+  ): Promise<{ fmt: T; url: string; preopened?: PreopenedUpstream } | null> {
     if (rankedFormats.length === 0) return null;
-    // Probe up to 3 top adaptive formats + 1 progressive fallback in parallel so slow/403 adaptive URLs
-    // never add sequential 3s timeouts (caps verification wall-time to <= 1.8s).
+    // Probe up to 3 top adaptive formats + 1 progressive fallback in parallel, returning as soon as
+    // the highest-priority streamable format responds (aborting slower probes immediately).
     const shortlist: T[] = rankedFormats.slice(0, 3);
     const progFallback = rankedFormats.find(
       (f, idx) => idx >= 3 && Boolean(f.has_video || f.itag === 18)
     );
     if (progFallback) shortlist.push(progFallback);
 
-    const probes = await Promise.all(
-      shortlist.map(async (fmt) => {
-        try {
-          const url = await resolveUrl(fmt);
-          if (!url) return null;
-          const ok = await this.isStreamableOpenRange(url, userAgent, 1800);
-          return ok ? { fmt, url } : null;
-        } catch {
-          return null;
+    const n = shortlist.length;
+    type ProbeHit = { fmt: T; url: string; preopened?: PreopenedUpstream };
+    const settled = new Array<boolean>(n).fill(false);
+    const hits = new Array<ProbeHit | null>(n).fill(null);
+    const controllers = Array.from({ length: n }, () => new AbortController());
+
+    return await new Promise<ProbeHit | null>((resolve) => {
+      let finished = false;
+      let graceTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const cleanupLosers = (winnerIdx: number) => {
+        if (graceTimer) {
+          clearTimeout(graceTimer);
+          graceTimer = null;
         }
-      })
-    );
-    for (const hit of probes) {
-      if (hit) return hit;
-    }
-    return null;
+        for (let j = 0; j < n; j++) {
+          if (j === winnerIdx) continue;
+          try {
+            controllers[j]!.abort();
+          } catch {
+            // ignore
+          }
+          const pre = hits[j]?.preopened;
+          if (pre) {
+            discardPreopened(pre);
+            hits[j]!.preopened = undefined;
+          }
+        }
+      };
+
+      const tryFinish = () => {
+        if (finished) return;
+        for (let i = 0; i < n; i++) {
+          if (!settled[i]) break;
+          const hit = hits[i];
+          if (hit) {
+            finished = true;
+            cleanupLosers(i);
+            resolve(hit);
+            return;
+          }
+        }
+        if (settled.every(Boolean)) {
+          finished = true;
+          cleanupLosers(-1);
+          resolve(null);
+          return;
+        }
+        if (!graceTimer && hits.some((h) => h !== null)) {
+          // Give higher-ranked formats a tiny 90ms window so Opus/AAC rank stays accurate
+          // without ever blocking on stalled/1.2s probes.
+          graceTimer = setTimeout(() => {
+            if (finished) return;
+            const firstHitIdx = hits.findIndex((h) => h !== null);
+            finished = true;
+            cleanupLosers(firstHitIdx);
+            resolve(firstHitIdx >= 0 ? hits[firstHitIdx]! : null);
+          }, 90);
+          (graceTimer as { unref?: () => void }).unref?.();
+        }
+      };
+
+      shortlist.forEach((fmt, idx) => {
+        void (async () => {
+          try {
+            const url = await resolveUrl(fmt);
+            if (!url || finished) return;
+            const probe = await this.probeStreamableOpenRange(
+              url,
+              userAgent,
+              1200,
+              controllers[idx]!.signal,
+              retainResponse
+            );
+            if (!probe.ok || finished) {
+              if (probe.response) {
+                discardPreopened({ range: 'bytes=0-', response: probe.response, controller: probe.controller });
+              }
+              return;
+            }
+            hits[idx] = {
+              fmt,
+              url,
+              preopened: probe.response
+                ? { range: 'bytes=0-', response: probe.response, controller: probe.controller }
+                : undefined,
+            };
+          } catch {
+            hits[idx] = null;
+          } finally {
+            settled[idx] = true;
+            tryFinish();
+          }
+        })();
+      });
+    });
   }
 
   private async resolveDirectInnerTubePlayer(
     videoId: string,
     expectedDurationSec?: number,
-    quality: AudioStreamQuality = 'high'
+    quality: AudioStreamQuality = 'high',
+    retainForRange?: string
   ): Promise<Resolved | null> {
     const fetchImpl = getLargeHeaderFetch();
+    const retainResponse = retainForRange === 'bytes=0-';
     const formatMatchesDuration = (f: StreamFormatLike): boolean => {
       if (!expectedDurationSec || expectedDurationSec < 45) return true;
       const approxSec = Number(f?.approx_duration_ms ?? 0) / 1000;
@@ -569,9 +750,11 @@ export class AudioStreamResolver {
       };
     };
 
-    const tryClient = async (cfg: (typeof DIRECT_MOBILE_PLAYER_CLIENTS)[number]): Promise<Resolved> => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 2800);
+    const tryClient = async (
+      cfg: (typeof DIRECT_MOBILE_PLAYER_CLIENTS)[number],
+      clientAc: AbortController
+    ): Promise<Resolved> => {
+      const timer = setTimeout(() => clientAc.abort(), 2200);
       try {
         const res = await fetchImpl('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
           method: 'POST',
@@ -586,7 +769,7 @@ export class AudioStreamResolver {
             contentCheckOk: true,
             racyCheckOk: true,
           }),
-          signal: controller.signal,
+          signal: clientAc.signal,
         });
         if (!res.ok) throw new Error(`HTTP_${res.status}`);
         const data: any = await res.json();
@@ -606,11 +789,13 @@ export class AudioStreamResolver {
         const picked = await this.pickFirstStreamableFormat(
           rankedFormats,
           (f) => f.url,
-          cfg.userAgent
+          cfg.userAgent,
+          retainResponse
         );
         if (!picked) throw new Error('NO_STREAMABLE_FORMAT');
 
-        const { fmt, url } = picked;
+        const { fmt, url, preopened } = picked;
+        this.preferredDirectClient = cfg.name;
         this.lastFailureReason = null;
         this.botCheckCooldownUntilMs = 0;
         const bitrate = getEffectiveBitrate(fmt);
@@ -625,17 +810,117 @@ export class AudioStreamResolver {
           sampleRate: sampleRate > 0 ? sampleRate : undefined,
           itag: Number(fmt.itag ?? 0) || undefined,
           userAgent: cfg.userAgent,
+          preopened,
         };
       } finally {
         clearTimeout(timer);
       }
     };
 
-    try {
-      return await Promise.any(DIRECT_MOBILE_PLAYER_CLIENTS.map((cfg) => tryClient(cfg)));
-    } catch {
-      return null;
+    const orderedClients =
+      this.preferredDirectClient === 'ANDROID'
+        ? ([DIRECT_MOBILE_PLAYER_CLIENTS[1], DIRECT_MOBILE_PLAYER_CLIENTS[0]] as const)
+        : ([DIRECT_MOBILE_PLAYER_CLIENTS[0], DIRECT_MOBILE_PLAYER_CLIENTS[1]] as const);
+
+    const ac0 = new AbortController();
+    const ac1 = new AbortController();
+
+    const releaseUnusedPreopened = (res: Resolved | null) => {
+      if (res?.preopened) {
+        discardPreopened(res.preopened);
+        res.preopened = undefined;
+      }
+    };
+
+    if (this.preferredDirectClient === null) {
+      let winnerSettled = false;
+      try {
+        return await Promise.any([
+          tryClient(orderedClients[0], ac0).then((r) => {
+            if (winnerSettled) {
+              releaseUnusedPreopened(r);
+            } else {
+              winnerSettled = true;
+              ac1.abort();
+            }
+            return r;
+          }),
+          tryClient(orderedClients[1], ac1).then((r) => {
+            if (winnerSettled) {
+              releaseUnusedPreopened(r);
+            } else {
+              winnerSettled = true;
+              ac0.abort();
+            }
+            return r;
+          }),
+        ]);
+      } catch {
+        return null;
+      }
     }
+
+    // Prioritize the most recently successful client and only race the secondary client
+    // if the primary fails or exceeds a 300ms stagger window.
+    return await new Promise<Resolved | null>((resolve) => {
+      let finished = false;
+      let secondaryStarted = false;
+      let pendingCount = 1;
+      let staggerTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const onWin = (r: Resolved, loserAc: AbortController) => {
+        if (finished) {
+          releaseUnusedPreopened(r);
+          return;
+        }
+        finished = true;
+        if (staggerTimer) {
+          clearTimeout(staggerTimer);
+          staggerTimer = null;
+        }
+        try {
+          loserAc.abort();
+        } catch {
+          // ignore
+        }
+        resolve(r);
+      };
+
+      const startSecondary = () => {
+        if (finished || secondaryStarted) return;
+        secondaryStarted = true;
+        pendingCount++;
+        void tryClient(orderedClients[1], ac1)
+          .then((r) => onWin(r, ac0))
+          .catch(() => {
+            pendingCount--;
+            if (!finished && pendingCount === 0) {
+              finished = true;
+              resolve(null);
+            }
+          });
+      };
+
+      staggerTimer = setTimeout(startSecondary, 300);
+      (staggerTimer as { unref?: () => void }).unref?.();
+
+      void tryClient(orderedClients[0], ac0)
+        .then((r) => onWin(r, ac1))
+        .catch(() => {
+          pendingCount--;
+          if (!finished) {
+            if (staggerTimer) {
+              clearTimeout(staggerTimer);
+              staggerTimer = null;
+            }
+            startSecondary();
+            if (pendingCount === 0) {
+              finished = true;
+              resolve(null);
+            }
+          }
+        });
+    });
   }
 
   private async decipherVideo(
@@ -643,13 +928,20 @@ export class AudioStreamResolver {
     videoId: string,
     expectedDurationSec?: number,
     quality: AudioStreamQuality = 'high',
-    skipDirectMobile = false
+    skipDirectMobile = false,
+    retainForRange?: string
   ): Promise<Resolved | null> {
     if (!skipDirectMobile) {
-      const directMobile = await this.resolveDirectInnerTubePlayer(videoId, expectedDurationSec, quality);
+      const directMobile = await this.resolveDirectInnerTubePlayer(
+        videoId,
+        expectedDurationSec,
+        quality,
+        retainForRange
+      );
       if (directMobile) return directMobile;
     }
     if (!yt) return null;
+    const retainResponse = retainForRange === 'bytes=0-';
     const formatMatchesDuration = (f: any): boolean => {
       if (!expectedDurationSec || expectedDurationSec < 45) return true;
       const approxSec = Number(f?.approx_duration_ms ?? 0) / 1000;
@@ -681,12 +973,15 @@ export class AudioStreamResolver {
           (f: any) => Boolean(f?.has_audio) && !f?.has_video && formatMatchesDuration(f)
         );
         const rankedFormats = rankStreamFormatsForQuality(progressive, adaptiveAudio, quality);
-        const picked = await this.pickFirstStreamableFormat(rankedFormats, (fmt) =>
-          fmt?.decipher?.(yt.session.player)
+        const picked = await this.pickFirstStreamableFormat(
+          rankedFormats,
+          (fmt) => fmt?.decipher?.(yt.session.player),
+          undefined,
+          retainResponse
         );
         if (!picked) return null;
 
-        const { fmt, url } = picked;
+        const { fmt, url, preopened } = picked;
         this.lastFailureReason = null;
         this.botCheckCooldownUntilMs = 0;
         const bitrate = getEffectiveBitrate(fmt);
@@ -700,25 +995,40 @@ export class AudioStreamResolver {
           bitrate: bitrate > 0 ? bitrate : undefined,
           sampleRate: sampleRate > 0 ? sampleRate : undefined,
           itag: Number(fmt.itag ?? 0) || undefined,
+          preopened,
         };
       } catch {
         return null;
       }
     };
 
-    const primaryWave = await Promise.all(
-      (['YTMUSIC', 'ANDROID'] as const).map((c) => tryInnerTubeClient(c))
-    );
-    for (const hit of primaryWave) {
-      if (hit) return hit;
-    }
+    const raceInnerTubeWave = async (
+      clients: readonly (typeof AUDIO_CLIENTS)[number][]
+    ): Promise<Resolved | null> => {
+      try {
+        let settledWinner = false;
+        return await Promise.any(
+          clients.map(async (c) => {
+            const hit = await tryInnerTubeClient(c);
+            if (!hit) throw new Error('NO_HIT');
+            if (settledWinner && hit.preopened) {
+              discardPreopened(hit.preopened);
+              hit.preopened = undefined;
+            }
+            settledWinner = true;
+            return hit;
+          })
+        );
+      } catch {
+        return null;
+      }
+    };
 
-    const secondaryWave = await Promise.all(
-      (['IOS', 'MWEB'] as const).map((c) => tryInnerTubeClient(c))
-    );
-    for (const hit of secondaryWave) {
-      if (hit) return hit;
-    }
+    const primaryHit = await raceInnerTubeWave(['YTMUSIC', 'ANDROID']);
+    if (primaryHit) return primaryHit;
+
+    const secondaryHit = await raceInnerTubeWave(['IOS', 'MWEB']);
+    if (secondaryHit) return secondaryHit;
 
     if (triedClients > 0 && botCheckRejects === triedClients) {
       this.lastFailureReason = 'bot_check';
@@ -780,38 +1090,56 @@ export class AudioStreamResolver {
     return null;
   }
 
-  private async resolveYoutube(trackId: string, meta?: AudioStreamMeta): Promise<Resolved | null> {
+  private async resolveYoutube(
+    trackId: string,
+    meta?: AudioStreamMeta,
+    retainForRange?: string
+  ): Promise<Resolved | null> {
     this.lastFailureReason = null;
     const quality: AudioStreamQuality = meta?.quality ?? 'high';
+    const isDirectYtId = YOUTUBE_ID_RE.test(trackId);
+    const cachedVideoId = isDirectYtId ? trackId : this.getCachedVideoId(trackId);
 
-    // Bypass heavy Innertube player cold-start when we already have a YouTube video ID
-    let triedDirectMobile = false;
-    if (YOUTUBE_ID_RE.test(trackId)) {
-      triedDirectMobile = true;
-      const directFast = await this.resolveDirectInnerTubePlayer(trackId, meta?.durationSec, quality);
+    // Bypass heavy Innertube player cold-start & YouTube search when we already have a videoId
+    let triedDirectMobileForYtId = false;
+    if (cachedVideoId) {
+      if (isDirectYtId) triedDirectMobileForYtId = true;
+      const directFast = await this.resolveDirectInnerTubePlayer(
+        cachedVideoId,
+        meta?.durationSec,
+        quality,
+        retainForRange
+      );
       if (directFast) return directFast;
     }
 
-    const yt = await this.yt().catch(() => null);
+    const [yt, info] = await Promise.all([
+      this.yt().catch(() => null),
+      isDirectYtId ? Promise.resolve(null) : this.lookupTrackInfo(trackId, meta),
+    ]);
 
-    if (YOUTUBE_ID_RE.test(trackId)) {
+    if (cachedVideoId) {
       const deciphered = await this.decipherVideo(
         yt,
-        trackId,
-        meta?.durationSec,
+        cachedVideoId,
+        meta?.durationSec ?? info?.durationSec,
         quality,
-        triedDirectMobile
+        isDirectYtId ? triedDirectMobileForYtId : true,
+        retainForRange
       );
       if (deciphered) return deciphered;
       if (this.lastFailureReason === 'bot_check') return null;
+      if (!isDirectYtId) {
+        // Cached videoId went stale/unavailable; purge and re-search cleanly
+        this.videoIdCache.delete(trackId);
+      }
     }
 
-    if (!yt) {
+    if (!yt || isDirectYtId) {
       this.lastFailureReason = 'not_found';
       return null;
     }
 
-    const info = await this.lookupTrackInfo(trackId, meta);
     if (!info) {
       this.lastFailureReason = 'not_found';
       return null;
@@ -874,8 +1202,18 @@ export class AudioStreamResolver {
       }
       musicCandidates.sort((a, b) => b.score - a.score);
       for (const c of musicCandidates.slice(0, 3)) {
-        const resolved = await this.decipherVideo(yt, c.id, info.durationSec, quality);
-        if (resolved) return resolved;
+        const resolved = await this.decipherVideo(
+          yt,
+          c.id,
+          info.durationSec,
+          quality,
+          false,
+          retainForRange
+        );
+        if (resolved) {
+          this.setCachedVideoId(trackId, c.id);
+          return resolved;
+        }
         if (this.lastFailureReason === 'bot_check') return null;
       }
     } catch {
@@ -938,8 +1276,18 @@ export class AudioStreamResolver {
       for (const c of candidates) {
         if (seenCandIds.has(c.id)) continue;
         seenCandIds.add(c.id);
-        const resolved = await this.decipherVideo(yt, c.id, info.durationSec, quality);
-        if (resolved) return resolved;
+        const resolved = await this.decipherVideo(
+          yt,
+          c.id,
+          info.durationSec,
+          quality,
+          false,
+          retainForRange
+        );
+        if (resolved) {
+          this.setCachedVideoId(trackId, c.id);
+          return resolved;
+        }
         if (this.lastFailureReason === 'bot_check') return null;
         if (seenCandIds.size >= 3) break;
       }
@@ -961,8 +1309,18 @@ export class AudioStreamResolver {
     for (const c of allRelaxed) {
       if (seenIds.has(c.id)) continue;
       seenIds.add(c.id);
-      const resolved = await this.decipherVideo(yt, c.id, info.durationSec, quality);
-      if (resolved) return resolved;
+      const resolved = await this.decipherVideo(
+        yt,
+        c.id,
+        info.durationSec,
+        quality,
+        false,
+        retainForRange
+      );
+      if (resolved) {
+        this.setCachedVideoId(trackId, c.id);
+        return resolved;
+      }
       if (this.lastFailureReason === 'bot_check') return null;
       if (seenIds.size >= 4) break;
     }
@@ -1060,10 +1418,23 @@ export class AudioStreamResolver {
   }
 
   public async resolve(trackId: string, meta?: AudioStreamMeta): Promise<Resolved | null> {
+    return this.resolveInternal(trackId, meta);
+  }
+
+  private async resolveInternal(
+    trackId: string,
+    meta?: AudioStreamMeta,
+    retainForRange?: string
+  ): Promise<Resolved | null> {
     const quality: AudioStreamQuality = meta?.quality ?? 'high';
     const cacheKey = `${trackId}::${meta?.title ?? ''}::${quality}`;
     const hit = this.cache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) return hit;
+    if (hit && hit.expiresAt > Date.now()) {
+      // Refresh LRU recency
+      this.cache.delete(cacheKey);
+      this.cache.set(cacheKey, hit);
+      return hit;
+    }
 
     let p = this.inflight.get(cacheKey);
     if (!p) {
@@ -1071,7 +1442,7 @@ export class AudioStreamResolver {
         let r: Resolved | null = null;
         if (Date.now() >= this.botCheckCooldownUntilMs) {
           try {
-            r = await this.resolveYoutube(trackId, meta);
+            r = await this.resolveYoutube(trackId, meta, retainForRange);
           } catch {
             r = null;
           }
@@ -1089,11 +1460,13 @@ export class AudioStreamResolver {
           }
         }
         if (r) {
-          if (this.cache.size >= 40) {
+          this.cache.delete(cacheKey);
+          if (this.cache.size >= AudioStreamResolver.MAX_CACHE_ENTRIES) {
             const oldestKey = this.cache.keys().next().value;
             if (oldestKey) this.cache.delete(oldestKey);
           }
-          this.cache.set(cacheKey, r);
+          // Never store an open stream Response in the long-lived URL cache
+          this.cache.set(cacheKey, r.preopened ? { ...r, preopened: undefined } : r);
         }
         return r;
       })().finally(() => this.inflight.delete(cacheKey));
@@ -1119,14 +1492,12 @@ export class AudioStreamResolver {
 
     const quality: AudioStreamQuality = meta?.quality ?? 'high';
     const cacheKey = `${trackId}::${meta?.title ?? ''}::${quality}`;
-    let resolved = await this.resolve(trackId, meta);
-    if (!resolved) {
-      return false;
-    }
-
     const hasClientRange = typeof req.headers.range === 'string' && req.headers.range.trim().length > 0;
     const range = hasClientRange ? req.headers.range!.trim() : 'bytes=0-';
+    const retainForRange = req.method !== 'HEAD' && range === 'bytes=0-' ? range : undefined;
+
     const ac = new AbortController();
+    let preopenedController: AbortController | null = null;
     let clientClosed = false;
     let resolveDrain: (() => void) | null = null;
     const onClientClose = () => {
@@ -1136,14 +1507,19 @@ export class AudioStreamResolver {
       } catch {
         // ignore abort failure
       }
+      try {
+        preopenedController?.abort();
+      } catch {
+        // ignore abort failure
+      }
       if (resolveDrain) {
         const fn = resolveDrain;
         resolveDrain = null;
         fn();
       }
     };
-    req.once('close', onClientClose);
-    res.once('close', onClientClose);
+    req.once?.('close', onClientClose);
+    res.once?.('close', onClientClose);
 
     const fetchImpl = getLargeHeaderFetch();
     const buildUpstreamHeaders = (item: Resolved): Record<string, string> => {
@@ -1152,31 +1528,54 @@ export class AudioStreamResolver {
       return headers;
     };
 
-    let upstream = await fetchImpl(resolved.url, {
-      headers: buildUpstreamHeaders(resolved),
-      signal: ac.signal,
-    }).catch(() => null);
+    const takeOrFetchUpstream = async (item: Resolved): Promise<Response | null> => {
+      if (item.preopened && req.method !== 'HEAD' && item.preopened.range === range) {
+        const { response, controller } = item.preopened;
+        item.preopened = undefined;
+        preopenedController = controller;
+        return response;
+      }
+      if (item.preopened) {
+        discardPreopened(item.preopened);
+        item.preopened = undefined;
+      }
+      preopenedController = null;
+      return fetchImpl(item.url, {
+        headers: buildUpstreamHeaders(item),
+        signal: ac.signal,
+      }).catch(() => null);
+    };
+
+    const abortAndCleanup = (item?: Resolved | null): false => {
+      if (item?.preopened) {
+        discardPreopened(item.preopened);
+        item.preopened = undefined;
+      }
+      req.off?.('close', onClientClose);
+      res.off?.('close', onClientClose);
+      return false;
+    };
+
+    let resolved = await this.resolveInternal(trackId, meta, retainForRange);
+    if (!resolved || clientClosed) {
+      return abortAndCleanup(resolved);
+    }
+
+    let upstream = await takeOrFetchUpstream(resolved);
 
     // Retry once with fresh decipher if cached YouTube URL expired (403/410)
     if (!clientClosed && (!upstream || (!upstream.ok && upstream.status !== 206))) {
       this.cache.delete(cacheKey);
-      resolved = await this.resolve(trackId, meta);
+      resolved = await this.resolveInternal(trackId, meta, retainForRange);
       if (!resolved || clientClosed) {
-        req.off('close', onClientClose);
-        res.off('close', onClientClose);
-        return false;
+        return abortAndCleanup(resolved);
       }
-      upstream = await fetchImpl(resolved.url, {
-        headers: buildUpstreamHeaders(resolved),
-        signal: ac.signal,
-      }).catch(() => null);
+      upstream = await takeOrFetchUpstream(resolved);
     }
 
     if (clientClosed || !upstream || (!upstream.ok && upstream.status !== 206)) {
-      req.off('close', onClientClose);
-      res.off('close', onClientClose);
       this.cache.delete(cacheKey);
-      return false;
+      return abortAndCleanup(resolved);
     }
 
     res.setHeader('Content-Type', resolved.mime);
@@ -1200,8 +1599,8 @@ export class AudioStreamResolver {
     }
 
     if (req.method === 'HEAD' || !upstream.body) {
-      req.off('close', onClientClose);
-      res.off('close', onClientClose);
+      req.off?.('close', onClientClose);
+      res.off?.('close', onClientClose);
       if (!res.writableEnded && !res.destroyed) res.end();
       return true;
     }
@@ -1223,15 +1622,15 @@ export class AudioStreamResolver {
               if (resolveDrain === r) resolveDrain = null;
               r();
             };
-            res.once('drain', onDrain);
+            res.once?.('drain', onDrain);
           });
         }
       }
     } catch {
       // client closed connection or fetch aborted
     } finally {
-      req.off('close', onClientClose);
-      res.off('close', onClientClose);
+      req.off?.('close', onClientClose);
+      res.off?.('close', onClientClose);
       resolveDrain = null;
       try {
         reader.releaseLock();

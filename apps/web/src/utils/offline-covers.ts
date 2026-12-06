@@ -16,8 +16,28 @@ interface StoredCoverEntry {
 
 const memoryCoverUrls = new Map<string, string>();
 const memoryCoverIsHd = new Map<string, boolean>();
+const knownOfflineCoverKeys = new Set<string>();
 const coverSavedListeners = new Set<(trackId: string) => void>();
 let coverDbPromise: Promise<IDBDatabase | null> | null = null;
+let hydrateCoversInflight: Promise<void> | null = null;
+
+/**
+ * Returns true if a track or normalized cover URL is already cached in memory
+ * or known to exist in IndexedDB (indexed via key cursor on startup).
+ */
+export function hasOfflineCover(trackId?: string, coverUrl?: string | null): boolean {
+  if (
+    trackId &&
+    (memoryCoverUrls.has(`track:${trackId}`) || knownOfflineCoverKeys.has(`track:${trackId}`))
+  ) {
+    return true;
+  }
+  const norm = normalizeCoverKey(coverUrl);
+  if (norm && (memoryCoverUrls.has(`url:${norm}`) || knownOfflineCoverKeys.has(`url:${norm}`))) {
+    return true;
+  }
+  return false;
+}
 
 export function subscribeOfflineCoverSaved(listener: (trackId: string) => void): () => void {
   coverSavedListeners.add(listener);
@@ -74,11 +94,13 @@ function registerMemoryCover(
       }
       memoryCoverUrls.set(`track:${trackId}`, objUrl);
       memoryCoverIsHd.set(`track:${trackId}`, isHd);
+      knownOfflineCoverKeys.add(`track:${trackId}`);
     }
     const norm = normalizeCoverKey(coverUrl);
     if (norm) {
       memoryCoverUrls.set(`url:${norm}`, objUrl);
       memoryCoverIsHd.set(`url:${norm}`, isHd);
+      knownOfflineCoverKeys.add(`url:${norm}`);
     }
     emitOfflineCoverSaved(trackId);
     return objUrl;
@@ -161,6 +183,8 @@ export async function resolveOfflineCoverUrl(
       if (!requireHd || entryHd) {
         return registerMemoryCover(trackId, entry.coverUrl || coverUrl, entry.blob, entryHd);
       }
+    } else if (!entry) {
+      knownOfflineCoverKeys.delete(`track:${trackId}`);
     }
   }
   const norm = normalizeCoverKey(coverUrl);
@@ -171,6 +195,8 @@ export async function resolveOfflineCoverUrl(
       if (!requireHd || entryHd) {
         return registerMemoryCover(trackId || entry.trackId, coverUrl, entry.blob, entryHd);
       }
+    } else if (!entry) {
+      knownOfflineCoverKeys.delete(`url:${norm}`);
     }
   }
   return null;
@@ -306,30 +332,41 @@ export async function saveOfflineCover(
 }
 
 export async function hydrateOfflineCoversMemory(): Promise<void> {
-  const db = await openCoverDb();
-  if (!db) return;
-  await new Promise<void>((resolve) => {
-    try {
-      const tx = db.transaction(OFFLINE_COVERS_STORE, 'readonly');
-      const req = tx.objectStore(OFFLINE_COVERS_STORE).getAll();
-      req.onsuccess = () => {
-        const list = (req.result as StoredCoverEntry[] | undefined) ?? [];
-        for (const item of list) {
-          if (item?.blob && !memoryCoverUrls.has(item.key)) {
-            registerMemoryCover(item.trackId, item.coverUrl, item.blob, item.hd);
+  if (hydrateCoversInflight) return hydrateCoversInflight;
+  hydrateCoversInflight = (async () => {
+    const db = await openCoverDb();
+    if (!db) return;
+    await new Promise<void>((resolve) => {
+      try {
+        const tx = db.transaction(OFFLINE_COVERS_STORE, 'readonly');
+        const store = tx.objectStore(OFFLINE_COVERS_STORE);
+        const req = store.openKeyCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve();
+            return;
           }
-        }
+          if (typeof cursor.key === 'string' && cursor.key.length > 0) {
+            knownOfflineCoverKeys.add(cursor.key);
+          }
+          cursor.continue();
+        };
+        req.onerror = () => resolve();
+      } catch {
         resolve();
-      };
-      req.onerror = () => resolve();
-    } catch {
-      resolve();
-    }
+      }
+    });
+  })().finally(() => {
+    hydrateCoversInflight = null;
   });
+  return hydrateCoversInflight;
 }
 
 export async function deleteOfflineCover(trackId: string): Promise<void> {
   if (!trackId) return;
+  knownOfflineCoverKeys.delete(`track:${trackId}`);
+  memoryCoverIsHd.delete(`track:${trackId}`);
   const existing = memoryCoverUrls.get(`track:${trackId}`);
   if (existing) {
     memoryCoverUrls.delete(`track:${trackId}`);
@@ -362,6 +399,8 @@ export async function clearOfflineCovers(): Promise<void> {
     }
   }
   memoryCoverUrls.clear();
+  memoryCoverIsHd.clear();
+  knownOfflineCoverKeys.clear();
   const db = await openCoverDb();
   if (!db) return;
   await new Promise<void>((resolve) => {

@@ -23,9 +23,25 @@ import {
   getFallbackRelated,
   searchFallbackCatalog,
 } from './catalog-fallback.ts';
-import { DeezerCatalog, isDeezerTrackId } from './deezer-catalog.ts';
+import { DeezerCatalog, SwrLruCache, isDeezerTrackId } from './deezer-catalog.ts';
 import { getLargeHeaderFetch } from './large-header-fetch.ts';
 import { fetchExternalReleaseRadar, getMostRecentFridayIso } from './release-radar.ts';
+
+function raceWithTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeoutVal: T): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => resolve(onTimeoutVal), timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 export interface YouTubeMusicProviderOptions {
   lang?: string;
@@ -42,6 +58,36 @@ export class YouTubeMusicProvider implements IMusicProvider {
   private readonly proxyBaseUrl: string;
   private innertubePromise: Promise<unknown> | null = null;
   private readonly catalog: DeezerCatalog | null;
+  private readonly searchCache = new SwrLruCache<SearchResultBundle>({
+    maxEntries: 128,
+    freshTtlMs: 5 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  private readonly suggestionsCache = new SwrLruCache<string[]>({
+    maxEntries: 128,
+    freshTtlMs: 5 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  private readonly homeCache = new SwrLruCache<HomeFeedResult>({
+    maxEntries: 8,
+    freshTtlMs: 3 * 60_000,
+    staleTtlMs: 30 * 60_000,
+  });
+  private readonly exploreCache = new SwrLruCache<HomeFeedResult>({
+    maxEntries: 8,
+    freshTtlMs: 5 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  private readonly artistCache = new SwrLruCache<ArtistDetail>({
+    maxEntries: 64,
+    freshTtlMs: 10 * 60_000,
+    staleTtlMs: 2 * 3600_000,
+  });
+  private readonly albumCache = new SwrLruCache<AlbumDetail>({
+    maxEntries: 64,
+    freshTtlMs: 15 * 60_000,
+    staleTtlMs: 4 * 3600_000,
+  });
 
   public constructor(options: YouTubeMusicProviderOptions = {}) {
     this.catalog =
@@ -72,13 +118,20 @@ export class YouTubeMusicProvider implements IMusicProvider {
             ytMod.Parser.setParserErrorHandler(() => {});
           }
           const Innertube = ytMod.Innertube ?? ytMod.default;
-          return await Innertube.create({
-            lang: this.lang,
-            location: this.location,
-            retrieve_player: true,
-            fetch: getLargeHeaderFetch(),
-          });
+          const instance = await raceWithTimeout(
+            Innertube.create({
+              lang: this.lang,
+              location: this.location,
+              retrieve_player: false,
+              fetch: getLargeHeaderFetch(),
+            }),
+            1500,
+            null
+          );
+          if (!instance) this.innertubePromise = null;
+          return instance;
         } catch {
+          this.innertubePromise = null;
           return null;
         }
       })();
@@ -91,74 +144,78 @@ export class YouTubeMusicProvider implements IMusicProvider {
     filter: SearchFilter = 'all',
     _signal?: AbortSignal
   ): Promise<SearchResultBundle> {
-    if (this.catalog) {
-      try {
-        const b = await this.catalog.search(query, filter, _signal);
-        if (b.songs.length || b.artists.length || b.albums.length) return b;
-      } catch {
-        // fallback
-      }
-    }
-    const yt = await this.getInnertube();
-    if (yt) {
-      try {
-        const res = await yt.music.search(query, { type: filter === 'all' ? undefined : filter });
-        const songs: Track[] = [];
-        const sections = res?.contents ?? [];
-        for (const sec of sections) {
-          const items = sec?.contents ?? [];
-          for (const item of items) {
-            const id = item?.id ?? item?.video_id;
-            const title = item?.title ?? item?.name;
-            if (typeof id === 'string' && typeof title === 'string') {
-              const rawArtists = item?.artists ?? item?.authors ?? [];
-              const artists =
-                Array.isArray(rawArtists) && rawArtists.length > 0
-                  ? rawArtists.map((a: any) => ({
-                      id: a?.channel_id ?? a?.id,
-                      name: String(a?.name ?? 'Artista'),
-                    }))
-                  : [{ name: 'Artista' }];
-              songs.push({
-                id,
-                title,
-                artists,
-                durationSec: Number(item?.duration?.seconds ?? 195),
-                thumbnailUrl:
-                  item?.thumbnails?.[0]?.url ?? FALLBACK_TRACKS[0]!.thumbnailUrl,
-                source: 'ytmusic',
-              });
-            }
+    const cacheKey = `${filter}::${query.trim().toLowerCase()}`;
+    return this.searchCache.getOrLoad(
+      cacheKey,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : _signal;
+        if (this.catalog) {
+          try {
+            const b = await this.catalog.search(query, filter, reqSig);
+            if (b.songs.length || b.artists.length || b.albums.length) return b;
+          } catch {
+            // fallback
           }
         }
-        if (songs.length > 0) {
-          return {
-            query,
-            topResult: { kind: 'song', item: songs[0]! },
-            songs: filter === 'all' || filter === 'song' ? songs : [],
-            videos: filter === 'all' || filter === 'video' ? songs.slice(0, 4) : [],
-            artists: [],
-            albums: [],
-            playlists: [],
-          };
+        const yt = await this.getInnertube();
+        if (yt && !reqSig?.aborted) {
+          try {
+            const res = await raceWithTimeout<any>(
+              yt.music.search(query, { type: filter === 'all' ? undefined : filter }),
+              1400,
+              null
+            );
+            const songs: Track[] = [];
+            const sections = res?.contents ?? [];
+            for (const sec of sections) {
+              const items = sec?.contents ?? [];
+              for (const item of items) {
+                const id = item?.id ?? item?.video_id;
+                const title = item?.title ?? item?.name;
+                if (typeof id === 'string' && typeof title === 'string') {
+                  const rawArtists = item?.artists ?? item?.authors ?? [];
+                  const artists =
+                    Array.isArray(rawArtists) && rawArtists.length > 0
+                      ? rawArtists.map((a: any) => ({
+                          id: a?.channel_id ?? a?.id,
+                          name: String(a?.name ?? 'Artista'),
+                        }))
+                      : [{ name: 'Artista' }];
+                  songs.push({
+                    id,
+                    title,
+                    artists,
+                    durationSec: Number(item?.duration?.seconds ?? 195),
+                    thumbnailUrl:
+                      item?.thumbnails?.[0]?.url ?? FALLBACK_TRACKS[0]!.thumbnailUrl,
+                    source: 'ytmusic',
+                  });
+                }
+              }
+            }
+            if (songs.length > 0) {
+              return {
+                query,
+                topResult: { kind: 'song', item: songs[0]! },
+                songs: filter === 'all' || filter === 'song' ? songs : [],
+                videos: filter === 'all' || filter === 'video' ? songs.slice(0, 4) : [],
+                artists: [],
+                albums: [],
+                playlists: [],
+              };
+            }
+          } catch {
+            // Fallback to curated Spanish urban catalog
+          }
         }
-      } catch {
-        // Fallback to curated Spanish urban catalog
-      }
-    }
-    return searchFallbackCatalog(query, filter);
+        return searchFallbackCatalog(query, filter);
+      },
+      { bypassInFlight: Boolean(_signal) }
+    );
   }
 
   public async getSearchSuggestions(input: string, _signal?: AbortSignal): Promise<string[]> {
     const trimmed = input.trim();
-    if (this.catalog && trimmed) {
-      try {
-        const s = await this.catalog.suggestions(trimmed, _signal);
-        if (s.length) return s;
-      } catch {
-        // fallback
-      }
-    }
     if (!trimmed) {
       return [
         'Cruz Cafuné',
@@ -169,27 +226,68 @@ export class YouTubeMusicProvider implements IMusicProvider {
         'Morad',
       ];
     }
-    const bundle = searchFallbackCatalog(trimmed, 'all');
-    const suggestions = new Set<string>();
-    for (const artist of bundle.artists) {
-      suggestions.add(artist.name);
-    }
-    for (const song of bundle.songs) {
-      suggestions.add(`${song.title} - ${song.artists[0]?.name ?? ''}`.trim());
-      suggestions.add(song.title);
-    }
-    return Array.from(suggestions).slice(0, 8);
+    return this.suggestionsCache.getOrLoad(
+      trimmed.toLowerCase(),
+      async (isBg) => {
+        const reqSig = isBg ? undefined : _signal;
+        if (this.catalog) {
+          try {
+            const s = await this.catalog.suggestions(trimmed, reqSig);
+            if (s.length) return s;
+          } catch {
+            // fallback
+          }
+        }
+        const bundle = searchFallbackCatalog(trimmed, 'all');
+        const suggestions = new Set<string>();
+        for (const artist of bundle.artists) {
+          suggestions.add(artist.name);
+        }
+        for (const song of bundle.songs) {
+          suggestions.add(`${song.title} - ${song.artists[0]?.name ?? ''}`.trim());
+          suggestions.add(song.title);
+        }
+        return Array.from(suggestions).slice(0, 8);
+      },
+      { bypassInFlight: Boolean(_signal) }
+    );
   }
 
   public async getHomeFeed(_moodFilter?: string, _signal?: AbortSignal): Promise<HomeFeedResult> {
-    if (this.catalog) {
-      try {
-        return await this.catalog.home(_signal);
-      } catch {
-        // fallback
-      }
-    }
-    return getFallbackHomeFeed();
+    const key = _moodFilter?.trim().toLowerCase() || '__default__';
+    return this.homeCache.getOrLoad(
+      key,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : _signal;
+        if (this.catalog) {
+          try {
+            return await this.catalog.home(reqSig);
+          } catch {
+            // fallback
+          }
+        }
+        return getFallbackHomeFeed();
+      },
+      { bypassInFlight: Boolean(_signal) }
+    );
+  }
+
+  public async getExploreFeed(_signal?: AbortSignal): Promise<HomeFeedResult> {
+    return this.exploreCache.getOrLoad(
+      'explore',
+      async (isBg) => {
+        const reqSig = isBg ? undefined : _signal;
+        if (this.catalog) {
+          try {
+            return await this.catalog.explore(reqSig);
+          } catch {
+            // fallback
+          }
+        }
+        return getFallbackHomeFeed();
+      },
+      { bypassInFlight: Boolean(_signal) }
+    );
   }
 
   public async getUpNext(
@@ -228,22 +326,30 @@ export class YouTubeMusicProvider implements IMusicProvider {
     _signal?: AbortSignal,
     hint?: { name?: string }
   ): Promise<ArtistDetail> {
-    if (this.catalog) {
-      try {
-        if (/^\d+$/.test(artistId)) {
-          return await this.catalog.artist(artistId, _signal, hint?.name);
+    const cacheKey = `${artistId}::${hint?.name?.trim().toLowerCase() ?? ''}`;
+    return this.artistCache.getOrLoad(
+      cacheKey,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : _signal;
+        if (this.catalog) {
+          try {
+            if (/^\d+$/.test(artistId)) {
+              return await this.catalog.artist(artistId, reqSig, hint?.name);
+            }
+            const lookupName = artistId.startsWith('UC_')
+              ? artistId.slice(3).replace(/_/g, ' ')
+              : artistId;
+            if (lookupName.trim()) {
+              return await this.catalog.artistByName(lookupName, reqSig);
+            }
+          } catch {
+            // fallback
+          }
         }
-        const lookupName = artistId.startsWith('UC_')
-          ? artistId.slice(3).replace(/_/g, ' ')
-          : artistId;
-        if (lookupName.trim()) {
-          return await this.catalog.artistByName(lookupName, _signal);
-        }
-      } catch {
-        // fallback
-      }
-    }
-    return getFallbackArtistDetail(artistId);
+        return getFallbackArtistDetail(artistId);
+      },
+      { bypassInFlight: Boolean(_signal) }
+    );
   }
 
   public async getAlbum(
@@ -252,27 +358,35 @@ export class YouTubeMusicProvider implements IMusicProvider {
     hint?: { title?: string; artist?: string }
   ): Promise<AlbumDetail> {
     const cleanId = albumId.replace(/^(dz-album-|dz:)/, '');
-    if (this.catalog && /^\d+$/.test(cleanId)) {
-      try {
-        return await this.catalog.album(cleanId, _signal);
-      } catch {
-        // fallback
-      }
-    }
-    const fallback = getFallbackAlbumDetail(albumId);
-    const titleQuery = hint?.title?.trim() || fallback.album.title;
-    const artistQuery = hint?.artist?.trim() || fallback.album.artists[0]?.name;
-    if (this.catalog && titleQuery) {
-      try {
-        const resolved = await this.catalog.albumByQuery(titleQuery, artistQuery, _signal);
-        if (resolved && resolved.tracks.length > 0) {
-          return resolved;
+    const cacheKey = `${cleanId}::${hint?.title?.trim().toLowerCase() ?? ''}::${hint?.artist?.trim().toLowerCase() ?? ''}`;
+    return this.albumCache.getOrLoad(
+      cacheKey,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : _signal;
+        if (this.catalog && /^\d+$/.test(cleanId)) {
+          try {
+            return await this.catalog.album(cleanId, reqSig);
+          } catch {
+            // fallback
+          }
         }
-      } catch {
-        // fallback
-      }
-    }
-    return fallback;
+        const fallback = getFallbackAlbumDetail(albumId);
+        const titleQuery = hint?.title?.trim() || fallback.album.title;
+        const artistQuery = hint?.artist?.trim() || fallback.album.artists[0]?.name;
+        if (this.catalog && titleQuery) {
+          try {
+            const resolved = await this.catalog.albumByQuery(titleQuery, artistQuery, reqSig);
+            if (resolved && resolved.tracks.length > 0) {
+              return resolved;
+            }
+          } catch {
+            // fallback
+          }
+        }
+        return fallback;
+      },
+      { bypassInFlight: Boolean(_signal) }
+    );
   }
 
   public async getTrack(trackId: string, _signal?: AbortSignal): Promise<Track | null> {

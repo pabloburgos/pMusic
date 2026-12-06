@@ -62,6 +62,7 @@ export function VirtualizedTrackList<T>({
   const rafIdRef = useRef<number | null>(null);
   const settleTimerRef = useRef<number | null>(null);
   const lastScrollTopRef = useRef<number>(0);
+  const elOffsetInScrollRef = useRef<number | null>(null);
 
   const [hydratedKey, setHydratedKey] = useState<string | undefined>(undefined);
   const isHydrating = listKey !== undefined && hydratedKey !== listKey;
@@ -112,6 +113,7 @@ export function VirtualizedTrackList<T>({
     if (!container || items.length === 0 || isHydrating) return;
 
     const scrollParent = findScrollParent(container);
+    elOffsetInScrollRef.current = null;
 
     const measure = () => {
       rafIdRef.current = null;
@@ -137,13 +139,17 @@ export function VirtualizedTrackList<T>({
         return;
       }
 
-      const elRect = el.getBoundingClientRect();
-      const parentTop = scrollParent ? scrollParent.getBoundingClientRect().top : 0;
       const curScrollTop = scrollParent ? scrollParent.scrollTop : window.scrollY;
       const deltaPx = Math.abs(curScrollTop - lastScrollTopRef.current);
       lastScrollTopRef.current = curScrollTop;
 
-      const offsetTop = parentTop - elRect.top;
+      if (elOffsetInScrollRef.current === null) {
+        const elRect = el.getBoundingClientRect();
+        const parentTop = scrollParent ? scrollParent.getBoundingClientRect().top : 0;
+        elOffsetInScrollRef.current = elRect.top - parentTop + curScrollTop;
+      }
+
+      const offsetTop = curScrollTop - elOffsetInScrollRef.current;
       const visibleStartPx = Math.max(0, offsetTop);
       const visibleEndPx = Math.max(visibleStartPx + viewportHeight, visibleStartPx);
 
@@ -199,20 +205,24 @@ export function VirtualizedTrackList<T>({
       });
     };
 
-    const onScrollOrResize = () => {
+    const onScroll = () => {
       if (rafIdRef.current !== null) return;
       rafIdRef.current = window.requestAnimationFrame(measure);
     };
 
+    const onResize = () => {
+      elOffsetInScrollRef.current = null;
+      onScroll();
+    };
+
     measure();
-    scrollParent?.addEventListener('scroll', onScrollOrResize, { passive: true });
-    window.addEventListener('scroll', onScrollOrResize, { passive: true });
-    window.addEventListener('resize', onScrollOrResize, { passive: true });
+    const scrollTarget: HTMLElement | Window = scrollParent ?? window;
+    scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize, { passive: true });
 
     return () => {
-      scrollParent?.removeEventListener('scroll', onScrollOrResize);
-      window.removeEventListener('scroll', onScrollOrResize);
-      window.removeEventListener('resize', onScrollOrResize);
+      scrollTarget.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;

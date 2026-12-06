@@ -3,6 +3,7 @@ import { PMusicLogo } from './PMusicLogo.tsx';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import {
   getCachedOfflineCoverUrl,
+  hasOfflineCover,
   resolveOfflineCoverUrl,
   saveOfflineCover,
   subscribeOfflineCoverSaved,
@@ -172,6 +173,8 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
       : null;
   });
   const [displayedSrc, setDisplayedSrc] = useState<string | null>(resolvedSrc);
+  const displayedSrcRef = useRef<string | null>(resolvedSrc);
+  displayedSrcRef.current = displayedSrc;
   const [imgLoaded, setImgLoaded] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -208,32 +211,29 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
       if (nextUrl) {
         setFailed(false);
         onUnavailableChange?.(false);
+        const currentDisplayed = displayedSrcRef.current;
         if (
-          !isEagerVariant ||
+          variant !== 'nowplaying' ||
+          !currentDisplayed ||
+          currentDisplayed === nextUrl ||
           nextUrl.startsWith('data:') ||
           nextUrl.startsWith('blob:') ||
-          typeof Image === 'undefined' ||
-          displayedSrc === nextUrl
+          typeof Image === 'undefined'
         ) {
           setDisplayedSrc(nextUrl);
         } else {
-          // Hold previous decoded image visible until the incoming artwork finishes decoding (zero 0.2s blink)
+          // Hold previous artwork visible on nowplaying track changes until incoming image is in cache
           const pre = new Image();
-          pre.decoding = 'async';
           let settled = false;
           const promote = () => {
             if (settled || !active) return;
             settled = true;
             setDisplayedSrc(nextUrl);
           };
-          const safety = setTimeout(promote, 1800);
+          const safety = setTimeout(promote, 700);
           pre.onload = () => {
             clearTimeout(safety);
-            if (typeof pre.decode === 'function') {
-              void pre.decode().catch(() => {}).finally(promote);
-            } else {
-              promote();
-            }
+            promote();
           };
           pre.onerror = () => {
             clearTimeout(safety);
@@ -267,32 +267,60 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
       };
     }
 
-    // Online fast-path: begin loading immediately with bandwidth-optimized CDN dimensions while IDB cache check runs in parallel
+    const shouldCheckOfflineIdb =
+      isOfflineNetwork || isDownloaded || hasOfflineCover(trackId, cleanSrc);
+
+    // Online fast-path: begin loading immediately with bandwidth-optimized CDN dimensions;
+    // skip IDB lookups unless offline, downloaded, or indexed as having an offline cover.
     if (!isOfflineNetwork && optimizedSrc) {
       commitSrc(optimizedSrc);
+      if (!shouldCheckOfflineIdb) {
+        return () => {
+          active = false;
+        };
+      }
     }
 
-    void resolveOfflineCoverUrl(trackId, cleanSrc, { requireHd: requireHdOffline }).then((idbUrl) => {
-      if (!active) return;
-      if (idbUrl) {
-        commitSrc(idbUrl);
-        return;
-      }
-      if (isOfflineNetwork) {
-        commitSrc(null);
-        return;
-      }
-      if (!optimizedSrc) {
-        void resolveRecoveredTrackCover(trackId, displayTitle, primaryArtist).then((recUrl) => {
+    if (shouldCheckOfflineIdb) {
+      void resolveOfflineCoverUrl(trackId, cleanSrc, { requireHd: requireHdOffline }).then(
+        (idbUrl) => {
           if (!active) return;
-          if (recUrl) {
-            commitSrc(optimizeArtworkUrl(recUrl, artworkSlot, isDataSaver ? true : undefined));
-          } else {
-            commitSrc(null);
+          if (idbUrl) {
+            commitSrc(idbUrl);
+            return;
           }
-        });
-      }
-    });
+          if (isOfflineNetwork) {
+            commitSrc(null);
+            return;
+          }
+          if (!optimizedSrc) {
+            void resolveRecoveredTrackCover(trackId, displayTitle, primaryArtist).then(
+              (recUrl) => {
+                if (!active) return;
+                if (recUrl) {
+                  commitSrc(
+                    optimizeArtworkUrl(recUrl, artworkSlot, isDataSaver ? true : undefined)
+                  );
+                } else {
+                  commitSrc(null);
+                }
+              }
+            );
+          }
+        }
+      );
+    } else if (!isOfflineNetwork && !optimizedSrc) {
+      void resolveRecoveredTrackCover(trackId, displayTitle, primaryArtist).then((recUrl) => {
+        if (!active) return;
+        if (recUrl) {
+          commitSrc(optimizeArtworkUrl(recUrl, artworkSlot, isDataSaver ? true : undefined));
+        } else {
+          commitSrc(null);
+        }
+      });
+    } else if (isOfflineNetwork) {
+      commitSrc(null);
+    }
 
     return () => {
       active = false;

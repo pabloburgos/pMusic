@@ -567,13 +567,179 @@ const GENRE_CHART_MAP: Record<string, number> = {
   'género: rock': 152,
 };
 
+export interface SwrLruOptions {
+  maxEntries: number;
+  freshTtlMs: number;
+  staleTtlMs: number;
+}
+
+interface SwrCacheEntry<T> {
+  at: number;
+  value: T;
+}
+
+/**
+ * Stale-While-Revalidate LRU cache with in-flight request deduplication.
+ * Fresh hits return immediately; stale hits return immediately while triggering
+ * a deduplicated background refresh.
+ */
+export class SwrLruCache<T> {
+  private readonly entries = new Map<string, SwrCacheEntry<T>>();
+  private readonly inFlight = new Map<string, Promise<T>>();
+  private readonly revalidating = new Map<string, Promise<void>>();
+  private readonly maxEntries: number;
+  private readonly freshTtlMs: number;
+  private readonly staleTtlMs: number;
+
+  public constructor(options: SwrLruOptions) {
+    this.maxEntries = Math.max(1, options.maxEntries);
+    this.freshTtlMs = Math.max(0, options.freshTtlMs);
+    this.staleTtlMs = Math.max(this.freshTtlMs, options.staleTtlMs);
+  }
+
+  public get size(): number {
+    return this.entries.size;
+  }
+
+  public peek(key: string): { value: T; fresh: boolean; stale: boolean } | null {
+    const hit = this.entries.get(key);
+    if (!hit) return null;
+    // Touch LRU order
+    this.entries.delete(key);
+    this.entries.set(key, hit);
+    const age = Date.now() - hit.at;
+    if (age <= this.freshTtlMs) {
+      return { value: hit.value, fresh: true, stale: false };
+    }
+    if (age <= this.staleTtlMs) {
+      return { value: hit.value, fresh: false, stale: true };
+    }
+    this.entries.delete(key);
+    return null;
+  }
+
+  public set(key: string, value: T): void {
+    if (this.entries.has(key)) {
+      this.entries.delete(key);
+    }
+    this.entries.set(key, { at: Date.now(), value });
+    while (this.entries.size > this.maxEntries) {
+      const oldestKey = this.entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.entries.delete(oldestKey);
+    }
+  }
+
+  public delete(key: string): void {
+    this.entries.delete(key);
+  }
+
+  public clear(): void {
+    this.entries.clear();
+  }
+
+  public revalidate(key: string, loader: () => Promise<T>): void {
+    if (this.revalidating.has(key) || this.inFlight.has(key)) return;
+    const job = (async () => {
+      try {
+        const value = await loader();
+        this.set(key, value);
+      } catch {
+        // Keep stale value on background refresh failure
+      } finally {
+        this.revalidating.delete(key);
+      }
+    })();
+    this.revalidating.set(key, job);
+  }
+
+  public async getOrLoad(
+    key: string,
+    loader: (isBackgroundRefresh: boolean) => Promise<T>,
+    options?: { bypassInFlight?: boolean; cacheResult?: (val: T) => boolean }
+  ): Promise<T> {
+    const peeked = this.peek(key);
+    if (peeked) {
+      if (peeked.stale) {
+        this.revalidate(key, () => loader(true));
+      }
+      return peeked.value;
+    }
+
+    if (!options?.bypassInFlight) {
+      const pending = this.inFlight.get(key);
+      if (pending) return pending;
+    }
+
+    const exec = (async () => {
+      const value = await loader(false);
+      if (!options?.cacheResult || options.cacheResult(value)) {
+        this.set(key, value);
+      }
+      return value;
+    })();
+
+    if (!options?.bypassInFlight) {
+      this.inFlight.set(key, exec);
+    }
+    try {
+      return await exec;
+    } finally {
+      if (!options?.bypassInFlight && this.inFlight.get(key) === exec) {
+        this.inFlight.delete(key);
+      }
+    }
+  }
+}
+
+function linkTimeoutSignal(
+  outerSignal: AbortSignal | undefined,
+  timeoutMs: number
+): { signal: AbortSignal; cleanup: () => void } {
+  const ctrl = new AbortController();
+  if (outerSignal?.aborted) {
+    ctrl.abort();
+    return { signal: ctrl.signal, cleanup: () => {} };
+  }
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const onOuter = () => ctrl.abort();
+  outerSignal?.addEventListener('abort', onOuter, { once: true });
+  return {
+    signal: ctrl.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      outerSignal?.removeEventListener('abort', onOuter);
+    },
+  };
+}
+
 export class DeezerCatalog {
   private readonly fetchFn: typeof fetch;
-  private readonly cache = new Map<string, { at: number; data: unknown }>();
-  private readonly inFlight = new Map<string, Promise<Json>>();
-  private readonly searchCache = new Map<string, { at: number; bundle: SearchResultBundle }>();
-  private readonly inFlightSearch = new Map<string, Promise<SearchResultBundle>>();
-  private readonly suggestionsCache = new Map<string, { at: number; list: string[] }>();
+  private readonly cache = new SwrLruCache<Json>({
+    maxEntries: 220,
+    freshTtlMs: 3 * 60_000,
+    staleTtlMs: 20 * 60_000,
+  });
+  private readonly searchCache = new SwrLruCache<SearchResultBundle>({
+    maxEntries: 128,
+    freshTtlMs: 5 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  private readonly suggestionsCache = new SwrLruCache<string[]>({
+    maxEntries: 128,
+    freshTtlMs: 5 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  private readonly homeCache = new SwrLruCache<HomeFeedResult>({
+    maxEntries: 8,
+    freshTtlMs: 3 * 60_000,
+    staleTtlMs: 30 * 60_000,
+  });
+  private readonly exploreCache = new SwrLruCache<HomeFeedResult>({
+    maxEntries: 8,
+    freshTtlMs: 5 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
   private readonly ytmVisualsCache = new Map<
     string,
     {
@@ -589,10 +755,36 @@ export class DeezerCatalog {
       } | null;
     }
   >();
-  private readonly artistDetailCache = new Map<string, { at: number; detail: ArtistDetail }>();
-  private readonly inFlightArtist = new Map<string, Promise<ArtistDetail>>();
-  private readonly albumDetailCache = new Map<string, { at: number; detail: AlbumDetail }>();
-  private readonly inFlightAlbum = new Map<string, Promise<AlbumDetail>>();
+  private readonly artistDetailCache = new SwrLruCache<ArtistDetail>({
+    maxEntries: 64,
+    freshTtlMs: 10 * 60_000,
+    staleTtlMs: 2 * 3600_000,
+  });
+  private readonly artistNameIdCache = new SwrLruCache<string>({
+    maxEntries: 128,
+    freshTtlMs: 30 * 60_000,
+    staleTtlMs: 6 * 3600_000,
+  });
+  private readonly albumDetailCache = new SwrLruCache<AlbumDetail>({
+    maxEntries: 64,
+    freshTtlMs: 15 * 60_000,
+    staleTtlMs: 4 * 3600_000,
+  });
+  private readonly albumQueryCache = new SwrLruCache<AlbumDetail>({
+    maxEntries: 64,
+    freshTtlMs: 15 * 60_000,
+    staleTtlMs: 4 * 3600_000,
+  });
+  private readonly playlistDetailCache = new SwrLruCache<PlaylistDetail>({
+    maxEntries: 32,
+    freshTtlMs: 10 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  private readonly relatedCache = new SwrLruCache<RelatedResult>({
+    maxEntries: 64,
+    freshTtlMs: 10 * 60_000,
+    staleTtlMs: 2 * 3600_000,
+  });
   private readonly creditsCache = new Map<string, { at: number; credits: TrackCredits }>();
   private readonly spotifyAvatarCache = new Map<string, { at: number; url: string | null }>();
   private readonly inFlightSpotifyAvatar = new Map<string, Promise<string | null>>();
@@ -613,7 +805,7 @@ export class DeezerCatalog {
   }
 
   private async acquireDeezerSlot(): Promise<void> {
-    if (this.activeDeezerReqs < 12) {
+    if (this.activeDeezerReqs < 16) {
       this.activeDeezerReqs++;
       return;
     }
@@ -629,66 +821,69 @@ export class DeezerCatalog {
     if (next) next();
   }
 
-  private async get(path: string, signal?: AbortSignal): Promise<Json> {
-    const hit = this.cache.get(path);
-    if (hit && Date.now() - hit.at < 5 * 60_000) return hit.data as Json;
-    if (!signal) {
-      const pending = this.inFlight.get(path);
-      if (pending) return pending;
-    }
-    const exec = (async () => {
-      const backoffMs = [0, 380, 900];
-      for (let attempt = 0; attempt < backoffMs.length; attempt++) {
+  private async fetchDeezerRaw(path: string, signal?: AbortSignal, timeoutMs = 1500): Promise<Json> {
+    const backoffMs = [0, 180];
+    for (let attempt = 0; attempt < backoffMs.length; attempt++) {
+      if (signal?.aborted) throw new Error('Aborted');
+      if (backoffMs[attempt]! > 0) {
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, backoffMs[attempt]!);
+          signal?.addEventListener(
+            'abort',
+            () => {
+              clearTimeout(timer);
+              resolve();
+            },
+            { once: true }
+          );
+        });
         if (signal?.aborted) throw new Error('Aborted');
-        if (backoffMs[attempt]! > 0) {
-          await new Promise<void>((resolve) => {
-            const timer = setTimeout(resolve, backoffMs[attempt]!);
-            signal?.addEventListener(
-              'abort',
-              () => {
-                clearTimeout(timer);
-                resolve();
-              },
-              { once: true }
-            );
-          });
-          if (signal?.aborted) throw new Error('Aborted');
-        }
-        await this.acquireDeezerSlot();
-        let shouldRetry = false;
-        try {
-          const res = await this.fetchFn(`${API}${path}`, { signal });
-          if (res.status === 429 && attempt < backoffMs.length - 1) {
-            shouldRetry = true;
-          } else {
-            if (!res.ok) throw new Error(`Deezer ${res.status}`);
-            const data = (await res.json()) as Json;
-            if (data?.error) {
-              if (Number(data.error?.code) === 4 && attempt < backoffMs.length - 1) {
-                shouldRetry = true;
-              } else {
-                throw new Error(String(data.error?.message ?? 'Deezer error'));
-              }
-            } else {
-              this.cache.set(path, { at: Date.now(), data });
-              if (this.cache.size > 120) this.cache.delete(this.cache.keys().next().value as string);
-              return data;
-            }
-          }
-        } finally {
-          this.releaseDeezerSlot();
-        }
-        if (shouldRetry) continue;
       }
-      throw new Error('Deezer quota exceeded');
-    })();
-    if (!signal) {
-      this.inFlight.set(path, exec);
+      await this.acquireDeezerSlot();
+      let shouldRetry = false;
+      const linked = linkTimeoutSignal(signal, timeoutMs);
+      try {
+        const res = await this.fetchFn(`${API}${path}`, { signal: linked.signal });
+        if (res.status === 429 && attempt < backoffMs.length - 1) {
+          shouldRetry = true;
+        } else {
+          if (!res.ok) throw new Error(`Deezer ${res.status}`);
+          const data = (await res.json()) as Json;
+          if (data?.error) {
+            if (Number(data.error?.code) === 4 && attempt < backoffMs.length - 1) {
+              shouldRetry = true;
+            } else {
+              throw new Error(String(data.error?.message ?? 'Deezer error'));
+            }
+          } else {
+            return data;
+          }
+        }
+      } finally {
+        linked.cleanup();
+        this.releaseDeezerSlot();
+      }
+      if (shouldRetry) continue;
     }
+    throw new Error('Deezer quota exceeded');
+  }
+
+  private async get(path: string, signal?: AbortSignal, timeoutMs = 1500): Promise<Json> {
+    return this.cache.getOrLoad(
+      path,
+      (isBg) => this.fetchDeezerRaw(path, isBg ? undefined : signal, timeoutMs),
+      { bypassInFlight: Boolean(signal) }
+    );
+  }
+
+  private async runTimedGet(path: string, timeoutMs = 1100, signal?: AbortSignal): Promise<Json | null> {
+    const linked = linkTimeoutSignal(signal, timeoutMs);
     try {
-      return await exec;
+      return await this.get(path, linked.signal, timeoutMs);
+    } catch {
+      return null;
     } finally {
-      this.inFlight.delete(path);
+      linked.cleanup();
     }
   }
 
@@ -771,7 +966,9 @@ export class DeezerCatalog {
     mappedTracks: Track[],
     maxCount = 12,
     signal?: AbortSignal,
-    timeoutMs = 700
+    timeoutMs = 600,
+    concurrency = 6,
+    totalBudgetMs?: number
   ): Promise<Track[]> {
     const out = [...mappedTracks];
     const indicesToEnrich: number[] = [];
@@ -784,16 +981,16 @@ export class DeezerCatalog {
     }
     if (indicesToEnrich.length === 0) return out;
 
+    const deadlineAt = totalBudgetMs ? Date.now() + totalBudgetMs : Number.POSITIVE_INFINITY;
     const enrichOne = async (idx: number) => {
       const raw = rawTracks[idx];
       const existing = out[idx];
       if (!raw?.id || !existing) return;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      const onOuterAbort = () => controller.abort();
-      signal?.addEventListener('abort', onOuterAbort, { once: true });
+      const remaining = totalBudgetMs ? Math.max(80, deadlineAt - Date.now()) : timeoutMs;
+      const perReqTimeout = Math.min(timeoutMs, remaining);
+      const linked = linkTimeoutSignal(signal, perReqTimeout);
       try {
-        const full = await this.get(`/track/${encodeURIComponent(String(raw.id))}`, controller.signal);
+        const full = await this.get(`/track/${encodeURIComponent(String(raw.id))}`, linked.signal, perReqTimeout);
         const fullMapped = this.mapTrack(full, raw.album);
         const merged = [...fullMapped.artists];
         const have = new Set(merged.map((a) => a.name.toLowerCase()));
@@ -819,14 +1016,12 @@ export class DeezerCatalog {
       } catch {
         // Ignore timeout / network error per track and keep original mapped artists
       } finally {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onOuterAbort);
+        linked.cleanup();
       }
     };
 
-    const concurrency = 4;
     for (let i = 0; i < indicesToEnrich.length; i += concurrency) {
-      if (signal?.aborted) break;
+      if (signal?.aborted || Date.now() >= deadlineAt) break;
       await Promise.allSettled(indicesToEnrich.slice(i, i + concurrency).map(enrichOne));
     }
     return out;
@@ -894,473 +1089,577 @@ export class DeezerCatalog {
 
   public async search(query: string, filter: SearchFilter = 'all', signal?: AbortSignal): Promise<SearchResultBundle> {
     if (!query.trim()) {
-      const [tracks, latinoTracks, artists, albums, playlists] = await Promise.all([
-        this.get('/chart/0/tracks?limit=25', signal),
-        this.get('/chart/197/tracks?limit=15', signal).catch(() => ({ data: [] })),
-        this.get('/chart/0/artists?limit=12', signal),
-        this.get('/chart/0/albums?limit=12', signal),
-        this.get('/chart/0/playlists?limit=10', signal).catch(() => ({ data: [] })),
-      ]);
-      const rawTracks = [...(latinoTracks.data ?? []), ...(tracks.data ?? [])];
-      const seenTrackIds = new Set<string>();
-      const rawUnique: Json[] = [];
-      const songsInit: Track[] = [];
-      for (const t of rawTracks) {
-        const mapped = this.mapTrack(t);
-        if (!seenTrackIds.has(mapped.id)) {
-          seenTrackIds.add(mapped.id);
-          rawUnique.push(t);
-          songsInit.push(mapped);
-        }
-      }
-      const songs = await this.enrichTracks(rawUnique, songsInit, 6, signal, 450);
-      return {
-        query,
-        topResult: songs[0] ? { kind: 'song', item: songs[0] } : undefined,
-        songs,
-        videos: songs.slice(0, 4),
-        artists: (artists.data ?? []).map((a: Json) => this.mapArtist(a)),
-        albums: (albums.data ?? []).map((a: Json) => this.mapAlbum(a)),
-        playlists: (playlists.data ?? []).map((p: Json) => this.mapPlaylist(p)),
-      };
+      const emptyKey = `__empty__::${filter}`;
+      return this.searchCache.getOrLoad(
+        emptyKey,
+        async (isBg) => {
+          const reqSig = isBg ? undefined : signal;
+          const [tracks, latinoTracks, artists, albums, playlists] = await Promise.all([
+            this.runTimedGet('/chart/0/tracks?limit=25', 1200, reqSig),
+            this.runTimedGet('/chart/197/tracks?limit=15', 1000, reqSig),
+            this.runTimedGet('/chart/0/artists?limit=12', 1100, reqSig),
+            this.runTimedGet('/chart/0/albums?limit=12', 1100, reqSig),
+            this.runTimedGet('/chart/0/playlists?limit=10', 1000, reqSig),
+          ]);
+          const rawTracks = [...(latinoTracks?.data ?? []), ...(tracks?.data ?? [])];
+          const seenTrackIds = new Set<string>();
+          const rawUnique: Json[] = [];
+          const songs: Track[] = [];
+          for (const t of rawTracks) {
+            const mapped = this.mapTrack(t);
+            if (!seenTrackIds.has(mapped.id)) {
+              seenTrackIds.add(mapped.id);
+              rawUnique.push(t);
+              songs.push(mapped);
+            }
+          }
+          const bundle: SearchResultBundle = {
+            query,
+            topResult: songs[0] ? { kind: 'song', item: songs[0] } : undefined,
+            songs,
+            videos: songs.slice(0, 4),
+            artists: (artists?.data ?? []).map((a: Json) => this.mapArtist(a)),
+            albums: (albums?.data ?? []).map((a: Json) => this.mapAlbum(a)),
+            playlists: (playlists?.data ?? []).map((p: Json) => this.mapPlaylist(p)),
+          };
+          // Off-critical-path lazy contributor enrichment updates cache in background
+          if (rawUnique.length > 0 && !reqSig?.aborted) {
+            void this.enrichTracks(rawUnique, songs, 6, undefined, 450, 6, 600)
+              .then((enriched) => {
+                this.searchCache.set(emptyKey, {
+                  ...bundle,
+                  topResult: enriched[0] ? { kind: 'song', item: enriched[0] } : bundle.topResult,
+                  songs: enriched,
+                  videos: enriched.slice(0, 4),
+                });
+              })
+              .catch(() => {});
+          }
+          return bundle;
+        },
+        { bypassInFlight: Boolean(signal) }
+      );
     }
 
     const genreId = GENRE_CHART_MAP[query.trim().toLowerCase()];
     if (genreId) {
-      const [tracks, artists, albums, playlists] = await Promise.all([
-        this.get(`/chart/${genreId}/tracks?limit=30`, signal),
-        this.get(`/chart/${genreId}/artists?limit=8`, signal).catch(() => ({ data: [] })),
-        this.get(`/chart/${genreId}/albums?limit=10`, signal).catch(() => ({ data: [] })),
-        this.get(`/chart/${genreId}/playlists?limit=8`, signal).catch(() => ({ data: [] })),
-      ]);
-      const rawGenreTracks = tracks.data ?? [];
-      const songs = await this.enrichTracks(
-        rawGenreTracks,
-        rawGenreTracks.map((t: Json) => this.mapTrack(t)),
-        6,
-        signal,
-        450
+      const genreKey = `__genre__::${filter}::${genreId}`;
+      return this.searchCache.getOrLoad(
+        genreKey,
+        async (isBg) => {
+          const reqSig = isBg ? undefined : signal;
+          const [tracks, artists, albums, playlists] = await Promise.all([
+            this.runTimedGet(`/chart/${genreId}/tracks?limit=30`, 1200, reqSig),
+            this.runTimedGet(`/chart/${genreId}/artists?limit=8`, 1000, reqSig),
+            this.runTimedGet(`/chart/${genreId}/albums?limit=10`, 1000, reqSig),
+            this.runTimedGet(`/chart/${genreId}/playlists?limit=8`, 1000, reqSig),
+          ]);
+          const rawGenreTracks = tracks?.data ?? [];
+          const songs: Track[] = rawGenreTracks.map((t: Json) => this.mapTrack(t));
+          const artistList = (artists?.data ?? []).map((a: Json) => this.mapArtist(a));
+          const bundle: SearchResultBundle = {
+            query,
+            topResult: songs[0]
+              ? { kind: 'song', item: songs[0] }
+              : artistList[0]
+                ? { kind: 'artist', item: artistList[0] }
+                : undefined,
+            songs,
+            videos: songs.slice(0, 4),
+            artists: artistList,
+            albums: (albums?.data ?? []).map((a: Json) => this.mapAlbum(a)),
+            playlists: (playlists?.data ?? []).map((p: Json) => this.mapPlaylist(p)),
+          };
+          if (rawGenreTracks.length > 0 && !reqSig?.aborted) {
+            void this.enrichTracks(rawGenreTracks, songs, 6, undefined, 450, 6, 600)
+              .then((enriched) => {
+                this.searchCache.set(genreKey, {
+                  ...bundle,
+                  topResult: enriched[0]
+                    ? { kind: 'song', item: enriched[0] }
+                    : artistList[0]
+                      ? { kind: 'artist', item: artistList[0] }
+                      : undefined,
+                  songs: enriched,
+                  videos: enriched.slice(0, 4),
+                });
+              })
+              .catch(() => {});
+          }
+          return bundle;
+        },
+        { bypassInFlight: Boolean(signal) }
       );
-      const artistList = (artists.data ?? []).map((a: Json) => this.mapArtist(a));
-      return {
-        query,
-        topResult: songs[0]
-          ? { kind: 'song', item: songs[0] }
-          : artistList[0]
-            ? { kind: 'artist', item: artistList[0] }
-            : undefined,
-        songs,
-        videos: songs.slice(0, 4),
-        artists: artistList,
-        albums: (albums.data ?? []).map((a: Json) => this.mapAlbum(a)),
-        playlists: (playlists.data ?? []).map((p: Json) => this.mapPlaylist(p)),
-      };
     }
 
     const rawQ = query.trim();
     const searchCacheKey = `${filter}::${normalizeSearchStr(rawQ)}`;
-    const cachedBundle = this.searchCache.get(searchCacheKey);
-    if (cachedBundle && Date.now() - cachedBundle.at < 10 * 60_000) {
-      return cachedBundle.bundle;
-    }
-    if (!signal) {
-      const pending = this.inFlightSearch.get(searchCacheKey);
-      if (pending) return pending;
-    }
-
     const q = encodeURIComponent(rawQ);
     const tokens = tokenizeSearchStr(rawQ);
     const want = (f: SearchFilter) => filter === 'all' || filter === f;
 
-    const runTimedGet = async (path: string, timeoutMs = 1100): Promise<Json | null> => {
-      const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-      const onOuter = () => ctrl.abort();
-      signal?.addEventListener('abort', onOuter, { once: true });
-      try {
-        return await this.get(path, ctrl.signal);
-      } catch {
-        return null;
-      } finally {
-        clearTimeout(timer);
-        signal?.removeEventListener('abort', onOuter);
-      }
-    };
+    return this.searchCache.getOrLoad(
+      searchCacheKey,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const isFastSongQuery = filter === 'song' && tokens.length >= 2;
+        const wantSongsOrVideos = want('song') || want('video');
 
-    const execSearch = (async (): Promise<SearchResultBundle> => {
-      const isFastSongQuery = filter === 'song' && tokens.length >= 2;
-
-      // Compute alias & single-token punctuated artist variants BEFORE Wave 1 so everything fires in parallel
-      const normQueryLower = normalizeSearchStr(rawQ);
-      let aliasQuery: string | null = null;
-      if (normQueryLower.includes('cruzzi')) {
-        aliasQuery = rawQ.replace(/cruzzi/gi, 'Cruz Cafuné');
-      } else if (normQueryLower.includes('cruz cafune')) {
-        aliasQuery = rawQ.replace(/cruz\s*cafun[eé]/gi, 'Cruzzi');
-      }
-      const hasAlias = Boolean(aliasQuery && aliasQuery.trim().toLowerCase() !== rawQ.toLowerCase());
-      const aq = hasAlias ? encodeURIComponent(aliasQuery!.trim()) : '';
-
-      const dotVariants: string[] = [];
-      if (tokens.length === 1 && tokens[0] && tokens[0].length >= 4 && (want('artist') || want('song'))) {
-        const tok = tokens[0];
-        if (!tok.startsWith('d')) {
-          dotVariants.push(`D.${rawQ}`);
-        } else if (tok.length >= 5) {
-          dotVariants.push(`d.${rawQ.slice(1)}`);
+        // Compute alias, punctuated artist variants & structured multi-token queries BEFORE Wave 1
+        // so every independent upstream call fires in one parallel wave with tight timeouts.
+        const normQueryLower = normalizeSearchStr(rawQ);
+        let aliasQuery: string | null = null;
+        if (normQueryLower.includes('cruzzi')) {
+          aliasQuery = rawQ.replace(/cruzzi/gi, 'Cruz Cafuné');
+        } else if (normQueryLower.includes('cruz cafune')) {
+          aliasQuery = rawQ.replace(/cruz\s*cafun[eé]/gi, 'Cruzzi');
         }
-      }
+        const hasAlias = Boolean(aliasQuery && aliasQuery.trim().toLowerCase() !== rawQ.toLowerCase());
+        const aq = hasAlias ? encodeURIComponent(aliasQuery!.trim()) : '';
 
-      const rawArtistRows: Json[] = [];
-      const extraDotArtists: Json[] = [];
-      const extraArtistTracks: Json[] = [];
-      const aliasAlbums: Json[] = [];
-
-      const [songs, artists, albums, playlists] = await Promise.all([
-        want('song') || want('video')
-          ? runTimedGet(`/search?q=${q}&limit=${isFastSongQuery ? 12 : 25}`, isFastSongQuery ? 1100 : 1250)
-          : Promise.resolve(null),
-        want('artist')
-          ? runTimedGet(`/search/artist?q=${q}&limit=25`, 1250)
-          : Promise.resolve(null),
-        want('album') || (!isFastSongQuery && (want('song') || want('video')) && tokens.length >= 2)
-          ? runTimedGet(`/search/album?q=${q}&limit=10`, 950)
-          : Promise.resolve(null),
-        want('playlist')
-          ? runTimedGet(`/search/playlist?q=${q}&limit=8`, 950)
-          : Promise.resolve(null),
-        // Companion alias queries in parallel inside Wave 1
-        ...(hasAlias
-          ? [
-              want('song') || want('video')
-                ? runTimedGet(`/search?q=${aq}&limit=12`, 550).then((res) => {
-                    for (const t of res?.data ?? []) extraArtistTracks.push(t);
-                    return null;
-                  })
-                : Promise.resolve(null),
-              want('artist')
-                ? runTimedGet(`/search/artist?q=${aq}&limit=8`, 550).then((res) => {
-                    for (const row of res?.data ?? []) extraDotArtists.push(row);
-                    return null;
-                  })
-                : Promise.resolve(null),
-              want('album')
-                ? runTimedGet(`/search/album?q=${aq}&limit=8`, 550).then((res) => {
-                    for (const al of res?.data ?? []) aliasAlbums.push(al);
-                    return null;
-                  })
-                : Promise.resolve(null),
-            ]
-          : []),
-        // Punctuated artist variants in parallel inside Wave 1
-        ...dotVariants.map((variant) =>
-          runTimedGet(`/search/artist?q=${encodeURIComponent(variant)}&limit=6`, 450).then((res) => {
-            for (const row of res?.data ?? []) extraDotArtists.push(row);
-            return null;
-          })
-        ),
-      ]);
-
-      for (const row of artists?.data ?? []) rawArtistRows.push(row);
-
-      const artistByCanonicalId = new Map<string, Json>();
-      const combinedRawArtists: Json[] = [];
-      for (const row of [...rawArtistRows, ...extraDotArtists]) {
-        const rawIdStr = row?.id ? String(row.id) : '';
-        if (!rawIdStr) continue;
-        const canonIdStr = CANONICAL_ARTIST_ID_REDIRECTS[rawIdStr] ?? rawIdStr;
-        const existing = artistByCanonicalId.get(canonIdStr);
-        if (!existing) {
-          const clone = { ...row };
-          artistByCanonicalId.set(canonIdStr, clone);
-          combinedRawArtists.push(clone);
-        } else {
-          existing.nb_fan = (Number(existing.nb_fan) || 0) + (Number(row.nb_fan) || 0);
-          if (String(row.id) === canonIdStr) {
-            existing.id = row.id;
-            existing.name = row.name;
-            if (row.picture_xl) existing.picture_xl = row.picture_xl;
-            if (row.picture_big) existing.picture_big = row.picture_big;
-            if (row.picture_medium) existing.picture_medium = row.picture_medium;
+        const dotVariants: string[] = [];
+        if (tokens.length === 1 && tokens[0] && tokens[0].length >= 4 && (want('artist') || want('song'))) {
+          const tok = tokens[0];
+          if (!tok.startsWith('d')) {
+            dotVariants.push(`D.${rawQ}`);
+          } else if (tok.length >= 5) {
+            dotVariants.push(`d.${rawQ.slice(1)}`);
           }
         }
-      }
 
-      const albumListRaw: Json[] = [...(albums?.data ?? []), ...aliasAlbums];
-      const primaryRawSongs: Json[] = songs?.data ?? [];
-      const bestPrimaryScore = primaryRawSongs.reduce((best, raw) => {
-        const s = scoreTrackForQuery(this.mapTrack(raw), rawQ);
-        return s > best ? s : best;
-      }, 0);
+        const rawArtistRows: Json[] = [];
+        const extraDotArtists: Json[] = [];
+        const extraArtistTracks: Json[] = [];
+        const aliasAlbums: Json[] = [];
+        const structuredTracks: Array<Json | null> = [];
 
-      const dotMatchedArtists =
-        want('song') || want('video')
-          ? extraDotArtists
-              .filter((raw) => scoreArtistForQuery(this.mapArtist(raw), rawQ) >= 120)
-              .slice(0, 2)
-          : [];
+        const shouldFireStructuredWave1 = wantSongsOrVideos && tokens.length >= 2;
+        const first = shouldFireStructuredWave1 ? tokens[0]! : '';
+        const rest = shouldFireStructuredWave1 ? tokens.slice(1).join(' ') : '';
+        const last = shouldFireStructuredWave1 ? tokens[tokens.length - 1]! : '';
+        const head = shouldFireStructuredWave1 ? tokens.slice(0, -1).join(' ') : '';
 
-      const structuredTracks: Array<Json | null> = [];
-      const candidateAlbumTracks: Json[] = [];
+        const [songs, artists, albums, playlists] = await Promise.all([
+          wantSongsOrVideos
+            ? this.runTimedGet(`/search?q=${q}&limit=${isFastSongQuery ? 12 : 25}`, isFastSongQuery ? 1050 : 1200, reqSig)
+            : Promise.resolve(null),
+          want('artist')
+            ? this.runTimedGet(`/search/artist?q=${q}&limit=25`, 1200, reqSig)
+            : Promise.resolve(null),
+          want('album') || (!isFastSongQuery && wantSongsOrVideos && tokens.length >= 2)
+            ? this.runTimedGet(`/search/album?q=${q}&limit=10`, 950, reqSig)
+            : Promise.resolve(null),
+          want('playlist')
+            ? this.runTimedGet(`/search/playlist?q=${q}&limit=8`, 900, reqSig)
+            : Promise.resolve(null),
+          // Structured artist+track queries fired in parallel inside Wave 1 (eliminates Wave 2 waterfall)
+          ...(shouldFireStructuredWave1
+            ? [
+                this.runTimedGet(
+                  `/search/track?q=${encodeURIComponent(`artist:"${first}" track:"${rest}"`)}&limit=8`,
+                  850,
+                  reqSig
+                ).then((res) => {
+                  if (res) structuredTracks.push(res);
+                  return null;
+                }),
+                this.runTimedGet(
+                  `/search/track?q=${encodeURIComponent(`artist:"${last}" track:"${head}"`)}&limit=8`,
+                  850,
+                  reqSig
+                ).then((res) => {
+                  if (res) structuredTracks.push(res);
+                  return null;
+                }),
+              ]
+            : []),
+          // Companion alias queries in parallel inside Wave 1
+          ...(hasAlias
+            ? [
+                wantSongsOrVideos
+                  ? this.runTimedGet(`/search?q=${aq}&limit=12`, 650, reqSig).then((res) => {
+                      for (const t of res?.data ?? []) extraArtistTracks.push(t);
+                      return null;
+                    })
+                  : Promise.resolve(null),
+                want('artist')
+                  ? this.runTimedGet(`/search/artist?q=${aq}&limit=8`, 650, reqSig).then((res) => {
+                      for (const row of res?.data ?? []) extraDotArtists.push(row);
+                      return null;
+                    })
+                  : Promise.resolve(null),
+                want('album')
+                  ? this.runTimedGet(`/search/album?q=${aq}&limit=8`, 650, reqSig).then((res) => {
+                      for (const al of res?.data ?? []) aliasAlbums.push(al);
+                      return null;
+                    })
+                  : Promise.resolve(null),
+              ]
+            : []),
+          // Punctuated artist variants in parallel inside Wave 1
+          ...dotVariants.map((variant) =>
+            this.runTimedGet(`/search/artist?q=${encodeURIComponent(variant)}&limit=6`, 550, reqSig).then((res) => {
+              for (const row of res?.data ?? []) extraDotArtists.push(row);
+              return null;
+            })
+          ),
+        ]);
 
-      const needSplitExpansion =
-        (want('song') || want('video')) && tokens.length >= 2 && bestPrimaryScore < 165;
+        for (const row of artists?.data ?? []) rawArtistRows.push(row);
 
-      // Single fast parallel Wave 2 (only when needed) — no slow track enrichment waterfall!
-      if (dotMatchedArtists.length > 0 || needSplitExpansion) {
-        const wave2Calls: Array<Promise<void>> = dotMatchedArtists.map((ar) =>
-          runTimedGet(`/artist/${encodeURIComponent(String(ar.id))}/top?limit=5`, 400).then((res) => {
-            for (const t of res?.data ?? []) extraArtistTracks.push(t);
-          })
-        );
-
-        if (needSplitExpansion) {
-          const first = tokens[0]!;
-          const rest = tokens.slice(1).join(' ');
-          const last = tokens[tokens.length - 1]!;
-          const head = tokens.slice(0, -1).join(' ');
-          const matchingAlbums = albumListRaw
-            .map((al) => ({
-              al,
-              score: scoreAlbumForQuery(this.mapAlbum(al), rawQ),
-            }))
-            .filter((entry) => entry.score >= 60)
-            .sort((a, b) => b.score - a.score)
-            .slice(0, 2);
-
-          wave2Calls.push(
-            runTimedGet(`/search/track?q=${encodeURIComponent(`artist:"${first}" track:"${rest}"`)}&limit=8`, 480).then((res) => {
-              if (res) structuredTracks.push(res);
-            }),
-            runTimedGet(`/search/track?q=${encodeURIComponent(`artist:"${last}" track:"${head}"`)}&limit=8`, 480).then((res) => {
-              if (res) structuredTracks.push(res);
-            }),
-            ...matchingAlbums.map(({ al }) =>
-              runTimedGet(`/album/${encodeURIComponent(String(al.id))}/tracks?limit=20`, 480).then((res) => {
-                const list = (res?.data ?? []).map((t: Json) => ({
-                  ...t,
-                  artist: t.artist ?? al.artist,
-                  album: t.album ?? al,
-                }));
-                candidateAlbumTracks.push(...list);
-              })
-            )
-          );
-        }
-
-        await Promise.all(wave2Calls);
-      }
-
-      const mergedRaw: Json[] = [];
-      const seenRawIds = new Set<string>();
-      const pushRawUnique = (list: Json[]) => {
-        for (const item of list) {
-          if (!item || !item.id) continue;
-          const idStr = String(item.id);
-          if (seenRawIds.has(idStr)) continue;
-          seenRawIds.add(idStr);
-          mergedRaw.push(item);
-        }
-      };
-
-      for (const sRes of structuredTracks) {
-        pushRawUnique(sRes?.data ?? []);
-      }
-      pushRawUnique(candidateAlbumTracks);
-      pushRawUnique(extraArtistTracks);
-      pushRawUnique(primaryRawSongs);
-
-      // Direct zero-latency mapping in search (featured artists already extracted via parseFeaturedArtistsFromTitle)
-      const songList = mergedRaw
-        .map((raw: Json, idx: number) => {
-          const track = this.mapTrack(raw);
-          return { track, idx, score: scoreTrackForQuery(track, rawQ) };
-        })
-        .sort((a, b) => b.score - a.score || a.idx - b.idx)
-        .map((x) => x.track);
-
-      const artistRanked = combinedRawArtists
-        .map((raw: Json, idx: number) => {
-          const artist = this.mapArtist(raw);
-          const fans = Number(raw.nb_fan) || 0;
-          const fanBoost = Math.log10(Math.max(1, fans) + 1) * 8;
-          return {
-            artist,
-            fans,
-            idx,
-            score: scoreArtistForQuery(artist, rawQ) + fanBoost,
-          };
-        })
-        .sort((a: { score: number; idx: number }, b: { score: number; idx: number }) => b.score - a.score || a.idx - b.idx);
-      const artistList = artistRanked.map((x: { artist: ArtistSummary }) => x.artist);
-
-      // Promote shared joint-album collaborators discovered in search tracks onto album summaries
-      const albumExtraArtists = new Map<string, Map<string, { ref: { id?: string; name: string }; count: number }>>();
-      for (const song of songList) {
-        const aid = song.album?.id;
-        if (!aid || song.artists.length < 2) continue;
-        let arMap = albumExtraArtists.get(aid);
-        if (!arMap) {
-          arMap = new Map();
-          albumExtraArtists.set(aid, arMap);
-        }
-        for (const a of song.artists) {
-          const norm = normalizeSearchStr(a.name);
-          if (!norm) continue;
-          const prev = arMap.get(norm);
-          arMap.set(norm, { ref: prev?.ref ?? a, count: (prev?.count ?? 0) + 1 });
-        }
-      }
-
-      const albumList = (want('album') ? albumListRaw : [])
-        .map((a: Json) => {
-          const mapped = this.mapAlbum(a);
-          const extras = albumExtraArtists.get(mapped.id);
-          if (!extras) return mapped;
-          const have = new Set(mapped.artists.map((x) => normalizeSearchStr(x.name)));
-          const promoted = [...mapped.artists];
-          for (const [norm, entry] of extras.entries()) {
-            if (entry.count >= 2 && !have.has(norm)) {
-              have.add(norm);
-              promoted.push(entry.ref);
+        const artistByCanonicalId = new Map<string, Json>();
+        const combinedRawArtists: Json[] = [];
+        for (const row of [...rawArtistRows, ...extraDotArtists]) {
+          const rawIdStr = row?.id ? String(row.id) : '';
+          if (!rawIdStr) continue;
+          const canonIdStr = CANONICAL_ARTIST_ID_REDIRECTS[rawIdStr] ?? rawIdStr;
+          const existing = artistByCanonicalId.get(canonIdStr);
+          if (!existing) {
+            const clone = { ...row };
+            artistByCanonicalId.set(canonIdStr, clone);
+            combinedRawArtists.push(clone);
+          } else {
+            existing.nb_fan = (Number(existing.nb_fan) || 0) + (Number(row.nb_fan) || 0);
+            if (String(row.id) === canonIdStr) {
+              existing.id = row.id;
+              existing.name = row.name;
+              if (row.picture_xl) existing.picture_xl = row.picture_xl;
+              if (row.picture_big) existing.picture_big = row.picture_big;
+              if (row.picture_medium) existing.picture_medium = row.picture_medium;
             }
           }
-          return promoted.length > mapped.artists.length ? { ...mapped, artists: promoted } : mapped;
-        })
-        .map((album: AlbumSummary, idx: number) => ({
-          album,
-          idx,
-          score: scoreAlbumForQuery(album, rawQ),
-        }))
-        .sort((a: { score: number; idx: number }, b: { score: number; idx: number }) => b.score - a.score || a.idx - b.idx)
-        .map((x: { album: AlbumSummary }) => x.album);
+        }
 
-      const topSong = songList[0];
-      const topArtist = artistList[0];
-      const topArtistFans = artistRanked[0]?.fans ?? 0;
-      const topAlbum = albumList[0];
+        const albumListRaw: Json[] = [...(albums?.data ?? []), ...aliasAlbums];
+        const primaryRawSongs: Json[] = songs?.data ?? [];
+        const structuredRawSongs: Json[] = structuredTracks.flatMap((sRes) => sRes?.data ?? []);
+        const bestPrimaryScore = [...primaryRawSongs, ...structuredRawSongs].reduce((best, raw) => {
+          const s = scoreTrackForQuery(this.mapTrack(raw), rawQ);
+          return s > best ? s : best;
+        }, 0);
 
-      const normQ = normalizeSearchStr(rawQ);
-      const qTokens = tokenizeSearchStr(rawQ);
-      const topSongNormTitle = topSong ? normalizeSearchStr(topSong.title) : '';
-      const topSongTitleWords = new Set(topSong ? tokenizeSearchStr(topSong.title) : []);
-      const topSongTitleHits = qTokens.filter((t) => topSongTitleWords.has(t)).length;
-      const topSongIsTitleIntent = Boolean(
-        topSong &&
-          (topSongNormTitle === normQ ||
-            (normQ.length >= 3 && topSongNormTitle.startsWith(normQ)) ||
-            (qTokens.length >= 2 && topSongTitleHits >= 1) ||
-            (qTokens.length === 1 && topSongTitleHits === 1))
-      );
+        const dotMatchedArtists =
+          wantSongsOrVideos
+            ? extraDotArtists
+                .filter((raw) => scoreArtistForQuery(this.mapArtist(raw), rawQ) >= 120)
+                .slice(0, 2)
+            : [];
 
-      const rawSongScore = topSong ? scoreTrackForQuery(topSong, rawQ) : -1;
-      const songScore = topSong
-        ? topSongIsTitleIntent
-          ? rawSongScore
-          : Math.min(rawSongScore, 340)
-        : -1;
-      const rawArtistScore = topArtist ? scoreArtistForQuery(topArtist, rawQ) : -1;
-      const artistScore =
-        topSongNormTitle === normQ && topArtistFans < 500
-          ? Math.min(rawArtistScore, Math.max(0, songScore - 20))
-          : rawArtistScore;
-      const albumScore = topAlbum ? scoreAlbumForQuery(topAlbum, rawQ) : -1;
+        const candidateAlbumTracks: Json[] = [];
+        const needAlbumExpansion =
+          wantSongsOrVideos && tokens.length >= 2 && bestPrimaryScore < 165 && albumListRaw.length > 0;
 
-      let topResult: SearchResultBundle['topResult'];
-      if (artistScore >= songScore && artistScore >= albumScore && topArtist) {
-        topResult = { kind: 'artist', item: topArtist };
-      } else if (songScore >= albumScore && topSong) {
-        topResult = { kind: 'song', item: topSong };
-      } else if (topAlbum) {
-        topResult = { kind: 'album', item: topAlbum };
-      } else if (topSong) {
-        topResult = { kind: 'song', item: topSong };
-      } else if (topArtist) {
-        topResult = { kind: 'artist', item: topArtist };
+        // Dependent Wave 2 (only ID-dependent lookups when Wave 1 didn't already yield a strong track match)
+        if (dotMatchedArtists.length > 0 || needAlbumExpansion) {
+          const wave2Calls: Array<Promise<void>> = dotMatchedArtists.map((ar) =>
+            this.runTimedGet(`/artist/${encodeURIComponent(String(ar.id))}/top?limit=5`, 450, reqSig).then((res) => {
+              for (const t of res?.data ?? []) extraArtistTracks.push(t);
+            })
+          );
+
+          if (needAlbumExpansion) {
+            const matchingAlbums = albumListRaw
+              .map((al) => ({
+                al,
+                score: scoreAlbumForQuery(this.mapAlbum(al), rawQ),
+              }))
+              .filter((entry) => entry.score >= 60)
+              .sort((a, b) => b.score - a.score)
+              .slice(0, 2);
+
+            for (const { al } of matchingAlbums) {
+              wave2Calls.push(
+                this.runTimedGet(`/album/${encodeURIComponent(String(al.id))}/tracks?limit=20`, 550, reqSig).then(
+                  (res) => {
+                    const list = (res?.data ?? []).map((t: Json) => ({
+                      ...t,
+                      artist: t.artist ?? al.artist,
+                      album: t.album ?? al,
+                    }));
+                    candidateAlbumTracks.push(...list);
+                  }
+                )
+              );
+            }
+          }
+
+          if (wave2Calls.length > 0) {
+            await Promise.all(wave2Calls);
+          }
+        }
+
+        const mergedRaw: Json[] = [];
+        const seenRawIds = new Set<string>();
+        const pushRawUnique = (list: Json[]) => {
+          for (const item of list) {
+            if (!item || !item.id) continue;
+            const idStr = String(item.id);
+            if (seenRawIds.has(idStr)) continue;
+            seenRawIds.add(idStr);
+            mergedRaw.push(item);
+          }
+        };
+
+        pushRawUnique(structuredRawSongs);
+        pushRawUnique(candidateAlbumTracks);
+        pushRawUnique(extraArtistTracks);
+        pushRawUnique(primaryRawSongs);
+
+        // Direct zero-latency mapping in search (featured artists already extracted via parseFeaturedArtistsFromTitle)
+        const songList = mergedRaw
+          .map((raw: Json, idx: number) => {
+            const track = this.mapTrack(raw);
+            return { track, idx, score: scoreTrackForQuery(track, rawQ) };
+          })
+          .sort((a, b) => b.score - a.score || a.idx - b.idx)
+          .map((x) => x.track);
+
+        const artistRanked = combinedRawArtists
+          .map((raw: Json, idx: number) => {
+            const artist = this.mapArtist(raw);
+            const fans = Number(raw.nb_fan) || 0;
+            const fanBoost = Math.log10(Math.max(1, fans) + 1) * 8;
+            return {
+              artist,
+              fans,
+              idx,
+              score: scoreArtistForQuery(artist, rawQ) + fanBoost,
+            };
+          })
+          .sort(
+            (a: { score: number; idx: number }, b: { score: number; idx: number }) =>
+              b.score - a.score || a.idx - b.idx
+          );
+        const artistList = artistRanked.map((x: { artist: ArtistSummary }) => x.artist);
+
+        // Promote shared joint-album collaborators discovered in search tracks onto album summaries
+        const albumExtraArtists = new Map<string, Map<string, { ref: { id?: string; name: string }; count: number }>>();
+        for (const song of songList) {
+          const aid = song.album?.id;
+          if (!aid || song.artists.length < 2) continue;
+          let arMap = albumExtraArtists.get(aid);
+          if (!arMap) {
+            arMap = new Map();
+            albumExtraArtists.set(aid, arMap);
+          }
+          for (const a of song.artists) {
+            const norm = normalizeSearchStr(a.name);
+            if (!norm) continue;
+            const prev = arMap.get(norm);
+            arMap.set(norm, { ref: prev?.ref ?? a, count: (prev?.count ?? 0) + 1 });
+          }
+        }
+
+        const albumList = (want('album') ? albumListRaw : [])
+          .map((a: Json) => {
+            const mapped = this.mapAlbum(a);
+            const extras = albumExtraArtists.get(mapped.id);
+            if (!extras) return mapped;
+            const have = new Set(mapped.artists.map((x) => normalizeSearchStr(x.name)));
+            const promoted = [...mapped.artists];
+            for (const [norm, entry] of extras.entries()) {
+              if (entry.count >= 2 && !have.has(norm)) {
+                have.add(norm);
+                promoted.push(entry.ref);
+              }
+            }
+            return promoted.length > mapped.artists.length ? { ...mapped, artists: promoted } : mapped;
+          })
+          .map((album: AlbumSummary, idx: number) => ({
+            album,
+            idx,
+            score: scoreAlbumForQuery(album, rawQ),
+          }))
+          .sort(
+            (a: { score: number; idx: number }, b: { score: number; idx: number }) =>
+              b.score - a.score || a.idx - b.idx
+          )
+          .map((x: { album: AlbumSummary }) => x.album);
+
+        const topSong = songList[0];
+        const topArtist = artistList[0];
+        const topArtistFans = artistRanked[0]?.fans ?? 0;
+        const topAlbum = albumList[0];
+
+        const normQ = normalizeSearchStr(rawQ);
+        const qTokens = tokenizeSearchStr(rawQ);
+        const topSongNormTitle = topSong ? normalizeSearchStr(topSong.title) : '';
+        const topSongTitleWords = new Set(topSong ? tokenizeSearchStr(topSong.title) : []);
+        const topSongTitleHits = qTokens.filter((t) => topSongTitleWords.has(t)).length;
+        const topSongIsTitleIntent = Boolean(
+          topSong &&
+            (topSongNormTitle === normQ ||
+              (normQ.length >= 3 && topSongNormTitle.startsWith(normQ)) ||
+              (qTokens.length >= 2 && topSongTitleHits >= 1) ||
+              (qTokens.length === 1 && topSongTitleHits === 1))
+        );
+
+        const rawSongScore = topSong ? scoreTrackForQuery(topSong, rawQ) : -1;
+        const songScore = topSong
+          ? topSongIsTitleIntent
+            ? rawSongScore
+            : Math.min(rawSongScore, 340)
+          : -1;
+        const rawArtistScore = topArtist ? scoreArtistForQuery(topArtist, rawQ) : -1;
+        const artistScore =
+          topSongNormTitle === normQ && topArtistFans < 500
+            ? Math.min(rawArtistScore, Math.max(0, songScore - 20))
+            : rawArtistScore;
+        const albumScore = topAlbum ? scoreAlbumForQuery(topAlbum, rawQ) : -1;
+
+        let topResult: SearchResultBundle['topResult'];
+        if (artistScore >= songScore && artistScore >= albumScore && topArtist) {
+          topResult = { kind: 'artist', item: topArtist };
+        } else if (songScore >= albumScore && topSong) {
+          topResult = { kind: 'song', item: topSong };
+        } else if (topAlbum) {
+          topResult = { kind: 'album', item: topAlbum };
+        } else if (topSong) {
+          topResult = { kind: 'song', item: topSong };
+        } else if (topArtist) {
+          topResult = { kind: 'artist', item: topArtist };
+        }
+
+        return {
+          query,
+          topResult,
+          songs: songList,
+          videos: songList.slice(0, 4),
+          artists: artistList,
+          albums: albumList,
+          playlists: (playlists?.data ?? []).map((p: Json) => this.mapPlaylist(p)),
+        };
+      },
+      {
+        bypassInFlight: Boolean(signal),
+        cacheResult: (b) => b.songs.length > 0 || b.artists.length > 0 || b.albums.length > 0 || b.playlists.length > 0,
       }
-
-      const bundle: SearchResultBundle = {
-        query,
-        topResult,
-        songs: songList,
-        videos: songList.slice(0, 4),
-        artists: artistList,
-        albums: albumList,
-        playlists: (playlists?.data ?? []).map((p: Json) => this.mapPlaylist(p)),
-      };
-      this.searchCache.set(searchCacheKey, { at: Date.now(), bundle });
-      if (this.searchCache.size > 64) {
-        this.searchCache.delete(this.searchCache.keys().next().value as string);
-      }
-      return bundle;
-    })();
-
-    if (!signal) {
-      this.inFlightSearch.set(searchCacheKey, execSearch);
-    }
-    try {
-      return await execSearch;
-    } finally {
-      if (!signal && this.inFlightSearch.get(searchCacheKey) === execSearch) {
-        this.inFlightSearch.delete(searchCacheKey);
-      }
-    }
+    );
   }
 
   public async suggestions(input: string, signal?: AbortSignal): Promise<string[]> {
     const clean = input.trim();
     if (!clean) return [];
     const key = normalizeSearchStr(clean);
-    const cached = this.suggestionsCache.get(key);
-    if (cached && Date.now() - cached.at < 10 * 60_000) {
-      return cached.list;
-    }
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), 600);
-    const onOuter = () => ctrl.abort();
-    signal?.addEventListener('abort', onOuter, { once: true });
-    try {
-      const data = await this.get(`/search/autocomplete?q=${encodeURIComponent(clean)}&limit=6`, ctrl.signal);
-      const out = new Set<string>();
-      for (const a of data.artists?.data ?? []) out.add(a.name);
-      for (const t of data.tracks?.data ?? []) out.add(`${t.title_short ?? t.title} - ${t.artist?.name ?? ''}`.trim());
-      const list = [...out].slice(0, 8);
-      this.suggestionsCache.set(key, { at: Date.now(), list });
-      if (this.suggestionsCache.size > 64) {
-        this.suggestionsCache.delete(this.suggestionsCache.keys().next().value as string);
+    return this.suggestionsCache.getOrLoad(
+      key,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const linked = linkTimeoutSignal(reqSig, 600);
+        try {
+          const data = await this.get(
+            `/search/autocomplete?q=${encodeURIComponent(clean)}&limit=6`,
+            linked.signal,
+            600
+          );
+          const out = new Set<string>();
+          for (const a of data.artists?.data ?? []) out.add(a.name);
+          for (const t of data.tracks?.data ?? []) {
+            out.add(`${t.title_short ?? t.title} - ${t.artist?.name ?? ''}`.trim());
+          }
+          return [...out].slice(0, 8);
+        } catch {
+          return [];
+        } finally {
+          linked.cleanup();
+        }
+      },
+      {
+        bypassInFlight: Boolean(signal),
+        cacheResult: (list) => list.length > 0,
       }
-      return list;
-    } catch {
-      return [];
-    } finally {
-      clearTimeout(timer);
-      signal?.removeEventListener('abort', onOuter);
-    }
+    );
   }
 
   public async home(signal?: AbortSignal): Promise<HomeFeedResult> {
-    const [chartTracks, chartArtists, chartAlbums, chartPlaylists] = await Promise.all([
-      this.get('/chart/0/tracks?limit=30', signal),
-      this.get('/chart/0/artists?limit=12', signal),
-      this.get('/chart/0/albums?limit=12', signal),
-      this.get('/chart/0/playlists?limit=10', signal),
-    ]);
-    const rawChartTracks = chartTracks.data ?? [];
-    const enrichedChartTracks = await this.enrichTracks(
-      rawChartTracks,
-      rawChartTracks.map((t: Json) => this.mapTrack(t)),
-      10,
-      signal
+    return this.homeCache.getOrLoad(
+      'home',
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const [chartTracks, chartArtists, chartAlbums, chartPlaylists] = await Promise.all([
+          this.get('/chart/0/tracks?limit=30', reqSig, 1300),
+          this.get('/chart/0/artists?limit=12', reqSig, 1300),
+          this.get('/chart/0/albums?limit=12', reqSig, 1300),
+          this.get('/chart/0/playlists?limit=10', reqSig, 1300),
+        ]);
+        const rawChartTracks = chartTracks.data ?? [];
+        const initialTracks: Track[] = rawChartTracks.map((t: Json) => this.mapTrack(t));
+        const feed = {
+          moods: ['Para ti', 'Tendencias', 'Reggaeton', 'Pop', 'Hip-Hop', 'Electrónica'],
+          shelves: [
+            { title: 'Éxitos del momento', items: initialTracks },
+            { title: 'Artistas del momento', items: (chartArtists.data ?? []).map((a: Json) => this.mapArtist(a)) },
+            { title: 'Álbumes populares', items: (chartAlbums.data ?? []).map((a: Json) => this.mapAlbum(a)) },
+            { title: 'Listas para descubrir', items: (chartPlaylists.data ?? []).map((p: Json) => this.mapPlaylist(p)) },
+          ],
+        } as HomeFeedResult;
+        // Move slow per-track enrichment off critical path; refresh SWR cache lazily
+        if (rawChartTracks.length > 0 && !reqSig?.aborted) {
+          void this.enrichTracks(rawChartTracks, initialTracks, 10, undefined, 500, 6, 700)
+            .then((enriched) => {
+              this.homeCache.set('home', {
+                moods: feed.moods,
+                shelves: [
+                  { title: 'Éxitos del momento', items: enriched },
+                  ...feed.shelves.slice(1),
+                ],
+              } as HomeFeedResult);
+            })
+            .catch(() => {});
+        }
+        return feed;
+      },
+      { bypassInFlight: Boolean(signal) }
     );
-    return {
-      moods: ['Para ti', 'Tendencias', 'Reggaeton', 'Pop', 'Hip-Hop', 'Electrónica'],
-      shelves: [
-        { title: 'Éxitos del momento', items: enrichedChartTracks },
-        { title: 'Artistas del momento', items: (chartArtists.data ?? []).map((a: Json) => this.mapArtist(a)) },
-        { title: 'Álbumes populares', items: (chartAlbums.data ?? []).map((a: Json) => this.mapAlbum(a)) },
-        { title: 'Listas para descubrir', items: (chartPlaylists.data ?? []).map((p: Json) => this.mapPlaylist(p)) },
-      ],
-    } as HomeFeedResult;
+  }
+
+  public async explore(signal?: AbortSignal): Promise<HomeFeedResult> {
+    return this.exploreCache.getOrLoad(
+      'explore',
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const [latinoTracks, rapTracks, popTracks, chartArtists, chartAlbums, chartPlaylists] =
+          await Promise.all([
+            this.runTimedGet('/chart/197/tracks?limit=20', 1200, reqSig),
+            this.runTimedGet('/chart/116/tracks?limit=16', 1200, reqSig),
+            this.runTimedGet('/chart/132/tracks?limit=16', 1200, reqSig),
+            this.runTimedGet('/chart/0/artists?limit=16', 1200, reqSig),
+            this.runTimedGet('/chart/0/albums?limit=16', 1200, reqSig),
+            this.runTimedGet('/chart/0/playlists?limit=12', 1200, reqSig),
+          ]);
+        const seenIds = new Set<string>();
+        const trendingTracks: Track[] = [];
+        for (const raw of [
+          ...(latinoTracks?.data ?? []),
+          ...(rapTracks?.data ?? []),
+          ...(popTracks?.data ?? []),
+        ]) {
+          const mapped = this.mapTrack(raw);
+          if (seenIds.has(mapped.id)) continue;
+          seenIds.add(mapped.id);
+          trendingTracks.push(mapped);
+        }
+        return {
+          moods: ['Para ti', 'Tendencias', 'Latino', 'Hip-Hop', 'Pop', 'Electrónica'],
+          shelves: [
+            { title: 'Novedades y tendencias', items: trendingTracks.slice(0, 24) },
+            {
+              title: 'Artistas para descubrir',
+              items: (chartArtists?.data ?? []).map((a: Json) => this.mapArtist(a)),
+            },
+            {
+              title: 'Álbumes destacados',
+              items: (chartAlbums?.data ?? []).map((a: Json) => this.mapAlbum(a)),
+            },
+            {
+              title: 'Listas editoriales',
+              items: (chartPlaylists?.data ?? []).map((p: Json) => this.mapPlaylist(p)),
+            },
+          ],
+        } as HomeFeedResult;
+      },
+      { bypassInFlight: Boolean(signal) }
+    );
   }
 
   public async fetchSpotifyPortraitById(
@@ -1783,10 +2082,24 @@ export class DeezerCatalog {
   public async artistByName(name: string, signal?: AbortSignal): Promise<ArtistDetail> {
     const canon = canonicalizeArtistIdentity(undefined, name);
     const cleaned = (canon.name || name).trim();
-    const res = await this.get(`/search/artist?q=${encodeURIComponent(cleaned)}&limit=15`, signal);
+    const cacheKey = normalizeSearchStr(cleaned);
+    if (canon.id) {
+      return this.artist(canon.id, signal, canon.name);
+    }
+    const cachedId = this.artistNameIdCache.peek(cacheKey);
+    if (cachedId) {
+      if (cachedId.stale) {
+        this.artistNameIdCache.revalidate(cacheKey, async () => {
+          const r = await this.get(`/search/artist?q=${encodeURIComponent(cleaned)}&limit=10`, undefined, 1200);
+          const rows = (r.data ?? []) as Json[];
+          return rows[0]?.id ? String(rows[0].id) : cachedId.value;
+        });
+      }
+      return this.artist(cachedId.value, signal, canon.name);
+    }
+    const res = await this.get(`/search/artist?q=${encodeURIComponent(cleaned)}&limit=15`, signal, 1300);
     const list = (res.data ?? []) as Json[];
     if (list.length === 0) {
-      if (canon.id) return this.artist(canon.id, signal, canon.name);
       throw new Error(`Artista no encontrado: ${name}`);
     }
     const normTarget = normalizeSearchStr(cleaned);
@@ -1808,7 +2121,9 @@ export class DeezerCatalog {
           Math.log10(Math.max(1, Number(b.nb_fan) || 0) + 1) * 18;
         return sB - sA;
       })[0]!;
-    return this.artist(canon.id ?? String(best.id), signal, canon.name);
+    const resolvedId = String(best.id);
+    if (cacheKey) this.artistNameIdCache.set(cacheKey, resolvedId);
+    return this.artist(resolvedId, signal, canon.name);
   }
 
   private async fetchYtMusicArtistVisuals(
@@ -1835,26 +2150,22 @@ export class DeezerCatalog {
     const ytmPost = async (
       ep: 'search' | 'browse',
       bodyObj: Record<string, unknown>,
-      timeoutMs = 1700
+      timeoutMs = 950
     ) => {
-      const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-      const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-      const onOuterAbort = () => controller?.abort();
-      signal?.addEventListener('abort', onOuterAbort, { once: true });
+      const linked = linkTimeoutSignal(signal, timeoutMs);
       try {
         const res = await this.fetchFn(`https://music.youtube.com/youtubei/v1/${ep}?prettyPrint=false`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ context: { client: YTM_WEB_REMIX_CLIENT }, ...bodyObj }),
-          signal: controller?.signal ?? signal,
+          signal: linked.signal,
         });
         if (!res.ok) return null;
         return (await res.json()) as Json;
       } catch {
         return null;
       } finally {
-        if (timer) clearTimeout(timer);
-        signal?.removeEventListener('abort', onOuterAbort);
+        linked.cleanup();
       }
     };
 
@@ -1863,7 +2174,7 @@ export class DeezerCatalog {
       const searchJson = await ytmPost('search', {
         query: cleanName,
         params: 'EgWKAQIgAWoMEAMQBBAJEAoQBRAV',
-      }, 1150);
+      }, 850);
       if (!searchJson) return null;
 
       const items = collectObjectsByKey(searchJson, 'musicResponsiveListItemRenderer');
@@ -1923,7 +2234,7 @@ export class DeezerCatalog {
         return searchAvatarUrl ? { avatarUrl: searchAvatarUrl } : null;
       }
 
-      const browseJson = await ytmPost('browse', { browseId }, 1150);
+      const browseJson = await ytmPost('browse', { browseId }, 850);
       const header =
         browseJson?.header?.musicImmersiveHeaderRenderer ??
         browseJson?.header?.musicVisualHeaderRenderer ??
@@ -1975,11 +2286,11 @@ export class DeezerCatalog {
         if (moreId) moreBrowseIds.add(moreId);
       }
 
-      if (moreBrowseIds.size > 0 && Date.now() - ytmStartedAt < 1300) {
+      if (moreBrowseIds.size > 0 && Date.now() - ytmStartedAt < 950) {
         const moreResults = await Promise.allSettled(
           Array.from(moreBrowseIds)
             .slice(0, 2)
-            .map((mid) => ytmPost('browse', { browseId: mid }, 750))
+            .map((mid) => ytmPost('browse', { browseId: mid }, 550))
         );
         for (const r of moreResults) {
           if (r.status !== 'fulfilled' || !r.value) continue;
@@ -2019,642 +2330,601 @@ export class DeezerCatalog {
   }
 
   public async artist(id: string, signal?: AbortSignal, hintName?: string): Promise<ArtistDetail> {
-    const resolvedId = CANONICAL_ARTIST_ID_REDIRECTS[id] ?? id;
-    const cachedDetail = this.artistDetailCache.get(resolvedId);
-    if (cachedDetail && Date.now() - cachedDetail.at < 15 * 60_000) {
-      return cachedDetail.detail;
-    }
+    const cleanInputId = id.replace(/^(?:dz_art:|dz-art-|dz:)/, '').trim();
+    const resolvedId = CANONICAL_ARTIST_ID_REDIRECTS[cleanInputId] ?? cleanInputId;
 
-    if (!signal) {
-      const pending = this.inFlightArtist.get(resolvedId);
-      if (pending) return pending;
-    }
+    return this.artistDetailCache.getOrLoad(
+      resolvedId,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const artistPromise = this.get(`/artist/${encodeURIComponent(resolvedId)}`, reqSig, 1400);
+        const canonHint = hintName?.trim()
+          ? canonicalizeArtistIdentity(resolvedId, hintName.trim()).name
+          : resolvedId === '73148212'
+            ? 'Cruzzi'
+            : '';
+        const ytmVisualsPromise = canonHint
+          ? this.fetchYtMusicArtistVisuals(canonHint, reqSig).catch(() => null)
+          : artistPromise
+              .then((a) =>
+                a?.name
+                  ? this.fetchYtMusicArtistVisuals(
+                      canonicalizeArtistIdentity(resolvedId, String(a.name)).name,
+                      reqSig
+                    )
+                  : null
+              )
+              .catch(() => null);
 
-    const exec = (async (): Promise<ArtistDetail> => {
-      const artistPromise = this.get(`/artist/${encodeURIComponent(resolvedId)}`, signal);
-      const canonHint = hintName?.trim()
-        ? canonicalizeArtistIdentity(resolvedId, hintName.trim()).name
-        : resolvedId === '73148212'
-          ? 'Cruzzi'
-          : '';
-      const ytmVisualsPromise = canonHint
-        ? this.fetchYtMusicArtistVisuals(canonHint, signal).catch(() => null)
-        : artistPromise
-            .then((a) =>
-              a?.name
-                ? this.fetchYtMusicArtistVisuals(
-                    canonicalizeArtistIdentity(resolvedId, String(a.name)).name,
-                    signal
-                  )
-                : null
-            )
-            .catch(() => null);
-
-      const sourceIds = MERGED_CANONICAL_ARTIST_IDS[resolvedId] ?? [resolvedId];
-      const topTracksPromise = Promise.all(
-        sourceIds.map((sid) =>
-          this.get(`/artist/${encodeURIComponent(sid)}/top?limit=50`, signal)
-            .then((top) => (top?.data ?? []) as Json[])
-            .catch(() => [] as Json[])
-        )
-      ).then(async (rawLists) => {
-        const mergedRawTop: Json[] = [];
-        const seenTrackIds = new Set<string>();
-        const seenTitleArtist = new Set<string>();
-        for (const list of rawLists) {
-          for (const t of list) {
-            if (!t?.id) continue;
-            const mapped = this.mapTrack(t);
-            const sig = `${normalizeSearchStr(mapped.title)}::${normalizeSearchStr(mapped.artists[0]?.name ?? '')}`;
-            if (seenTrackIds.has(mapped.id) || (sig !== '::' && seenTitleArtist.has(sig))) {
-              continue;
+        const sourceIds = MERGED_CANONICAL_ARTIST_IDS[resolvedId] ?? [resolvedId];
+        const topTracksPromise = Promise.all(
+          sourceIds.map((sid) =>
+            this.get(`/artist/${encodeURIComponent(sid)}/top?limit=50`, reqSig, 1300)
+              .then((top) => (top?.data ?? []) as Json[])
+              .catch(() => [] as Json[])
+          )
+        ).then(async (rawLists) => {
+          const mergedRawTop: Json[] = [];
+          const seenTrackIds = new Set<string>();
+          const seenTitleArtist = new Set<string>();
+          for (const list of rawLists) {
+            for (const t of list) {
+              if (!t?.id) continue;
+              const mapped = this.mapTrack(t);
+              const sig = `${normalizeSearchStr(mapped.title)}::${normalizeSearchStr(mapped.artists[0]?.name ?? '')}`;
+              if (seenTrackIds.has(mapped.id) || (sig !== '::' && seenTitleArtist.has(sig))) {
+                continue;
+              }
+              seenTrackIds.add(mapped.id);
+              if (sig !== '::') seenTitleArtist.add(sig);
+              mergedRawTop.push(t);
+              if (mergedRawTop.length >= 50) break;
             }
-            seenTrackIds.add(mapped.id);
-            if (sig !== '::') seenTitleArtist.add(sig);
-            mergedRawTop.push(t);
             if (mergedRawTop.length >= 50) break;
           }
-          if (mergedRawTop.length >= 50) break;
-        }
-        return this.enrichTracks(
-          mergedRawTop,
-          mergedRawTop.map((t: Json) => this.mapTrack(t)),
-          6,
-          signal,
-          700
-        );
-      });
-
-      const albumsPromise = Promise.all(
-        sourceIds.map((sid) =>
-          this.get(`/artist/${encodeURIComponent(sid)}/albums?limit=60`, signal)
-            .then((res) => (Array.isArray(res?.data) ? (res.data as Json[]) : []))
-            .catch(() => [] as Json[])
-        )
-      ).then((lists) => lists.flat());
-
-      const lookupNamePromise: Promise<string> = canonHint
-        ? Promise.resolve(canonHint)
-        : artistPromise
-            .then((artObj) =>
-              artObj?.name
-                ? canonicalizeArtistIdentity(resolvedId, String(artObj.name)).name
-                : ''
-            )
-            .catch(() => '');
-
-      const rawAppearancesPromise = (async (): Promise<Track[]> => {
-        try {
-          const targetName = (await lookupNamePromise).trim();
-          if (!targetName) return [];
-          const searchQ = targetName === 'Cruzzi' ? 'Cruz Cafuné' : targetName;
-          const isCompilationOrJunkAppearance = (
-            albumTitle: string,
-            trackTitle: string,
-            collectionType?: string
-          ): boolean => {
-            if (collectionType && collectionType.toLowerCase() === 'compilation') return true;
-            const hay = `${albumTitle} ${trackTitle}`.toLowerCase();
-            return /\b(?:various artists|varios artistas|hits\s*20\d{2}|éxitos\s*20\d{2}|exitos\s*20\d{2}|top\s*(?:50|100|hits)|summer\s*hits|best\s*of|lo\s*mejor\s*de|karaoke|tribute|sped\s*up|slowed(?:\s*\+\s*reverb)?|8d\s*audio|dj\s*mix|megamix|soundtrack\s*collection)\b/i.test(
-              hay
-            );
-          };
-
-          const searchController = new AbortController();
-          const timer = setTimeout(() => searchController.abort(), 2400);
-          const onOuterAbort = () => searchController.abort();
-          signal?.addEventListener('abort', onOuterAbort, { once: true });
-
-          const itunesController = new AbortController();
-          const itunesTimer = setTimeout(() => itunesController.abort(), 2400);
-          const onOuterItunes = () => itunesController.abort();
-          signal?.addEventListener('abort', onOuterItunes, { once: true });
-
-          interface ItunesSongHit {
-            trackId: string;
-            trackName: string;
-            artistName: string;
-            collectionName: string;
-            collectionType?: string;
-            artworkUrl: string;
-            durationSec: number;
-            releaseDate: string;
-          }
-          const fetchItunesSongs = async (): Promise<ItunesSongHit[]> => {
-            try {
-              const itRes = await this.fetchFn(
-                `https://itunes.apple.com/search?term=${encodeURIComponent(searchQ)}&entity=song&country=ES&limit=80`,
-                { signal: itunesController.signal }
-              );
-              if (!itRes.ok) return [];
-              const itJson = (await itRes.json()) as { results?: Array<Record<string, any>> };
-              const maxAllowedIso = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
-              return (Array.isArray(itJson?.results) ? itJson.results : [])
-                .map((row): ItunesSongHit => {
-                  const art100 = String(row?.artworkUrl100 ?? row?.artworkUrl60 ?? '').trim();
-                  const artHigh = art100 ? art100.replace(/\/\d+x\d+bb\./, '/600x600bb.') : '';
-                  return {
-                    trackId: String(row?.trackId ?? '').trim(),
-                    trackName: String(row?.trackName ?? '').trim(),
-                    artistName: String(row?.artistName ?? '').trim(),
-                    collectionName: String(row?.collectionName ?? '').trim(),
-                    collectionType: typeof row?.collectionType === 'string' ? row.collectionType : undefined,
-                    artworkUrl: artHigh || art100,
-                    durationSec: Math.max(30, Math.round(Number(row?.trackTimeMillis ?? 180_000) / 1000)),
-                    releaseDate: String(row?.releaseDate ?? '').trim().slice(0, 10),
-                  };
-                })
-                .filter(
-                  (row) =>
-                    row.trackName.length > 0 &&
-                    row.artistName.length > 0 &&
-                    /^\d{4}-\d{2}-\d{2}$/.test(row.releaseDate) &&
-                    row.releaseDate <= maxAllowedIso &&
-                    !isCompilationOrJunkAppearance(row.collectionName, row.trackName, row.collectionType)
-                );
-            } catch {
-              return [];
-            } finally {
-              clearTimeout(itunesTimer);
-              signal?.removeEventListener('abort', onOuterItunes);
-            }
-          };
-
-          let rawHits: Json[] = [];
-          let itunesHits: ItunesSongHit[] = [];
-          try {
-            const [dzGeneralRes, dzArtistRes, itRes] = await Promise.all([
-              this.get(
-                `/search/track?q=${encodeURIComponent(searchQ)}&limit=40`,
-                searchController.signal
-              ).catch(() => null),
-              this.get(
-                `/search/track?q=${encodeURIComponent(`artist:"${searchQ}"`)}&limit=40`,
-                searchController.signal
-              ).catch(() => null),
-              fetchItunesSongs(),
-            ]);
-            const mergedRaw = [
-              ...(Array.isArray(dzGeneralRes?.data) ? (dzGeneralRes.data as Json[]) : []),
-              ...(Array.isArray(dzArtistRes?.data) ? (dzArtistRes.data as Json[]) : []),
-            ];
-            const seenDzIds = new Set<string>();
-            rawHits = mergedRaw.filter((item) => {
-              const idStr = String(item?.id ?? '');
-              if (!idStr || seenDzIds.has(idStr)) return false;
-              seenDzIds.add(idStr);
-              const alTitle = String(item?.album?.title ?? '');
-              const trTitle = String(item?.title ?? '');
-              return !isCompilationOrJunkAppearance(alTitle, trTitle);
-            });
-            itunesHits = itRes;
-          } finally {
-            clearTimeout(timer);
-            signal?.removeEventListener('abort', onOuterAbort);
-          }
-
-          const sourceIdSet = new Set(sourceIds);
-          const normTarget = normalizeSearchStr(targetName);
-          const matchesTargetArtist = (n: string): boolean => {
-            const kn = normalizeSearchStr(n);
-            if (!kn) return false;
-            if (kn === normTarget) return true;
-            if (
-              (normTarget === 'cruzzi' || normTarget === 'cruz cafune') &&
-              (kn === 'cruzzi' || kn === 'cruz cafune')
-            ) {
-              return true;
-            }
-            return false;
-          };
-
-          const stripTitleExtras = (title: string): string =>
-            normalizeSearchStr(
-              title
-                .replace(/\s*\((?:feat\.?|ft\.?|with|con)\b[^)]*\)/gi, '')
-                .replace(/\s*\[[^\]]*\]/g, '')
-            );
-
-          // Resolve ALL authentic non-compilation iTunes collabs sorted newest-first (no arbitrary 90-day cutoff)
-          const existingTitleSet = new Set(rawHits.map((t) => stripTitleExtras(String(t?.title ?? ''))));
-          const authenticItunesCollabs = itunesHits
-            .filter((it) => {
-              const normItArtists = normalizeSearchStr(it.artistName);
-              const titlePlusArtist = `${normItArtists} ${normalizeSearchStr(it.trackName)}`;
-              const involvesTarget =
-                titlePlusArtist.includes(normTarget) ||
-                ((normTarget === 'cruzzi' || normTarget === 'cruz cafune') &&
-                  (titlePlusArtist.includes('cruzzi') || titlePlusArtist.includes('cruz cafune')));
-              if (!involvesTarget) return false;
-              const firstArtist = it.artistName.split(/\s*(?:,|&|\bx\b)\s*/i)[0]?.trim() ?? '';
-              const isCollabOrGuest =
-                !matchesTargetArtist(firstArtist) ||
-                /\((?:feat\.?|ft\.?|with|con)\b/i.test(it.trackName) ||
-                /[,&]/.test(it.artistName);
-              return isCollabOrGuest;
-            })
-            .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
-
-          const recentItunesTitleSet = new Set(
-            authenticItunesCollabs.slice(0, 12).map((it) => stripTitleExtras(it.trackName)).filter(Boolean)
+          return this.enrichTracks(
+            mergedRawTop,
+            mergedRawTop.map((t: Json) => this.mapTrack(t)),
+            6,
+            reqSig,
+            450,
+            6,
+            500
           );
-
-          const missingRecentItunes = authenticItunesCollabs
-            .filter((it) => {
-              const stripped = stripTitleExtras(it.trackName);
-              return Boolean(stripped) && !existingTitleSet.has(stripped);
-            })
-            .slice(0, 8);
-
-          if (missingRecentItunes.length > 0) {
-            const extraRes = await Promise.allSettled(
-              missingRecentItunes.map(async (it) => {
-                const cleanTitle = it.trackName
-                  .replace(/\s*\((?:feat\.?|ft\.?|with|con)\b[^)]*\)/gi, '')
-                  .trim();
-                const firstArtist = it.artistName.split(/\s*(?:,|&|\bx\b)\s*/i)[0]?.trim() ?? '';
-                const subCtrl = new AbortController();
-                const subTimer = setTimeout(() => subCtrl.abort(), 1100);
-                const onOuterSub = () => subCtrl.abort();
-                signal?.addEventListener('abort', onOuterSub, { once: true });
-                try {
-                  const r = await this.get(
-                    `/search/track?q=${encodeURIComponent(`${firstArtist} ${cleanTitle}`)}&limit=3`,
-                    subCtrl.signal
-                  );
-                  return Array.isArray(r?.data) ? (r.data as Json[]) : [];
-                } catch {
-                  return [] as Json[];
-                } finally {
-                  clearTimeout(subTimer);
-                  signal?.removeEventListener('abort', onOuterSub);
-                }
-              })
-            );
-            const seenRawIds = new Set(rawHits.map((t) => String(t?.id ?? '')));
-            for (const er of extraRes) {
-              if (er.status !== 'fulfilled') continue;
-              for (const item of er.value) {
-                const alTitle = String(item?.album?.title ?? '');
-                const trTitle = String(item?.title ?? '');
-                if (
-                  item?.id &&
-                  !seenRawIds.has(String(item.id)) &&
-                  !isCompilationOrJunkAppearance(alTitle, trTitle)
-                ) {
-                  seenRawIds.add(String(item.id));
-                  rawHits.push(item);
-                }
-              }
-            }
-          }
-
-          const itunesDateByTitle = new Map<string, string>();
-          for (const it of authenticItunesCollabs) {
-            const key = stripTitleExtras(it.trackName);
-            if (!key) continue;
-            const prev = itunesDateByTitle.get(key);
-            if (!prev || it.releaseDate > prev) {
-              itunesDateByTitle.set(key, it.releaseDate);
-            }
-          }
-
-          const candidates = rawHits
-            .filter((t) => {
-              if (!t?.id) return false;
-              const mainId = String(t?.artist?.id ?? '');
-              const titleStr = String(t?.title ?? '');
-              const alTitle = String(t?.album?.title ?? '');
-              if (isCompilationOrJunkAppearance(alTitle, titleStr)) return false;
-              return (
-                !sourceIdSet.has(mainId) ||
-                /\((?:feat\.?|ft\.?|with|con)\b/i.test(titleStr)
-              );
-            })
-            .sort((x, y) => {
-              const tx = stripTitleExtras(String(x?.title ?? ''));
-              const ty = stripTitleExtras(String(y?.title ?? ''));
-              const itX = itunesDateByTitle.get(tx) ?? '';
-              const itY = itunesDateByTitle.get(ty) ?? '';
-              if (itX || itY) {
-                if (itX && !itY) return -1;
-                if (itY && !itX) return 1;
-                const dCmp = itY.localeCompare(itX);
-                if (dCmp !== 0) return dCmp;
-              }
-              const matchX = recentItunesTitleSet.has(tx) ? 1 : 0;
-              const matchY = recentItunesTitleSet.has(ty) ? 1 : 0;
-              if (matchX !== matchY) return matchY - matchX;
-              return Number(y?.id ?? 0) - Number(x?.id ?? 0);
-            })
-            .slice(0, 12);
-
-          const enriched = candidates.length
-            ? await this.enrichTracks(
-                candidates,
-                candidates.map((t) => this.mapTrack(t)),
-                10,
-                signal,
-                1100
-              )
-            : [];
-
-          const seenKey = new Set<string>();
-          const kept: Track[] = [];
-          for (const tr of enriched) {
-            if (isCompilationOrJunkAppearance(tr.album?.name ?? '', tr.title)) continue;
-            const involvesArtist = tr.artists.some(
-              (ar) => (ar.id && sourceIdSet.has(ar.id)) || matchesTargetArtist(ar.name)
-            );
-            if (!involvesArtist) continue;
-            const isGuestOrCollab =
-              tr.artists.length > 1 ||
-              !matchesTargetArtist(tr.artists[0]?.name ?? '');
-            if (!isGuestOrCollab) continue;
-            const dedupKey = `${stripTitleExtras(tr.title)}::${normalizeSearchStr(tr.artists[0]?.name ?? '')}`;
-            if (seenKey.has(dedupKey)) continue;
-            seenKey.add(dedupKey);
-
-            const itDate = itunesDateByTitle.get(stripTitleExtras(tr.title));
-            const upgradedTrack: Track =
-              itDate && (!tr.releaseDate || itDate > tr.releaseDate)
-                ? {
-                    ...tr,
-                    releaseDate: itDate,
-                    releaseYear: Number(itDate.slice(0, 4)),
-                  }
-                : tr;
-            kept.push(upgradedTrack);
-          }
-
-          // Synthesize fallback tracks for newest verified iTunes collaborations missing from Deezer
-          const keptStrippedTitles = new Set(kept.map((t) => stripTitleExtras(t.title)));
-          for (const it of authenticItunesCollabs.slice(0, 5)) {
-            const stripped = stripTitleExtras(it.trackName);
-            if (!stripped || keptStrippedTitles.has(stripped)) continue;
-            keptStrippedTitles.add(stripped);
-            const parsedArtists = it.artistName
-              .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)
-              .map((n) => n.trim())
-              .filter(Boolean)
-              .map((name) => ({ name }));
-            kept.push({
-              id: it.trackId ? `it_${it.trackId}` : `it_${Date.parse(it.releaseDate)}_${kept.length}`,
-              title: it.trackName,
-              artists: parsedArtists.length ? parsedArtists : [{ name: it.artistName }],
-              album: it.collectionName
-                ? { id: it.trackId ? `it_alb_${it.trackId}` : 'it_alb_0', name: it.collectionName }
-                : undefined,
-              durationSec: it.durationSec || 180,
-              thumbnailUrl: it.artworkUrl,
-              thumbnailHighUrl: it.artworkUrl,
-              source: 'youtube',
-              releaseDate: it.releaseDate,
-              releaseYear: Number(it.releaseDate.slice(0, 4)),
-            });
-          }
-
-          kept.sort((x, y) => {
-            const xExact = Boolean(x.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(x.releaseDate));
-            const yExact = Boolean(y.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(y.releaseDate));
-            if (xExact !== yExact) return xExact ? -1 : 1;
-            const dx = x.releaseDate ?? `${x.releaseYear ?? 0}-01-01`;
-            const dy = y.releaseDate ?? `${y.releaseYear ?? 0}-01-01`;
-            const cmp = dy.localeCompare(dx);
-            if (cmp !== 0) return cmp;
-            const nx = Number.parseInt(x.id.replace(/\D/g, ''), 10) || 0;
-            const ny = Number.parseInt(y.id.replace(/\D/g, ''), 10) || 0;
-            return ny - nx;
-          });
-          return kept;
-        } catch {
-          return [];
-        }
-      })();
-
-      const appearancesPromise = Promise.race([
-        rawAppearancesPromise,
-        new Promise<Track[]>((resolve) => setTimeout(() => resolve([]), 3800)),
-      ]);
-
-      const [a, topSongs, mergedRawReleases, related, ytmVisuals, appearances] =
-        await Promise.all([
-          artistPromise,
-          topTracksPromise,
-          albumsPromise,
-          this.get(`/artist/${encodeURIComponent(resolvedId)}/related?limit=10`, signal),
-          ytmVisualsPromise,
-          appearancesPromise,
-        ]);
-
-      const baseArtist = this.mapArtist(a);
-      const artist: ArtistSummary = {
-        ...baseArtist,
-        thumbnailUrl:
-          sanitizeArtistImageUrl(ytmVisuals?.avatarUrl) ||
-          baseArtist.thumbnailUrl,
-        subscribersText: ytmVisuals?.listenersText || baseArtist.subscribersText,
-      };
-
-      const rawReleases = mergedRawReleases;
-      const ytmAlbumSet = new Set(ytmVisuals?.ytmAlbumTitles ?? []);
-      const ytmSingleSet = new Set(ytmVisuals?.ytmSingleOrEpTitles ?? []);
-      const ytmAllSet = new Set<string>([...ytmAlbumSet, ...ytmSingleSet]);
-      const hasYtmCatalog = ytmAllSet.size >= 2;
-      const artistFans = Number(a?.nb_fan ?? 0);
-
-      const matchesYtmCatalog = (normTitle: string, set: Set<string>): boolean => {
-        if (!normTitle) return false;
-        if (set.has(normTitle)) return true;
-        if (normTitle.length < 4) return false;
-        for (const entry of set) {
-          if (entry.length >= 4 && (entry.startsWith(normTitle) || normTitle.startsWith(entry))) {
-            return true;
-          }
-        }
-        return false;
-      };
-
-      // Filter out homonym / fake AI spam releases uploaded to shared artist IDs on Deezer
-      // and deduplicate identical normalized titles (keeping highest fan count / newest release).
-      const keptByTitle = new Map<string, Json>();
-      const recentCutoffMs = Date.now() - 45 * 86_400_000;
-      for (const al of rawReleases) {
-        const recType = String(al?.record_type ?? '').toLowerCase();
-        if (recType === 'compile') continue;
-        const normTitle = normalizeReleaseTitle(String(al?.title ?? ''));
-        if (!normTitle) continue;
-        const fans = Number(al?.fans ?? 0);
-        const relDateStr = typeof al?.release_date === 'string' ? al.release_date.trim().slice(0, 10) : '';
-        const relMs = /^\d{4}-\d{2}-\d{2}$/.test(relDateStr) ? Date.parse(`${relDateStr}T00:00:00Z`) : 0;
-        const isRecentRelease = relMs > recentCutoffMs;
-
-        if (hasYtmCatalog) {
-          const matchedYtm = matchesYtmCatalog(normTitle, ytmAllSet);
-          if (!matchedYtm) {
-            if (isRecentRelease) {
-              if (artistFans >= 1500 && fans === 0) continue;
-            } else if (ytmVisuals?.ytmHasFullDiscography) {
-              if (fans < 150) continue;
-            } else if (artistFans >= 1500 && fans < 25) {
-              continue;
-            }
-          }
-        }
-
-        const prev = keptByTitle.get(normTitle);
-        if (!prev) {
-          keptByTitle.set(normTitle, al);
-        } else {
-          const prevFans = Number(prev?.fans ?? 0);
-          const prevDate = String(prev?.release_date ?? '');
-          const nextDate = String(al?.release_date ?? '');
-          if (fans > prevFans || (fans === prevFans && nextDate.localeCompare(prevDate) > 0)) {
-            keptByTitle.set(normTitle, al);
-          }
-        }
-      }
-
-      const filteredReleases = Array.from(keptByTitle.values());
-      const sortNewestFirst = (list: Json[]) =>
-        [...list].sort((x, y) => {
-          const dx = String(x.release_date ?? '');
-          const dy = String(y.release_date ?? '');
-          return dy.localeCompare(dx);
         });
 
-      const isAlbumRelease = (al: Json): boolean => {
-        const normTitle = normalizeReleaseTitle(String(al?.title ?? ''));
-        const recType = String(al?.record_type ?? '').toLowerCase();
-        if (hasYtmCatalog) {
-          if (matchesYtmCatalog(normTitle, ytmAlbumSet)) return true;
-          if (matchesYtmCatalog(normTitle, ytmSingleSet)) return false;
+        const albumsPromise = Promise.all(
+          sourceIds.map((sid) =>
+            this.get(`/artist/${encodeURIComponent(sid)}/albums?limit=60`, reqSig, 1400)
+              .then((res) => (Array.isArray(res?.data) ? (res.data as Json[]) : []))
+              .catch(() => [] as Json[])
+          )
+        ).then((lists) => lists.flat());
+
+        const lookupNamePromise: Promise<string> = canonHint
+          ? Promise.resolve(canonHint)
+          : artistPromise
+              .then((artObj) =>
+                artObj?.name
+                  ? canonicalizeArtistIdentity(resolvedId, String(artObj.name)).name
+                  : ''
+              )
+              .catch(() => '');
+
+        const rawAppearancesPromise = (async (): Promise<Track[]> => {
+          try {
+            const targetName = (await lookupNamePromise).trim();
+            if (!targetName) return [];
+            const searchQ = targetName === 'Cruzzi' ? 'Cruz Cafuné' : targetName;
+            const isCompilationOrJunkAppearance = (
+              albumTitle: string,
+              trackTitle: string,
+              collectionType?: string
+            ): boolean => {
+              if (collectionType && collectionType.toLowerCase() === 'compilation') return true;
+              const hay = `${albumTitle} ${trackTitle}`.toLowerCase();
+              return /\b(?:various artists|varios artistas|hits\s*20\d{2}|éxitos\s*20\d{2}|exitos\s*20\d{2}|top\s*(?:50|100|hits)|summer\s*hits|best\s*of|lo\s*mejor\s*de|karaoke|tribute|sped\s*up|slowed(?:\s*\+\s*reverb)?|8d\s*audio|dj\s*mix|megamix|soundtrack\s*collection)\b/i.test(
+                hay
+              );
+            };
+
+            const linkedSearch = linkTimeoutSignal(reqSig, 1150);
+            const linkedItunes = linkTimeoutSignal(reqSig, 1150);
+
+            interface ItunesSongHit {
+              trackId: string;
+              trackName: string;
+              artistName: string;
+              collectionName: string;
+              collectionType?: string;
+              artworkUrl: string;
+              durationSec: number;
+              releaseDate: string;
+            }
+            const fetchItunesSongs = async (): Promise<ItunesSongHit[]> => {
+              try {
+                const itRes = await this.fetchFn(
+                  `https://itunes.apple.com/search?term=${encodeURIComponent(searchQ)}&entity=song&country=ES&limit=80`,
+                  { signal: linkedItunes.signal }
+                );
+                if (!itRes.ok) return [];
+                const itJson = (await itRes.json()) as { results?: Array<Record<string, any>> };
+                const maxAllowedIso = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+                return (Array.isArray(itJson?.results) ? itJson.results : [])
+                  .map((row): ItunesSongHit => {
+                    const art100 = String(row?.artworkUrl100 ?? row?.artworkUrl60 ?? '').trim();
+                    const artHigh = art100 ? art100.replace(/\/\d+x\d+bb\./, '/600x600bb.') : '';
+                    return {
+                      trackId: String(row?.trackId ?? '').trim(),
+                      trackName: String(row?.trackName ?? '').trim(),
+                      artistName: String(row?.artistName ?? '').trim(),
+                      collectionName: String(row?.collectionName ?? '').trim(),
+                      collectionType: typeof row?.collectionType === 'string' ? row.collectionType : undefined,
+                      artworkUrl: artHigh || art100,
+                      durationSec: Math.max(30, Math.round(Number(row?.trackTimeMillis ?? 180_000) / 1000)),
+                      releaseDate: String(row?.releaseDate ?? '').trim().slice(0, 10),
+                    };
+                  })
+                  .filter(
+                    (row) =>
+                      row.trackName.length > 0 &&
+                      row.artistName.length > 0 &&
+                      /^\d{4}-\d{2}-\d{2}$/.test(row.releaseDate) &&
+                      row.releaseDate <= maxAllowedIso &&
+                      !isCompilationOrJunkAppearance(row.collectionName, row.trackName, row.collectionType)
+                  );
+              } catch {
+                return [];
+              } finally {
+                linkedItunes.cleanup();
+              }
+            };
+
+            let rawHits: Json[] = [];
+            let itunesHits: ItunesSongHit[] = [];
+            try {
+              const [dzGeneralRes, dzArtistRes, itRes] = await Promise.all([
+                this.get(
+                  `/search/track?q=${encodeURIComponent(searchQ)}&limit=40`,
+                  linkedSearch.signal,
+                  1150
+                ).catch(() => null),
+                this.get(
+                  `/search/track?q=${encodeURIComponent(`artist:"${searchQ}"`)}&limit=40`,
+                  linkedSearch.signal,
+                  1150
+                ).catch(() => null),
+                fetchItunesSongs(),
+              ]);
+              const mergedRaw = [
+                ...(Array.isArray(dzGeneralRes?.data) ? (dzGeneralRes.data as Json[]) : []),
+                ...(Array.isArray(dzArtistRes?.data) ? (dzArtistRes.data as Json[]) : []),
+              ];
+              const seenDzIds = new Set<string>();
+              rawHits = mergedRaw.filter((item) => {
+                const idStr = String(item?.id ?? '');
+                if (!idStr || seenDzIds.has(idStr)) return false;
+                seenDzIds.add(idStr);
+                const alTitle = String(item?.album?.title ?? '');
+                const trTitle = String(item?.title ?? '');
+                return !isCompilationOrJunkAppearance(alTitle, trTitle);
+              });
+              itunesHits = itRes;
+            } finally {
+              linkedSearch.cleanup();
+            }
+
+            const sourceIdSet = new Set(sourceIds);
+            const normTarget = normalizeSearchStr(targetName);
+            const matchesTargetArtist = (n: string): boolean => {
+              const kn = normalizeSearchStr(n);
+              if (!kn) return false;
+              if (kn === normTarget) return true;
+              if (
+                (normTarget === 'cruzzi' || normTarget === 'cruz cafune') &&
+                (kn === 'cruzzi' || kn === 'cruz cafune')
+              ) {
+                return true;
+              }
+              return false;
+            };
+
+            const stripTitleExtras = (title: string): string =>
+              normalizeSearchStr(
+                title
+                  .replace(/\s*\((?:feat\.?|ft\.?|with|con)\b[^)]*\)/gi, '')
+                  .replace(/\s*\[[^\]]*\]/g, '')
+              );
+
+            const existingTitleSet = new Set(rawHits.map((t) => stripTitleExtras(String(t?.title ?? ''))));
+            const authenticItunesCollabs = itunesHits
+              .filter((it) => {
+                const normItArtists = normalizeSearchStr(it.artistName);
+                const titlePlusArtist = `${normItArtists} ${normalizeSearchStr(it.trackName)}`;
+                const involvesTarget =
+                  titlePlusArtist.includes(normTarget) ||
+                  ((normTarget === 'cruzzi' || normTarget === 'cruz cafune') &&
+                    (titlePlusArtist.includes('cruzzi') || titlePlusArtist.includes('cruz cafune')));
+                if (!involvesTarget) return false;
+                const firstArtist = it.artistName.split(/\s*(?:,|&|\bx\b)\s*/i)[0]?.trim() ?? '';
+                const isCollabOrGuest =
+                  !matchesTargetArtist(firstArtist) ||
+                  /\((?:feat\.?|ft\.?|with|con)\b/i.test(it.trackName) ||
+                  /[,&]/.test(it.artistName);
+                return isCollabOrGuest;
+              })
+              .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate));
+
+            const recentItunesTitleSet = new Set(
+              authenticItunesCollabs.slice(0, 12).map((it) => stripTitleExtras(it.trackName)).filter(Boolean)
+            );
+
+            const missingRecentItunes = authenticItunesCollabs
+              .filter((it) => {
+                const stripped = stripTitleExtras(it.trackName);
+                return Boolean(stripped) && !existingTitleSet.has(stripped);
+              })
+              .slice(0, 8);
+
+            if (missingRecentItunes.length > 0) {
+              const extraRes = await Promise.allSettled(
+                missingRecentItunes.map(async (it) => {
+                  const cleanTitle = it.trackName
+                    .replace(/\s*\((?:feat\.?|ft\.?|with|con)\b[^)]*\)/gi, '')
+                    .trim();
+                  const firstArtist = it.artistName.split(/\s*(?:,|&|\bx\b)\s*/i)[0]?.trim() ?? '';
+                  const linkedSub = linkTimeoutSignal(reqSig, 700);
+                  try {
+                    const r = await this.get(
+                      `/search/track?q=${encodeURIComponent(`${firstArtist} ${cleanTitle}`)}&limit=3`,
+                      linkedSub.signal,
+                      700
+                    );
+                    return Array.isArray(r?.data) ? (r.data as Json[]) : [];
+                  } catch {
+                    return [] as Json[];
+                  } finally {
+                    linkedSub.cleanup();
+                  }
+                })
+              );
+              const seenRawIds = new Set(rawHits.map((t) => String(t?.id ?? '')));
+              for (const er of extraRes) {
+                if (er.status !== 'fulfilled') continue;
+                for (const item of er.value) {
+                  const alTitle = String(item?.album?.title ?? '');
+                  const trTitle = String(item?.title ?? '');
+                  if (
+                    item?.id &&
+                    !seenRawIds.has(String(item.id)) &&
+                    !isCompilationOrJunkAppearance(alTitle, trTitle)
+                  ) {
+                    seenRawIds.add(String(item.id));
+                    rawHits.push(item);
+                  }
+                }
+              }
+            }
+
+            const itunesDateByTitle = new Map<string, string>();
+            for (const it of authenticItunesCollabs) {
+              const key = stripTitleExtras(it.trackName);
+              if (!key) continue;
+              const prev = itunesDateByTitle.get(key);
+              if (!prev || it.releaseDate > prev) {
+                itunesDateByTitle.set(key, it.releaseDate);
+              }
+            }
+
+            const candidates = rawHits
+              .filter((t) => {
+                if (!t?.id) return false;
+                const mainId = String(t?.artist?.id ?? '');
+                const titleStr = String(t?.title ?? '');
+                const alTitle = String(t?.album?.title ?? '');
+                if (isCompilationOrJunkAppearance(alTitle, titleStr)) return false;
+                return (
+                  !sourceIdSet.has(mainId) ||
+                  /\((?:feat\.?|ft\.?|with|con)\b/i.test(titleStr)
+                );
+              })
+              .sort((x, y) => {
+                const tx = stripTitleExtras(String(x?.title ?? ''));
+                const ty = stripTitleExtras(String(y?.title ?? ''));
+                const itX = itunesDateByTitle.get(tx) ?? '';
+                const itY = itunesDateByTitle.get(ty) ?? '';
+                if (itX || itY) {
+                  if (itX && !itY) return -1;
+                  if (itY && !itX) return 1;
+                  const dCmp = itY.localeCompare(itX);
+                  if (dCmp !== 0) return dCmp;
+                }
+                const matchX = recentItunesTitleSet.has(tx) ? 1 : 0;
+                const matchY = recentItunesTitleSet.has(ty) ? 1 : 0;
+                if (matchX !== matchY) return matchY - matchX;
+                return Number(y?.id ?? 0) - Number(x?.id ?? 0);
+              })
+              .slice(0, 12);
+
+            const enriched = candidates.length
+              ? await this.enrichTracks(
+                  candidates,
+                  candidates.map((t) => this.mapTrack(t)),
+                  10,
+                  reqSig,
+                  550,
+                  6,
+                  600
+                )
+              : [];
+
+            const seenKey = new Set<string>();
+            const kept: Track[] = [];
+            for (const tr of enriched) {
+              if (isCompilationOrJunkAppearance(tr.album?.name ?? '', tr.title)) continue;
+              const involvesArtist = tr.artists.some(
+                (ar) => (ar.id && sourceIdSet.has(ar.id)) || matchesTargetArtist(ar.name)
+              );
+              if (!involvesArtist) continue;
+              const isGuestOrCollab =
+                tr.artists.length > 1 ||
+                !matchesTargetArtist(tr.artists[0]?.name ?? '');
+              if (!isGuestOrCollab) continue;
+              const dedupKey = `${stripTitleExtras(tr.title)}::${normalizeSearchStr(tr.artists[0]?.name ?? '')}`;
+              if (seenKey.has(dedupKey)) continue;
+              seenKey.add(dedupKey);
+
+              const itDate = itunesDateByTitle.get(stripTitleExtras(tr.title));
+              const upgradedTrack: Track =
+                itDate && (!tr.releaseDate || itDate > tr.releaseDate)
+                  ? {
+                      ...tr,
+                      releaseDate: itDate,
+                      releaseYear: Number(itDate.slice(0, 4)),
+                    }
+                  : tr;
+              kept.push(upgradedTrack);
+            }
+
+            const keptStrippedTitles = new Set(kept.map((t) => stripTitleExtras(t.title)));
+            for (const it of authenticItunesCollabs.slice(0, 5)) {
+              const stripped = stripTitleExtras(it.trackName);
+              if (!stripped || keptStrippedTitles.has(stripped)) continue;
+              keptStrippedTitles.add(stripped);
+              const parsedArtists = it.artistName
+                .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)
+                .map((n) => n.trim())
+                .filter(Boolean)
+                .map((name) => ({ name }));
+              kept.push({
+                id: it.trackId ? `it_${it.trackId}` : `it_${Date.parse(it.releaseDate)}_${kept.length}`,
+                title: it.trackName,
+                artists: parsedArtists.length ? parsedArtists : [{ name: it.artistName }],
+                album: it.collectionName
+                  ? { id: it.trackId ? `it_alb_${it.trackId}` : 'it_alb_0', name: it.collectionName }
+                  : undefined,
+                durationSec: it.durationSec || 180,
+                thumbnailUrl: it.artworkUrl,
+                thumbnailHighUrl: it.artworkUrl,
+                source: 'youtube',
+                releaseDate: it.releaseDate,
+                releaseYear: Number(it.releaseDate.slice(0, 4)),
+              });
+            }
+
+            kept.sort((x, y) => {
+              const xExact = Boolean(x.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(x.releaseDate));
+              const yExact = Boolean(y.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(y.releaseDate));
+              if (xExact !== yExact) return xExact ? -1 : 1;
+              const dx = x.releaseDate ?? `${x.releaseYear ?? 0}-01-01`;
+              const dy = y.releaseDate ?? `${y.releaseYear ?? 0}-01-01`;
+              const cmp = dy.localeCompare(dx);
+              if (cmp !== 0) return cmp;
+              const nx = Number.parseInt(x.id.replace(/\D/g, ''), 10) || 0;
+              const ny = Number.parseInt(y.id.replace(/\D/g, ''), 10) || 0;
+              return ny - nx;
+            });
+            return kept;
+          } catch {
+            return [];
+          }
+        })();
+
+        const appearancesPromise = Promise.race([
+          rawAppearancesPromise,
+          new Promise<Track[]>((resolve) => setTimeout(() => resolve([]), 1450)),
+        ]);
+
+        const [a, topSongs, mergedRawReleases, related, ytmVisuals, appearances] =
+          await Promise.all([
+            artistPromise,
+            topTracksPromise,
+            albumsPromise,
+            this.get(`/artist/${encodeURIComponent(resolvedId)}/related?limit=10`, reqSig, 1200).catch(() => ({ data: [] })),
+            ytmVisualsPromise,
+            appearancesPromise,
+          ]);
+
+        const baseArtist = this.mapArtist(a);
+        const artist: ArtistSummary = {
+          ...baseArtist,
+          thumbnailUrl:
+            sanitizeArtistImageUrl(ytmVisuals?.avatarUrl) ||
+            baseArtist.thumbnailUrl,
+          subscribersText: ytmVisuals?.listenersText || baseArtist.subscribersText,
+        };
+
+        const rawReleases = mergedRawReleases;
+        const ytmAlbumSet = new Set(ytmVisuals?.ytmAlbumTitles ?? []);
+        const ytmSingleSet = new Set(ytmVisuals?.ytmSingleOrEpTitles ?? []);
+        const ytmAllSet = new Set<string>([...ytmAlbumSet, ...ytmSingleSet]);
+        const hasYtmCatalog = ytmAllSet.size >= 2;
+        const artistFans = Number(a?.nb_fan ?? 0);
+
+        const matchesYtmCatalog = (normTitle: string, set: Set<string>): boolean => {
+          if (!normTitle) return false;
+          if (set.has(normTitle)) return true;
+          if (normTitle.length < 4) return false;
+          for (const entry of set) {
+            if (entry.length >= 4 && (entry.startsWith(normTitle) || normTitle.startsWith(entry))) {
+              return true;
+            }
+          }
+          return false;
+        };
+
+        const keptByTitle = new Map<string, Json>();
+        const recentCutoffMs = Date.now() - 45 * 86_400_000;
+        for (const al of rawReleases) {
+          const recType = String(al?.record_type ?? '').toLowerCase();
+          if (recType === 'compile') continue;
+          const normTitle = normalizeReleaseTitle(String(al?.title ?? ''));
+          if (!normTitle) continue;
+          const fans = Number(al?.fans ?? 0);
+          const relDateStr = typeof al?.release_date === 'string' ? al.release_date.trim().slice(0, 10) : '';
+          const relMs = /^\d{4}-\d{2}-\d{2}$/.test(relDateStr) ? Date.parse(`${relDateStr}T00:00:00Z`) : 0;
+          const isRecentRelease = relMs > recentCutoffMs;
+
+          if (hasYtmCatalog) {
+            const matchedYtm = matchesYtmCatalog(normTitle, ytmAllSet);
+            if (!matchedYtm) {
+              if (isRecentRelease) {
+                if (artistFans >= 1500 && fans === 0) continue;
+              } else if (ytmVisuals?.ytmHasFullDiscography) {
+                if (fans < 150) continue;
+              } else if (artistFans >= 1500 && fans < 25) {
+                continue;
+              }
+            }
+          }
+
+          const prev = keptByTitle.get(normTitle);
+          if (!prev) {
+            keptByTitle.set(normTitle, al);
+          } else {
+            const prevFans = Number(prev?.fans ?? 0);
+            const prevDate = String(prev?.release_date ?? '');
+            const nextDate = String(al?.release_date ?? '');
+            if (fans > prevFans || (fans === prevFans && nextDate.localeCompare(prevDate) > 0)) {
+              keptByTitle.set(normTitle, al);
+            }
+          }
         }
-        return recType !== 'single' && recType !== 'ep';
-      };
 
-      const albumsList = sortNewestFirst(
-        filteredReleases.filter((al) => isAlbumRelease(al))
-      ).map((al) => this.mapAlbum(al, a));
+        const filteredReleases = Array.from(keptByTitle.values());
+        const sortNewestFirst = (list: Json[]) =>
+          [...list].sort((x, y) => {
+            const dx = String(x.release_date ?? '');
+            const dy = String(y.release_date ?? '');
+            return dy.localeCompare(dx);
+          });
 
-      const rawSinglesList = sortNewestFirst(
-        filteredReleases.filter((al) => !isAlbumRelease(al))
-      ).map((al) => this.mapAlbum(al, a));
-      const singlesList = filterWaterfallAlbumSingles(albumsList, rawSinglesList);
+        const isAlbumRelease = (al: Json): boolean => {
+          const normTitle = normalizeReleaseTitle(String(al?.title ?? ''));
+          const recType = String(al?.record_type ?? '').toLowerCase();
+          if (hasYtmCatalog) {
+            if (matchesYtmCatalog(normTitle, ytmAlbumSet)) return true;
+            if (matchesYtmCatalog(normTitle, ytmSingleSet)) return false;
+          }
+          return recType !== 'single' && recType !== 'ep';
+        };
 
-      const sanitizedBanner =
-        sanitizeArtistImageUrl(ytmVisuals?.bannerUrl) ||
-        sanitizeArtistImageUrl(ytmVisuals?.avatarUrl) ||
-        sanitizeArtistImageUrl(a.picture_xl) ||
-        artist.thumbnailUrl;
+        const albumsList = sortNewestFirst(
+          filteredReleases.filter((al) => isAlbumRelease(al))
+        ).map((al) => this.mapAlbum(al, a));
 
-      const detail = {
-        artist,
-        bannerUrl: sanitizedBanner || undefined,
-        description: ytmVisuals?.bio || artist.subscribersText || '',
-        topSongs,
-        appearances,
-        albums: albumsList,
-        singles: singlesList,
-        relatedArtists: (related.data ?? []).map((r: Json) => this.mapArtist(r)),
-      } as ArtistDetail;
-      this.artistDetailCache.set(resolvedId, { at: Date.now(), detail });
-      if (this.artistDetailCache.size > 24) {
-        const oldest = this.artistDetailCache.keys().next().value;
-        if (oldest) this.artistDetailCache.delete(oldest);
-      }
-      return detail;
-    })();
+        const rawSinglesList = sortNewestFirst(
+          filteredReleases.filter((al) => !isAlbumRelease(al))
+        ).map((al) => this.mapAlbum(al, a));
+        const singlesList = filterWaterfallAlbumSingles(albumsList, rawSinglesList);
 
-    if (!signal) {
-      this.inFlightArtist.set(resolvedId, exec);
-    }
-    try {
-      return await exec;
-    } finally {
-      this.inFlightArtist.delete(resolvedId);
-    }
+        const sanitizedBanner =
+          sanitizeArtistImageUrl(ytmVisuals?.bannerUrl) ||
+          sanitizeArtistImageUrl(ytmVisuals?.avatarUrl) ||
+          sanitizeArtistImageUrl(a.picture_xl) ||
+          artist.thumbnailUrl;
+
+        return {
+          artist,
+          bannerUrl: sanitizedBanner || undefined,
+          description: ytmVisuals?.bio || artist.subscribersText || '',
+          topSongs,
+          appearances,
+          albums: albumsList,
+          singles: singlesList,
+          relatedArtists: (related?.data ?? []).map((r: Json) => this.mapArtist(r)),
+        } as ArtistDetail;
+      },
+      { bypassInFlight: Boolean(signal) }
+    );
   }
 
   public async album(id: string, signal?: AbortSignal): Promise<AlbumDetail> {
-    const cachedAlbum = this.albumDetailCache.get(id);
-    if (cachedAlbum && Date.now() - cachedAlbum.at < 15 * 60_000) {
-      return cachedAlbum.detail;
-    }
-    if (!signal) {
-      const pending = this.inFlightAlbum.get(id);
-      if (pending) return pending;
-    }
-
-    const exec = (async (): Promise<AlbumDetail> => {
-      const a = await this.get(`/album/${encodeURIComponent(id)}`, signal);
-      let trackData: Json[] = a.tracks?.data ?? [];
-      if (a.nb_tracks && trackData.length < Number(a.nb_tracks)) {
-        const fullTracks = await this.get(`/album/${encodeURIComponent(id)}/tracks?limit=100`, signal).catch(() => null);
-        if (Array.isArray(fullTracks?.data) && fullTracks.data.length > trackData.length) {
-          trackData = fullTracks.data;
-        }
-      }
-      const rawTracks = trackData.map((t: Json) => ({
-        ...t,
-        artist: t.artist ?? a.artist,
-        album: t.album ?? a,
-      }));
-      const tracks = await this.enrichTracks(
-        rawTracks,
-        rawTracks.map((t: Json) => this.mapTrack(t, a)),
-        30,
-        signal,
-        650
-      );
-
-      // Promote co-headlining joint-album collaborators (e.g. "TA FACIL" -> Lucho RK, La Pantera)
-      const mappedAlbum = this.mapAlbum(a);
-      if (tracks.length >= 2) {
-        const collabCounts = new Map<string, { ref: { id?: string; name: string }; count: number }>();
-        for (const tr of tracks) {
-          const seenInTrack = new Set<string>();
-          for (const ar of tr.artists) {
-            const norm = normalizeSearchStr(ar.name);
-            if (!norm || seenInTrack.has(norm)) continue;
-            seenInTrack.add(norm);
-            const prev = collabCounts.get(norm);
-            collabCounts.set(norm, { ref: prev?.ref ?? ar, count: (prev?.count ?? 0) + 1 });
+    return this.albumDetailCache.getOrLoad(
+      id,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const a = await this.get(`/album/${encodeURIComponent(id)}`, reqSig, 1400);
+        let trackData: Json[] = a.tracks?.data ?? [];
+        if (a.nb_tracks && trackData.length < Number(a.nb_tracks)) {
+          const fullTracks = await this.get(
+            `/album/${encodeURIComponent(id)}/tracks?limit=100`,
+            reqSig,
+            1300
+          ).catch(() => null);
+          if (Array.isArray(fullTracks?.data) && fullTracks.data.length > trackData.length) {
+            trackData = fullTracks.data;
           }
         }
-        const threshold = Math.max(2, Math.ceil(tracks.length * 0.6));
-        const existingNorms = new Set(mappedAlbum.artists.map((x) => normalizeSearchStr(x.name)));
-        const promoted = [...mappedAlbum.artists];
-        const candidates = Array.from(collabCounts.entries())
-          .filter(([norm, info]) => info.count >= threshold && !existingNorms.has(norm))
-          .sort((x, y) => y[1].count - x[1].count);
-        for (const [norm, info] of candidates) {
-          existingNorms.add(norm);
-          promoted.push(info.ref);
-        }
-        mappedAlbum.artists = promoted;
-      }
+        const rawTracks = trackData.map((t: Json) => ({
+          ...t,
+          artist: t.artist ?? a.artist,
+          album: t.album ?? a,
+        }));
+        const mappedInitial = rawTracks.map((t: Json) => this.mapTrack(t, a));
+        const tracks = await this.enrichTracks(
+          rawTracks,
+          mappedInitial,
+          30,
+          reqSig,
+          450,
+          8,
+          550
+        );
 
-      const detail: AlbumDetail = {
-        album: mappedAlbum,
-        tracks,
-      };
-      this.albumDetailCache.set(id, { at: Date.now(), detail });
-      if (this.albumDetailCache.size > 24) {
-        const oldest = this.albumDetailCache.keys().next().value;
-        if (oldest) this.albumDetailCache.delete(oldest);
-      }
-      return detail;
-    })();
+        const buildDetail = (resolvedTracks: Track[]): AlbumDetail => {
+          const mappedAlbum = this.mapAlbum(a);
+          if (resolvedTracks.length >= 2) {
+            const collabCounts = new Map<string, { ref: { id?: string; name: string }; count: number }>();
+            for (const tr of resolvedTracks) {
+              const seenInTrack = new Set<string>();
+              for (const ar of tr.artists) {
+                const norm = normalizeSearchStr(ar.name);
+                if (!norm || seenInTrack.has(norm)) continue;
+                seenInTrack.add(norm);
+                const prev = collabCounts.get(norm);
+                collabCounts.set(norm, { ref: prev?.ref ?? ar, count: (prev?.count ?? 0) + 1 });
+              }
+            }
+            const threshold = Math.max(2, Math.ceil(resolvedTracks.length * 0.6));
+            const existingNorms = new Set(mappedAlbum.artists.map((x) => normalizeSearchStr(x.name)));
+            const promoted = [...mappedAlbum.artists];
+            const candidates = Array.from(collabCounts.entries())
+              .filter(([norm, info]) => info.count >= threshold && !existingNorms.has(norm))
+              .sort((x, y) => y[1].count - x[1].count);
+            for (const [norm, info] of candidates) {
+              existingNorms.add(norm);
+              promoted.push(info.ref);
+            }
+            mappedAlbum.artists = promoted;
+          }
+          return { album: mappedAlbum, tracks: resolvedTracks };
+        };
 
-    if (!signal) {
-      this.inFlightAlbum.set(id, exec);
-    }
-    try {
-      return await exec;
-    } finally {
-      this.inFlightAlbum.delete(id);
-    }
+        return buildDetail(tracks);
+      },
+      { bypassInFlight: Boolean(signal) }
+    );
   }
 
   public async albumByQuery(title: string, artist?: string, signal?: AbortSignal): Promise<AlbumDetail | null> {
@@ -2663,14 +2933,38 @@ export class DeezerCatalog {
     const queries = Array.from(
       new Set([artist ? `${cleanTitle} ${artist}` : cleanTitle, cleanTitle].map((q) => q.trim()).filter(Boolean))
     );
-    for (const q of queries) {
-      const res = await this.get(`/search/album?q=${encodeURIComponent(q)}&limit=12`, signal).catch(() => null);
-      const list: Json[] = res?.data ?? [];
+    const cacheKey = normalizeSearchStr(queries[0]!);
+    const cached = this.albumQueryCache.peek(cacheKey);
+    if (cached) {
+      if (cached.stale) {
+        this.albumQueryCache.revalidate(cacheKey, async () => {
+          const fresh = await this.albumByQueryUncached(queries, undefined);
+          return fresh ?? cached.value;
+        });
+      }
+      return cached.value;
+    }
+    const detail = await this.albumByQueryUncached(queries, signal);
+    if (detail) {
+      this.albumQueryCache.set(cacheKey, detail);
+    }
+    return detail;
+  }
+
+  private async albumByQueryUncached(queries: string[], signal?: AbortSignal): Promise<AlbumDetail | null> {
+    // Fire query variants in parallel instead of sequential loop
+    const responses = await Promise.all(
+      queries.map((q) =>
+        this.runTimedGet(`/search/album?q=${encodeURIComponent(q)}&limit=12`, 1100, signal)
+      )
+    );
+    for (let i = 0; i < queries.length; i++) {
+      const list: Json[] = responses[i]?.data ?? [];
       if (list.length === 0) continue;
       const scored = list
         .map((al) => ({
           al,
-          score: scoreAlbumForQuery(this.mapAlbum(al), q),
+          score: scoreAlbumForQuery(this.mapAlbum(al), queries[i]!),
         }))
         .sort((a, b) => b.score - a.score);
       const best = scored[0]?.al;
@@ -2682,241 +2976,256 @@ export class DeezerCatalog {
   }
 
   public async playlist(id: string, maxItems = 100, signal?: AbortSignal): Promise<PlaylistDetail> {
-    const p = await this.get(`/playlist/${encodeURIComponent(id.replace(/^VL/, ''))}`, signal);
-    const rawTracks = (p.tracks?.data ?? []).slice(0, maxItems);
-    const tracks = await this.enrichTracks(
-      rawTracks,
-      rawTracks.map((t: Json) => this.mapTrack(t)),
-      12,
-      signal
+    const cleanId = id.replace(/^VL/, '');
+    const cacheKey = `${cleanId}::${maxItems}`;
+    return this.playlistDetailCache.getOrLoad(
+      cacheKey,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const p = await this.get(`/playlist/${encodeURIComponent(cleanId)}`, reqSig, 1400);
+        const rawTracks = (p.tracks?.data ?? []).slice(0, maxItems);
+        const tracks = await this.enrichTracks(
+          rawTracks,
+          rawTracks.map((t: Json) => this.mapTrack(t)),
+          12,
+          reqSig,
+          400,
+          6,
+          450
+        );
+        return {
+          playlist: this.mapPlaylist(p),
+          tracks,
+        } as PlaylistDetail;
+      },
+      { bypassInFlight: Boolean(signal) }
     );
-    return {
-      playlist: this.mapPlaylist(p),
-      tracks,
-    } as PlaylistDetail;
   }
 
   public async related(trackId: string, signal?: AbortSignal): Promise<RelatedResult> {
     const raw = trackId.replace(DZ_PREFIX, '');
-    const t = await this.get(`/track/${encodeURIComponent(raw)}`, signal);
-    const seedTrackId = toTrackId(raw);
-    const seedArtistId = t?.artist?.id ? String(t.artist.id) : '';
-    const seedArtistName = String(t?.artist?.name ?? '').trim();
-    const seedAlbumId = t?.album?.id ? String(t.album.id) : '';
+    return this.relatedCache.getOrLoad(
+      raw,
+      async (isBg) => {
+        const reqSig = isBg ? undefined : signal;
+        const t = await this.get(`/track/${encodeURIComponent(raw)}`, reqSig, 1200);
+        const seedTrackId = toTrackId(raw);
+        const seedArtistId = t?.artist?.id ? String(t.artist.id) : '';
+        const seedArtistName = String(t?.artist?.name ?? '').trim();
+        const seedAlbumId = t?.album?.id ? String(t.album.id) : '';
 
-    const [relRes, radioRes, artistTopRes, albumRes, playlistSearchRes] = await Promise.allSettled([
-      seedArtistId
-        ? this.get(`/artist/${encodeURIComponent(seedArtistId)}/related?limit=10`, signal)
-        : Promise.resolve({ data: [] }),
-      seedArtistId
-        ? this.get(`/artist/${encodeURIComponent(seedArtistId)}/radio?limit=25`, signal)
-        : Promise.resolve({ data: [] }),
-      seedArtistId
-        ? this.get(`/artist/${encodeURIComponent(seedArtistId)}/top?limit=15`, signal)
-        : Promise.resolve({ data: [] }),
-      seedAlbumId
-        ? this.get(`/album/${encodeURIComponent(seedAlbumId)}`, signal)
-        : Promise.resolve(null),
-      seedArtistName
-        ? this.get(`/search/playlist?q=${encodeURIComponent(seedArtistName)}&limit=6`, signal)
-        : Promise.resolve({ data: [] }),
-    ]);
+        const [relRes, radioRes, artistTopRes, albumRes, playlistSearchRes] = await Promise.allSettled([
+          seedArtistId
+            ? this.get(`/artist/${encodeURIComponent(seedArtistId)}/related?limit=10`, reqSig, 1100)
+            : Promise.resolve({ data: [] }),
+          seedArtistId
+            ? this.get(`/artist/${encodeURIComponent(seedArtistId)}/radio?limit=25`, reqSig, 1100)
+            : Promise.resolve({ data: [] }),
+          seedArtistId
+            ? this.get(`/artist/${encodeURIComponent(seedArtistId)}/top?limit=15`, reqSig, 1100)
+            : Promise.resolve({ data: [] }),
+          seedAlbumId
+            ? this.get(`/album/${encodeURIComponent(seedAlbumId)}`, reqSig, 1100)
+            : Promise.resolve(null),
+          seedArtistName
+            ? this.get(`/search/playlist?q=${encodeURIComponent(seedArtistName)}&limit=6`, reqSig, 1000)
+            : Promise.resolve({ data: [] }),
+        ]);
 
-    const relArtistsRaw: Json[] =
-      relRes.status === 'fulfilled' && Array.isArray(relRes.value?.data) ? relRes.value.data : [];
-    const radioRaw: Json[] =
-      radioRes.status === 'fulfilled' && Array.isArray(radioRes.value?.data)
-        ? radioRes.value.data
-        : [];
-    const artistTopRaw: Json[] =
-      artistTopRes.status === 'fulfilled' && Array.isArray(artistTopRes.value?.data)
-        ? artistTopRes.value.data
-        : [];
-    const albumData: Json | null = albumRes.status === 'fulfilled' ? albumRes.value : null;
-    const playlistsRaw: Json[] =
-      playlistSearchRes.status === 'fulfilled' && Array.isArray(playlistSearchRes.value?.data)
-        ? playlistSearchRes.value.data
-        : [];
+        const relArtistsRaw: Json[] =
+          relRes.status === 'fulfilled' && Array.isArray(relRes.value?.data) ? relRes.value.data : [];
+        const radioRaw: Json[] =
+          radioRes.status === 'fulfilled' && Array.isArray(radioRes.value?.data)
+            ? radioRes.value.data
+            : [];
+        const artistTopRaw: Json[] =
+          artistTopRes.status === 'fulfilled' && Array.isArray(artistTopRes.value?.data)
+            ? artistTopRes.value.data
+            : [];
+        const albumData: Json | null = albumRes.status === 'fulfilled' ? albumRes.value : null;
+        const playlistsRaw: Json[] =
+          playlistSearchRes.status === 'fulfilled' && Array.isArray(playlistSearchRes.value?.data)
+            ? playlistSearchRes.value.data
+            : [];
 
-    // Gather collaborator IDs from the seed track & artist's top tracks (vital for underground scenes)
-    const collabIds: string[] = [];
-    const collabSet = new Set<string>();
-    const addCollabId = (idVal: unknown) => {
-      const idStr = idVal !== undefined && idVal !== null ? String(idVal).trim() : '';
-      if (!idStr || idStr === seedArtistId || collabSet.has(idStr)) return;
-      collabSet.add(idStr);
-      collabIds.push(idStr);
-    };
+        const collabIds: string[] = [];
+        const collabSet = new Set<string>();
+        const addCollabId = (idVal: unknown) => {
+          const idStr = idVal !== undefined && idVal !== null ? String(idVal).trim() : '';
+          if (!idStr || idStr === seedArtistId || collabSet.has(idStr)) return;
+          collabSet.add(idStr);
+          collabIds.push(idStr);
+        };
 
-    if (Array.isArray(t?.contributors)) {
-      for (const c of t.contributors) addCollabId(c?.id);
-    }
-    for (const topItem of artistTopRaw) {
-      if (topItem?.artist?.id) addCollabId(topItem.artist.id);
-      if (Array.isArray(topItem?.contributors)) {
-        for (const c of topItem.contributors) addCollabId(c?.id);
-      }
-    }
-
-    // If Deezer omitted contributor IDs on underground tracks, resolve featured artists by name
-    if (collabIds.length < 3) {
-      const candidateNames: string[] = [
-        ...parseFeaturedArtistsFromTitle(String(t?.title ?? '')),
-        ...artistTopRaw.slice(0, 6).flatMap((x) => parseFeaturedArtistsFromTitle(String(x?.title ?? ''))),
-      ].filter(
-        (name, idx, arr) =>
-          name.toLowerCase() !== seedArtistName.toLowerCase() &&
-          arr.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === idx
-      );
-      if (candidateNames.length > 0) {
-        const lookedUp = await Promise.allSettled(
-          candidateNames.slice(0, 3).map((name) =>
-            this.get(`/search/artist?q=${encodeURIComponent(name)}&limit=3`, signal)
-          )
-        );
-        for (let i = 0; i < lookedUp.length; i++) {
-          const item = lookedUp[i];
-          if (item?.status !== 'fulfilled') continue;
-          const hits: Json[] = item.value?.data ?? [];
-          const want = candidateNames[i]!.toLowerCase();
-          const exact =
-            hits.find((a) => String(a?.name ?? '').trim().toLowerCase() === want) ?? hits[0];
-          if (exact?.id) addCollabId(exact.id);
+        if (Array.isArray(t?.contributors)) {
+          for (const c of t.contributors) addCollabId(c?.id);
         }
-      }
-    }
-
-    const peerIdsToFetch = [
-      ...collabIds.slice(0, 4),
-      ...relArtistsRaw
-        .map((a) => String(a?.id ?? '').trim())
-        .filter((idStr) => idStr && idStr !== seedArtistId && !collabSet.has(idStr))
-        .slice(0, 4),
-    ];
-
-    const scenePlaylists = playlistsRaw
-      .filter((p) => {
-        const n = Number(p?.nb_tracks ?? 0);
-        return p?.id && n >= 5 && n <= 180;
-      })
-      .slice(0, 2);
-
-    const [peerTopResponses, playlistResponses] = await Promise.all([
-      Promise.allSettled(
-        peerIdsToFetch.map((idStr) =>
-          this.get(`/artist/${encodeURIComponent(idStr)}/top?limit=5`, signal)
-        )
-      ),
-      Promise.allSettled(
-        scenePlaylists.map((p) =>
-          this.get(`/playlist/${encodeURIComponent(String(p.id))}/tracks?limit=40`, signal)
-        )
-      ),
-    ]);
-
-    const collabTracks: Track[] = [];
-    const relArtistTracks: Track[] = [];
-    peerTopResponses.forEach((res, idx) => {
-      if (res.status !== 'fulfilled' || !Array.isArray(res.value?.data)) return;
-      const mapped = res.value.data.map((x: Json) => this.mapTrack(x));
-      if (idx < collabIds.slice(0, 4).length) {
-        collabTracks.push(...mapped);
-      } else {
-        relArtistTracks.push(...mapped);
-      }
-    });
-
-    const playlistSceneTracks: Track[] = [];
-    playlistResponses.forEach((res, idx) => {
-      if (res.status !== 'fulfilled' || !Array.isArray(res.value?.data)) return;
-      const rawItems: Json[] = res.value.data;
-      const plTitle = String(scenePlaylists[idx]?.title ?? '').toLowerCase();
-      const seedLower = seedArtistName.toLowerCase();
-      const containsSeed =
-        (seedLower.length >= 3 && plTitle.includes(seedLower)) ||
-        rawItems.some(
-          (item) =>
-            (seedArtistId && String(item?.artist?.id ?? '') === seedArtistId) ||
-            (seedLower && String(item?.artist?.name ?? '').toLowerCase() === seedLower)
-        );
-      if (!containsSeed) return;
-      playlistSceneTracks.push(...rawItems.map((x: Json) => this.mapTrack(x)));
-    });
-
-    const radioTracks = radioRaw.map((x: Json) => this.mapTrack(x));
-    const seedOtherTracks = artistTopRaw
-      .map((x: Json) => this.mapTrack(x))
-      .filter((tr) => !seedAlbumId || tr.album?.id !== seedAlbumId);
-
-    // Same-genre cushion ONLY if artist radio, collaborators, related artists & playlists produced < 8 tracks
-    const preCount =
-      collabTracks.length +
-      relArtistTracks.length +
-      playlistSceneTracks.length +
-      radioTracks.length +
-      seedOtherTracks.length;
-    const genreTracks: Track[] = [];
-    const genreId = Number(albumData?.genres?.data?.[0]?.id ?? albumData?.genre_id ?? -1);
-    if (preCount < 8 && Number.isFinite(genreId) && genreId > 0) {
-      const genreRes = await this.get(`/chart/${genreId}/tracks?limit=15`, signal).catch(() => ({
-        data: [],
-      }));
-      if (Array.isArray(genreRes?.data)) {
-        genreTracks.push(...genreRes.data.map((x: Json) => this.mapTrack(x)));
-      }
-    }
-
-    // Interleave style-matched pools cleanly while capping any single artist/album from dominating
-    const pools: Track[][] = [
-      collabTracks,
-      playlistSceneTracks,
-      relArtistTracks,
-      radioTracks,
-      seedOtherTracks,
-      genreTracks,
-    ];
-    const cursors = pools.map(() => 0);
-    const seenIds = new Set<string>([seedTrackId]);
-    const seenTitleArtist = new Set<string>();
-    if (t?.title && seedArtistName) {
-      seenTitleArtist.add(
-        `${String(t.title).trim().toLowerCase()}::${seedArtistName.toLowerCase()}`
-      );
-    }
-    const artistCounts = new Map<string, number>();
-    const mixed: Track[] = [];
-
-    let progressed = true;
-    while (mixed.length < 30 && progressed) {
-      progressed = false;
-      for (let pIdx = 0; pIdx < pools.length && mixed.length < 30; pIdx++) {
-        const pool = pools[pIdx]!;
-        while (cursors[pIdx]! < pool.length) {
-          const cand = pool[cursors[pIdx]!]!;
-          cursors[pIdx]!++;
-          if (!cand?.id || seenIds.has(cand.id)) continue;
-          const primaryArtist = (cand.artists[0]?.name ?? '').trim().toLowerCase();
-          const normKey = `${cand.title.trim().toLowerCase()}::${primaryArtist}`;
-          if (seenTitleArtist.has(normKey)) continue;
-          const aCount = artistCounts.get(primaryArtist) ?? 0;
-          const maxForArtist =
-            seedArtistName && primaryArtist === seedArtistName.toLowerCase() ? 3 : 2;
-          if (primaryArtist && aCount >= maxForArtist) continue;
-          seenIds.add(cand.id);
-          seenTitleArtist.add(normKey);
-          if (primaryArtist) artistCounts.set(primaryArtist, aCount + 1);
-          mixed.push(cand);
-          progressed = true;
-          break;
+        for (const topItem of artistTopRaw) {
+          if (topItem?.artist?.id) addCollabId(topItem.artist.id);
+          if (Array.isArray(topItem?.contributors)) {
+            for (const c of topItem.contributors) addCollabId(c?.id);
+          }
         }
-      }
-    }
 
-    return {
-      tracks: mixed,
-      artists: relArtistsRaw.map((r: Json) => this.mapArtist(r)),
-      playlists: [],
-    } as RelatedResult;
+        if (collabIds.length < 3) {
+          const candidateNames: string[] = [
+            ...parseFeaturedArtistsFromTitle(String(t?.title ?? '')),
+            ...artistTopRaw.slice(0, 6).flatMap((x) => parseFeaturedArtistsFromTitle(String(x?.title ?? ''))),
+          ].filter(
+            (name, idx, arr) =>
+              name.toLowerCase() !== seedArtistName.toLowerCase() &&
+              arr.findIndex((other) => other.toLowerCase() === name.toLowerCase()) === idx
+          );
+          if (candidateNames.length > 0) {
+            const lookedUp = await Promise.allSettled(
+              candidateNames.slice(0, 3).map((name) =>
+                this.get(`/search/artist?q=${encodeURIComponent(name)}&limit=3`, reqSig, 850)
+              )
+            );
+            for (let i = 0; i < lookedUp.length; i++) {
+              const item = lookedUp[i];
+              if (item?.status !== 'fulfilled') continue;
+              const hits: Json[] = item.value?.data ?? [];
+              const want = candidateNames[i]!.toLowerCase();
+              const exact =
+                hits.find((a) => String(a?.name ?? '').trim().toLowerCase() === want) ?? hits[0];
+              if (exact?.id) addCollabId(exact.id);
+            }
+          }
+        }
+
+        const peerIdsToFetch = [
+          ...collabIds.slice(0, 4),
+          ...relArtistsRaw
+            .map((a) => String(a?.id ?? '').trim())
+            .filter((idStr) => idStr && idStr !== seedArtistId && !collabSet.has(idStr))
+            .slice(0, 4),
+        ];
+
+        const scenePlaylists = playlistsRaw
+          .filter((p) => {
+            const n = Number(p?.nb_tracks ?? 0);
+            return p?.id && n >= 5 && n <= 180;
+          })
+          .slice(0, 2);
+
+        const [peerTopResponses, playlistResponses] = await Promise.all([
+          Promise.allSettled(
+            peerIdsToFetch.map((idStr) =>
+              this.get(`/artist/${encodeURIComponent(idStr)}/top?limit=5`, reqSig, 950)
+            )
+          ),
+          Promise.allSettled(
+            scenePlaylists.map((p) =>
+              this.get(`/playlist/${encodeURIComponent(String(p.id))}/tracks?limit=40`, reqSig, 950)
+            )
+          ),
+        ]);
+
+        const collabTracks: Track[] = [];
+        const relArtistTracks: Track[] = [];
+        peerTopResponses.forEach((res, idx) => {
+          if (res.status !== 'fulfilled' || !Array.isArray(res.value?.data)) return;
+          const mapped = res.value.data.map((x: Json) => this.mapTrack(x));
+          if (idx < collabIds.slice(0, 4).length) {
+            collabTracks.push(...mapped);
+          } else {
+            relArtistTracks.push(...mapped);
+          }
+        });
+
+        const playlistSceneTracks: Track[] = [];
+        playlistResponses.forEach((res, idx) => {
+          if (res.status !== 'fulfilled' || !Array.isArray(res.value?.data)) return;
+          const rawItems: Json[] = res.value.data;
+          const plTitle = String(scenePlaylists[idx]?.title ?? '').toLowerCase();
+          const seedLower = seedArtistName.toLowerCase();
+          const containsSeed =
+            (seedLower.length >= 3 && plTitle.includes(seedLower)) ||
+            rawItems.some(
+              (item) =>
+                (seedArtistId && String(item?.artist?.id ?? '') === seedArtistId) ||
+                (seedLower && String(item?.artist?.name ?? '').toLowerCase() === seedLower)
+            );
+          if (!containsSeed) return;
+          playlistSceneTracks.push(...rawItems.map((x: Json) => this.mapTrack(x)));
+        });
+
+        const radioTracks = radioRaw.map((x: Json) => this.mapTrack(x));
+        const seedOtherTracks = artistTopRaw
+          .map((x: Json) => this.mapTrack(x))
+          .filter((tr) => !seedAlbumId || tr.album?.id !== seedAlbumId);
+
+        const preCount =
+          collabTracks.length +
+          relArtistTracks.length +
+          playlistSceneTracks.length +
+          radioTracks.length +
+          seedOtherTracks.length;
+        const genreTracks: Track[] = [];
+        const genreId = Number(albumData?.genres?.data?.[0]?.id ?? albumData?.genre_id ?? -1);
+        if (preCount < 8 && Number.isFinite(genreId) && genreId > 0) {
+          const genreRes = await this.get(`/chart/${genreId}/tracks?limit=15`, reqSig, 950).catch(() => ({
+            data: [],
+          }));
+          if (Array.isArray(genreRes?.data)) {
+            genreTracks.push(...genreRes.data.map((x: Json) => this.mapTrack(x)));
+          }
+        }
+
+        const pools: Track[][] = [
+          collabTracks,
+          playlistSceneTracks,
+          relArtistTracks,
+          radioTracks,
+          seedOtherTracks,
+          genreTracks,
+        ];
+        const cursors = pools.map(() => 0);
+        const seenIds = new Set<string>([seedTrackId]);
+        const seenTitleArtist = new Set<string>();
+        if (t?.title && seedArtistName) {
+          seenTitleArtist.add(
+            `${String(t.title).trim().toLowerCase()}::${seedArtistName.toLowerCase()}`
+          );
+        }
+        const artistCounts = new Map<string, number>();
+        const mixed: Track[] = [];
+
+        let progressed = true;
+        while (mixed.length < 30 && progressed) {
+          progressed = false;
+          for (let pIdx = 0; pIdx < pools.length && mixed.length < 30; pIdx++) {
+            const pool = pools[pIdx]!;
+            while (cursors[pIdx]! < pool.length) {
+              const cand = pool[cursors[pIdx]!]!;
+              cursors[pIdx]!++;
+              if (!cand?.id || seenIds.has(cand.id)) continue;
+              const primaryArtist = (cand.artists[0]?.name ?? '').trim().toLowerCase();
+              const normKey = `${cand.title.trim().toLowerCase()}::${primaryArtist}`;
+              if (seenTitleArtist.has(normKey)) continue;
+              const aCount = artistCounts.get(primaryArtist) ?? 0;
+              const maxForArtist =
+                seedArtistName && primaryArtist === seedArtistName.toLowerCase() ? 3 : 2;
+              if (primaryArtist && aCount >= maxForArtist) continue;
+              seenIds.add(cand.id);
+              seenTitleArtist.add(normKey);
+              if (primaryArtist) artistCounts.set(primaryArtist, aCount + 1);
+              mixed.push(cand);
+              progressed = true;
+              break;
+            }
+          }
+        }
+
+        return {
+          tracks: mixed,
+          artists: relArtistsRaw.map((r: Json) => this.mapArtist(r)),
+          playlists: [],
+        } as RelatedResult;
+      },
+      { bypassInFlight: Boolean(signal) }
+    );
   }
 
   public async track(trackId: string, signal?: AbortSignal): Promise<Track> {

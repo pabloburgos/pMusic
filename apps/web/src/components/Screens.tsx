@@ -42,7 +42,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatDurationSec, type Track, type UserProfile } from '@pmusic/core';
+import { formatDurationSec, type ArtistSummary, type Track, type UserProfile } from '@pmusic/core';
 import {
   filterAndSortPlaylistTracks,
   findPlaylistDuplicates,
@@ -381,6 +381,8 @@ export const TrackListRow: React.FC<{
     dlStatus,
     isOfflineNetwork,
     playTrack,
+    prefetchTrackStream,
+    cancelPrefetchTrackStream,
     togglePlayPause,
     toggleLike,
     downloadTrackOffline,
@@ -403,6 +405,8 @@ export const TrackListRow: React.FC<{
         dlStatus: s.offlineDownloads[track.id] ?? 'idle',
         isOfflineNetwork: s.isOfflineNetwork,
         playTrack: s.playTrack,
+        prefetchTrackStream: s.prefetchTrackStream,
+        cancelPrefetchTrackStream: s.cancelPrefetchTrackStream,
         togglePlayPause: s.togglePlayPause,
         toggleLike: s.toggleLike,
         downloadTrackOffline: s.downloadTrackOffline,
@@ -455,6 +459,9 @@ export const TrackListRow: React.FC<{
       data-track-row-id={track.id}
       data-track-selected={isSelected ? 'true' : undefined}
       draggable
+      onMouseEnter={() => prefetchTrackStream(track)}
+      onMouseLeave={() => cancelPrefetchTrackStream(track.id)}
+      onFocus={() => prefetchTrackStream(track)}
       onDragStart={(e) => {
         e.stopPropagation();
         const stNow = usePMusicStore.getState();
@@ -774,7 +781,8 @@ const CoverCard: React.FC<{
   fullWidth?: boolean;
   onOpen: () => void;
   onPlay?: () => void;
-}> = ({
+  onPrefetch?: () => void;
+}> = React.memo(({
   image,
   title,
   subtitle,
@@ -786,8 +794,15 @@ const CoverCard: React.FC<{
   fullWidth,
   onOpen,
   onPlay,
+  onPrefetch,
 }) => {
-  const openTrackMenu = usePMusicStore((s) => s.openTrackMenu);
+  const { openTrackMenu, prefetchTrackStream, cancelPrefetchTrackStream } = usePMusicStore(
+    useShallow((s) => ({
+      openTrackMenu: s.openTrackMenu,
+      prefetchTrackStream: s.prefetchTrackStream,
+      cancelPrefetchTrackStream: s.cancelPrefetchTrackStream,
+    }))
+  );
   if (dragTrack) registerVisibleTrack(dragTrack);
   if (selectableCollection) registerVisibleCollection(selectableCollection);
   const isCardSelected = usePMusicStore(
@@ -804,6 +819,17 @@ const CoverCard: React.FC<{
       data-track-row-id={dragTrack?.id}
       data-collection-select-key={selectableCollection?.key}
       draggable={Boolean(dragTrack)}
+      onMouseEnter={() => {
+        if (onPrefetch) onPrefetch();
+        if (dragTrack) prefetchTrackStream(dragTrack);
+      }}
+      onMouseLeave={() => {
+        if (dragTrack) cancelPrefetchTrackStream(dragTrack.id);
+      }}
+      onFocus={() => {
+        if (onPrefetch) onPrefetch();
+        if (dragTrack) prefetchTrackStream(dragTrack);
+      }}
       onDragStart={(e) => {
         if (dragTrack) setDraggedTrack(e, dragTrack);
       }}
@@ -895,7 +921,8 @@ const CoverCard: React.FC<{
       </div>
     </article>
   );
-};
+});
+CoverCard.displayName = 'CoverCard';
 
 const CarouselSection: React.FC<{
   title: string;
@@ -1118,7 +1145,6 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     playlistAppearances,
     offlineDownloads,
     playlistDownloadProgress,
-    searchResults,
     authState,
     userProfile,
     playTrack,
@@ -1150,7 +1176,9 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     dismissPlaylistRecommendation,
     fetchPlaylistRecommendations,
     openAlbumDetail,
+    prefetchAlbumDetail,
     openArtistDetail,
+    prefetchArtistDetail,
     openLocalPlaylistDetail,
     openEditorialMixDetail,
     recordPlaylistPlay,
@@ -1174,7 +1202,6 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       playlistAppearances: s.playlistAppearances,
       offlineDownloads: s.offlineDownloads,
       playlistDownloadProgress: s.playlistDownloadProgress,
-      searchResults: s.searchResults,
       authState: s.authState,
       userProfile: s.userProfile,
       playTrack: s.playTrack,
@@ -1206,7 +1233,9 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       dismissPlaylistRecommendation: s.dismissPlaylistRecommendation,
       fetchPlaylistRecommendations: s.fetchPlaylistRecommendations,
       openAlbumDetail: s.openAlbumDetail,
+      prefetchAlbumDetail: s.prefetchAlbumDetail,
       openArtistDetail: s.openArtistDetail,
+      prefetchArtistDetail: s.prefetchArtistDetail,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openEditorialMixDetail: s.openEditorialMixDetail,
       recordPlaylistPlay: s.recordPlaylistPlay,
@@ -2286,6 +2315,13 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         thumbnailUrl: al.thumbnailUrl,
                       }}
                       fullWidth
+                      onPrefetch={() =>
+                        prefetchAlbumDetail(al.id, {
+                          title: al.title,
+                          artist: al.artists?.[0]?.name ?? artist.name,
+                          thumbnailUrl: al.thumbnailUrl,
+                        })
+                      }
                       onOpen={() =>
                         void openAlbumDetail(al.id, {
                           title: al.title,
@@ -2325,6 +2361,13 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         artist: al.artists?.[0]?.name ?? artist.name,
                         thumbnailUrl: al.thumbnailUrl,
                       }}
+                      onPrefetch={() =>
+                        prefetchAlbumDetail(al.id, {
+                          title: al.title,
+                          artist: al.artists?.[0]?.name ?? artist.name,
+                          thumbnailUrl: al.thumbnailUrl,
+                        })
+                      }
                       onOpen={() =>
                         void openAlbumDetail(al.id, {
                           title: al.title,
@@ -2348,6 +2391,12 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   title={rel.name}
                   subtitle={rel.subscribersText ?? 'Artista'}
                   round
+                  onPrefetch={() =>
+                    prefetchArtistDetail(rel.id, {
+                      name: rel.name,
+                      thumbnailUrl: rel.thumbnailUrl,
+                    })
+                  }
                   onOpen={() =>
                     void openArtistDetail(rel.id, {
                       name: rel.name,
@@ -3429,7 +3478,11 @@ const activeArtistLatestAppearanceCandidate = (() => {
       sharedPl.tracks.length > 0 &&
       sharedPl.tracks.every((t) => offlineDownloads[t.id] === 'downloaded');
     const suggestedSharedAdds = (
-      addSearchQuery.trim() ? addSearchResults : searchResults.songs.slice(0, 8)
+      addSearchQuery.trim()
+        ? addSearchResults
+        : isAddOpen
+          ? usePMusicStore.getState().searchResults.songs.slice(0, 8)
+          : []
     ).filter((t) => !sharedPl.tracks.some((ex) => ex.id === t.id));
 
     return (
@@ -3784,11 +3837,15 @@ const activeArtistLatestAppearanceCandidate = (() => {
     }
   };
 
+  const isAddFinderOpen = addFinderOverride ?? false;
   const suggestedAdds = (
-    addSearchQuery.trim() ? addSearchResults : searchResults.songs.slice(0, 8)
+    addSearchQuery.trim()
+      ? addSearchResults
+      : isAddFinderOpen
+        ? usePMusicStore.getState().searchResults.songs.slice(0, 8)
+        : []
   ).filter((t) => !localPl.tracks.some((ex) => ex.id === t.id));
 
-  const isAddFinderOpen = addFinderOverride ?? false;
   const localApp = playlistAppearances[localPl.id];
   const isDownloadingThis = playlistDownloadProgress?.playlistId === localPl.id;
   const allDownloaded =
@@ -4569,7 +4626,9 @@ export const HomeScreen: React.FC = React.memo(() => {
     playTrack,
     playCollection,
     openAlbumDetail,
+    prefetchAlbumDetail,
     openArtistDetail,
+    prefetchArtistDetail,
     openLocalPlaylistDetail,
     openEditorialMixDetail,
     recordPlaylistPlay,
@@ -4598,7 +4657,9 @@ export const HomeScreen: React.FC = React.memo(() => {
       playTrack: s.playTrack,
       playCollection: s.playCollection,
       openAlbumDetail: s.openAlbumDetail,
+      prefetchAlbumDetail: s.prefetchAlbumDetail,
       openArtistDetail: s.openArtistDetail,
+      prefetchArtistDetail: s.prefetchArtistDetail,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openEditorialMixDetail: s.openEditorialMixDetail,
       recordPlaylistPlay: s.recordPlaylistPlay,
@@ -5143,6 +5204,13 @@ export const HomeScreen: React.FC = React.memo(() => {
                   />
                 </span>
               }
+              onPrefetch={() =>
+                prefetchAlbumDetail(al.id, {
+                  title: al.title,
+                  artist: al.artists?.[0]?.name,
+                  thumbnailUrl: al.thumbnailUrl,
+                })
+              }
               onOpen={() =>
                 void openAlbumDetail(al.id, {
                   title: al.title,
@@ -5164,6 +5232,9 @@ export const HomeScreen: React.FC = React.memo(() => {
               title={a.name}
               subtitle="Artista"
               round
+              onPrefetch={() =>
+                prefetchArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img })
+              }
               onOpen={() =>
                 void openArtistDetail(a.id ?? a.name, { name: a.name })
               }
@@ -5201,7 +5272,9 @@ export const ExploreScreen: React.FC = React.memo(() => {
     setActiveTab,
     playTrack,
     openAlbumDetail,
+    prefetchAlbumDetail,
     openArtistDetail,
+    prefetchArtistDetail,
   } = usePMusicStore(
     useShallow((s) => ({
       homeShelves: s.homeShelves,
@@ -5216,7 +5289,9 @@ export const ExploreScreen: React.FC = React.memo(() => {
       setActiveTab: s.setActiveTab,
       playTrack: s.playTrack,
       openAlbumDetail: s.openAlbumDetail,
+      prefetchAlbumDetail: s.prefetchAlbumDetail,
       openArtistDetail: s.openArtistDetail,
+      prefetchArtistDetail: s.prefetchArtistDetail,
     }))
   );
 
@@ -5407,6 +5482,12 @@ export const ExploreScreen: React.FC = React.memo(() => {
                   : 'Escena afín'
               }
               round
+              onPrefetch={() =>
+                prefetchArtistDetail(ar.id || ar.name, {
+                  name: ar.name,
+                  thumbnailUrl: ar.thumbnailUrl,
+                })
+              }
               onOpen={() =>
                 void openArtistDetail(ar.id || ar.name, {
                   name: ar.name,
@@ -5465,6 +5546,13 @@ export const ExploreScreen: React.FC = React.memo(() => {
                   />
                 </span>
               }
+              onPrefetch={() =>
+                prefetchAlbumDetail(al.id, {
+                  title: al.title,
+                  artist: al.artists?.[0]?.name,
+                  thumbnailUrl: al.thumbnailUrl,
+                })
+              }
               onOpen={() =>
                 void openAlbumDetail(al.id, {
                   title: al.title,
@@ -5489,6 +5577,12 @@ export const ExploreScreen: React.FC = React.memo(() => {
               title={ar.name}
               subtitle={ar.subscribersText ?? 'Artista'}
               round
+              onPrefetch={() =>
+                prefetchArtistDetail(ar.id, {
+                  name: ar.name,
+                  thumbnailUrl: ar.thumbnailUrl,
+                })
+              }
               onOpen={() =>
                 void openArtistDetail(ar.id, {
                   name: ar.name,
@@ -5543,8 +5637,11 @@ export const SearchScreen: React.FC = React.memo(() => {
     clearRecentSearchItems,
     playTrack,
     openArtistDetail,
+    prefetchArtistDetail,
     openAlbumDetail,
+    prefetchAlbumDetail,
     openPlaylistDetail,
+    prefetchPlaylistDetail,
   } = usePMusicStore(
     useShallow((s) => ({
       spotlightOpen: s.spotlightOpen,
@@ -5577,12 +5674,55 @@ export const SearchScreen: React.FC = React.memo(() => {
       clearRecentSearchItems: s.clearRecentSearchItems,
       playTrack: s.playTrack,
       openArtistDetail: s.openArtistDetail,
+      prefetchArtistDetail: s.prefetchArtistDetail,
       openAlbumDetail: s.openAlbumDetail,
+      prefetchAlbumDetail: s.prefetchAlbumDetail,
       openPlaylistDetail: s.openPlaylistDetail,
+      prefetchPlaylistDetail: s.prefetchPlaylistDetail,
     }))
   );
 
-  const { recommendedTracks, recommendedArtists } = buildSearchHomeRecommendations({
+  const hasSearchText = Boolean(searchQuery.trim());
+
+  const { mergedRecommendedTracks, mergedRecommendedArtists } = useMemo(() => {
+    if (hasSearchText) {
+      return { mergedRecommendedTracks: [] as Track[], mergedRecommendedArtists: [] as ArtistSummary[] };
+    }
+    const { recommendedTracks, recommendedArtists } = buildSearchHomeRecommendations({
+      likedTracks,
+      playHistory,
+      playlists,
+      recentSearchItems,
+      recentSearches,
+      favoriteArtists,
+      homeShelves,
+      affinityProfile,
+    });
+
+    const tracksOut: Track[] = [];
+    const seenRecTrackIds = new Set<string>();
+    for (const tr of [...recommendedTracks, ...exploreSimilarTracks]) {
+      if (!tr?.id || seenRecTrackIds.has(tr.id)) continue;
+      seenRecTrackIds.add(tr.id);
+      tracksOut.push(tr);
+    }
+
+    const artistsOut = [...recommendedArtists];
+    const seenRecArtistKeys = new Set(
+      recommendedArtists.map((a) => `${a.id}::${a.name.trim().toLowerCase()}`)
+    );
+    for (const ar of exploreEmergingArtists) {
+      const key = `${ar.id}::${ar.name.trim().toLowerCase()}`;
+      if (!ar?.name || seenRecArtistKeys.has(key)) continue;
+      seenRecArtistKeys.add(key);
+      artistsOut.push(ar);
+    }
+    return {
+      mergedRecommendedTracks: tracksOut,
+      mergedRecommendedArtists: artistsOut,
+    };
+  }, [
+    hasSearchText,
     likedTracks,
     playHistory,
     playlists,
@@ -5591,29 +5731,11 @@ export const SearchScreen: React.FC = React.memo(() => {
     favoriteArtists,
     homeShelves,
     affinityProfile,
-  });
-
-  const mergedRecommendedTracks: Track[] = [];
-  const seenRecTrackIds = new Set<string>();
-  for (const tr of [...recommendedTracks, ...exploreSimilarTracks]) {
-    if (!tr?.id || seenRecTrackIds.has(tr.id)) continue;
-    seenRecTrackIds.add(tr.id);
-    mergedRecommendedTracks.push(tr);
-  }
-
-  const mergedRecommendedArtists = [...recommendedArtists];
-  const seenRecArtistKeys = new Set(
-    recommendedArtists.map((a) => `${a.id}::${a.name.trim().toLowerCase()}`)
-  );
-  for (const ar of exploreEmergingArtists) {
-    const key = `${ar.id}::${ar.name.trim().toLowerCase()}`;
-    if (!ar?.name || seenRecArtistKeys.has(key)) continue;
-    seenRecArtistKeys.add(key);
-    mergedRecommendedArtists.push(ar);
-  }
+    exploreSimilarTracks,
+    exploreEmergingArtists,
+  ]);
 
   const discoverySpotlightTrack = exploreSimilarTracks[0] ?? mergedRecommendedTracks[0] ?? null;
-  const hasSearchText = Boolean(searchQuery.trim());
   const rotatingSearchPlaceholder = useRotatingSearchPlaceholder({ paused: hasSearchText });
 
   const scopes: readonly SearchScopeTab[] = [
@@ -6299,16 +6421,36 @@ export const SearchScreen: React.FC = React.memo(() => {
           <h2 className="text-[18px] font-bold pm-text-primary">
             Todas las canciones
           </h2>
-          <div className="space-y-0.5">
-            {searchResults.songs.map((track, idx) => (
-              <TrackListRow
-                key={track.id}
-                track={track}
-                index={idx}
-                queueContext={[track]}
-              />
-            ))}
-          </div>
+          {searchResults.songs.length > 24 ? (
+            <VirtualizedTrackList
+              listKey="search-songs"
+              items={searchResults.songs}
+              rowHeight={66}
+              initialChunk={16}
+              overscan={6}
+              getKey={(track) => track.id}
+              className="space-y-0.5"
+              renderRow={(track, idx) => (
+                <TrackListRow
+                  key={track.id}
+                  track={track}
+                  index={idx}
+                  queueContext={[track]}
+                />
+              )}
+            />
+          ) : (
+            <div className="space-y-0.5">
+              {searchResults.songs.map((track, idx) => (
+                <TrackListRow
+                  key={track.id}
+                  track={track}
+                  index={idx}
+                  queueContext={[track]}
+                />
+              ))}
+            </div>
+          )}
         </section>
       )}
 
@@ -6341,6 +6483,12 @@ export const SearchScreen: React.FC = React.memo(() => {
                 title={artist.name}
                 subtitle={artist.subscribersText ?? 'Artista'}
                 round
+                onPrefetch={() =>
+                  prefetchArtistDetail(artist.id, {
+                    name: artist.name,
+                    thumbnailUrl: artist.thumbnailUrl,
+                  })
+                }
                 onOpen={() => {
                   addRecentSearchArtist({
                     id: artist.id,
@@ -6383,6 +6531,13 @@ export const SearchScreen: React.FC = React.memo(() => {
                     />
                   </span>
                 }
+                onPrefetch={() =>
+                  prefetchAlbumDetail(album.id, {
+                    title: album.title,
+                    artist: album.artists?.[0]?.name,
+                    thumbnailUrl: album.thumbnailUrl,
+                  })
+                }
                 onOpen={() =>
                   void openAlbumDetail(album.id, {
                     title: album.title,
@@ -6412,6 +6567,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                   artist: pl.author,
                   thumbnailUrl: pl.thumbnailUrl,
                 }}
+                onPrefetch={() => prefetchPlaylistDetail(pl.id)}
                 onOpen={() =>
                   void openPlaylistDetail(pl.id, {
                     title: pl.title,
@@ -6453,6 +6609,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
     openSharedPlaylistDetail,
     openPlaylistContextMenu,
     openArtistDetail,
+    prefetchArtistDetail,
     toggleFavoriteArtist,
     setImportModalOpen,
     setActiveTab,
@@ -6487,6 +6644,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
       openSharedPlaylistDetail: s.openSharedPlaylistDetail,
       openPlaylistContextMenu: s.openPlaylistContextMenu,
       openArtistDetail: s.openArtistDetail,
+      prefetchArtistDetail: s.prefetchArtistDetail,
       toggleFavoriteArtist: s.toggleFavoriteArtist,
       setImportModalOpen: s.setImportModalOpen,
       setActiveTab: s.setActiveTab,
@@ -6584,31 +6742,42 @@ export const LibraryScreen: React.FC = React.memo(() => {
     homeShelves,
   ]);
 
-  const resolvedOfflineItems = offlineEntries
-    .map((entry) => {
-      const resolvedTrack = trackMetaLookup.get(entry.trackId) ?? null;
-      const displayTitle = resolvedTrack?.title?.trim() || entry.trackId;
-      const displayArtist =
-        resolvedTrack?.artists?.map((a) => a.name).filter(Boolean).join(', ') ||
-        'Disponible sin conexión';
-      return {
-        entry,
-        track: resolvedTrack,
-        displayTitle,
-        displayArtist,
-      };
-    })
-    .filter(
-      (item) =>
-        !filterNorm ||
-        item.displayTitle.toLowerCase().includes(filterNorm) ||
-        item.displayArtist.toLowerCase().includes(filterNorm)
-    );
+  const resolvedOfflineItems = useMemo(
+    () =>
+      offlineEntries
+        .map((entry) => {
+          const resolvedTrack = trackMetaLookup.get(entry.trackId) ?? null;
+          const displayTitle = resolvedTrack?.title?.trim() || entry.trackId;
+          const displayArtist =
+            resolvedTrack?.artists?.map((a) => a.name).filter(Boolean).join(', ') ||
+            'Disponible sin conexión';
+          return {
+            entry,
+            track: resolvedTrack,
+            displayTitle,
+            displayArtist,
+          };
+        })
+        .filter(
+          (item) =>
+            !filterNorm ||
+            item.displayTitle.toLowerCase().includes(filterNorm) ||
+            item.displayArtist.toLowerCase().includes(filterNorm)
+        ),
+    [offlineEntries, trackMetaLookup, filterNorm]
+  );
 
-  const playableOfflineTracks: Track[] = resolvedOfflineItems
-    .map((item) => item.track)
-    .filter((tr): tr is Track => Boolean(tr?.id));
-  const totalOfflineBytes = offlineEntries.reduce((acc, e) => acc + (e.sizeBytes || 0), 0);
+  const playableOfflineTracks = useMemo<Track[]>(
+    () =>
+      resolvedOfflineItems
+        .map((item) => item.track)
+        .filter((tr): tr is Track => Boolean(tr?.id)),
+    [resolvedOfflineItems]
+  );
+  const totalOfflineBytes = useMemo(
+    () => offlineEntries.reduce((acc, e) => acc + (e.sizeBytes || 0), 0),
+    [offlineEntries]
+  );
   const totalOfflineSizeLabel =
     totalOfflineBytes >= 1024 * 1024
       ? `${(totalOfflineBytes / (1024 * 1024)).toFixed(1)} MB`
@@ -6616,27 +6785,35 @@ export const LibraryScreen: React.FC = React.memo(() => {
         ? `${Math.max(1, Math.round(totalOfflineBytes / 1024))} KB`
         : '';
 
-  const filteredPlaylists = playlists
-    .filter((p) => !filterNorm || p.name.toLowerCase().includes(filterNorm))
-    .slice()
-    .sort((a, b) => {
-      if (sortBy === 'alpha') return a.name.localeCompare(b.name, 'es');
-      if (sortBy === 'tracks') return b.tracks.length - a.tracks.length;
-      return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
-    });
-  const filteredSharedPlaylists = sharedPlaylists
-    .filter(
-      (sp) =>
-        (!sp.shareCode ||
-          !playlists.some((lp) => lp.shareCode?.toUpperCase() === sp.shareCode?.toUpperCase())) &&
-        (!filterNorm || sp.name.toLowerCase().includes(filterNorm))
-    )
-    .slice()
-    .sort((a, b) => {
-      if (sortBy === 'alpha') return a.name.localeCompare(b.name, 'es');
-      if (sortBy === 'tracks') return b.tracks.length - a.tracks.length;
-      return 0;
-    });
+  const filteredPlaylists = useMemo(
+    () =>
+      playlists
+        .filter((p) => !filterNorm || p.name.toLowerCase().includes(filterNorm))
+        .slice()
+        .sort((a, b) => {
+          if (sortBy === 'alpha') return a.name.localeCompare(b.name, 'es');
+          if (sortBy === 'tracks') return b.tracks.length - a.tracks.length;
+          return (b.updatedAt || b.createdAt).localeCompare(a.updatedAt || a.createdAt);
+        }),
+    [playlists, filterNorm, sortBy]
+  );
+  const filteredSharedPlaylists = useMemo(
+    () =>
+      sharedPlaylists
+        .filter(
+          (sp) =>
+            (!sp.shareCode ||
+              !playlists.some((lp) => lp.shareCode?.toUpperCase() === sp.shareCode?.toUpperCase())) &&
+            (!filterNorm || sp.name.toLowerCase().includes(filterNorm))
+        )
+        .slice()
+        .sort((a, b) => {
+          if (sortBy === 'alpha') return a.name.localeCompare(b.name, 'es');
+          if (sortBy === 'tracks') return b.tracks.length - a.tracks.length;
+          return 0;
+        }),
+    [sharedPlaylists, playlists, filterNorm, sortBy]
+  );
   const totalUnifiedPlaylistCount = filteredPlaylists.length + filteredSharedPlaylists.length;
 
   const filteredLikes = useMemo(
@@ -6654,18 +6831,85 @@ export const LibraryScreen: React.FC = React.memo(() => {
     [filteredLikes]
   );
 
-  const filteredArtists = favoriteArtists
-    .filter((a) => !filterNorm || a.artistName.toLowerCase().includes(filterNorm))
-    .slice()
-    .sort((a, b) =>
-      sortBy === 'alpha' ? a.artistName.localeCompare(b.artistName, 'es') : 0
-    );
+  const filteredArtists = useMemo(
+    () =>
+      favoriteArtists
+        .filter((a) => !filterNorm || a.artistName.toLowerCase().includes(filterNorm))
+        .slice()
+        .sort((a, b) =>
+          sortBy === 'alpha' ? a.artistName.localeCompare(b.artistName, 'es') : 0
+        ),
+    [favoriteArtists, filterNorm, sortBy]
+  );
 
   const sortLabel =
     sortBy === 'alpha' ? 'A–Z' : sortBy === 'tracks' ? 'Más pistas' : 'Recientes';
 
   const visibleOfflineItems =
     libraryCategory === 'Todo' ? resolvedOfflineItems.slice(0, 6) : resolvedOfflineItems;
+
+  const renderOfflineRow = ({
+    entry,
+    track,
+    displayTitle,
+    displayArtist,
+  }: (typeof resolvedOfflineItems)[number]) => {
+    const sizeLabel =
+      entry.sizeBytes > 1024 * 1024
+        ? `${(entry.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
+        : `${Math.max(1, Math.round(entry.sizeBytes / 1024))} KB`;
+    return (
+      <div
+        key={entry.trackId}
+        data-surface="content"
+        data-testid={`offline-track-row-${entry.trackId}`}
+        className="pm-hover sm:pm-surface-card group flex items-center justify-between gap-2.5 rounded-[12px] px-2 py-2 sm:px-3"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (track) void playTrack(track, playableOfflineTracks);
+          }}
+          className="pm-text-btn flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[9px] shadow-sm">
+            <TrackArtwork
+              trackId={entry.trackId}
+              src={track?.thumbnailHighUrl ?? track?.thumbnailUrl}
+              title={displayTitle}
+              artistName={track?.artists[0]?.name}
+              artistId={track?.artists[0]?.id}
+              alt={displayTitle}
+              variant="list"
+              imgClassName="h-full w-full object-cover"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-[14px] font-bold pm-text-primary">
+              {displayTitle}
+            </div>
+            <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs pm-text-tertiary">
+              <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+                <Check className="h-2.5 w-2.5" />
+              </span>
+              <span className="truncate">
+                {displayArtist} · {sizeLabel}
+              </span>
+            </div>
+          </div>
+        </button>
+        <button
+          type="button"
+          aria-label={`Borrar ${displayTitle} de descargas`}
+          onClick={() => void removeOfflineTrack(entry.trackId)}
+          className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-rose-400 hover:bg-rose-500/15 sm:w-auto sm:px-3.5"
+        >
+          <Trash2 className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Borrar</span>
+        </button>
+      </div>
+    );
+  };
 
   return (
     <div className="pm-page-enter space-y-5 sm:space-y-6">
@@ -7300,6 +7544,12 @@ export const LibraryScreen: React.FC = React.memo(() => {
                   <div
                     key={fa.artistId}
                     data-surface="content"
+                    onMouseEnter={() =>
+                      prefetchArtistDetail(fa.artistId, {
+                        name: fa.artistName,
+                        thumbnailUrl: fa.thumbnailUrl,
+                      })
+                    }
                     onClick={() =>
                       void openArtistDetail(fa.artistId, {
                         name: fa.artistName,
@@ -7351,6 +7601,12 @@ export const LibraryScreen: React.FC = React.memo(() => {
                   <div
                     key={fa.artistId}
                     data-surface="content"
+                    onMouseEnter={() =>
+                      prefetchArtistDetail(fa.artistId, {
+                        name: fa.artistName,
+                        thumbnailUrl: fa.thumbnailUrl,
+                      })
+                    }
                     onClick={() =>
                       void openArtistDetail(fa.artistId, {
                         name: fa.artistName,
@@ -7512,63 +7768,20 @@ export const LibraryScreen: React.FC = React.memo(() => {
 
           {visibleOfflineItems.length > 0 ? (
             <div className="space-y-1">
-              {visibleOfflineItems.map(({ entry, track, displayTitle, displayArtist }) => {
-                const sizeLabel =
-                  entry.sizeBytes > 1024 * 1024
-                    ? `${(entry.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
-                    : `${Math.max(1, Math.round(entry.sizeBytes / 1024))} KB`;
-                return (
-                  <div
-                    key={entry.trackId}
-                    data-surface="content"
-                    data-testid={`offline-track-row-${entry.trackId}`}
-                    className="pm-hover sm:pm-surface-card group flex items-center justify-between gap-2.5 rounded-[12px] px-2 py-2 sm:px-3"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (track) void playTrack(track, playableOfflineTracks);
-                      }}
-                      className="pm-text-btn flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[9px] shadow-sm">
-                        <TrackArtwork
-                          trackId={entry.trackId}
-                          src={track?.thumbnailHighUrl ?? track?.thumbnailUrl}
-                          title={displayTitle}
-                          artistName={track?.artists[0]?.name}
-                          artistId={track?.artists[0]?.id}
-                          alt={displayTitle}
-                          variant="list"
-                          imgClassName="h-full w-full object-cover"
-                        />
-                      </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-[14px] font-bold pm-text-primary">
-                          {displayTitle}
-                        </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 truncate text-xs pm-text-tertiary">
-                          <span className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
-                            <Check className="h-2.5 w-2.5" />
-                          </span>
-                          <span className="truncate">
-                            {displayArtist} · {sizeLabel}
-                          </span>
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label={`Borrar ${displayTitle} de descargas`}
-                      onClick={() => void removeOfflineTrack(entry.trackId)}
-                      className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-rose-400 hover:bg-rose-500/15 sm:w-auto sm:px-3.5"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Borrar</span>
-                    </button>
-                  </div>
-                );
-              })}
+              {libraryCategory === 'Descargas' && visibleOfflineItems.length > 24 ? (
+                <VirtualizedTrackList
+                  listKey="offline-downloads"
+                  items={visibleOfflineItems}
+                  rowHeight={68}
+                  initialChunk={16}
+                  overscan={6}
+                  getKey={(item) => item.entry.trackId}
+                  className="space-y-1"
+                  renderRow={(item) => renderOfflineRow(item)}
+                />
+              ) : (
+                visibleOfflineItems.map((item) => renderOfflineRow(item))
+              )}
 
               {libraryCategory === 'Todo' && resolvedOfflineItems.length > 6 && (
                 <button

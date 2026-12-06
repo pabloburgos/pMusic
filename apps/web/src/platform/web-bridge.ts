@@ -276,25 +276,33 @@ function getTauriInvoke(): TauriInternalsBridge['invoke'] | null {
 }
 
 let cachedTauriApiBase = '';
+let tauriApiBaseInflight: Promise<string> | null = null;
 
 export function getCachedTauriApiBaseUrl(): string {
   if (cachedTauriApiBase) return cachedTauriApiBase;
   return isTauriDesktopRuntime() ? 'http://127.0.0.1:47820' : '';
 }
 
-async function resolveTauriApiBaseUrl(): Promise<string> {
+function resolveTauriApiBaseUrl(): Promise<string> {
+  if (cachedTauriApiBase) return Promise.resolve(cachedTauriApiBase);
   const tauriInvoke = getTauriInvoke();
-  if (!tauriInvoke) return '';
-  try {
-    const base = await tauriInvoke<string>('get_api_base_url');
-    if (typeof base === 'string' && base.startsWith('http://127.0.0.1:')) {
-      cachedTauriApiBase = base;
-      return base;
+  if (!tauriInvoke) return Promise.resolve('');
+  if (tauriApiBaseInflight) return tauriApiBaseInflight;
+  tauriApiBaseInflight = (async () => {
+    try {
+      const base = await tauriInvoke<string>('get_api_base_url');
+      if (typeof base === 'string' && base.startsWith('http://127.0.0.1:')) {
+        cachedTauriApiBase = base;
+        return base;
+      }
+    } catch {
+      // fall back to default sidecar port
+    } finally {
+      tauriApiBaseInflight = null;
     }
-  } catch {
-    // fall back to default sidecar port
-  }
-  return getCachedTauriApiBaseUrl();
+    return getCachedTauriApiBaseUrl();
+  })();
+  return tauriApiBaseInflight;
 }
 
 export function isTauriDesktopRuntime(): boolean {
@@ -855,20 +863,16 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
     });
   }
 
-  private async idbListAll(): Promise<OfflineAudioEntry[] | null> {
+  private async idbListKeys(): Promise<string[] | null> {
     const db = await this.getDb();
     if (!db) return null;
     return new Promise((resolve) => {
       try {
         const tx = db.transaction(OFFLINE_IDB_STORE, 'readonly');
-        const req = tx.objectStore(OFFLINE_IDB_STORE).getAll();
+        const req = tx.objectStore(OFFLINE_IDB_STORE).getAllKeys();
         req.onsuccess = () => {
-          const rows = Array.isArray(req.result) ? (req.result as StoredOfflineBlobRecord[]) : [];
-          resolve(
-            rows
-              .filter((r) => Boolean(r?.trackId && r?.sizeBytes > 0))
-              .map((r) => ({ trackId: r.trackId, sizeBytes: r.sizeBytes }))
-          );
+          const keys = Array.isArray(req.result) ? req.result : [];
+          resolve(keys.filter((k): k is string => typeof k === 'string' && k.length > 0));
         };
         req.onerror = () => resolve(null);
       } catch {
@@ -951,10 +955,40 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
   }
 
   public async listOfflineIds(): Promise<OfflineAudioEntry[]> {
-    const idbEntries = await this.idbListAll();
-    if (idbEntries !== null) {
+    const [idbKeys, rawIndex] = await Promise.all([
+      this.idbListKeys(),
+      this.prefs.getItem(this.indexStorageKey).catch(() => null),
+    ]);
+    const indexedSizes = new Map<string, number>();
+    if (rawIndex) {
+      try {
+        const parsed = JSON.parse(rawIndex);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed as OfflineAudioEntry[]) {
+            if (item?.trackId && typeof item.sizeBytes === 'number' && item.sizeBytes > 0) {
+              indexedSizes.set(item.trackId, item.sizeBytes);
+            }
+          }
+        }
+      } catch {
+        // ignore malformed index
+      }
+    }
+
+    if (idbKeys !== null) {
       const map = new Map<string, OfflineAudioEntry>();
-      for (const e of idbEntries) map.set(e.trackId, e);
+      for (const trackId of idbKeys) {
+        const memSize = this.memoryStore.get(trackId)?.sizeBytes ?? 0;
+        let sizeBytes = memSize > 0 ? memSize : (indexedSizes.get(trackId) ?? 0);
+        if (sizeBytes <= 0) {
+          // One-time size backfill for legacy IDB rows not yet in prefs index
+          const rec = await this.idbGet(trackId);
+          sizeBytes = rec?.sizeBytes ?? 0;
+        }
+        if (sizeBytes > 0) {
+          map.set(trackId, { trackId, sizeBytes });
+        }
+      }
       for (const [id, rec] of this.memoryStore.entries()) {
         if (!map.has(id) && rec.sizeBytes > 0) {
           map.set(id, { trackId: id, sizeBytes: rec.sizeBytes });
@@ -965,15 +999,14 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
       return combined;
     }
 
-    const raw = await this.prefs.getItem(this.indexStorageKey);
-    if (!raw) {
+    if (!rawIndex) {
       return Array.from(this.memoryStore.values()).map((r) => ({
         trackId: r.trackId,
         sizeBytes: r.sizeBytes,
       }));
     }
     try {
-      const parsed = JSON.parse(raw);
+      const parsed = JSON.parse(rawIndex);
       return Array.isArray(parsed) ? (parsed as OfflineAudioEntry[]) : [];
     } catch {
       return [];

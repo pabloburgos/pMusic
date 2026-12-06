@@ -3840,7 +3840,38 @@ const DevicesConnectSheetInner: React.FC = () => {
     setNowPlayingOpen,
     setNowPlayingTab,
     setJamInviteModalOpen,
-  } = usePMusicStore();
+  } = usePMusicStore(
+    useShallow((s) => ({
+      devicesSheetOpen: s.devicesSheetOpen,
+      setDevicesSheetOpen: s.setDevicesSheetOpen,
+      onlineDevices: s.onlineDevices,
+      selfDeviceId: s.selfDeviceId,
+      deviceName: s.deviceName,
+      syncMode: s.syncMode,
+      authState: s.authState,
+      lastTransferBanner: s.lastTransferBanner,
+      remoteControlledDeviceId: s.remoteControlledDeviceId,
+      remoteDeviceSnapshot: s.remoteDeviceSnapshot,
+      remoteDeviceSnapshotsById: s.remoteDeviceSnapshotsById,
+      transferPlaybackToDevice: s.transferPlaybackToDevice,
+      pullPlaybackFromDevice: s.pullPlaybackFromDevice,
+      sendRemoteDeviceCommand: s.sendRemoteDeviceCommand,
+      setRemoteControlledDevice: s.setRemoteControlledDevice,
+      setDeviceName: s.setDeviceName,
+      signInSupabase: s.signInSupabase,
+      signUpSupabase: s.signUpSupabase,
+      pairDemoCompanionDevice: s.pairDemoCompanionDevice,
+      setSettingsOpen: s.setSettingsOpen,
+      nowPlayingOpen: s.nowPlayingOpen,
+      playerBarStyle: s.playerBarStyle,
+      activeJamSession: s.activeJamSession,
+      startJam: s.startJam,
+      joinJamInApp: s.joinJamInApp,
+      setNowPlayingOpen: s.setNowPlayingOpen,
+      setNowPlayingTab: s.setNowPlayingTab,
+      setJamInviteModalOpen: s.setJamInviteModalOpen,
+    }))
+  );
 
   const [joinCodeDraft, setJoinCodeDraft] = useState('');
   const [quickEmail, setQuickEmail] = useState('');
@@ -4470,7 +4501,21 @@ const JamInviteModalInner: React.FC = () => {
     updateJamSettings,
     leaveOrEndJam,
     showToast,
-  } = usePMusicStore();
+  } = usePMusicStore(
+    useShallow((s) => ({
+      jamInviteModalOpen: s.jamInviteModalOpen,
+      setJamInviteModalOpen: s.setJamInviteModalOpen,
+      activeJamSession: s.activeJamSession,
+      activeJamRole: s.activeJamRole,
+      friends: s.friends,
+      jamAllowGuestPlaybackControls: s.jamAllowGuestPlaybackControls,
+      setJamAllowGuestPlaybackControls: s.setJamAllowGuestPlaybackControls,
+      sendJamInviteToFriendChat: s.sendJamInviteToFriendChat,
+      updateJamSettings: s.updateJamSettings,
+      leaveOrEndJam: s.leaveOrEndJam,
+      showToast: s.showToast,
+    }))
+  );
   const [copiedLink, setCopiedLink] = useState(false);
   const [sentFriendIds, setSentFriendIds] = useState<Record<string, boolean>>({});
   const acceptedFriends = friends.filter((f) => f.status === 'accepted');
@@ -4730,7 +4775,13 @@ export const JamJoinAudioModal: React.FC = React.memo(() => {
 JamJoinAudioModal.displayName = 'JamJoinAudioModal';
 
 const JamJoinAudioModalInner: React.FC<{ code: string }> = ({ code }) => {
-  const { globalActiveJams, closeJamJoinPrompt, joinJamInApp } = usePMusicStore();
+  const { globalActiveJams, closeJamJoinPrompt, joinJamInApp } = usePMusicStore(
+    useShallow((s) => ({
+      globalActiveJams: s.globalActiveJams,
+      closeJamJoinPrompt: s.closeJamJoinPrompt,
+      joinJamInApp: s.joinJamInApp,
+    }))
+  );
   const [joiningMode, setJoiningMode] = useState<'local_and_host' | 'host_only' | null>(null);
   const preview = globalActiveJams.find((j) => j.code === code) ?? null;
 
@@ -4839,7 +4890,21 @@ const ImportPlaylistModalInner: React.FC = () => {
     startRawTracksPlaylistImport,
     cancelPlaylistImport,
     saveImportedPlaylistToLibrary,
-  } = usePMusicStore();
+  } = usePMusicStore(
+    useShallow((s) => ({
+      importModalOpen: s.importModalOpen,
+      setImportModalOpen: s.setImportModalOpen,
+      importUrlInput: s.importUrlInput,
+      setImportUrlInput: s.setImportUrlInput,
+      importProgress: s.importProgress,
+      importResult: s.importResult,
+      importError: s.importError,
+      startPlaylistImport: s.startPlaylistImport,
+      startRawTracksPlaylistImport: s.startRawTracksPlaylistImport,
+      cancelPlaylistImport: s.cancelPlaylistImport,
+      saveImportedPlaylistToLibrary: s.saveImportedPlaylistToLibrary,
+    }))
+  );
   const [importMode, setImportMode] = useState<'url' | 'csv'>('url');
   const [csvPlaylistName, setCsvPlaylistName] = useState('Playlist importada');
   const [csvRawText, setCsvRawText] = useState('');

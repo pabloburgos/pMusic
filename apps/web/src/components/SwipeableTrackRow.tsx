@@ -11,6 +11,7 @@ interface SwipeableTrackRowProps {
 
 const SWIPE_TRIGGER_PX = 64;
 const MAX_TRAVEL_PX = 96;
+const SNAP_BACK_TRANSITION = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
 
 export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
   onSwipeLeft,
@@ -18,21 +19,52 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
   disabled = false,
   children,
 }) => {
-  const [offsetX, setOffsetX] = useState(0);
-  const [isDragging, setIsDragging] = useState(false);
+  // Only discrete state transitions (rail side / armed threshold) trigger React renders;
+  // continuous 60-120Hz swipe translation mutates DOM refs directly.
+  const [revealSide, setRevealSide] = useState<'none' | 'left' | 'right'>('none');
+  const [armedSide, setArmedSide] = useState<'left' | 'right' | null>(null);
 
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const queueIconRef = useRef<HTMLDivElement | null>(null);
+  const playlistIconRef = useRef<HTMLDivElement | null>(null);
   const startXRef = useRef(0);
   const startYRef = useRef(0);
   const lockedAxisRef = useRef<'x' | 'y' | null>(null);
+  const revealSideRef = useRef<'none' | 'left' | 'right'>('none');
   const armedSideRef = useRef<'left' | 'right' | null>(null);
   const offsetRef = useRef(0);
 
+  const applyRowTransform = (dx: number, dragging: boolean) => {
+    const row = rowRef.current;
+    if (!row) return;
+    row.style.transition = dragging ? 'none' : SNAP_BACK_TRANSITION;
+    row.style.transform = dx !== 0 ? `translate3d(${dx.toFixed(1)}px, 0, 0)` : '';
+  };
+
+  const applyRailVisuals = (dx: number, nextArmed: 'left' | 'right' | null) => {
+    const progress = Math.min(1, Math.abs(dx) / SWIPE_TRIGGER_PX);
+    const opacity = String(0.35 + progress * 0.65);
+    if (dx > 4 && queueIconRef.current) {
+      queueIconRef.current.style.opacity = opacity;
+      queueIconRef.current.style.transform = `scale(${(nextArmed === 'right' ? 1.12 : 0.72 + progress * 0.28).toFixed(3)})`;
+    } else if (dx < -4 && playlistIconRef.current) {
+      playlistIconRef.current.style.opacity = opacity;
+      playlistIconRef.current.style.transform = `scale(${(nextArmed === 'left' ? 1.12 : 0.72 + progress * 0.28).toFixed(3)})`;
+    }
+  };
+
   const resetGesture = () => {
     lockedAxisRef.current = null;
-    armedSideRef.current = null;
     offsetRef.current = 0;
-    setIsDragging(false);
-    setOffsetX(0);
+    applyRowTransform(0, false);
+    if (armedSideRef.current !== null) {
+      armedSideRef.current = null;
+      setArmedSide(null);
+    }
+    if (revealSideRef.current !== 'none') {
+      revealSideRef.current = 'none';
+      setRevealSide('none');
+    }
   };
 
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
@@ -55,7 +87,6 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
       if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
       if (Math.abs(dx) > Math.abs(dy) * 1.25) {
         lockedAxisRef.current = 'x';
-        setIsDragging(true);
       } else {
         lockedAxisRef.current = 'y';
         return;
@@ -71,18 +102,30 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
           ? 0
           : Math.sign(dx) * Math.min(MAX_TRAVEL_PX, Math.abs(dx) * 0.88);
 
-    const nextSide =
+    const nextReveal: 'none' | 'left' | 'right' =
+      allowedDx > 4 ? 'left' : allowedDx < -4 ? 'right' : 'none';
+    const nextSide: 'left' | 'right' | null =
       allowedDx <= -SWIPE_TRIGGER_PX
         ? 'left'
         : allowedDx >= SWIPE_TRIGGER_PX
           ? 'right'
           : null;
+
     if (nextSide && nextSide !== armedSideRef.current) {
       triggerHaptic('light');
     }
-    armedSideRef.current = nextSide;
     offsetRef.current = allowedDx;
-    setOffsetX(allowedDx);
+    applyRowTransform(allowedDx, true);
+    applyRailVisuals(allowedDx, nextSide);
+
+    if (nextReveal !== revealSideRef.current) {
+      revealSideRef.current = nextReveal;
+      setRevealSide(nextReveal);
+    }
+    if (nextSide !== armedSideRef.current) {
+      armedSideRef.current = nextSide;
+      setArmedSide(nextSide);
+    }
   };
 
   const handleTouchEnd = () => {
@@ -99,12 +142,12 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
     resetGesture();
   };
 
-  const revealLeftRail = offsetX > 4; // swiped right -> add to queue
-  const revealRightRail = offsetX < -4; // swiped left -> add to playlist
-  const rightArmed = offsetX >= SWIPE_TRIGGER_PX;
-  const leftArmed = offsetX <= -SWIPE_TRIGGER_PX;
-  const activeReveal = revealLeftRail || revealRightRail;
-  const progress = Math.min(1, Math.abs(offsetX) / SWIPE_TRIGGER_PX);
+  const revealLeftRail = revealSide === 'left'; // swiped right -> add to queue
+  const revealRightRail = revealSide === 'right'; // swiped left -> add to playlist
+  const rightArmed = armedSide === 'right';
+  const leftArmed = armedSide === 'left';
+  const activeReveal = revealSide !== 'none';
+  const initialProgress = Math.min(1, Math.abs(offsetRef.current) / SWIPE_TRIGGER_PX);
 
   return (
     <div
@@ -131,6 +174,7 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
         >
           {/* Left rail (revealed when swiping right): Add to Queue */}
           <div
+            ref={queueIconRef}
             data-testid="swipe-icon-queue"
             className={`flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 ${
               revealLeftRail ? '' : 'opacity-0'
@@ -142,8 +186,8 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
             style={
               revealLeftRail
                 ? {
-                    opacity: 0.35 + progress * 0.65,
-                    transform: `scale(${(rightArmed ? 1.12 : 0.72 + progress * 0.28).toFixed(3)})`,
+                    opacity: 0.35 + initialProgress * 0.65,
+                    transform: `scale(${(rightArmed ? 1.12 : 0.72 + initialProgress * 0.28).toFixed(3)})`,
                   }
                 : undefined
             }
@@ -153,6 +197,7 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
 
           {/* Right rail (revealed when swiping left): Add to Playlist */}
           <div
+            ref={playlistIconRef}
             data-testid="swipe-icon-playlist"
             className={`flex h-9 w-9 items-center justify-center rounded-full transition-all duration-150 ${
               revealRightRail ? '' : 'opacity-0'
@@ -164,8 +209,8 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
             style={
               revealRightRail
                 ? {
-                    opacity: 0.35 + progress * 0.65,
-                    transform: `scale(${(leftArmed ? 1.12 : 0.72 + progress * 0.28).toFixed(3)})`,
+                    opacity: 0.35 + initialProgress * 0.65,
+                    transform: `scale(${(leftArmed ? 1.12 : 0.72 + initialProgress * 0.28).toFixed(3)})`,
                   }
                 : undefined
             }
@@ -177,12 +222,10 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
 
       {/* Foreground Sliding Row */}
       <div
+        ref={rowRef}
         className="relative z-10"
         style={{
-          transform: offsetX !== 0 ? `translate3d(${offsetX.toFixed(1)}px, 0, 0)` : undefined,
-          transition: isDragging
-            ? 'none'
-            : 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: SNAP_BACK_TRANSITION,
         }}
       >
         {children}

@@ -11,7 +11,7 @@ import {
   type SpotifyEmbedExtraction,
 } from './importer.ts';
 import { YouTubeMusicProvider } from './ytmusic.ts';
-import { DeezerCatalog } from './deezer-catalog.ts';
+import { DeezerCatalog, SwrLruCache } from './deezer-catalog.ts';
 import { AudioStreamResolver } from './yt-stream.ts';
 import { fetchExternalReleaseRadar } from './release-radar.ts';
 
@@ -36,12 +36,20 @@ function setCorsHeaders(res: ServerResponse): void {
   );
 }
 
-function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+function sendJson(
+  res: ServerResponse,
+  status: number,
+  payload: unknown,
+  cacheControl?: string
+): void {
   setCorsHeaders(res);
   const body = JSON.stringify(payload);
   const bytes = textEncoder.encode(body);
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  if (cacheControl && status >= 200 && status < 300) {
+    res.setHeader('Cache-Control', cacheControl);
+  }
   res.setHeader('Content-Length', bytes.byteLength);
   res.end(bytes);
 }
@@ -51,6 +59,63 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
   const deezerCatalog = new DeezerCatalog();
   const streamResolver = new AudioStreamResolver(deezerCatalog);
   const importer = new PlaylistImporter({ musicProvider: provider });
+
+  // Non-blocking warm-up at handler initialization
+  try {
+    const warmRes = (streamResolver as any).warmUp?.();
+    if (warmRes && typeof (warmRes as Promise<unknown>).catch === 'function') {
+      void (warmRes as Promise<unknown>).catch(() => {});
+    }
+  } catch {
+    // ignore warmup failure
+  }
+
+  // Server-side Stale-While-Revalidate (SWR) LRU caches for fast sub-300ms catalog responses
+  const apiSearchCache = new SwrLruCache<unknown>({
+    maxEntries: 128,
+    freshTtlMs: 2 * 60_000,
+    staleTtlMs: 30 * 60_000,
+  });
+  const apiSuggestionsCache = new SwrLruCache<string[]>({
+    maxEntries: 128,
+    freshTtlMs: 3 * 60_000,
+    staleTtlMs: 30 * 60_000,
+  });
+  const apiHomeCache = new SwrLruCache<unknown>({
+    maxEntries: 16,
+    freshTtlMs: 3 * 60_000,
+    staleTtlMs: 30 * 60_000,
+  });
+  const apiExploreCache = new SwrLruCache<unknown>({
+    maxEntries: 16,
+    freshTtlMs: 5 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  const apiArtistCache = new SwrLruCache<unknown>({
+    maxEntries: 64,
+    freshTtlMs: 10 * 60_000,
+    staleTtlMs: 2 * 3600_000,
+  });
+  const apiAlbumCache = new SwrLruCache<unknown>({
+    maxEntries: 64,
+    freshTtlMs: 15 * 60_000,
+    staleTtlMs: 4 * 3600_000,
+  });
+  const apiPlaylistCache = new SwrLruCache<unknown>({
+    maxEntries: 32,
+    freshTtlMs: 10 * 60_000,
+    staleTtlMs: 60 * 60_000,
+  });
+  const apiRelatedCache = new SwrLruCache<unknown>({
+    maxEntries: 64,
+    freshTtlMs: 10 * 60_000,
+    staleTtlMs: 2 * 3600_000,
+  });
+  const apiTrackCache = new SwrLruCache<unknown>({
+    maxEntries: 128,
+    freshTtlMs: 15 * 60_000,
+    staleTtlMs: 4 * 3600_000,
+  });
 
   // Fast Drive FLAC redirect + progressive disk LRU cache (eliminates ~2s load & seek stalls)
   const driveRedirectCache = new Map<
@@ -647,71 +712,105 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
       if (pathname === '/api/search') {
         const q = urlObj.searchParams.get('q') ?? '';
         const filter = (urlObj.searchParams.get('filter') ?? 'all') as SearchFilter;
-        const bundle = await provider.search(q, filter);
-        sendJson(res, 200, bundle);
+        const key = `${filter}::${q.trim().toLowerCase()}`;
+        const bundle = await apiSearchCache.getOrLoad(key, () => provider.search(q, filter));
+        sendJson(res, 200, bundle, 'public, max-age=60, stale-while-revalidate=300');
         return true;
       }
 
       if (pathname === '/api/suggestions') {
         const q = urlObj.searchParams.get('q') ?? '';
-        const suggestions = await provider.getSearchSuggestions(q);
-        sendJson(res, 200, { suggestions });
+        const key = q.trim().toLowerCase();
+        const suggestions = await apiSuggestionsCache.getOrLoad(key, () =>
+          provider.getSearchSuggestions(q)
+        );
+        sendJson(res, 200, { suggestions }, 'public, max-age=120, stale-while-revalidate=600');
         return true;
       }
 
       if (pathname === '/api/home') {
         const mood = urlObj.searchParams.get('mood') ?? undefined;
-        const feed = await provider.getHomeFeed(mood);
-        sendJson(res, 200, feed);
+        const key = mood?.trim().toLowerCase() || '__default__';
+        const feed = await apiHomeCache.getOrLoad(key, () => provider.getHomeFeed(mood));
+        sendJson(res, 200, feed, 'public, max-age=120, stale-while-revalidate=600');
+        return true;
+      }
+
+      if (pathname === '/api/explore') {
+        const mood = urlObj.searchParams.get('mood') ?? undefined;
+        const key = mood?.trim().toLowerCase() || '__explore__';
+        const feed = await apiExploreCache.getOrLoad(key, async () => {
+          const getExplore = (provider as unknown as { getExploreFeed?: () => Promise<unknown> })
+            .getExploreFeed;
+          if (typeof getExplore === 'function') {
+            return getExplore.call(provider);
+          }
+          try {
+            return await deezerCatalog.explore();
+          } catch {
+            return provider.getHomeFeed(mood);
+          }
+        });
+        sendJson(res, 200, feed, 'public, max-age=120, stale-while-revalidate=600');
         return true;
       }
 
       if (pathname === '/api/release-radar') {
         const releases = await fetchExternalReleaseRadar({ fetchFn });
-        sendJson(res, 200, { releases, fetchedAt: new Date().toISOString() });
+        sendJson(res, 200, { releases, fetchedAt: new Date().toISOString() }, 'public, max-age=180, stale-while-revalidate=900');
         return true;
       }
 
       if (pathname.startsWith('/api/up-next/')) {
         const videoId = decodeURIComponent(pathname.slice('/api/up-next/'.length));
-        const tracks = await provider.getUpNext(videoId, true);
-        sendJson(res, 200, { tracks });
+        const tracks = await apiRelatedCache.getOrLoad(`upnext::${videoId}`, () =>
+          provider.getUpNext(videoId, true)
+        );
+        sendJson(res, 200, { tracks }, 'public, max-age=300, stale-while-revalidate=1800');
         return true;
       }
 
       if (pathname.startsWith('/api/related/')) {
         const videoId = decodeURIComponent(pathname.slice('/api/related/'.length));
-        const related = await provider.getRelated(videoId);
-        sendJson(res, 200, related);
+        const related = await apiRelatedCache.getOrLoad(`rel::${videoId}`, () =>
+          provider.getRelated(videoId)
+        );
+        sendJson(res, 200, related, 'public, max-age=300, stale-while-revalidate=1800');
         return true;
       }
 
       if (pathname.startsWith('/api/artist/')) {
         const artistId = decodeURIComponent(pathname.slice('/api/artist/'.length));
         const nameHint = urlObj.searchParams.get('name') ?? undefined;
+        const key = `${artistId}::${nameHint?.trim().toLowerCase() ?? ''}`;
         const getArtistFn = provider.getArtist.bind(provider) as (
           id: string,
           signal?: AbortSignal,
           hint?: { name?: string }
         ) => Promise<unknown>;
-        const detail = await getArtistFn(artistId, undefined, nameHint ? { name: nameHint } : undefined);
-        sendJson(res, 200, detail);
+        const detail = await apiArtistCache.getOrLoad(key, () =>
+          getArtistFn(artistId, undefined, nameHint ? { name: nameHint } : undefined)
+        );
+        sendJson(res, 200, detail, 'public, max-age=300, stale-while-revalidate=1800');
         return true;
       }
 
       if (pathname.startsWith('/api/track/')) {
         const trackId = decodeURIComponent(pathname.slice('/api/track/'.length));
-        const track = await deezerCatalog.getTrack(trackId);
+        const track = await apiTrackCache.getOrLoad(
+          trackId,
+          async () => {
+            const t = await deezerCatalog.getTrack(trackId);
+            if (t) return t;
+            return FALLBACK_TRACKS.find((fb) => fb.id === trackId) ?? null;
+          },
+          { cacheResult: (val) => Boolean(val) }
+        );
         if (!track) {
-          const fallback = FALLBACK_TRACKS.find((t) => t.id === trackId) ?? null;
-          if (!fallback) {
-            sendJson(res, 404, { error: `Pista no encontrada: ${trackId}` });
-            return true;
-          }
-          sendJson(res, 200, fallback);
+          sendJson(res, 404, { error: `Pista no encontrada: ${trackId}` });
           return true;
         }
-        sendJson(res, 200, track);
+        sendJson(res, 200, track, 'public, max-age=600, stale-while-revalidate=3600');
         return true;
       }
 
@@ -720,7 +819,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         const title = urlObj.searchParams.get('title') ?? undefined;
         const artist = urlObj.searchParams.get('artist') ?? undefined;
         const credits = await deezerCatalog.trackCredits(trackId, { title, artist });
-        sendJson(res, 200, { credits });
+        sendJson(res, 200, { credits }, 'public, max-age=600, stale-while-revalidate=3600');
         return true;
       }
 
@@ -728,20 +827,25 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         const albumId = decodeURIComponent(pathname.slice('/api/album/'.length));
         const title = urlObj.searchParams.get('title') ?? undefined;
         const artist = urlObj.searchParams.get('artist') ?? undefined;
+        const key = `${albumId}::${title?.trim().toLowerCase() ?? ''}::${artist?.trim().toLowerCase() ?? ''}`;
         const getAlbumFn = provider.getAlbum.bind(provider) as (
           id: string,
           signal?: AbortSignal,
           hint?: { title?: string; artist?: string }
         ) => Promise<unknown>;
-        const detail = await getAlbumFn(albumId, undefined, { title, artist });
-        sendJson(res, 200, detail);
+        const detail = await apiAlbumCache.getOrLoad(key, () =>
+          getAlbumFn(albumId, undefined, { title, artist })
+        );
+        sendJson(res, 200, detail, 'public, max-age=600, stale-while-revalidate=3600');
         return true;
       }
 
       if (pathname.startsWith('/api/playlist/')) {
         const playlistId = decodeURIComponent(pathname.slice('/api/playlist/'.length));
-        const detail = await provider.getPlaylist(playlistId);
-        sendJson(res, 200, detail);
+        const detail = await apiPlaylistCache.getOrLoad(playlistId, () =>
+          provider.getPlaylist(playlistId)
+        );
+        sendJson(res, 200, detail, 'public, max-age=300, stale-while-revalidate=1800');
         return true;
       }
 
@@ -1420,6 +1524,48 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         return true;
       }
 
+      if (pathname.startsWith('/api/stream/prefetch/')) {
+        const trackId = decodeURIComponent(pathname.slice('/api/stream/prefetch/'.length)).trim();
+        if (!trackId) {
+          sendJson(res, 400, { error: 'Track ID requerido' });
+          return true;
+        }
+        const titleParam = urlObj.searchParams.get('title') ?? undefined;
+        const artistParam = urlObj.searchParams.get('artist') ?? undefined;
+        const durParam =
+          urlObj.searchParams.get('duration') ?? urlObj.searchParams.get('durationSec');
+        const parsedDur = durParam ? Number(durParam) : NaN;
+        const rawQuality = urlObj.searchParams.get('quality');
+        const quality: 'low' | 'medium' | 'high' =
+          rawQuality === 'low' || rawQuality === 'medium' || rawQuality === 'high'
+            ? rawQuality
+            : 'high';
+        const meta = {
+          title: titleParam,
+          artist: artistParam,
+          durationSec: Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : undefined,
+          quality,
+        };
+        try {
+          const resolverAny = streamResolver as any;
+          if (typeof resolverAny.prefetch === 'function') {
+            const p = resolverAny.prefetch(trackId, meta);
+            if (p && typeof (p as Promise<unknown>).catch === 'function') {
+              void (p as Promise<unknown>).catch(() => {});
+            }
+          } else {
+            void streamResolver.resolve(trackId, meta).catch(() => {});
+          }
+        } catch {
+          // Non-blocking best-effort prefetch
+        }
+        setCorsHeaders(res);
+        res.statusCode = 204;
+        res.setHeader('Cache-Control', 'no-store');
+        res.end();
+        return true;
+      }
+
       if (pathname.startsWith('/api/stream/')) {
         const streamId = decodeURIComponent(pathname.slice('/api/stream/'.length));
         const titleParam = urlObj.searchParams.get('title') ?? undefined;
@@ -1427,7 +1573,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         const durParam = urlObj.searchParams.get('durationSec');
         const durationSec = durParam ? Number(durParam) : undefined;
         const rawQuality = urlObj.searchParams.get('quality');
-        const quality =
+        const quality: 'low' | 'medium' | 'high' =
           rawQuality === 'low' || rawQuality === 'medium' || rawQuality === 'high'
             ? rawQuality
             : 'high';

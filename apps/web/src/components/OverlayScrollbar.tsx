@@ -23,12 +23,16 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
     if (!el || !track || !thumb) return;
 
     let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    let rafId: number | null = null;
+    let pendingShow = false;
     let pointerInside = false;
     let dragging = false;
     let dragStartY = 0;
     let dragStartScrollTop = 0;
+    let lastVisible: boolean | null = null;
     let lastThumbHeight = 0;
     let lastMaxOffset = 0;
+    let lastOffsetStr = '';
 
     const showTemporarily = () => {
       track.dataset.active = 'true';
@@ -43,43 +47,68 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
     };
 
     const syncMetrics = () => {
+      // Batch DOM reads before any style writes to avoid layout thrashing
       const clientH = el.clientHeight;
       const scrollH = el.scrollHeight;
       const trackH = track.clientHeight;
+      const scrollTop = el.scrollTop;
+
       if (scrollH <= clientH + 2 || trackH <= 0) {
-        track.style.opacity = '0';
-        track.style.pointerEvents = 'none';
+        if (lastVisible !== false) {
+          track.style.opacity = '0';
+          track.style.pointerEvents = 'none';
+          lastVisible = false;
+        }
         lastThumbHeight = 0;
         lastMaxOffset = 0;
+        lastOffsetStr = '';
         return false;
       }
 
-      track.style.opacity = '';
-      track.style.pointerEvents = '';
       const ratio = clientH / scrollH;
       const thumbH = Math.max(32, Math.min(trackH, Math.round(trackH * ratio)));
       const maxScroll = Math.max(1, scrollH - clientH);
       const maxOffset = Math.max(0, trackH - thumbH);
-      const offset = Math.max(0, Math.min(maxOffset, (el.scrollTop / maxScroll) * maxOffset));
+      const offset = Math.max(0, Math.min(maxOffset, (scrollTop / maxScroll) * maxOffset));
+      const offsetStr = offset.toFixed(1);
 
-      lastThumbHeight = thumbH;
+      if (lastVisible !== true) {
+        track.style.opacity = '';
+        track.style.pointerEvents = '';
+        lastVisible = true;
+      }
+      if (thumbH !== lastThumbHeight) {
+        thumb.style.height = `${thumbH}px`;
+        lastThumbHeight = thumbH;
+      }
       lastMaxOffset = maxOffset;
-      thumb.style.height = `${thumbH}px`;
-      thumb.style.transform = `translate3d(0, ${offset.toFixed(1)}px, 0)`;
+      if (offsetStr !== lastOffsetStr) {
+        thumb.style.transform = `translate3d(0, ${offsetStr}px, 0)`;
+        lastOffsetStr = offsetStr;
+      }
       return true;
     };
 
+    const scheduleSync = (showAfterSync = false) => {
+      if (showAfterSync) pendingShow = true;
+      if (rafId !== null) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = null;
+        const shouldShow = pendingShow;
+        pendingShow = false;
+        if (syncMetrics() && shouldShow) {
+          showTemporarily();
+        }
+      });
+    };
+
     const onScroll = () => {
-      if (syncMetrics()) {
-        showTemporarily();
-      }
+      scheduleSync(true);
     };
 
     const onContainerEnter = () => {
       pointerInside = true;
-      if (syncMetrics()) {
-        showTemporarily();
-      }
+      scheduleSync(true);
     };
 
     const onContainerLeave = () => {
@@ -152,20 +181,21 @@ export const OverlayScrollbar: React.FC<OverlayScrollbarProps> = ({
     track.addEventListener('pointercancel', stopDrag);
 
     const ro =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => void syncMetrics()) : null;
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => scheduleSync(false)) : null;
     ro?.observe(el);
     if (el.firstElementChild) ro?.observe(el.firstElementChild);
 
     const mo =
       typeof MutationObserver !== 'undefined'
         ? new MutationObserver(() => {
-            requestAnimationFrame(() => void syncMetrics());
+            scheduleSync(false);
           })
         : null;
     mo?.observe(el, { childList: true, subtree: true });
 
     return () => {
       if (hideTimer) clearTimeout(hideTimer);
+      if (rafId !== null) cancelAnimationFrame(rafId);
       el.removeEventListener('scroll', onScroll);
       el.removeEventListener('pointerenter', onContainerEnter);
       el.removeEventListener('pointerleave', onContainerLeave);
