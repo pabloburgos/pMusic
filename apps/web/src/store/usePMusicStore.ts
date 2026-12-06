@@ -353,6 +353,7 @@ import {
   getAnonSupabaseClient,
   inviteMemberToSharedPlaylist,
   isJamQueueOpRequest,
+  isJamSessionIdleExpired,
   joinSharedPlaylistByCode,
   listAllRecentDirectMessages,
   listDirectMessagesWithFriend,
@@ -400,11 +401,13 @@ import {
   isTauriDesktopRuntime,
   openExternalUrl,
   readDesktopPrefsFile,
+  readDesktopVaultItem,
   setDesktopTrayPrefs,
   showNativeReleaseNotification,
   startDesktopOAuthLoopback,
   syncAndroidReleaseArtists,
   writeDesktopPrefsFile,
+  writeDesktopVaultItem,
 } from '../platform/web-bridge.ts';
 import {
   applyAmbientPaletteFromCover,
@@ -1237,7 +1240,7 @@ function readShareListeningPref(): boolean {
   }
 }
 
-export const JAM_IDLE_TIMEOUT_MS = 5 * 60 * 1000;
+export const JAM_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
 
 let jamRealtimeChannel: any = null;
 let jamFallbackPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -2548,6 +2551,7 @@ export interface PMusicStoreState {
 }
 
 export const LAST_PLAYBACK_STORAGE_KEY = 'pmusic_last_playback_v1';
+const FALLBACK_DEFAULT_TRACK_ID = FALLBACK_TRACKS[0]?.id ?? 'cc_me_muevo_01';
 
 export interface LastPlaybackSnapshot {
   track: Track;
@@ -2555,12 +2559,27 @@ export interface LastPlaybackSnapshot {
   queue: Track[];
   queueIndex: number;
   savedAt: number;
+  userInitiated?: boolean;
 }
 
-export function readLastPlaybackSnapshot(): LastPlaybackSnapshot | null {
+function isFallbackDefaultTrack(track: Track | null | undefined): boolean {
+  return Boolean(track?.id && track.id === FALLBACK_DEFAULT_TRACK_ID);
+}
+
+export function isRealPlaybackSnapshot(
+  snap: LastPlaybackSnapshot | null | undefined
+): snap is LastPlaybackSnapshot {
+  return Boolean(
+    snap?.track?.id &&
+      snap.track.title &&
+      (!isFallbackDefaultTrack(snap.track) || snap.userInitiated === true)
+  );
+}
+
+export function parseLastPlaybackSnapshotJson(
+  raw: string | null | undefined
+): LastPlaybackSnapshot | null {
   try {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(LAST_PLAYBACK_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<LastPlaybackSnapshot>;
     if (!parsed?.track?.id || !parsed.track.title) return null;
@@ -2578,13 +2597,24 @@ export function readLastPlaybackSnapshot(): LastPlaybackSnapshot | null {
       typeof parsed.positionSec === 'number' && Number.isFinite(parsed.positionSec)
         ? Math.max(0, parsed.positionSec)
         : 0;
-    return {
+    const snap: LastPlaybackSnapshot = {
       track,
       positionSec,
       queue,
       queueIndex,
       savedAt: Number(parsed.savedAt ?? Date.now()),
+      ...(parsed.userInitiated === true ? { userInitiated: true } : {}),
     };
+    return isRealPlaybackSnapshot(snap) ? snap : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readLastPlaybackSnapshot(): LastPlaybackSnapshot | null {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    return parseLastPlaybackSnapshotJson(localStorage.getItem(LAST_PLAYBACK_STORAGE_KEY));
   } catch {
     return null;
   }
@@ -2594,10 +2624,14 @@ export function writeLastPlaybackSnapshot(
   track: Track | null | undefined,
   positionSec: number,
   queue: readonly Track[],
-  queueIndex: number
+  queueIndex: number,
+  options?: { userInitiated?: boolean; persistToDisk?: boolean }
 ): void {
   try {
-    if (typeof localStorage === 'undefined' || !track?.id) return;
+    if (!track?.id) return;
+    if (isFallbackDefaultTrack(track) && options?.userInitiated !== true) {
+      return;
+    }
     // Slice at most 20 tracks around queueIndex so localStorage writes stay tiny (<10KB) even on 100k queues
     const safeIdx = Math.max(0, Math.min(Math.max(0, queue.length - 1), queueIndex));
     const sliceStart = Math.max(0, safeIdx - 3);
@@ -2610,8 +2644,20 @@ export function writeLastPlaybackSnapshot(
       queue: compactQueue,
       queueIndex: compactIdx,
       savedAt: Date.now(),
+      userInitiated: Boolean(options?.userInitiated || !isFallbackDefaultTrack(track)),
     };
-    localStorage.setItem(LAST_PLAYBACK_STORAGE_KEY, JSON.stringify(payload));
+    const json = JSON.stringify(payload);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(LAST_PLAYBACK_STORAGE_KEY, json);
+    }
+    if (options?.persistToDisk !== false) {
+      void writeDesktopVaultItem(LAST_PLAYBACK_STORAGE_KEY, json).catch(() => {});
+      if (!isDesktopRuntime()) {
+        void defaultPlatformBridge.preferencesStorage
+          .setItem(LAST_PLAYBACK_STORAGE_KEY, json)
+          .catch(() => {});
+      }
+    }
   } catch {
     // ignore storage quota errors
   }
@@ -2636,6 +2682,8 @@ const initialBundle = {
 let initialized = false;
 let previousVolumeBeforeMute = 0.85;
 let pendingNextUserQueueCount: number | null = null;
+let hasUserPlayedThisSession = false;
+let lastDiskPlaybackSaveAtMs = 0;
 
 async function fetchCloudProfileStatus(): Promise<ProfileLookupResult> {
   if (typeof syncEngine.getProfileStatus === 'function') {
@@ -2847,6 +2895,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         ? lastObservedPlayback.posSec
         : null;
     lastObservedPlayback = { trackId: liveState.currentTrack.id, posSec: safePos };
+
+    if (nowWallMs - lastDiskPlaybackSaveAtMs >= 10_000) {
+      lastDiskPlaybackSaveAtMs = nowWallMs;
+      writeLastPlaybackSnapshot(
+        liveState.currentTrack,
+        safePos,
+        liveState.queue,
+        liveState.queueIndex,
+        {
+          userInitiated: hasUserPlayedThisSession || !isFallbackDefaultTrack(liveState.currentTrack),
+          persistToDisk: true,
+        }
+      );
+    }
 
     if (
       liveState.djMode.enabled &&
@@ -3848,13 +3910,18 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       jamIdleSinceMs = null;
       return false;
     }
+    if (isJamSessionIdleExpired(st.activeJamSession, nowMs, JAM_IDLE_TIMEOUT_MS)) {
+      jamIdleSinceMs = null;
+      await st.leaveOrEndJam('Jam finalizada automáticamente tras 1 hora sin música');
+      return true;
+    }
     if (jamIdleSinceMs === null) {
       jamIdleSinceMs = nowMs;
       return false;
     }
     if (nowMs - jamIdleSinceMs >= JAM_IDLE_TIMEOUT_MS) {
       jamIdleSinceMs = null;
-      await st.leaveOrEndJam('Jam finalizada automáticamente tras 5 min sin música');
+      await st.leaveOrEndJam('Jam finalizada automáticamente tras 1 hora sin música');
       return true;
     }
     return false;
@@ -4687,9 +4754,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         );
         set((prev) => {
           const isFallbackNow =
+            !hasUserPlayedThisSession &&
             !prev.isPlaying &&
-            prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
-            !readLastPlaybackSnapshot();
+            isFallbackDefaultTrack(prev.currentTrack) &&
+            !isRealPlaybackSnapshot(readLastPlaybackSnapshot());
           return {
             homeShelves: allReal.length > 0 ? freshShelves : prev.homeShelves,
             ...(allReal.length > 0 && isFallbackNow
@@ -4919,7 +4987,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         Object.entries(st.trackTrimById).slice(0, 150)
       ),
       tasteProfile,
-      ...(st.currentTrack?.id && st.currentTrack.id !== canonicalFallbackQueue[0]!.id
+      ...(st.currentTrack?.id && (!isFallbackDefaultTrack(st.currentTrack) || hasUserPlayedThisSession)
         ? {
             lastPlayedTrack: st.currentTrack,
             lastPlayedPositionSec: Math.round(st.positionSec || 0),
@@ -5185,11 +5253,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       ...(() => {
         const lp = prefs.lastPlayedTrack as Track | undefined;
         if (
+          hasUserPlayedThisSession ||
           !lp?.id ||
           !lp.title ||
+          isFallbackDefaultTrack(lp) ||
           prev.isPlaying ||
-          prev.currentTrack.id !== canonicalFallbackQueue[0]!.id ||
-          readLastPlaybackSnapshot()
+          !isFallbackDefaultTrack(prev.currentTrack) ||
+          isRealPlaybackSnapshot(readLastPlaybackSnapshot())
         ) {
           return {};
         }
@@ -5198,7 +5268,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           typeof prefs.lastPlayedPositionSec === 'number' && Number.isFinite(prefs.lastPlayedPositionSec)
             ? Math.max(0, prefs.lastPlayedPositionSec)
             : 0;
-        writeLastPlaybackSnapshot(cleanLp, lpPos, [cleanLp], 0);
+        writeLastPlaybackSnapshot(cleanLp, lpPos, [cleanLp], 0, {
+          userInitiated: true,
+          persistToDisk: true,
+        });
         return {
           currentTrack: cleanLp,
           queue: [cleanLp],
@@ -5738,6 +5811,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       rpcStatusRes,
       savedAccountsRes,
       restoredAuthRes,
+      diskPlaybackRes,
     ] = await Promise.allSettled([
       libraryStore.hydrate(),
       recommendationEngine.hydrate(),
@@ -5761,6 +5835,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             new Promise<null>((resolve) => setTimeout(() => resolve(null), 180)),
           ])
         : restoreAuthPromise,
+      isDesktopRuntime()
+        ? readDesktopVaultItem(LAST_PLAYBACK_STORAGE_KEY)
+        : defaultPlatformBridge.preferencesStorage.getItem(LAST_PLAYBACK_STORAGE_KEY),
     ]);
     void offlineCoversImmediateRes;
 
@@ -5842,14 +5919,44 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     try {
       const rawPrefs = rawPrefsRes.status === 'fulfilled' ? rawPrefsRes.value : null;
       const diskPrefs = diskPrefsRes.status === 'fulfilled' ? diskPrefsRes.value : null;
+      let parsedRaw: Record<string, any> | null = null;
+      let parsedDisk: Record<string, any> | null = null;
       if (rawPrefs) {
-        hydratedPrefs = JSON.parse(rawPrefs) as Record<string, any>;
-      } else if (typeof diskPrefs === 'string' && diskPrefs && diskPrefs !== '{}') {
-        hydratedPrefs = JSON.parse(diskPrefs) as Record<string, any>;
+        try {
+          parsedRaw = JSON.parse(rawPrefs) as Record<string, any>;
+        } catch {
+          parsedRaw = null;
+        }
+      }
+      if (typeof diskPrefs === 'string' && diskPrefs && diskPrefs !== '{}') {
+        try {
+          parsedDisk = JSON.parse(diskPrefs) as Record<string, any>;
+        } catch {
+          parsedDisk = null;
+        }
+      }
+      if (parsedRaw && parsedDisk) {
+        hydratedPrefs =
+          Number(parsedDisk.savedAt ?? 0) >= Number(parsedRaw.savedAt ?? 0)
+            ? parsedDisk
+            : parsedRaw;
+      } else {
+        hydratedPrefs = parsedDisk ?? parsedRaw;
       }
     } catch {
       hydratedPrefs = null;
     }
+
+    const diskPlaybackRaw =
+      diskPlaybackRes.status === 'fulfilled' ? diskPlaybackRes.value : null;
+    const diskPlaybackSnap = parseLastPlaybackSnapshotJson(diskPlaybackRaw);
+    const localPlaybackSnapNow = readLastPlaybackSnapshot();
+    const bestPlaybackSnap =
+      diskPlaybackSnap && localPlaybackSnapNow
+        ? diskPlaybackSnap.savedAt >= localPlaybackSnapNow.savedAt
+          ? diskPlaybackSnap
+          : localPlaybackSnapNow
+        : diskPlaybackSnap ?? localPlaybackSnapNow;
 
     if (
       restoredAuth.connected &&
@@ -6016,16 +6123,35 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       likedTracks: canonicalLiked,
       playHistory: canonicalHistory,
       ...(() => {
-        if (
-          restoredPlaybackSnapshot ||
-          prev.isPlaying ||
-          prev.currentTrack.id !== canonicalFallbackQueue[0]!.id ||
-          prev.positionSec > 0.5
-        ) {
+        if (prev.isPlaying || hasUserPlayedThisSession) {
+          return {};
+        }
+        if (bestPlaybackSnap) {
+          const shouldApplyBestSnap =
+            bestPlaybackSnap.track.id !== prev.currentTrack.id ||
+            bestPlaybackSnap.savedAt > (localPlaybackSnapNow?.savedAt ?? 0) ||
+            isFallbackDefaultTrack(prev.currentTrack);
+          if (!shouldApplyBestSnap) return {};
+          if (typeof localStorage !== 'undefined') {
+            try {
+              localStorage.setItem(LAST_PLAYBACK_STORAGE_KEY, JSON.stringify(bestPlaybackSnap));
+            } catch {
+              // ignore
+            }
+          }
+          return {
+            currentTrack: bestPlaybackSnap.track,
+            queue: bestPlaybackSnap.queue,
+            queueIndex: bestPlaybackSnap.queueIndex,
+            positionSec: bestPlaybackSnap.positionSec,
+            durationSec: bestPlaybackSnap.track.durationSec,
+          };
+        }
+        if (!isFallbackDefaultTrack(prev.currentTrack)) {
           return {};
         }
         const prefLastTrack = (hydratedPrefs as Record<string, any> | null)?.lastPlayedTrack as Track | undefined;
-        if (prefLastTrack?.id && prefLastTrack.title && prefLastTrack.id !== canonicalFallbackQueue[0]!.id) {
+        if (prefLastTrack?.id && prefLastTrack.title && !isFallbackDefaultTrack(prefLastTrack)) {
           const cleanPref = canonicalizeTrackArtists(prefLastTrack);
           const prefPos =
             typeof (hydratedPrefs as Record<string, any> | null)?.lastPlayedPositionSec === 'number'
@@ -6041,7 +6167,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                   ).values()
                 )
               : [cleanPref];
-          writeLastPlaybackSnapshot(cleanPref, prefPos, prefQueue, 0);
+          writeLastPlaybackSnapshot(cleanPref, prefPos, prefQueue, 0, {
+            userInitiated: true,
+            persistToDisk: true,
+          });
           return {
             currentTrack: cleanPref,
             queue: prefQueue,
@@ -6056,13 +6185,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             canonicalHistory
               .slice(0, 20)
               .map((h) => h.track)
-              .filter((t): t is Track => Boolean(t?.id))
+              .filter((t): t is Track => Boolean(t?.id && !isFallbackDefaultTrack(t)))
               .map((t) => [t.id, t])
           ).values()
         );
         const historyTrack = historyQueue[0];
         if (!historyTrack) return {};
-        writeLastPlaybackSnapshot(historyTrack, 0, historyQueue, 0);
+        writeLastPlaybackSnapshot(historyTrack, 0, historyQueue, 0, {
+          userInitiated: true,
+          persistToDisk: true,
+        });
         return {
           currentTrack: historyTrack,
           queue: historyQueue,
@@ -6257,9 +6389,15 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       const persistActiveSnapshotNow = () => {
         const cur = get();
         if (!cur.currentTrack?.id) return;
+        if (isFallbackDefaultTrack(cur.currentTrack) && !cur.isPlaying && !hasUserPlayedThisSession) {
+          return;
+        }
         const livePos = audioEngine.getLivePositionSec();
         const pos = Number.isFinite(livePos) && livePos > 0 ? livePos : cur.positionSec;
-        writeLastPlaybackSnapshot(cur.currentTrack, pos, cur.queue, cur.queueIndex);
+        writeLastPlaybackSnapshot(cur.currentTrack, pos, cur.queue, cur.queueIndex, {
+          userInitiated: hasUserPlayedThisSession || !isFallbackDefaultTrack(cur.currentTrack),
+          persistToDisk: true,
+        });
       };
       if (typeof window !== 'undefined') {
         window.addEventListener('beforeunload', () => {
@@ -6360,9 +6498,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                 }));
                 set((prev) => {
                   const canUpgradeFromSync =
+                    !hasUserPlayedThisSession &&
                     !prev.isPlaying &&
-                    prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
-                    !readLastPlaybackSnapshot() &&
+                    isFallbackDefaultTrack(prev.currentTrack) &&
+                    !isRealPlaybackSnapshot(readLastPlaybackSnapshot()) &&
                     syncedHist.length > 0;
                   const syncHistTrack = canUpgradeFromSync ? syncedHist[0]?.track : undefined;
                   const syncHistQueue = syncHistTrack
@@ -6371,13 +6510,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                           syncedHist
                             .slice(0, 20)
                             .map((h) => h.track)
-                            .filter((t): t is Track => Boolean(t?.id))
+                            .filter((t): t is Track => Boolean(t?.id && !isFallbackDefaultTrack(t)))
                             .map((t) => [t.id, t])
                         ).values()
                       )
                     : [];
-                  if (syncHistTrack) {
-                    writeLastPlaybackSnapshot(syncHistTrack, 0, syncHistQueue, 0);
+                  const validSyncTrack =
+                    syncHistTrack && !isFallbackDefaultTrack(syncHistTrack)
+                      ? syncHistTrack
+                      : syncHistQueue[0];
+                  if (validSyncTrack) {
+                    writeLastPlaybackSnapshot(validSyncTrack, 0, syncHistQueue, 0, {
+                      userInitiated: true,
+                      persistToDisk: true,
+                    });
                   }
                   return {
                     playlists: getOrderedPlaylists().map((pl) => ({
@@ -6389,13 +6535,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                       track: canonicalizeTrackArtists(l.track),
                     })),
                     playHistory: syncedHist,
-                    ...(syncHistTrack
+                    ...(validSyncTrack
                       ? {
-                          currentTrack: syncHistTrack,
+                          currentTrack: validSyncTrack,
                           queue: syncHistQueue,
                           queueIndex: 0,
                           positionSec: 0,
-                          durationSec: syncHistTrack.durationSec,
+                          durationSec: validSyncTrack.durationSec,
                         }
                       : {}),
                   };
@@ -6586,9 +6732,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             }));
             set((prev) => {
               const canUpgradeFromSync =
+                !hasUserPlayedThisSession &&
                 !prev.isPlaying &&
-                prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
-                !readLastPlaybackSnapshot() &&
+                isFallbackDefaultTrack(prev.currentTrack) &&
+                !isRealPlaybackSnapshot(readLastPlaybackSnapshot()) &&
                 syncedHist.length > 0;
               const syncHistTrack = canUpgradeFromSync ? syncedHist[0]?.track : undefined;
               const syncHistQueue = syncHistTrack
@@ -6597,13 +6744,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                       syncedHist
                         .slice(0, 20)
                         .map((h) => h.track)
-                        .filter((t): t is Track => Boolean(t?.id))
+                        .filter((t): t is Track => Boolean(t?.id && !isFallbackDefaultTrack(t)))
                         .map((t) => [t.id, t])
                     ).values()
                   )
                 : [];
-              if (syncHistTrack) {
-                writeLastPlaybackSnapshot(syncHistTrack, 0, syncHistQueue, 0);
+              const validSyncTrack =
+                syncHistTrack && !isFallbackDefaultTrack(syncHistTrack)
+                  ? syncHistTrack
+                  : syncHistQueue[0];
+              if (validSyncTrack) {
+                writeLastPlaybackSnapshot(validSyncTrack, 0, syncHistQueue, 0, {
+                  userInitiated: true,
+                  persistToDisk: true,
+                });
               }
               return {
                 playlists: getOrderedPlaylists().map((pl) => ({
@@ -6615,13 +6769,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                   track: canonicalizeTrackArtists(l.track),
                 })),
                 playHistory: syncedHist,
-                ...(syncHistTrack
+                ...(validSyncTrack
                   ? {
-                      currentTrack: syncHistTrack,
+                      currentTrack: validSyncTrack,
                       queue: syncHistQueue,
                       queueIndex: 0,
                       positionSec: 0,
-                      durationSec: syncHistTrack.durationSec,
+                      durationSec: validSyncTrack.durationSec,
                     }
                   : {}),
               };
@@ -8390,10 +8544,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         })(),
       });
 
+      hasUserPlayedThisSession = true;
+      lastDiskPlaybackSaveAtMs = Date.now();
       djPreloadedKey = '';
       suppressedAutoTransitionTrackId = null;
       lastObservedPlayback = { trackId: track.id, posSec: effectiveStartSec };
-      writeLastPlaybackSnapshot(track, effectiveStartSec, queue, idx);
+      writeLastPlaybackSnapshot(track, effectiveStartSec, queue, idx, {
+        userInitiated: true,
+        persistToDisk: true,
+      });
+      persistPrefsFromStore();
       applyAmbientPaletteForTrack(track);
       void get().loadLyricsForTrack(track);
       audioEngine.setPlaybackRate(get().playbackRate, get().preservesPitch);
@@ -8603,7 +8763,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           ? lrcParser.findActiveLineIndex(lyrics.lines, clampedLivePos * 1000)
           : st.activeLyricIndex;
       audioEngine.pause();
-      writeLastPlaybackSnapshot(st.currentTrack, clampedLivePos, st.queue, st.queueIndex);
+      writeLastPlaybackSnapshot(st.currentTrack, clampedLivePos, st.queue, st.queueIndex, {
+        userInitiated: hasUserPlayedThisSession || !isFallbackDefaultTrack(st.currentTrack),
+        persistToDisk: true,
+      });
       set({
         isPlaying: false,
         isBuffering: false,
@@ -10424,7 +10587,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
       syncUserLibraryContextToEngine();
 
-      if (hostJam && (!get().activeJamSession || get().activeJamSession?.code === hostJam.code)) {
+      if (hostJam && isJamSessionIdleExpired(hostJam)) {
+        void updateJamSessionState(sb, hostJam.code, { active: false, isPlaying: false }).catch(
+          () => {}
+        );
+      } else if (hostJam && (!get().activeJamSession || get().activeJamSession?.code === hostJam.code)) {
         const reqs = await fetchJamRequests(sb, hostJam.code);
         set({
           activeJamSession: hostJam,
@@ -10613,7 +10780,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         // ignore preflight session check errors
       }
 
-      const existing = await fetchActiveHostJamSession(sb, myUserId).catch(() => null);
+      const fetchedHost = await fetchActiveHostJamSession(sb, myUserId).catch(() => null);
+      const existing =
+        fetchedHost && !isJamSessionIdleExpired(fetchedHost) ? fetchedHost : null;
+      if (fetchedHost && !existing) {
+        void updateJamSessionState(sb, fetchedHost.code, { active: false, isPlaying: false }).catch(
+          () => {}
+        );
+      }
       if (existing) {
         const reqs = await fetchJamRequests(sb, existing.code).catch(() => []);
         set({
@@ -11603,9 +11777,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     );
     set((prev) => {
       const canSeedDefault =
+        !hasUserPlayedThisSession &&
         !prev.isPlaying &&
-        prev.currentTrack.id === canonicalFallbackQueue[0]!.id &&
-        !readLastPlaybackSnapshot();
+        isFallbackDefaultTrack(prev.currentTrack) &&
+        !isRealPlaybackSnapshot(readLastPlaybackSnapshot());
       return {
         playHistory: libraryStore.getPlayHistory(),
         affinityProfile: recommendationEngine.getAffinityProfile(),

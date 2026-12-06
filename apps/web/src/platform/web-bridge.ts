@@ -734,6 +734,32 @@ export async function writeDesktopPrefsFile(jsonText: string): Promise<void> {
   }
 }
 
+export async function readDesktopVaultItem(key: string): Promise<string | null> {
+  if (typeof window === 'undefined' || !key) return null;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (win.pmusicDesktop?.vaultGet) {
+    return win.pmusicDesktop.vaultGet(key).catch(() => null);
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    return tauriInvoke<string | null>('vault_get', { key }).catch(() => null);
+  }
+  return null;
+}
+
+export async function writeDesktopVaultItem(key: string, value: string): Promise<void> {
+  if (typeof window === 'undefined' || !key) return;
+  const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };
+  if (win.pmusicDesktop?.vaultSet) {
+    await win.pmusicDesktop.vaultSet(key, value).catch(() => {});
+    return;
+  }
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    await tauriInvoke('vault_set', { key, value }).catch(() => {});
+  }
+}
+
 export async function clearDesktopAuthState(): Promise<void> {
   if (typeof window === 'undefined') return;
   const win = window as unknown as { pmusicDesktop?: ElectronDesktopWindowBridge };

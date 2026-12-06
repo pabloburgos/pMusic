@@ -1234,6 +1234,25 @@ export async function compressChatImageToDataUrl(
 // -----------------------------------------------------------------------------
 // Live Jam Host & Public Web Guest Requests
 // -----------------------------------------------------------------------------
+export const JAM_IDLE_CLOSE_MS = 60 * 60 * 1000;
+
+export function isJamSessionIdleExpired(
+  jam: JamSessionRecord | null | undefined,
+  nowMs = Date.now(),
+  timeoutMs = JAM_IDLE_CLOSE_MS
+): boolean {
+  if (!jam || !jam.active) return false;
+  const syncMeta = extractJamSyncMeta(jam);
+  if (jam.isPlaying || syncMeta?.isPlaying === true) return false;
+  const updatedMs = Date.parse(jam.updatedAt);
+  const syncMs = Number(syncMeta?.updatedAtMs ?? 0);
+  const lastActivityMs = Math.max(
+    Number.isFinite(updatedMs) ? updatedMs : 0,
+    Number.isFinite(syncMs) ? syncMs : 0
+  );
+  return lastActivityMs > 0 && nowMs - lastActivityMs >= timeoutMs;
+}
+
 export async function createJamSession(
   client: SupabaseClient,
   input: {
@@ -1300,7 +1319,12 @@ export async function fetchActiveHostJamSession(
     .limit(1)
     .maybeSingle();
   if (error || !data) return null;
-  return mapJamRow(data);
+  const jam = mapJamRow(data);
+  if (isJamSessionIdleExpired(jam)) {
+    void updateJamSessionState(client, jam.code, { active: false, isPlaying: false }).catch(() => {});
+    return null;
+  }
+  return jam;
 }
 
 export async function updateJamSessionState(
@@ -1380,7 +1404,9 @@ export async function fetchPublicJamSession(code: string): Promise<JamSessionRec
     throw new Error(formatSocialError(error, 'Error de red al consultar la Jam'));
   }
   if (!data) return null;
-  return mapJamRow(data);
+  const jam = mapJamRow(data);
+  if (isJamSessionIdleExpired(jam)) return null;
+  return jam;
 }
 
 export async function fetchPublicJamRequests(code: string): Promise<JamRequestRecord[]> {
@@ -1468,7 +1494,19 @@ export async function listActiveGlobalJamSessions(
     .order('updated_at', { ascending: false })
     .limit(20);
   if (error || !Array.isArray(data)) return [];
-  return data.map(mapJamRow);
+  const mapped = data.map(mapJamRow);
+  const nowMs = Date.now();
+  const active: JamSessionRecord[] = [];
+  for (const jam of mapped) {
+    if (isJamSessionIdleExpired(jam, nowMs)) {
+      if (client) {
+        void updateJamSessionState(sb, jam.code, { active: false, isPlaying: false }).catch(() => {});
+      }
+      continue;
+    }
+    active.push(jam);
+  }
+  return active;
 }
 
 export function subscribeGlobalActiveJams(

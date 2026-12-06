@@ -15,6 +15,7 @@ import {
   Disc3,
   Download,
   GripVertical,
+  Headphones,
   Heart,
   LayoutGrid,
   Link2,
@@ -89,6 +90,7 @@ import { TrackArtwork } from './TrackArtwork.tsx';
 import { SwipeableTrackRow } from './SwipeableTrackRow.tsx';
 import { RoundedPauseIcon, RoundedPlayIcon } from './TransportIcons.tsx';
 import { getLowResPreviewUrl, optimizeArtworkUrl } from '../utils/image-opt.ts';
+import { formatCompactArtistListeners } from '../utils/artist-listeners.ts';
 import { buildSearchHomeRecommendations } from '../utils/instant-search.ts';
 import { useRotatingSearchPlaceholder } from '../utils/search-placeholders.ts';
 import { syncNativeSystemBars } from '../utils/system-bars.ts';
@@ -5816,6 +5818,11 @@ export const SearchScreen: React.FC = React.memo(() => {
       ? artistHeroMetaById[bestResult.item.id] ??
         artistHeroMetaById[bestResult.item.name.trim().toLowerCase()]
       : undefined;
+  const bestArtistRawListeners =
+    bestResult?.kind === 'artist'
+      ? bestArtistHeroMeta?.subscribersText ?? bestResult.item.subscribersText
+      : undefined;
+  const bestArtistCompactListeners = formatCompactArtistListeners(bestArtistRawListeners);
 
   const { mergedRecommendedTracks, mergedRecommendedArtists } = useMemo(() => {
     if (hasSearchText) {
@@ -6319,18 +6326,31 @@ export const SearchScreen: React.FC = React.memo(() => {
                     Artista
                   </span>
                 </div>
-                <div className="relative z-10 mt-auto flex flex-wrap items-end justify-between gap-3 pt-12">
-                  <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-[28px] font-black leading-[1.02] tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)] sm:text-[34px]">
+                <div className="relative z-10 mt-auto flex flex-col gap-3.5 pt-10">
+                  <div className="w-full min-w-0">
+                    <h3
+                      data-testid="best-result-artist-name"
+                      className="break-words text-[clamp(1.45rem,2.6vw,2.15rem)] font-black leading-[1.06] tracking-tight text-white drop-shadow-[0_4px_20px_rgba(0,0,0,0.85)]"
+                    >
                       {bestResult.item.name}
                     </h3>
-                    <p className="mt-1 truncate text-xs font-medium text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
-                      {bestArtistHeroMeta?.subscribersText ??
-                        bestResult.item.subscribersText ??
-                        'Perfil oficial de artista'}
-                    </p>
+                    {bestArtistCompactListeners ? (
+                      <div
+                        data-testid="artist-listeners-badge"
+                        title={bestArtistRawListeners ?? bestArtistCompactListeners}
+                        aria-label={bestArtistRawListeners ?? bestArtistCompactListeners}
+                        className="mt-1.5 inline-flex items-center gap-1.5 text-xs font-semibold text-white/85 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
+                      >
+                        <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{bestArtistCompactListeners}</span>
+                      </div>
+                    ) : (
+                      <p className="mt-1.5 text-xs font-medium text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+                        Perfil oficial
+                      </p>
+                    )}
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <button
                       type="button"
                       onClick={(e) => {
@@ -6515,7 +6535,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       });
                     }
                   }}
-                  className="group relative flex min-h-[160px] w-full cursor-pointer items-end justify-between gap-4 overflow-hidden rounded-[18px] bg-[#0B0B0E] p-5"
+                  className="group relative flex min-h-[160px] w-full cursor-pointer flex-col items-start justify-end gap-3.5 overflow-hidden rounded-[18px] bg-[#0B0B0E] p-5 sm:flex-row sm:items-end sm:justify-between"
                 >
                   {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
                     <img
@@ -6532,18 +6552,29 @@ export const SearchScreen: React.FC = React.memo(() => {
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/15"
                   />
-                  <div className="relative z-10 min-w-0">
+                  <div className="relative z-10 min-w-0 flex-1">
                     <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white backdrop-blur-md">
                       Artista
                     </span>
-                    <h3 className="mt-1.5 truncate text-[24px] font-black text-white drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)] sm:text-[28px]">
+                    <h3
+                      data-testid="best-result-artist-name"
+                      className="mt-1.5 break-words text-[clamp(1.35rem,2.4vw,1.9rem)] font-black leading-[1.06] text-white drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]"
+                    >
                       {bestResult.item.name}
                     </h3>
-                    <p className="truncate text-xs text-white/80">
-                      {bestArtistHeroMeta?.subscribersText ??
-                        bestResult.item.subscribersText ??
-                        'Perfil oficial de artista'}
-                    </p>
+                    {bestArtistCompactListeners ? (
+                      <div
+                        data-testid="artist-listeners-badge"
+                        title={bestArtistRawListeners ?? bestArtistCompactListeners}
+                        aria-label={bestArtistRawListeners ?? bestArtistCompactListeners}
+                        className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-white/85"
+                      >
+                        <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>{bestArtistCompactListeners}</span>
+                      </div>
+                    ) : (
+                      <p className="mt-1 text-xs text-white/80">Perfil oficial</p>
+                    )}
                   </div>
                   <button
                     type="button"

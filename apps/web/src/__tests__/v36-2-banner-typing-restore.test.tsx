@@ -110,7 +110,7 @@ describe('v0.36.2 zero-lag typing, thematic artist banner & restored playback pr
     render(<SearchScreen />);
     const bannerImg = screen.getByTestId('best-result-artist-banner') as HTMLImageElement;
     expect(bannerImg.src).toContain('la-pantera-wide-banner.jpg');
-    expect(screen.getByTestId('best-result-card').textContent).toContain('2,6 M usuarios mensuales');
+    expect(screen.getByTestId('artist-listeners-badge').textContent).toContain('2,6 M');
   });
 
   it('preserves restored last-played track instead of clobbering it during refreshHomeRecommendations', async () => {

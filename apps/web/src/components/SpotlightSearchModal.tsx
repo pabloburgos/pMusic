@@ -2,6 +2,7 @@ import React, { startTransition, useEffect, useMemo, useRef, useState } from 're
 import {
   Compass,
   Disc3,
+  Headphones,
   Loader2,
   MoreVertical,
   Play,
@@ -12,6 +13,8 @@ import {
 import { formatDurationSec } from '@pmusic/core';
 import { useShallow } from 'zustand/react/shallow';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
+import { formatCompactArtistListeners } from '../utils/artist-listeners.ts';
+import { optimizeArtworkUrl } from '../utils/image-opt.ts';
 import { buildSearchHomeRecommendations } from '../utils/instant-search.ts';
 import { useRotatingSearchPlaceholder } from '../utils/search-placeholders.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
@@ -34,6 +37,7 @@ const SpotlightSearchModalInner: React.FC = () => {
     recentSearches,
     recentSearchItems,
     seedArtists,
+    artistHeroMetaById,
     likedTracks,
     playHistory,
     playlists,
@@ -64,6 +68,7 @@ const SpotlightSearchModalInner: React.FC = () => {
       recentSearches: s.recentSearches,
       recentSearchItems: s.recentSearchItems,
       seedArtists: s.seedArtists,
+      artistHeroMetaById: s.artistHeroMetaById,
       likedTracks: s.likedTracks,
       playHistory: s.playHistory,
       playlists: s.playlists,
@@ -88,6 +93,29 @@ const SpotlightSearchModalInner: React.FC = () => {
 
   const trimmedQuery = searchQuery.trim();
   const hasQuery = trimmedQuery.length > 0;
+
+  const spotBestArtistId = bestResult?.kind === 'artist' ? bestResult.item.id : null;
+  const spotBestArtistName = bestResult?.kind === 'artist' ? bestResult.item.name : undefined;
+  const spotBestArtistThumb = bestResult?.kind === 'artist' ? bestResult.item.thumbnailUrl : undefined;
+
+  useEffect(() => {
+    if (!spotlightOpen || !hasQuery || !spotBestArtistId) return;
+    prefetchArtistDetail(spotBestArtistId, {
+      name: spotBestArtistName,
+      thumbnailUrl: spotBestArtistThumb,
+    });
+  }, [spotlightOpen, hasQuery, spotBestArtistId, spotBestArtistName, spotBestArtistThumb, prefetchArtistDetail]);
+
+  const bestArtistHeroMeta =
+    bestResult?.kind === 'artist'
+      ? artistHeroMetaById[bestResult.item.id] ??
+        artistHeroMetaById[bestResult.item.name.trim().toLowerCase()]
+      : undefined;
+  const bestArtistRawListeners =
+    bestResult?.kind === 'artist'
+      ? bestArtistHeroMeta?.subscribersText ?? bestResult.item.subscribersText
+      : undefined;
+  const bestArtistCompactListeners = formatCompactArtistListeners(bestArtistRawListeners);
 
   const likedTrackIdSet = useMemo(
     () => new Set(likedTracks.map((l) => l.trackId)),
@@ -552,60 +580,114 @@ const SpotlightSearchModalInner: React.FC = () => {
                     <div
                       data-testid="best-result-card"
                       data-surface="content"
-                      className="pm-elevated pm-border flex items-center justify-between gap-3 rounded-[12px] border px-3 py-2.5"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
+                      role="button"
+                      tabIndex={0}
+                      onMouseEnter={() =>
+                        prefetchArtistDetail(bestResult.item.id, {
+                          name: bestResult.item.name,
+                          thumbnailUrl: bestResult.item.thumbnailUrl,
+                        })
+                      }
+                      onClick={() => {
+                        addRecentSearchArtist({
+                          id: bestResult.item.id,
+                          name: bestResult.item.name,
+                          thumbnailUrl: bestResult.item.thumbnailUrl,
+                        });
+                        setSpotlightOpen(false);
+                        void openArtistDetail(bestResult.item.id, {
+                          name: bestResult.item.name,
+                          thumbnailUrl: bestResult.item.thumbnailUrl,
+                        });
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
                           addRecentSearchArtist({
                             id: bestResult.item.id,
                             name: bestResult.item.name,
                             thumbnailUrl: bestResult.item.thumbnailUrl,
                           });
                           setSpotlightOpen(false);
-                          void openArtistDetail(bestResult.item.id);
-                        }}
-                        onMouseEnter={() =>
-                          prefetchArtistDetail(bestResult.item.id, {
+                          void openArtistDetail(bestResult.item.id, {
                             name: bestResult.item.name,
                             thumbnailUrl: bestResult.item.thumbnailUrl,
-                          })
+                          });
                         }
-                        className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                      >
+                      }}
+                      className="group relative flex min-h-[124px] cursor-pointer flex-col justify-between overflow-hidden rounded-[16px] border border-white/[0.14] bg-[#0B0B0E] p-4 shadow-2xl"
+                    >
+                      {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
                         <img
-                          src={bestResult.item.thumbnailUrl}
-                          alt={bestResult.item.name}
-                          className="h-11 w-11 shrink-0 rounded-full object-cover"
+                          data-testid="spotlight-best-artist-banner"
+                          src={optimizeArtworkUrl(
+                            bestArtistHeroMeta?.bannerUrl ?? bestResult.item.thumbnailUrl,
+                            'banner'
+                          )}
+                          alt=""
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 h-full w-full scale-[1.03] object-cover object-[50%_20%] transition-transform duration-500 ease-out group-hover:scale-[1.06]"
                         />
+                      )}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/15"
+                      />
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
+                      />
+                      <div className="relative z-10 flex items-center justify-between">
+                        <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white backdrop-blur-md">
+                          Artista
+                        </span>
+                      </div>
+                      <div className="relative z-10 mt-6 flex items-end justify-between gap-3">
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-[14px] font-bold pm-text-primary">
+                          <div
+                            data-testid="spotlight-best-artist-name"
+                            className="break-words text-[20px] font-black leading-[1.08] tracking-tight text-white drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] sm:text-[23px]"
+                          >
                             {bestResult.item.name}
                           </div>
-                          <div className="flex items-center gap-1 text-xs pm-text-secondary">
-                            <User className="h-3 w-3" />
-                            <span>Artista</span>
-                          </div>
+                          {bestArtistCompactListeners ? (
+                            <div
+                              data-testid="spotlight-artist-listeners-badge"
+                              title={bestArtistRawListeners ?? bestArtistCompactListeners}
+                              aria-label={bestArtistRawListeners ?? bestArtistCompactListeners}
+                              className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-white/85 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]"
+                            >
+                              <Headphones className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>{bestArtistCompactListeners}</span>
+                            </div>
+                          ) : (
+                            <div className="mt-1 text-xs font-medium text-white/80 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+                              Perfil oficial
+                            </div>
+                          )}
                         </div>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const song =
-                            searchResults.songs.find((s) =>
-                              s.artists.some((a) => a.name === bestResult.item.name)
-                            ) ?? searchResults.songs[0];
-                          if (song) {
-                            addRecentSearchTrack(song);
-                            setSpotlightOpen(false);
-                            void playTrack(song, [song]);
-                          }
-                        }}
-                        className="pm-btn-primary flex h-9 w-9 shrink-0 items-center justify-center rounded-full hover:scale-105"
-                        aria-label={`Reproducir ${bestResult.item.name}`}
-                      >
-                        <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-                      </button>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const song =
+                              bestArtistHeroMeta?.topSong ??
+                              searchResults.songs.find((s) =>
+                                s.artists.some((a) => a.name.toLowerCase() === bestResult.item.name.toLowerCase())
+                              ) ??
+                              searchResults.songs[0];
+                            if (song) {
+                              addRecentSearchTrack(song);
+                              setSpotlightOpen(false);
+                              void playTrack(song, [song]);
+                            }
+                          }}
+                          className="pm-btn-primary pm-compact-btn pm-pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-xl hover:scale-105"
+                          aria-label={`Reproducir ${bestResult.item.name}`}
+                        >
+                          <Play className="h-4 w-4 translate-x-[1px] fill-current" />
+                        </button>
+                      </div>
                     </div>
                   ) : (
                     bestResult.kind === 'song' && (
