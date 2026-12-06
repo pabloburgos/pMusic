@@ -462,6 +462,7 @@ export const TrackListRow: React.FC<{
       data-track-selected={isSelected ? 'true' : undefined}
       draggable
       onMouseEnter={() => prefetchTrackStream(track)}
+      onPointerDown={() => prefetchTrackStream(track, true)}
       onMouseLeave={() => cancelPrefetchTrackStream(track.id)}
       onFocus={() => prefetchTrackStream(track)}
       onDragStart={(e) => {
@@ -4604,7 +4605,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
 });
 DetailViewPanel.displayName = 'DetailViewPanel';
 
-const HOME_CHIPS = ['Todo', 'Música', 'Mixes', 'Álbumes'] as const;
+const HOME_CHIPS = ['Todo', 'Música', 'Mixes', 'Álbumes', 'Artistas'] as const;
 
 export const HomeScreen: React.FC = React.memo(() => {
   const {
@@ -4620,6 +4621,7 @@ export const HomeScreen: React.FC = React.memo(() => {
     searchResults,
     exploreEmergingArtists,
     playlistPlayCounts,
+    artistHeroMetaById,
     isOfflineNetwork,
     offlineEntries,
     offlineTrackMeta,
@@ -4627,10 +4629,13 @@ export const HomeScreen: React.FC = React.memo(() => {
     favoriteArtists,
     playTrack,
     playCollection,
+    togglePlayPause,
+    setNowPlayingOpen,
     openAlbumDetail,
     prefetchAlbumDetail,
     openArtistDetail,
     prefetchArtistDetail,
+    prefetchTrackStream,
     openLocalPlaylistDetail,
     openEditorialMixDetail,
     recordPlaylistPlay,
@@ -4651,6 +4656,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       searchResults: s.searchResults,
       exploreEmergingArtists: s.exploreEmergingArtists,
       playlistPlayCounts: s.playlistPlayCounts,
+      artistHeroMetaById: s.artistHeroMetaById,
       isOfflineNetwork: s.isOfflineNetwork,
       offlineEntries: s.offlineEntries,
       offlineTrackMeta: s.offlineTrackMeta,
@@ -4658,10 +4664,13 @@ export const HomeScreen: React.FC = React.memo(() => {
       favoriteArtists: s.favoriteArtists,
       playTrack: s.playTrack,
       playCollection: s.playCollection,
+      togglePlayPause: s.togglePlayPause,
+      setNowPlayingOpen: s.setNowPlayingOpen,
       openAlbumDetail: s.openAlbumDetail,
       prefetchAlbumDetail: s.prefetchAlbumDetail,
       openArtistDetail: s.openArtistDetail,
       prefetchArtistDetail: s.prefetchArtistDetail,
+      prefetchTrackStream: s.prefetchTrackStream,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openEditorialMixDetail: s.openEditorialMixDetail,
       recordPlaylistPlay: s.recordPlaylistPlay,
@@ -4673,36 +4682,33 @@ export const HomeScreen: React.FC = React.memo(() => {
   const [chip, setChip] = useState<(typeof HOME_CHIPS)[number]>('Todo');
   const [isRefreshingHome, setIsRefreshingHome] = useState(false);
   const [confirmClearHomeOffline, setConfirmClearHomeOffline] = useState(false);
+  const homeRootRef = useRef<HTMLDivElement | null>(null);
+  const [hasRoomForTwoCols, setHasRoomForTwoCols] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+
+  useEffect(() => {
+    const el = homeRootRef.current;
+    if (!el || typeof window === 'undefined') return;
+    const measure = () => {
+      const w = el.clientWidth || window.innerWidth;
+      setHasRoomForTwoCols(w >= 660);
+    };
+    measure();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => measure());
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, []);
 
   const listen = homeShelves.find((s) => s.kind === 'listen_again');
   const mixes = homeShelves.find((s) => s.kind === 'mixes_for_you');
   const because = homeShelves.find((s) => s.kind === 'because_you_listened');
   const releases = homeShelves.find((s) => s.kind === 'favorite_new_releases');
 
-  // Promote frequently played user playlists into the Quick-Access grid (YouTube Music style)
-  const frequentPlaylists = useMemo(
-    () =>
-      playlists
-        .map((pl) => {
-          const normKey = pl.name.trim().toLowerCase().replace(/\s+/g, ' ');
-          const stat = playlistPlayCounts[normKey];
-          const count = stat?.count ?? 0;
-          const recencyBonus = stat?.lastPlayedAt
-            ? Math.max(0, 1 - (Date.now() - stat.lastPlayedAt) / (7 * 86400_000))
-            : 0;
-          return { pl, count, rankScore: count * 3 + recencyBonus };
-        })
-        .filter((item) => item.pl.tracks.length > 0 && item.count >= 1)
-        .sort((a, b) => b.rankScore - a.rankScore)
-        .slice(0, 2)
-        .map((x) => x.pl),
-    [playlists, playlistPlayCounts]
-  );
-
-  const quick = useMemo(
-    () => (listen?.tracks ?? []).slice(0, Math.max(4, 6 - frequentPlaylists.length)),
-    [listen?.tracks, frequentPlaylists.length]
-  );
   const show = (name: (typeof HOME_CHIPS)[number]) =>
     chip === 'Todo' || chip === name;
 
@@ -4723,6 +4729,153 @@ export const HomeScreen: React.FC = React.memo(() => {
     for (const h of playHistory) record(h.track);
     return map;
   }, [playlists, sharedPlaylists, likedTracks, playHistory]);
+
+  // "Lo más escuchado": combine most-played user playlists + most-played tracks from history
+  type MostListenedEntry =
+    | {
+        kind: 'playlist';
+        key: string;
+        playlist: (typeof playlists)[number];
+        thumb: string;
+        score: number;
+      }
+    | {
+        kind: 'track';
+        key: string;
+        track: Track;
+        thumb: string;
+        score: number;
+      };
+
+  const mostListenedData = useMemo(() => {
+    const trackPlayStats = new Map<
+      string,
+      { track: Track; count: number; lastMs: number }
+    >();
+    const historyCountByTrackId = new Map<string, number>();
+
+    for (const h of playHistory) {
+      if (h.signalType === 'skip_early' || !h.track?.id) continue;
+      const tid = h.track.id;
+      const ms = Date.parse(h.playedAt || '') || 0;
+      const prevCount = historyCountByTrackId.get(tid) ?? 0;
+      historyCountByTrackId.set(tid, prevCount + 1);
+      const cur = trackPlayStats.get(tid);
+      if (cur) {
+        cur.count += 1;
+        if (ms > cur.lastMs) cur.lastMs = ms;
+      } else {
+        trackPlayStats.set(tid, { track: h.track, count: 1, lastMs: ms });
+      }
+    }
+
+    const rankedPlaylists = playlists
+      .filter((pl) => pl.tracks.length > 0)
+      .map((pl) => {
+        const normKey = pl.name.trim().toLowerCase().replace(/\s+/g, ' ');
+        const stat = playlistPlayCounts[normKey];
+        const explicitCount = stat?.count ?? 0;
+        const recencyBonus = stat?.lastPlayedAt
+          ? Math.max(0, 1.5 - (Date.now() - stat.lastPlayedAt) / (7 * 86400_000))
+          : 0;
+        let inferredPlays = 0;
+        for (const t of pl.tracks) {
+          inferredPlays += historyCountByTrackId.get(t.id) ?? 0;
+        }
+        const totalScore = explicitCount * 4 + inferredPlays * 0.45 + recencyBonus;
+        const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
+        const thumb =
+          coverInfo.url ||
+          pl.tracks[0]?.thumbnailHighUrl ||
+          pl.tracks[0]?.thumbnailUrl ||
+          '';
+        return {
+          kind: 'playlist' as const,
+          key: `ml-pl-${pl.id}`,
+          playlist: pl,
+          thumb,
+          score: totalScore,
+          qualified: explicitCount >= 1 || inferredPlays >= 2,
+        };
+      })
+      .filter((item) => item.qualified)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 3);
+
+    const rankedTracks = Array.from(trackPlayStats.values())
+      .map((item) => {
+        const recency =
+          item.lastMs > 0
+            ? Math.max(0, 1 - (Date.now() - item.lastMs) / (14 * 86400_000))
+            : 0;
+        return {
+          track: item.track,
+          score: item.count * 2 + recency,
+        };
+      })
+      .sort((a, b) => b.score - a.score)
+      .map((x) => x.track);
+
+    const seenTrackIds = new Set<string>();
+    const combinedTracks: Track[] = [];
+    for (const t of [...rankedTracks, ...(listen?.tracks ?? [])]) {
+      if (!t?.id || seenTrackIds.has(t.id)) continue;
+      seenTrackIds.add(t.id);
+      combinedTracks.push(t);
+      if (combinedTracks.length >= 8) break;
+    }
+
+    const entries: MostListenedEntry[] = [
+      ...rankedPlaylists.map(({ kind, key, playlist, thumb, score }) => ({
+        kind,
+        key,
+        playlist,
+        thumb,
+        score,
+      })),
+      ...combinedTracks
+        .slice(0, Math.max(4, 6 - rankedPlaylists.length))
+        .map((t, idx) => ({
+          kind: 'track' as const,
+          key: `ml-tr-${t.id}`,
+          track: t,
+          thumb:
+            liveCoverByTrackId.get(t.id) ??
+            t.thumbnailHighUrl ??
+            t.thumbnailUrl ??
+            '',
+          score: 100 - idx,
+        })),
+    ].slice(0, 6);
+
+    return {
+      entries,
+      tracksQueue: combinedTracks,
+    };
+  }, [playlists, playlistPlayCounts, playlistAppearances, playHistory, listen?.tracks, liveCoverByTrackId]);
+
+  // Pre-warm top visible tracks so mobile first-tap playback starts instantaneously
+  const warmedTrackIdsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (isOfflineNetwork) return;
+    const candidates = [
+      ...mostListenedData.tracksQueue.slice(0, 2),
+      ...(listen?.tracks ?? []).slice(0, 2),
+    ].slice(0, 3);
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    candidates.forEach((tr, idx) => {
+      if (!tr?.id || warmedTrackIdsRef.current.has(tr.id)) return;
+      warmedTrackIdsRef.current.add(tr.id);
+      timers.push(
+        setTimeout(() => {
+          prefetchTrackStream(tr, true);
+        }, idx * 180)
+      );
+    });
+    return () => {
+      for (const id of timers) clearTimeout(id);
+    };
+  }, [isOfflineNetwork, mostListenedData.tracksQueue, listen?.tracks, prefetchTrackStream]);
 
   // Build "Tus artistas favoritos" in O(N) using pre-indexed portrait lookup
   const artistCards = useMemo(() => {
@@ -4810,8 +4963,31 @@ export const HomeScreen: React.FC = React.memo(() => {
     exploreEmergingArtists,
   ]);
 
+  const artistHeroPrefetchRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    if (isOfflineNetwork) return;
+    artistCards.slice(0, 8).forEach(({ a, img }) => {
+      const idOrName = (a.id ?? a.name).trim();
+      if (!idOrName) return;
+      const nameKey = a.name.trim().toLowerCase();
+      if (artistHeroMetaById[idOrName] || artistHeroMetaById[nameKey]) return;
+      if (artistHeroPrefetchRef.current.has(idOrName)) return;
+      artistHeroPrefetchRef.current.add(idOrName);
+      prefetchArtistDetail(idOrName, { name: a.name, thumbnailUrl: img });
+    });
+  }, [artistCards, artistHeroMetaById, isOfflineNetwork, prefetchArtistDetail]);
+
+  const mobileListenPages = useMemo(() => {
+    const src = (listen?.tracks ?? []).slice(0, 12);
+    const pages: Track[][] = [];
+    for (let i = 0; i < src.length; i += 4) {
+      pages.push(src.slice(i, i + 4));
+    }
+    return pages;
+  }, [listen?.tracks]);
+
   return (
-    <div className="pm-page-enter space-y-6 sm:space-y-8">
+    <div ref={homeRootRef} className="pm-page-enter space-y-6 sm:space-y-8">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-[24px] font-bold tracking-tight pm-text-primary sm:text-[28px] md:text-[32px]">
           {getSpanishGreeting()}
@@ -5031,68 +5207,329 @@ export const HomeScreen: React.FC = React.memo(() => {
         </div>
       )}
 
-      {/* Escuchar de nuevo: Carrusel de carátulas grandes estilo Liner (cero títulos cortados) */}
-      {chip === 'Todo' && (quick.length > 0 || frequentPlaylists.length > 0) && (
-        <CarouselSection
-          title="Escuchar de nuevo"
-          subtitle="Tu música y playlists recientes con portada grande"
+      {/* Interactive Mobile Quick-Resume Pill */}
+      {chip === 'Todo' && currentTrack && !isOfflineNetwork && (
+        <div
+          data-testid="home-mobile-quick-resume"
+          role="button"
+          tabIndex={0}
+          onClick={() => setNowPlayingOpen(true)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setNowPlayingOpen(true);
+            }
+          }}
+          className="pm-surface-card pm-pressable flex items-center gap-3 rounded-[16px] p-2.5 pr-3 transition-colors hover:bg-white/[0.08] md:hidden"
         >
-          {frequentPlaylists.map((pl) => {
-            const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
-            const resolvedThumb =
-              coverInfo.url || pl.tracks[0]?.thumbnailHighUrl || pl.tracks[0]?.thumbnailUrl || '';
-            return (
-              <CoverCard
-                key={`quick-pl-${pl.id}`}
-                image={resolvedThumb}
-                title={pl.name}
-                subtitle={`Playlist · ${pl.tracks.length} temas`}
-                selectableCollection={{
-                  key: `local_playlist:${pl.id}`,
-                  kind: 'local_playlist',
-                  id: pl.id,
-                  title: pl.name,
-                  thumbnailUrl: resolvedThumb,
-                  tracks: pl.tracks,
-                }}
-                onOpen={() => openLocalPlaylistDetail(pl.id)}
-                onPlay={() => {
-                  if (pl.tracks.length > 0) {
-                    recordPlaylistPlay(pl);
-                    void playCollection(pl.tracks, { isPlaylist: true });
-                  }
-                }}
-              />
-            );
-          })}
-          {quick.map((t) => {
-            const liveThumb =
-              (t.id === currentTrack?.id
-                ? (currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl)
-                : undefined) ??
-              liveCoverByTrackId.get(t.id) ??
-              t.thumbnailHighUrl ??
-              t.thumbnailUrl;
-            return (
-              <CoverCard
-                key={t.id}
-                image={liveThumb}
-                title={t.title}
-                dragTrack={t}
-                subtitleNode={
-                  <ArtistLinks
-                    artists={t.artists}
-                    disableOnMobile
-                    className="!flex-nowrap whitespace-nowrap"
-                    linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
-                  />
+          <div className="h-11 w-11 shrink-0 overflow-hidden rounded-[10px]">
+            <TrackArtwork
+              trackId={currentTrack.id}
+              src={currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl}
+              title={currentTrack.title}
+              artistName={currentTrack.artists[0]?.name}
+              artistId={currentTrack.artists[0]?.id}
+              alt={currentTrack.title}
+              variant="list"
+              imgClassName="h-full w-full object-cover"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-[10px] font-bold uppercase tracking-[0.08em] pm-text-tertiary">
+              {isPlaying ? 'Sonando ahora' : 'Seguir escuchando'}
+            </div>
+            <div className="truncate text-[13.5px] font-bold pm-text-primary">
+              {currentTrack.title}
+            </div>
+            <div className="truncate text-[11.5px] pm-text-secondary">
+              {currentTrack.artists.map((a) => a.name).join(', ')}
+            </div>
+          </div>
+          <button
+            type="button"
+            aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
+            onClick={(e) => {
+              e.stopPropagation();
+              void togglePlayPause();
+            }}
+            className="pm-btn-primary pm-pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-md"
+          >
+            {isPlaying ? (
+              <RoundedPauseIcon className="h-4 w-4" />
+            ) : (
+              <RoundedPlayIcon className="h-4 w-4 translate-x-[0.5px]" />
+            )}
+          </button>
+        </div>
+      )}
+
+      {/* Lo más escuchado: 2 columnas compactas cuando hay hueco, portadas grandes cuando es estrecho/móvil */}
+      {(chip === 'Todo' || chip === 'Música') && mostListenedData.entries.length > 0 && (
+        <section
+          data-testid="home-most-listened-section"
+          data-layout={hasRoomForTwoCols ? 'two-col' : 'large-covers'}
+          className="space-y-3"
+        >
+          <div className="flex items-end justify-between gap-3">
+            <div>
+              <h2 className="text-[18px] font-bold tracking-tight pm-text-primary sm:text-[21px]">
+                Lo más escuchado
+              </h2>
+              <p className="text-[11.5px] pm-text-tertiary sm:text-[12.5px]">
+                Tus playlists frecuentes y temas favoritos
+              </p>
+            </div>
+          </div>
+
+          {hasRoomForTwoCols ? (
+            <div className="grid grid-cols-2 gap-2.5">
+              {mostListenedData.entries.map((entry) => {
+                if (entry.kind === 'playlist') {
+                  const pl = entry.playlist;
+                  return (
+                    <div
+                      key={entry.key}
+                      data-testid={`quick-playlist-tile-${pl.id}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openLocalPlaylistDetail(pl.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openLocalPlaylistDetail(pl.id);
+                        }
+                      }}
+                      className="pm-surface-card pm-pressable group flex cursor-pointer items-center gap-3 overflow-hidden rounded-[12px] pr-3 transition-all hover:bg-white/[0.08]"
+                    >
+                      <div className="relative h-[60px] w-[60px] shrink-0 overflow-hidden bg-white/[0.04]">
+                        {entry.thumb ? (
+                          <img
+                            src={optimizeArtworkUrl(entry.thumb, 'thumb')}
+                            alt={pl.name}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center pm-text-tertiary">
+                            <ListMusic className="h-5 w-5" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 py-1.5">
+                        <div className="truncate text-[13.5px] font-bold pm-text-primary">
+                          {pl.name}
+                        </div>
+                        <div className="truncate text-[11.5px] pm-text-secondary">
+                          Playlist · {pl.tracks.length} temas
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Reproducir playlist ${pl.name}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (pl.tracks.length > 0) {
+                            recordPlaylistPlay(pl);
+                            void playCollection(pl.tracks, { isPlaylist: true });
+                          }
+                        }}
+                        className="pm-btn-primary pm-pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full opacity-0 shadow-md transition-opacity group-hover:opacity-100 focus:opacity-100"
+                      >
+                        <RoundedPlayIcon className="h-3.5 w-3.5 translate-x-[0.5px]" />
+                      </button>
+                    </div>
+                  );
                 }
-                onOpen={() => void playTrack(t, listen?.tracks)}
-                onPlay={() => void playTrack(t, listen?.tracks)}
-              />
-            );
-          })}
-        </CarouselSection>
+
+                const t = entry.track;
+                const active = currentTrack?.id === t.id;
+                return (
+                  <div
+                    key={entry.key}
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={() => prefetchTrackStream(t, true)}
+                    onClick={() => void playTrack(t, mostListenedData.tracksQueue)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void playTrack(t, mostListenedData.tracksQueue);
+                      }
+                    }}
+                    className={`pm-surface-card pm-pressable group flex cursor-pointer items-center gap-3 overflow-hidden rounded-[12px] pr-3 transition-all hover:bg-white/[0.08] ${
+                      active ? 'ring-1 ring-white/25' : ''
+                    }`}
+                  >
+                    <div className="relative h-[60px] w-[60px] shrink-0 overflow-hidden bg-white/[0.04]">
+                      <TrackArtwork
+                        trackId={t.id}
+                        src={entry.thumb}
+                        title={t.title}
+                        artistName={t.artists[0]?.name}
+                        artistId={t.artists[0]?.id}
+                        alt={t.title}
+                        variant="list"
+                        imgClassName="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1 py-1.5">
+                      <div className="truncate text-[13.5px] font-bold pm-text-primary">
+                        {t.title}
+                      </div>
+                      <div className="truncate text-[11.5px] pm-text-secondary">
+                        {t.artists.map((a) => a.name).join(', ')}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={active && isPlaying ? `Pausar ${t.title}` : `Reproducir ${t.title}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (active) {
+                          void togglePlayPause();
+                        } else {
+                          void playTrack(t, mostListenedData.tracksQueue);
+                        }
+                      }}
+                      className={`pm-btn-primary pm-pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full shadow-md transition-opacity ${
+                        active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 focus:opacity-100'
+                      }`}
+                    >
+                      {active && isPlaying ? (
+                        <RoundedPauseIcon className="h-3.5 w-3.5" />
+                      ) : (
+                        <RoundedPlayIcon className="h-3.5 w-3.5 translate-x-[0.5px]" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="pm-no-scrollbar -mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-1">
+              {mostListenedData.entries.map((entry) => {
+                if (entry.kind === 'playlist') {
+                  const pl = entry.playlist;
+                  return (
+                    <div
+                      key={entry.key}
+                      data-testid={`quick-playlist-tile-${pl.id}`}
+                      role="button"
+                      tabIndex={0}
+                      onClick={() => openLocalPlaylistDetail(pl.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openLocalPlaylistDetail(pl.id);
+                        }
+                      }}
+                      className="pm-pressable group w-[156px] shrink-0 snap-start cursor-pointer space-y-2"
+                    >
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[16px] bg-white/[0.04] shadow-lg">
+                        {entry.thumb ? (
+                          <img
+                            src={optimizeArtworkUrl(entry.thumb, 'card')}
+                            alt={pl.name}
+                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <div className="flex h-full w-full items-center justify-center pm-text-tertiary">
+                            <ListMusic className="h-8 w-8" />
+                          </div>
+                        )}
+                        <span className="absolute left-2 top-2 rounded-full bg-black/55 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-md">
+                          Playlist
+                        </span>
+                        <button
+                          type="button"
+                          aria-label={`Reproducir playlist ${pl.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (pl.tracks.length > 0) {
+                              recordPlaylistPlay(pl);
+                              void playCollection(pl.tracks, { isPlaylist: true });
+                            }
+                          }}
+                          className="pm-btn-primary absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-lg"
+                        >
+                          <RoundedPlayIcon className="h-4 w-4 translate-x-[0.5px]" />
+                        </button>
+                      </div>
+                      <div className="min-w-0 px-0.5">
+                        <div className="truncate text-[13px] font-bold pm-text-primary">
+                          {pl.name}
+                        </div>
+                        <div className="truncate text-[11px] pm-text-secondary">
+                          {pl.tracks.length} temas
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const t = entry.track;
+                const active = currentTrack?.id === t.id;
+                return (
+                  <div
+                    key={entry.key}
+                    role="button"
+                    tabIndex={0}
+                    onPointerDown={() => prefetchTrackStream(t, true)}
+                    onClick={() => void playTrack(t, mostListenedData.tracksQueue)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        void playTrack(t, mostListenedData.tracksQueue);
+                      }
+                    }}
+                    className="pm-pressable group w-[156px] shrink-0 snap-start cursor-pointer space-y-2"
+                  >
+                    <div className="relative aspect-square w-full overflow-hidden rounded-[16px] bg-white/[0.04] shadow-lg">
+                      <TrackArtwork
+                        trackId={t.id}
+                        src={entry.thumb}
+                        title={t.title}
+                        artistName={t.artists[0]?.name}
+                        artistId={t.artists[0]?.id}
+                        alt={t.title}
+                        variant="card"
+                        imgClassName="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                      />
+                      <button
+                        type="button"
+                        aria-label={active && isPlaying ? `Pausar ${t.title}` : `Reproducir ${t.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (active) {
+                            void togglePlayPause();
+                          } else {
+                            void playTrack(t, mostListenedData.tracksQueue);
+                          }
+                        }}
+                        className="pm-btn-primary absolute bottom-2 right-2 flex h-9 w-9 items-center justify-center rounded-full shadow-lg"
+                      >
+                        {active && isPlaying ? (
+                          <RoundedPauseIcon className="h-4 w-4" />
+                        ) : (
+                          <RoundedPlayIcon className="h-4 w-4 translate-x-[0.5px]" />
+                        )}
+                      </button>
+                    </div>
+                    <div className="min-w-0 px-0.5">
+                      <div className="truncate text-[13px] font-bold pm-text-primary">
+                        {t.title}
+                      </div>
+                      <div className="truncate text-[11px] pm-text-secondary">
+                        {t.artists.map((a) => a.name).join(', ')}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
       )}
 
       {/* Mixes para ti (Novedades de lunes a lunes, Daily Mix 100 y Daily Discover 100, sin DJ) */}
@@ -5162,13 +5599,78 @@ export const HomeScreen: React.FC = React.memo(() => {
         </CarouselSection>
       )}
 
-      {/* Éxitos del momento (Clean flat rows) */}
+      {/* Escuchar de nuevo: páginas horizontales deslizables en móvil + 2 columnas en desktop */}
       {show('Música') && listen?.tracks && listen.tracks.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-[20px] font-bold tracking-tight pm-text-primary md:text-[22px]">
+          <h2 className="text-[18px] font-bold tracking-tight pm-text-primary sm:text-[21px] md:text-[22px]">
             Escuchar de nuevo
           </h2>
-          <div className="grid grid-cols-1 gap-x-6 md:grid-cols-2">
+          {/* Mobile interactive 4-row swipeable pages */}
+          <div className="pm-no-scrollbar -mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-1 md:hidden">
+            {mobileListenPages.map((pageTracks, pIdx) => (
+              <div
+                key={`ml-page-${pIdx}`}
+                className="w-[86vw] max-w-[340px] shrink-0 snap-start space-y-1.5"
+              >
+                {pageTracks.map((t) => {
+                  const active = currentTrack?.id === t.id;
+                  return (
+                    <div
+                      key={`mob-listen-${t.id}`}
+                      role="button"
+                      tabIndex={0}
+                      onPointerDown={() => prefetchTrackStream(t, true)}
+                      onClick={() => void playTrack(t, listen.tracks)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void playTrack(t, listen.tracks);
+                        }
+                      }}
+                      className={`pm-pressable flex items-center gap-3 rounded-[12px] p-1.5 pr-1 transition-colors ${
+                        active ? 'bg-white/[0.10]' : 'hover:bg-white/[0.06]'
+                      }`}
+                    >
+                      <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[8px] bg-white/[0.04]">
+                        <TrackArtwork
+                          trackId={t.id}
+                          src={liveCoverByTrackId.get(t.id) ?? t.thumbnailHighUrl ?? t.thumbnailUrl}
+                          title={t.title}
+                          artistName={t.artists[0]?.name}
+                          artistId={t.artists[0]?.id}
+                          alt={t.title}
+                          variant="list"
+                          imgClassName="h-full w-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13.5px] font-semibold pm-text-primary">
+                          {t.title}
+                        </div>
+                        <div className="truncate text-[11.5px] pm-text-secondary">
+                          {t.artists.map((a) => a.name).join(', ')}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Más opciones para ${t.title}`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const r = e.currentTarget.getBoundingClientRect();
+                          openTrackMenu(t, r.left - 180, r.bottom + 6);
+                        }}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)]"
+                      >
+                        <MoreHorizontal className="h-4 w-4" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            ))}
+          </div>
+          {/* Desktop 2-column TrackListRow grid */}
+          <div className="hidden grid-cols-1 gap-x-6 md:grid md:grid-cols-2">
             {listen.tracks.slice(0, 8).map((t, i) => (
               <TrackListRow
                 key={`listen-${t.id}`}
@@ -5224,24 +5726,108 @@ export const HomeScreen: React.FC = React.memo(() => {
         </CarouselSection>
       )}
 
-      {/* Artistas destacados */}
-      {chip === 'Todo' && artistCards.length > 0 && (
+      {/* Artistas destacados: Banners temáticos de artista */}
+      {(chip === 'Todo' || chip === 'Artistas') && artistCards.length > 0 && (
         <CarouselSection title="Tus artistas favoritos">
-          {artistCards.map(({ a, img }) => (
-            <CoverCard
-              key={a.id ?? a.name}
-              image={img}
-              title={a.name}
-              subtitle="Artista"
-              round
-              onPrefetch={() =>
-                prefetchArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img })
-              }
-              onOpen={() =>
-                void openArtistDetail(a.id ?? a.name, { name: a.name })
-              }
-            />
-          ))}
+          {artistCards.map(({ a, img }) => {
+            const heroMeta =
+              (a.id ? artistHeroMetaById[a.id] : undefined) ??
+              artistHeroMetaById[a.name.trim().toLowerCase()];
+            const bannerImg = heroMeta?.bannerUrl || img;
+            const compactListeners = formatCompactArtistListeners(heroMeta?.subscribersText);
+            const fallbackTopSong =
+              heroMeta?.topSong ??
+              playlists
+                .flatMap((pl) => pl.tracks)
+                .find((t) =>
+                  t.artists.some(
+                    (ar) => ar.name.trim().toLowerCase() === a.name.trim().toLowerCase()
+                  )
+                ) ??
+              playHistory.find(
+                (h) =>
+                  h.signalType !== 'skip_early' &&
+                  h.track.artists.some(
+                    (ar) => ar.name.trim().toLowerCase() === a.name.trim().toLowerCase()
+                  )
+              )?.track;
+
+            return (
+              <div
+                key={a.id ?? a.name}
+                data-testid="home-artist-banner-card"
+                role="button"
+                tabIndex={0}
+                onMouseEnter={() =>
+                  prefetchArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img })
+                }
+                onClick={() =>
+                  void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img })
+                }
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img });
+                  }
+                }}
+                className="group pm-pressable relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] border border-white/[0.12] bg-[#0B0B0E] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
+              >
+                {bannerImg && (
+                  <img
+                    src={optimizeArtworkUrl(bannerImg, 'banner')}
+                    alt={a.name}
+                    className="pointer-events-none absolute inset-0 h-full w-full scale-[1.03] object-cover object-[50%_20%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
+                    loading="lazy"
+                  />
+                )}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/92 via-black/40 to-black/15"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
+                />
+                <div className="relative z-10 flex items-center justify-between">
+                  <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white backdrop-blur-md">
+                    Artista
+                  </span>
+                </div>
+                <div className="relative z-10 mt-auto flex items-end justify-between gap-2.5 pt-4">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="line-clamp-2 break-words text-[18px] font-black leading-[1.06] tracking-tight text-white drop-shadow-[0_3px_14px_rgba(0,0,0,0.85)] sm:text-[20px]">
+                      {a.name}
+                    </h3>
+                    {compactListeners ? (
+                      <div className="mt-1 inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-white/85 drop-shadow-[0_2px_8px_rgba(0,0,0,0.85)]">
+                        <Headphones className="h-3 w-3 shrink-0" aria-hidden="true" />
+                        <span>{compactListeners}</span>
+                      </div>
+                    ) : (
+                      <div className="mt-1 text-[11px] font-medium text-white/75">
+                        Artista
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    aria-label={`Reproducir ${a.name}`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      if (fallbackTopSong) {
+                        void playTrack(fallbackTopSong);
+                      } else {
+                        void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img });
+                      }
+                    }}
+                    className="pm-btn-primary pm-pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-2xl"
+                  >
+                    <RoundedPlayIcon className="h-4.5 w-4.5 translate-x-[0.5px]" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </CarouselSection>
       )}
     </div>

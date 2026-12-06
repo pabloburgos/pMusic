@@ -146,11 +146,15 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
       : variant === 'card'
         ? 'card'
         : 'thumb';
-  const optimizedSrc = optimizeArtworkUrl(cleanSrc, artworkSlot, isDataSaver ? true : undefined);
+  const optimizedSrc = optimizeArtworkUrl(
+    cleanSrc,
+    artworkSlot,
+    isDataSaver ? true : variant === 'nowplaying' ? false : undefined
+  );
 
   const isEagerVariant = variant === 'nowplaying' || variant === 'mini';
   const requireHdOffline =
-    !isOfflineNetwork && !isDownloaded && (variant === 'nowplaying' || variant === 'card');
+    !isOfflineNetwork && (variant === 'nowplaying' || variant === 'card');
   const effectiveLoading = loading ?? (isEagerVariant ? 'eager' : 'lazy');
 
   useEffect(() => {
@@ -162,9 +166,12 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
     });
   }, [trackId]);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => {
+    if (cleanSrc.startsWith('data:') || cleanSrc.startsWith('blob:')) return cleanSrc;
+    if (!isOfflineNetwork && variant === 'nowplaying' && optimizedSrc) {
+      return optimizedSrc;
+    }
     const cached = getCachedOfflineCoverUrl(trackId, cleanSrc, { requireHd: requireHdOffline });
     if (cached) return cached;
-    if (cleanSrc.startsWith('data:') || cleanSrc.startsWith('blob:')) return cleanSrc;
     if (isOfflineNetwork) return null;
     if (optimizedSrc) return optimizedSrc;
     const recoveredCached = getCachedRecoveredTrackCover(trackId, title ?? alt, artistName);
@@ -251,6 +258,13 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
         onUnavailableChange?.(true);
       }
     };
+
+    if (!isOfflineNetwork && variant === 'nowplaying' && optimizedSrc) {
+      commitSrc(optimizedSrc);
+      return () => {
+        active = false;
+      };
+    }
 
     const mem = getCachedOfflineCoverUrl(trackId, cleanSrc, { requireHd: requireHdOffline });
     if (mem) {

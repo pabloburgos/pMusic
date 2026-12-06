@@ -8088,7 +8088,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               track.id
             )}?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
               artist
-            )}&duration=${duration}&quality=${encodeURIComponent(quality)}${
+            )}&duration=${duration}&durationSec=${duration}&quality=${encodeURIComponent(quality)}${
               token ? `&token=${encodeURIComponent(token)}` : ''
             }`;
           }

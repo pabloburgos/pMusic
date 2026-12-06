@@ -2276,7 +2276,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           aria-hidden="true"
           className="pointer-events-none fixed inset-x-0 top-0 z-[55]"
           style={{
-            height: 'var(--pm-safe-top, env(safe-area-inset-top, 0px))',
+            height: 'calc(var(--pm-safe-top, env(safe-area-inset-top, 0px)) + 1px)',
             backgroundColor: 'var(--pm-bg-canvas)',
           }}
         />

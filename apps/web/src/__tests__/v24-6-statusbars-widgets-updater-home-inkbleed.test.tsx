@@ -55,7 +55,7 @@ describe('pMusic v0.24.6 split status bars, 4 Android widgets, desktop updater g
       true,
       false,
       'transparent',
-      '#070709'
+      '#000000'
     );
 
     syncNativeSystemBars({
@@ -69,7 +69,7 @@ describe('pMusic v0.24.6 split status bars, 4 Android widgets, desktop updater g
       false,
       false,
       'transparent',
-      '#070709'
+      '#000000'
     );
   });
 

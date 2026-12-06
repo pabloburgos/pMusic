@@ -158,9 +158,7 @@ export function optimizeArtworkUrl(
     } else {
       spec = dataSaver
         ? '250x250-000000-80-0-0'
-        : constrained
-          ? '500x500-000000-80-0-0'
-          : '1000x1000-000000-80-0-0';
+        : '1000x1000-000000-80-0-0';
     }
     return `${prefix}${spec}.${ext}${query}`;
   }

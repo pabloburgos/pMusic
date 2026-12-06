@@ -16,6 +16,7 @@ interface ExoticBackdropCanvasProps {
   ambientMotionEnabled: boolean;
   reducedMotionPref: boolean;
   throttleFps?: boolean;
+  mobileMode?: boolean;
 }
 
 const TEX_SIZE = 128;
@@ -234,6 +235,175 @@ void main() {
 }
 `;
 
+// Bespoke Portrait Mobile Paint Shader:
+// Vertical gouache & watercolor silk ribbons flowing naturally behind portrait phone artwork
+const MOBILE_PAINT_FRAGMENT_SRC = `
+precision mediump float;
+varying vec2 v_uv;
+uniform float u_time;
+uniform vec2 u_res;
+uniform sampler2D u_texPrev;
+uniform sampler2D u_texCurr;
+uniform sampler2D u_noiseTex;
+uniform float u_mix;
+uniform float u_hasTex;
+uniform vec3 u_c1;
+uniform vec3 u_c2;
+uniform vec3 u_c3;
+uniform vec3 u_c4;
+uniform float u_luma;
+
+vec2 fbm2(vec2 p) {
+  vec2 v = vec2(0.0);
+  float a = 0.54;
+  mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+  vec2 q = p * 0.055;
+  for (int i = 0; i < 3; i++) {
+    v += a * texture2D(u_noiseTex, q).rg;
+    q = rot * q * 2.02 + vec2(0.19, 0.37);
+    a *= 0.5;
+  }
+  return v;
+}
+
+vec2 rot2(vec2 p, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c) * p;
+}
+
+vec3 sampleCover(vec2 uv) {
+  if (u_hasTex < 0.5) {
+    float g = clamp(uv.y * 0.65 + uv.x * 0.35, 0.0, 1.0);
+    return mix(mix(u_c4, u_c1, g), mix(u_c2, u_c3, uv.x), 0.5);
+  }
+  vec3 cPrev = texture2D(u_texPrev, uv).rgb;
+  vec3 cCurr = texture2D(u_texCurr, uv).rgb;
+  return mix(cPrev, cCurr, clamp(u_mix, 0.0, 1.0));
+}
+
+void main() {
+  float minDim = max(1.0, min(u_res.x, u_res.y));
+  vec2 aspect = u_res / minDim;
+  // Vertical canvas coordinates anchored cleanly for portrait phone height
+  vec2 p = (v_uv - vec2(0.5, 0.44)) * aspect * 0.88;
+  float t = u_time * 0.19;
+
+  vec2 silk = fbm2(vec2(p.x * 1.15, p.y * 0.65) + vec2(sin(t * 0.38) * 0.35, cos(t * 0.29) * 0.42));
+  vec2 curl = fbm2(p * 1.45 + silk * 1.55 + vec2(cos(t * 0.27 + 1.4) * 0.32, sin(t * 0.24) * 0.36));
+  float washMask = texture2D(u_noiseTex, (p + curl * 0.9) * 0.075 + vec2(0.11, -t * 0.04)).r;
+
+  // Flowing painterly brush washes sculpted vertically so colors embrace cover + lyrics + controls
+  vec2 uv1 = rot2(p * 0.38, 0.42 + sin(t * 0.22) * 0.24) + vec2(0.5, 0.56) + (silk - 0.5) * 0.26;
+  vec2 uv2 = rot2(vec2(-p.x, p.y) * 0.34, -0.78 + cos(t * 0.18 + 1.1) * 0.22) + vec2(0.48, 0.38) + (curl - 0.5) * 0.30;
+  vec2 uv3 = rot2(p * 0.44, 1.65 - sin(t * 0.16 + 2.2) * 0.20) + vec2(0.52, 0.64) + (silk.yx - 0.5) * 0.22;
+
+  vec3 s1 = sampleCover(uv1);
+  vec3 s2 = sampleCover(uv2);
+  vec3 s3 = sampleCover(uv3);
+
+  vec3 col = mix(s1, s2, smoothstep(0.20, 0.80, washMask));
+  col = mix(col, s3, smoothstep(0.28, 0.82, length(silk) * 0.72) * 0.58);
+
+  // Subtle pearlescent upper bloom behind centered album cover
+  float artHalo = exp(-dot(p * vec2(1.0, 0.85), p * vec2(1.0, 0.85)) * 1.6);
+  col = mix(col, col * 1.06 + u_c1 * 0.08, artHalo * 0.45);
+
+  float l = dot(col, vec3(0.299, 0.587, 0.114));
+  col = mix(vec3(l), col, 1.15);
+
+  // Clean portrait edge vignette for legible top status icons & bottom transport
+  float vFade = mix(0.76, 1.02, smoothstep(0.0, 0.26, v_uv.y) * smoothstep(1.0, 0.78, v_uv.y));
+  col *= vFade;
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`;
+
+// Bespoke Portrait Mobile Pulse Shader:
+// Anchors concentric breathing harmonic cover rings directly behind mobile album artwork (y = 0.35 from top -> 0.65 WebGL)
+const MOBILE_PULSE_FRAGMENT_SRC = `
+precision mediump float;
+varying vec2 v_uv;
+uniform float u_time;
+uniform vec2 u_res;
+uniform sampler2D u_texPrev;
+uniform sampler2D u_texCurr;
+uniform sampler2D u_noiseTex;
+uniform float u_mix;
+uniform float u_hasTex;
+uniform vec3 u_c1;
+uniform vec3 u_c2;
+uniform vec3 u_c3;
+uniform vec3 u_c4;
+uniform float u_luma;
+
+vec2 fbm2(vec2 p) {
+  vec2 v = vec2(0.0);
+  float a = 0.54;
+  mat2 rot = mat2(0.76, 0.65, -0.65, 0.76);
+  vec2 q = p * 0.055;
+  for (int i = 0; i < 3; i++) {
+    v += a * texture2D(u_noiseTex, q).rg;
+    q = rot * q * 1.95 + vec2(0.23, 0.41);
+    a *= 0.5;
+  }
+  return v;
+}
+
+vec3 sampleCover(vec2 uv) {
+  if (u_hasTex < 0.5) {
+    float g = clamp(uv.x * 0.45 + uv.y * 0.55, 0.0, 1.0);
+    return mix(mix(u_c4, u_c1, g), mix(u_c2, u_c3, uv.y), 0.45);
+  }
+  vec3 cPrev = texture2D(u_texPrev, uv).rgb;
+  vec3 cCurr = texture2D(u_texCurr, uv).rgb;
+  return mix(cPrev, cCurr, clamp(u_mix, 0.0, 1.0));
+}
+
+void main() {
+  float minDim = max(1.0, min(u_res.x, u_res.y));
+  vec2 norm = u_res / minDim;
+  // Center aurora directly behind mobile album artwork center (top ~35% -> WebGL y = 0.64)
+  vec2 center = vec2(0.5, 0.64);
+  vec2 p = (v_uv - center) * norm * 0.56;
+  float t = u_time * 0.25;
+
+  float r = length(p);
+  vec2 dir = r > 0.0001 ? p / r : vec2(0.0, 1.0);
+  vec2 n = fbm2(p * 1.55 + vec2(sin(t * 0.31) * 0.24, -t * 0.18));
+
+  float breath = 1.0 + 0.065 * sin(t * 1.15);
+  float ripplePhase = r * 3.8 - t * 1.65 + (n.x - 0.5) * 1.25;
+  float wave = 0.5 + 0.5 * sin(ripplePhase);
+  float ringGlow = pow(wave, 1.6);
+
+  float spin = t * 0.14;
+  float cs = cos(spin);
+  float sn = sin(spin);
+  vec2 spinP = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
+  vec2 radialPull = dir * (0.065 * sin(ripplePhase) + (n.x - 0.5) * 0.12);
+
+  vec2 uvA = p * (0.48 * breath) + 0.5 + radialPull;
+  vec2 uvB = spinP * 0.42 + 0.5 + vec2(n.y - 0.5, n.x - 0.5) * 0.15;
+
+  vec3 sA = sampleCover(uvA);
+  vec3 sB = sampleCover(uvB);
+  vec3 col = mix(sA, sB, smoothstep(0.24, 0.78, n.y));
+
+  float l = dot(col, vec3(0.299, 0.587, 0.114));
+  col = mix(vec3(l), col, 1.12);
+
+  // Luminous soft pulse halo centered behind artwork
+  float halo = exp(-r * r * 1.65) * (0.16 + 0.09 * sin(t * 1.15));
+  col = col * (0.86 + 0.22 * ringGlow) + halo * mix(u_c1, u_c2, wave) * 0.48;
+
+  // Smooth portrait falloff keeping bottom title/controls crisp
+  float vFalloff = mix(0.74, 1.02, 1.0 - smoothstep(0.20, 1.22, r));
+  col *= vFalloff;
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`;
+
 function toneRgb([r, g, b]: RgbTriple, sat = 1.06, mult = 1.0): RgbTriple {
   const luma = r * 0.299 + g * 0.587 + b * 0.114;
   return [
@@ -252,7 +422,8 @@ let exoticScratch2: HTMLCanvasElement | null = null;
 
 function buildSoftCoverCanvas(
   img: HTMLImageElement,
-  style: ExoticBackdropStyle = 'paint'
+  style: ExoticBackdropStyle = 'paint',
+  mobileMode = false
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined' || !img.complete || img.naturalWidth <= 0) return null;
   try {
@@ -262,7 +433,7 @@ function buildSoftCoverCanvas(
     const sx = (iw - side) * 0.5;
     const sy = (ih - side) * 0.5;
 
-    const pass2Dim = style === 'paint' ? 22 : 18;
+    const pass2Dim = mobileMode ? (style === 'paint' ? 34 : 26) : style === 'paint' ? 22 : 18;
 
     if (!exoticScratch1) {
       exoticScratch1 = document.createElement('canvas');
@@ -315,10 +486,13 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
     ambientMotionEnabled,
     reducedMotionPref,
     throttleFps = false,
+    mobileMode = false,
   }) => {
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const styleRef = useRef<ExoticBackdropStyle>(style);
     styleRef.current = style;
+    const mobileModeRef = useRef<boolean>(mobileMode);
+    mobileModeRef.current = mobileMode;
     const isPlayingRef = useRef(isPlaying);
     isPlayingRef.current = isPlaying;
     const throttleFpsRef = useRef(throttleFps);
@@ -451,7 +625,16 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
           if (vs && fs && prog) {
             gl.shaderSource(vs, VERTEX_SRC);
             gl.compileShader(vs);
-            gl.shaderSource(fs, style === 'pulse' ? PULSE_FRAGMENT_SRC : PAINT_FRAGMENT_SRC);
+            gl.shaderSource(
+              fs,
+              mobileMode
+                ? style === 'pulse'
+                  ? MOBILE_PULSE_FRAGMENT_SRC
+                  : MOBILE_PAINT_FRAGMENT_SRC
+                : style === 'pulse'
+                  ? PULSE_FRAGMENT_SRC
+                  : PAINT_FRAGMENT_SRC
+            );
             gl.compileShader(fs);
             if (
               gl.getShaderParameter(vs, gl.COMPILE_STATUS) &&
@@ -840,7 +1023,7 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
         canvas.width = 0;
         canvas.height = 0;
       };
-    }, [style, ambientMotionEnabled, reducedMotionPref]);
+    }, [style, mobileMode, ambientMotionEnabled, reducedMotionPref]);
 
     // Release offscreen baked canvases on unmount
     useEffect(() => {
@@ -876,7 +1059,7 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
         if (cancelled || committed) return;
         committed = true;
         lastCommittedCoverUrlRef.current = cleanUrl;
-        const soft = buildSoftCoverCanvas(img, styleRef.current);
+        const soft = buildSoftCoverCanvas(img, styleRef.current, mobileModeRef.current);
         if (!soft) return;
         const media = coverMediaRef.current;
 
@@ -956,6 +1139,7 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
         ref={canvasRef}
         data-testid="exotic-backdrop-canvas"
         data-exotic-style={style}
+        data-backdrop-variant={mobileMode ? `mobile-portrait-${style}` : `desktop-${style}`}
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 h-full w-full"
         style={{ transform: 'translateZ(0)' }}

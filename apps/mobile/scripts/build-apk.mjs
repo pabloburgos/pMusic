@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="107"
-    android:versionName="0.36.4">
+    android:versionCode="108"
+    android:versionName="0.36.5">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2484,16 +2484,21 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.4";
+    private static final String NATIVE_APP_VERSION = "0.36.5";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2589,12 +2594,18 @@ public class MainActivity extends Activity {
         final String codec;
         final long bitrate;
         final boolean isAdaptiveAudio;
+        final byte[] headBytes;
+        final long totalContentLength;
 
         ResolvedStream(String url, String mime, String userAgent, long expiresAtMs) {
-            this(url, mime, userAgent, expiresAtMs, "", 0L, false);
+            this(url, mime, userAgent, expiresAtMs, "", 0L, false, null, -1L);
         }
 
         ResolvedStream(String url, String mime, String userAgent, long expiresAtMs, String codec, long bitrate, boolean isAdaptiveAudio) {
+            this(url, mime, userAgent, expiresAtMs, codec, bitrate, isAdaptiveAudio, null, -1L);
+        }
+
+        ResolvedStream(String url, String mime, String userAgent, long expiresAtMs, String codec, long bitrate, boolean isAdaptiveAudio, byte[] headBytes, long totalContentLength) {
             this.url = url;
             this.mime = mime;
             this.userAgent = userAgent;
@@ -2602,6 +2613,34 @@ public class MainActivity extends Activity {
             this.codec = codec != null ? codec : "";
             this.bitrate = bitrate;
             this.isAdaptiveAudio = isAdaptiveAudio;
+            this.headBytes = headBytes;
+            this.totalContentLength = totalContentLength;
+        }
+    }
+
+    private static final class ProbeHeadResult {
+        final boolean ok;
+        final byte[] headBytes;
+        final long totalContentLength;
+
+        ProbeHeadResult(boolean ok, byte[] headBytes, long totalContentLength) {
+            this.ok = ok;
+            this.headBytes = headBytes;
+            this.totalContentLength = totalContentLength;
+        }
+    }
+
+    private static final class DriveHeadEntry {
+        final byte[] headBytes;
+        final long totalLength;
+        final String mime;
+        final long expiresAtMs;
+
+        DriveHeadEntry(byte[] headBytes, long totalLength, String mime, long expiresAtMs) {
+            this.headBytes = headBytes;
+            this.totalLength = totalLength;
+            this.mime = mime;
+            this.expiresAtMs = expiresAtMs;
         }
     }
 
@@ -2672,12 +2711,14 @@ public class MainActivity extends Activity {
     private int safeInsetBottomDp = 0;
     private boolean lastDarkStatusIcons = false;
     private boolean lastDarkNavIcons = false;
-    private String lastStatusBarHex = "#070709";
-    private String lastNavBarHex = "#070709";
+    private String lastStatusBarHex = "#000000";
+    private String lastNavBarHex = "#000000";
     private ServerSocket localStreamServer = null;
     private volatile int localStreamPort = 0;
     private volatile boolean streamServerRunning = false;
     private final ExecutorService streamExecutor = Executors.newCachedThreadPool();
+    private final ExecutorService streamRacePool = Executors.newFixedThreadPool(6);
+    private final ExecutorService prefetchPool = Executors.newFixedThreadPool(3);
     private final Object streamCacheLock = new Object();
     private volatile long ytBotCooldownUntilMs = 0L;
     private String lastStreamId;
@@ -2686,10 +2727,122 @@ public class MainActivity extends Activity {
     private final Map<String, ResolvedStream> fullStreamCache = new LinkedHashMap<String, ResolvedStream>(32, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, ResolvedStream> eldest) {
-            return size() > 24;
+            return size() > 36;
         }
     };
+    private final Map<String, ResolvedStream> metaStreamCache = new LinkedHashMap<String, ResolvedStream>(40, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, ResolvedStream> eldest) {
+            return size() > 36;
+        }
+    };
+    private final Map<String, String> videoIdByMetaCache = new LinkedHashMap<String, String>(260, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+            return size() > 256;
+        }
+    };
+    private final Map<String, DriveHeadEntry> driveHeadCache = new LinkedHashMap<String, DriveHeadEntry>(12, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, DriveHeadEntry> eldest) {
+            return size() > 8;
+        }
+    };
+    private volatile boolean videoIdCacheHydrated = false;
     private final Map<String, Object> keyLocks = new HashMap<String, Object>();
+
+    private static int parseStreamDurationParam(Uri uri) {
+        if (uri == null) return 0;
+        String qDurStr = uri.getQueryParameter("durationSec");
+        if (qDurStr == null || qDurStr.trim().isEmpty()) {
+            qDurStr = uri.getQueryParameter("duration");
+        }
+        if (qDurStr != null && !qDurStr.trim().isEmpty()) {
+            try {
+                return Math.round(Float.parseFloat(qDurStr.trim()));
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
+
+    private static String buildMetaCacheKeyNoQuality(String title, String artist) {
+        String cleanTitle = title != null ? TITLE_NOISE_PATTERN.matcher(title).replaceAll(" ") : "";
+        String normTitle = normText(cleanTitle);
+        if (normTitle.isEmpty()) return "";
+        String rawArtist = artist != null ? artist.trim() : "";
+        String primaryArtist = rawArtist.split("(?i),|&|\\\\bfeat\\\\.?\\\\b|\\\\bft\\\\.?\\\\b")[0].trim();
+        String normArt = normText(primaryArtist);
+        return normTitle + "::" + normArt;
+    }
+
+    private void hydrateVideoIdCacheIfNeeded() {
+        if (videoIdCacheHydrated) return;
+        synchronized (videoIdByMetaCache) {
+            if (videoIdCacheHydrated) return;
+            videoIdCacheHydrated = true;
+            try {
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences("pmusic_vid_cache", MODE_PRIVATE);
+                String raw = prefs.getString("map_json", "");
+                if (raw != null && !raw.isEmpty()) {
+                    JSONObject obj = new JSONObject(raw);
+                    Iterator<String> keys = obj.keys();
+                    while (keys.hasNext()) {
+                        String k = keys.next();
+                        String v = obj.optString(k, "");
+                        if (k != null && !k.isEmpty() && YT_ID_PATTERN.matcher(v).matches()) {
+                            videoIdByMetaCache.put(k, v);
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private String lookupVideoIdForMeta(String metaNoQual) {
+        if (metaNoQual == null || metaNoQual.isEmpty()) return null;
+        hydrateVideoIdCacheIfNeeded();
+        synchronized (videoIdByMetaCache) {
+            return videoIdByMetaCache.get(metaNoQual);
+        }
+    }
+
+    private void rememberVideoIdForMeta(String metaNoQual, String videoId) {
+        if (metaNoQual == null || metaNoQual.isEmpty() || videoId == null || !YT_ID_PATTERN.matcher(videoId).matches()) {
+            return;
+        }
+        hydrateVideoIdCacheIfNeeded();
+        final String snapshotJson;
+        synchronized (videoIdByMetaCache) {
+            if (videoId.equals(videoIdByMetaCache.get(metaNoQual))) return;
+            videoIdByMetaCache.put(metaNoQual, videoId);
+            JSONObject obj = new JSONObject();
+            int skip = Math.max(0, videoIdByMetaCache.size() - 200);
+            int idx = 0;
+            for (Map.Entry<String, String> e : videoIdByMetaCache.entrySet()) {
+                if (idx++ < skip) continue;
+                try {
+                    obj.put(e.getKey(), e.getValue());
+                } catch (Throwable ignored) {
+                }
+            }
+            snapshotJson = obj.toString();
+        }
+        prefetchPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    getApplicationContext()
+                            .getSharedPreferences("pmusic_vid_cache", MODE_PRIVATE)
+                            .edit()
+                            .putString("map_json", snapshotJson)
+                            .apply();
+                } catch (Throwable ignored) {
+                }
+            }
+        });
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -3179,8 +3332,8 @@ public class MainActivity extends Activity {
             public void setSystemBarsSplitAppearance(final boolean darkStatusIcons, final boolean darkNavIcons, final String statusBarHex, final String navBarHex) {
                 lastDarkStatusIcons = darkStatusIcons;
                 lastDarkNavIcons = darkNavIcons;
-                lastStatusBarHex = statusBarHex != null ? statusBarHex : "#070709";
-                lastNavBarHex = navBarHex != null ? navBarHex : "#070709";
+                lastStatusBarHex = statusBarHex != null ? statusBarHex : "#000000";
+                lastNavBarHex = navBarHex != null ? navBarHex : "#000000";
                 runOnUiThread(new Runnable() {
                     @Override
                     public void run() {
@@ -3589,24 +3742,36 @@ public class MainActivity extends Activity {
                         return new WebResourceResponse("application/json", "UTF-8", 502, "Bad Gateway", corsHeaders, new ByteArrayInputStream(errImg));
                     }
 
+                    if (path.startsWith("/api/stream/prefetch/")) {
+                        String rawTrackId = Uri.decode(path.substring("/api/stream/prefetch/".length()));
+                        String qTitle = uri.getQueryParameter("title");
+                        String qArtist = uri.getQueryParameter("artist");
+                        String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
+                        int qDurSec = parseStreamDurationParam(uri);
+                        String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
+                        getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                        byte[] okBytes = "{\\"ok\\":true,\\"cached\\":true}".getBytes(StandardCharsets.UTF_8);
+                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(okBytes));
+                    }
+
                     if (path.startsWith("/api/stream/")) {
                         String rawTrackId = Uri.decode(path.substring("/api/stream/".length()));
                         String qTitle = uri.getQueryParameter("title");
                         String qArtist = uri.getQueryParameter("artist");
                         String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
-                        String qDurStr = uri.getQueryParameter("durationSec");
-                        int qDurSec = 0;
-                        if (qDurStr != null && !qDurStr.trim().isEmpty()) {
-                            try {
-                                qDurSec = Math.round(Float.parseFloat(qDurStr.trim()));
-                            } catch (Exception ignored) {
-                            }
-                        }
+                        int qDurSec = parseStreamDurationParam(uri);
 
                         String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
                         if ("1".equals(uri.getQueryParameter("fresh"))) {
+                            String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist);
                             synchronized (fullStreamCache) {
                                 fullStreamCache.remove(cacheKey);
+                                if (!metaNoQ.isEmpty()) metaStreamCache.remove(metaNoQ + "::" + qQuality);
+                            }
+                            if (!metaNoQ.isEmpty()) {
+                                synchronized (videoIdByMetaCache) {
+                                    videoIdByMetaCache.remove(metaNoQ);
+                                }
                             }
                         }
                         ResolvedStream fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
@@ -3918,6 +4083,9 @@ public class MainActivity extends Activity {
                     : Color.parseColor(navBarHex);
             w.setStatusBarColor(sbColor);
             w.setNavigationBarColor(nbColor);
+            if (decor != null && nbColor != Color.TRANSPARENT) {
+                decor.setBackgroundColor(nbColor);
+            }
         } catch (Throwable ignored) {
         }
         if (Build.VERSION.SDK_INT >= 30) {
@@ -4016,6 +4184,8 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {
         }
         streamExecutor.shutdownNow();
+        streamRacePool.shutdownNow();
+        prefetchPool.shutdownNow();
         super.onDestroy();
     }
 
@@ -4190,6 +4360,83 @@ public class MainActivity extends Activity {
 
             Uri uri = Uri.parse("http://127.0.0.1" + target);
             String path = uri.getPath();
+            if (path != null && path.startsWith("/api/drive-prefetch/")) {
+                String driveFileId = Uri.decode(path.substring("/api/drive-prefetch/".length())).trim();
+                String driveToken = uri.getQueryParameter("accessToken");
+                String driveKey = uri.getQueryParameter("apiKey");
+                if (!driveFileId.isEmpty()) {
+                    File cachedFlac = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
+                    boolean hasDisk = cachedFlac.exists() && cachedFlac.length() > 32768L;
+                    boolean hasHead;
+                    synchronized (driveHeadCache) {
+                        DriveHeadEntry he = driveHeadCache.get(driveFileId);
+                        hasHead = he != null && he.expiresAtMs > System.currentTimeMillis();
+                    }
+                    if (!hasDisk && !hasHead) {
+                        String baseDriveUrl;
+                        if (driveToken != null && !driveToken.trim().isEmpty()) {
+                            baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
+                        } else if (driveKey != null && !driveKey.trim().isEmpty()) {
+                            baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media&key=" + Uri.encode(driveKey.trim());
+                        } else {
+                            baseDriveUrl = "https://drive.usercontent.google.com/download?id=" + Uri.encode(driveFileId) + "&export=download&confirm=t";
+                        }
+                        String rKey = driveFileId + ":" + (driveKey != null && !driveKey.trim().isEmpty() ? "k" : (driveToken != null && !driveToken.trim().isEmpty() ? "t" : "p"));
+                        DriveRedirectEntry cachedRedir = sDriveRedirectCache.get(rKey);
+                        String targetDriveUrl = (cachedRedir != null && cachedRedir.expiresAt > System.currentTimeMillis()) ? cachedRedir.finalUrl : baseDriveUrl;
+                        for (int hop = 0; hop < 5; hop++) {
+                            conn = (HttpURLConnection) new URL(targetDriveUrl).openConnection();
+                            conn.setRequestMethod("GET");
+                            conn.setConnectTimeout(7000);
+                            conn.setReadTimeout(12000);
+                            conn.setInstanceFollowRedirects(false);
+                            conn.setRequestProperty("User-Agent", YT_WEB_UA);
+                            if (driveToken != null && !driveToken.trim().isEmpty() && targetDriveUrl.contains("googleapis.com")) {
+                                conn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
+                            }
+                            conn.setRequestProperty("Range", "bytes=0-196607");
+                            int dCode = conn.getResponseCode();
+                            if (dCode == 301 || dCode == 302 || dCode == 303 || dCode == 307 || dCode == 308) {
+                                String loc = conn.getHeaderField("Location");
+                                conn.disconnect();
+                                conn = null;
+                                if (loc == null || loc.trim().isEmpty()) break;
+                                String nextUrl = new URL(new URL(targetDriveUrl), loc.trim()).toString();
+                                targetDriveUrl = nextUrl;
+                                if (!nextUrl.contains("googleapis.com") && !nextUrl.contains("accounts.google.com")) {
+                                    sDriveRedirectCache.put(rKey, new DriveRedirectEntry(nextUrl, System.currentTimeMillis() + 600000L));
+                                }
+                                continue;
+                            }
+                            if (dCode == 200 || dCode == 206) {
+                                String upRange = conn.getHeaderField("Content-Range");
+                                long totalLen = parseTotalLenFromContentRange(upRange);
+                                String upMime = conn.getHeaderField("Content-Type");
+                                if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
+                                    upMime = "audio/flac";
+                                }
+                                byte[] hBytes = readBoundedBytes(conn.getInputStream(), 196608);
+                                if (hBytes.length > 0 && totalLen > 0) {
+                                    synchronized (driveHeadCache) {
+                                        driveHeadCache.put(driveFileId, new DriveHeadEntry(hBytes, totalLen, upMime, System.currentTimeMillis() + 600000L));
+                                    }
+                                }
+                                triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken);
+                            }
+                            if (conn != null) {
+                                conn.disconnect();
+                                conn = null;
+                            }
+                            break;
+                        }
+                    }
+                }
+                byte[] okBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
+                out.write(("HTTP/1.1 200 OK\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + okBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                out.write(okBytes);
+                out.flush();
+                return;
+            }
             if (path != null && path.startsWith("/api/drive-stream/")) {
                 String driveFileId = Uri.decode(path.substring("/api/drive-stream/".length())).trim();
                 String driveToken = uri.getQueryParameter("accessToken");
@@ -4201,6 +4448,38 @@ public class MainActivity extends Activity {
                 }
                 boolean isHead = "HEAD".equals(method);
                 String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
+
+                // 0. Instant RAM head hit for prefetched Drive FLAC
+                if (!isHead && clientRange != null && clientRange.toLowerCase(Locale.ROOT).startsWith("bytes=")) {
+                    DriveHeadEntry dHead;
+                    synchronized (driveHeadCache) {
+                        dHead = driveHeadCache.get(driveFileId);
+                    }
+                    if (dHead != null && dHead.expiresAtMs > System.currentTimeMillis() && dHead.headBytes != null && dHead.headBytes.length > 0) {
+                        long[] rangeBounds = parseByteRangeStartEnd(clientRange, dHead.totalLength);
+                        if (rangeBounds != null && rangeBounds[0] == 0L && dHead.totalLength > dHead.headBytes.length) {
+                            long sliceEnd = Math.min((long) dHead.headBytes.length - 1L, rangeBounds[1]);
+                            int sliceLen = (int) (sliceEnd - rangeBounds[0] + 1L);
+                            if (sliceLen > 0) {
+                                StringBuilder dsb = new StringBuilder();
+                                dsb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                                dsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                                dsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                                dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                                dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
+                                dsb.append("Accept-Ranges: bytes\\r\\n");
+                                dsb.append("Content-Type: ").append(dHead.mime).append("\\r\\n");
+                                dsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
+                                dsb.append("Content-Range: bytes 0-").append(sliceEnd).append('/').append(dHead.totalLength).append("\\r\\n");
+                                dsb.append("Connection: close\\r\\n\\r\\n");
+                                out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
+                                out.write(dHead.headBytes, 0, sliceLen);
+                                out.flush();
+                                return;
+                            }
+                        }
+                    }
+                }
 
                 // 1. Instant local disk cache hit for zero-latency playback & instant seeking
                 File cachedFlac = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
@@ -4358,6 +4637,20 @@ public class MainActivity extends Activity {
                 out.flush();
                 return;
             }
+            if (path != null && path.startsWith("/api/stream/prefetch/")) {
+                String rawTrackId = Uri.decode(path.substring("/api/stream/prefetch/".length()));
+                String qTitle = uri.getQueryParameter("title");
+                String qArtist = uri.getQueryParameter("artist");
+                String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
+                int qDurSec = parseStreamDurationParam(uri);
+                String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
+                getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                byte[] okBytes = "{\\"ok\\":true,\\"cached\\":true}".getBytes(StandardCharsets.UTF_8);
+                out.write(("HTTP/1.1 200 OK\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + okBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                out.write(okBytes);
+                out.flush();
+                return;
+            }
             if (path == null || !path.startsWith("/api/stream/")) {
                 out.write("HTTP/1.1 404 Not Found\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
@@ -4368,19 +4661,19 @@ public class MainActivity extends Activity {
             String qTitle = uri.getQueryParameter("title");
             String qArtist = uri.getQueryParameter("artist");
             String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
-            String qDurStr = uri.getQueryParameter("durationSec");
-            int qDurSec = 0;
-            if (qDurStr != null && !qDurStr.trim().isEmpty()) {
-                try {
-                    qDurSec = Math.round(Float.parseFloat(qDurStr.trim()));
-                } catch (Exception ignored) {
-                }
-            }
+            int qDurSec = parseStreamDurationParam(uri);
 
             String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
             if ("1".equals(uri.getQueryParameter("fresh"))) {
+                String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist);
                 synchronized (fullStreamCache) {
                     fullStreamCache.remove(cacheKey);
+                    if (!metaNoQ.isEmpty()) metaStreamCache.remove(metaNoQ + "::" + qQuality);
+                }
+                if (!metaNoQ.isEmpty()) {
+                    synchronized (videoIdByMetaCache) {
+                        videoIdByMetaCache.remove(metaNoQ);
+                    }
                 }
             }
             ResolvedStream fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
@@ -4397,6 +4690,36 @@ public class MainActivity extends Activity {
             boolean isHead = "HEAD".equals(method);
             String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
             boolean hasClientRange = clientRange != null && !clientRange.trim().isEmpty();
+
+            // Instant <2ms RAM headBytes fast-path for initial range=bytes=0-... playback start
+            if (!isHead && hasClientRange && fullStream.headBytes != null && fullStream.headBytes.length > 0 && fullStream.totalContentLength > fullStream.headBytes.length) {
+                long[] bounds = parseByteRangeStartEnd(clientRange, fullStream.totalContentLength);
+                if (bounds != null && bounds[0] == 0L) {
+                    long sliceEnd = Math.min((long) fullStream.headBytes.length - 1L, bounds[1]);
+                    int sliceLen = (int) (sliceEnd + 1L);
+                    if (sliceLen > 0) {
+                        StringBuilder rsb = new StringBuilder();
+                        rsb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                        rsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                        rsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                        rsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                        rsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate\\r\\n");
+                        rsb.append("Accept-Ranges: bytes\\r\\n");
+                        rsb.append("Cache-Control: no-cache\\r\\n");
+                        rsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                        if (!fullStream.codec.isEmpty()) rsb.append("X-PMusic-Stream-Codec: ").append(fullStream.codec).append("\\r\\n");
+                        if (fullStream.bitrate > 0L) rsb.append("X-PMusic-Stream-Bitrate: ").append(fullStream.bitrate).append("\\r\\n");
+                        rsb.append("Content-Type: ").append(fullStream.mime).append("\\r\\n");
+                        rsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
+                        rsb.append("Content-Range: bytes 0-").append(sliceEnd).append('/').append(fullStream.totalContentLength).append("\\r\\n");
+                        rsb.append("Connection: close\\r\\n\\r\\n");
+                        out.write(rsb.toString().getBytes(StandardCharsets.US_ASCII));
+                        out.write(fullStream.headBytes, 0, sliceLen);
+                        out.flush();
+                        return;
+                    }
+                }
+            }
             boolean isLowQuality = "low".equals(qQuality);
             long chunkSpanBytes = isLowQuality ? 262143L : 1572863L;
             String rangeToSend = null;
@@ -4641,26 +4964,96 @@ public class MainActivity extends Activity {
         }
     }
 
+    private static byte[] readBoundedBytes(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream(Math.min(maxBytes, 65536));
+        byte[] buf = new byte[16384];
+        int total = 0;
+        int r;
+        while (total < maxBytes && (r = in.read(buf, 0, Math.min(buf.length, maxBytes - total))) != -1) {
+            bos.write(buf, 0, r);
+            total += r;
+        }
+        try { in.close(); } catch (Exception ignored) {}
+        return bos.toByteArray();
+    }
+
+    private static long parseTotalLenFromContentRange(String contentRange) {
+        if (contentRange == null) return -1L;
+        int slash = contentRange.lastIndexOf('/');
+        if (slash < 0 || slash >= contentRange.length() - 1) return -1L;
+        String rawTotal = contentRange.substring(slash + 1).trim();
+        if ("*".equals(rawTotal)) return -1L;
+        try {
+            return Long.parseLong(rawTotal);
+        } catch (Exception ignored) {
+            return -1L;
+        }
+    }
+
+    private static long[] parseByteRangeStartEnd(String rangeHeader, long totalLength) {
+        if (rangeHeader == null) return null;
+        String lower = rangeHeader.trim().toLowerCase(Locale.ROOT);
+        if (!lower.startsWith("bytes=")) return null;
+        String spec = lower.substring(6).trim();
+        int comma = spec.indexOf(',');
+        if (comma >= 0) spec = spec.substring(0, comma).trim();
+        int dash = spec.indexOf('-');
+        if (dash < 0) return null;
+        String sPart = spec.substring(0, dash).trim();
+        String ePart = spec.substring(dash + 1).trim();
+        if (sPart.isEmpty()) return null;
+        try {
+            long start = Long.parseLong(sPart);
+            long end = ePart.isEmpty()
+                    ? (totalLength > 0 ? totalLength - 1L : Long.MAX_VALUE / 2L)
+                    : Long.parseLong(ePart);
+            if (start < 0 || end < start) return null;
+            return new long[] { start, end };
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
     private ResolvedStream getOrResolveFullStream(String cacheKey, String rawTrackId, String qTitle, String qArtist, int qDurationSec, String qQuality) {
+        String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist);
+        String metaKey = metaNoQ.isEmpty() ? "" : (metaNoQ + "::" + qQuality);
         long now = System.currentTimeMillis();
         synchronized (fullStreamCache) {
             ResolvedStream cached = fullStreamCache.get(cacheKey);
             if (cached != null && cached.expiresAtMs > now + 60000L) {
                 return cached;
             }
+            if (!metaKey.isEmpty()) {
+                ResolvedStream metaCached = metaStreamCache.get(metaKey);
+                if (metaCached != null && metaCached.expiresAtMs > now + 60000L) {
+                    fullStreamCache.put(cacheKey, metaCached);
+                    return metaCached;
+                }
+            }
         }
-        synchronized (lockForKey(cacheKey)) {
+        String lockKey = !metaKey.isEmpty() ? ("meta:" + metaKey) : cacheKey;
+        synchronized (lockForKey(lockKey)) {
             long now2 = System.currentTimeMillis();
             synchronized (fullStreamCache) {
                 ResolvedStream cached = fullStreamCache.get(cacheKey);
                 if (cached != null && cached.expiresAtMs > now2 + 60000L) {
                     return cached;
                 }
+                if (!metaKey.isEmpty()) {
+                    ResolvedStream metaCached = metaStreamCache.get(metaKey);
+                    if (metaCached != null && metaCached.expiresAtMs > now2 + 60000L) {
+                        fullStreamCache.put(cacheKey, metaCached);
+                        return metaCached;
+                    }
+                }
             }
             ResolvedStream resolved = resolveFullLengthStream(rawTrackId, qTitle, qArtist, qDurationSec, qQuality);
             if (resolved != null) {
                 synchronized (fullStreamCache) {
                     fullStreamCache.put(cacheKey, resolved);
+                    if (!metaKey.isEmpty()) {
+                        metaStreamCache.put(metaKey, resolved);
+                    }
                 }
             }
             return resolved;
@@ -4695,6 +5088,18 @@ public class MainActivity extends Activity {
             if (title.isEmpty()) return null;
             if (targetDur <= 0) targetDur = 200;
 
+            String metaNoQ = buildMetaCacheKeyNoQuality(title, artist);
+            if (ytAllowed && !metaNoQ.isEmpty()) {
+                String cachedVid = lookupVideoIdForMeta(metaNoQ);
+                if (cachedVid != null) {
+                    ResolvedStream fastHit = fetchYoutubeIosPlayerStream(cachedVid, targetDur, qQuality);
+                    if (fastHit != null) return fastHit;
+                    synchronized (videoIdByMetaCache) {
+                        videoIdByMetaCache.remove(metaNoQ);
+                    }
+                }
+            }
+
             String strippedTitle = TITLE_NOISE_PATTERN.matcher(title).replaceAll(" ").replaceAll("\\\\s+", " ").trim();
             if (strippedTitle.isEmpty()) strippedTitle = title;
             String primaryArtist = artist.split("(?i),|&|\\\\bfeat\\\\.?\\\\b|\\\\bft\\\\.?\\\\b")[0].trim();
@@ -4705,8 +5110,12 @@ public class MainActivity extends Activity {
                 List<Candidate> ytmCandidates = searchYtMusicSongs(focusedQuery, strippedTitle, primaryArtist, targetDur);
                 for (int i = 0; i < Math.min(3, ytmCandidates.size()); i++) {
                     if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
-                    ResolvedStream rs = fetchYoutubeIosPlayerStream(ytmCandidates.get(i).videoId, targetDur, qQuality);
-                    if (rs != null) return rs;
+                    String candVid = ytmCandidates.get(i).videoId;
+                    ResolvedStream rs = fetchYoutubeIosPlayerStream(candVid, targetDur, qQuality);
+                    if (rs != null) {
+                        rememberVideoIdForMeta(metaNoQ, candVid);
+                        return rs;
+                    }
                 }
 
                 // 2) Fallback: Standard YouTube search (WEB) matching Desktop strategies
@@ -4723,8 +5132,12 @@ public class MainActivity extends Activity {
                     List<Candidate> ytCandidates = searchStandardYoutube(ytQueries[q], strippedTitle, primaryArtist, targetDur);
                     for (int i = 0; i < Math.min(3, ytCandidates.size()); i++) {
                         if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
-                        ResolvedStream rs = fetchYoutubeIosPlayerStream(ytCandidates.get(i).videoId, targetDur, qQuality);
-                        if (rs != null) return rs;
+                        String candVid = ytCandidates.get(i).videoId;
+                        ResolvedStream rs = fetchYoutubeIosPlayerStream(candVid, targetDur, qQuality);
+                        if (rs != null) {
+                            rememberVideoIdForMeta(metaNoQ, candVid);
+                            return rs;
+                        }
                     }
                 }
             }
@@ -4942,22 +5355,69 @@ public class MainActivity extends Activity {
         return results;
     }
 
-    private boolean isAdaptiveFullStreamableUrl(String streamUrl, String userAgent, long contentLength) {
-        if (!isStreamableUrlRange(streamUrl, userAgent, "bytes=0-65535")) {
-            return false;
+    private ProbeHeadResult probeAndCaptureHead(final String streamUrl, final String userAgent, final long knownContentLen, final boolean isAdaptive) {
+        Future<Boolean> tailFuture = null;
+        if (isAdaptive && knownContentLen > 262144L) {
+            final long tailStart = Math.max(0L, knownContentLen - 1024L);
+            final long tailEnd = knownContentLen - 1L;
+            tailFuture = streamRacePool.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return Boolean.valueOf(isStreamableUrlRange(streamUrl, userAgent, "bytes=" + tailStart + "-" + tailEnd));
+                }
+            });
+        } else if (isAdaptive && knownContentLen <= 0L) {
+            tailFuture = streamRacePool.submit(new Callable<Boolean>() {
+                @Override
+                public Boolean call() {
+                    return Boolean.valueOf(isStreamableUrlRange(streamUrl, userAgent, "bytes=0-1023"));
+                }
+            });
         }
-        // YouTube often gates adaptive audio streams after ~1 MB while still returning 206 for the first 64 KB.
-        // Probe the tail (or open range) so gated 403 streams fail fast and fall back to a reliable stream.
-        if (contentLength > 65536L) {
-            long tailStart = Math.max(0L, contentLength - 65536L);
-            long tailEnd = contentLength - 1L;
-            return isStreamableUrlRange(streamUrl, userAgent, "bytes=" + tailStart + "-" + tailEnd);
-        }
-        return isStreamableUrlRange(streamUrl, userAgent, "bytes=0-");
-    }
 
-    private boolean isStreamableUrl(String streamUrl, String userAgent) {
-        return isStreamableUrlRange(streamUrl, userAgent, "bytes=0-65535");
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(streamUrl).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(3500);
+            conn.setReadTimeout(4500);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", userAgent);
+            conn.setRequestProperty("Range", "bytes=0-196607");
+            conn.setRequestProperty("Accept", "*/*");
+            conn.setRequestProperty("Connection", "keep-alive");
+            int code = conn.getResponseCode();
+            String ctype = conn.getContentType();
+            boolean html = ctype != null && ctype.toLowerCase(Locale.ROOT).startsWith("text/html");
+            if ((code != 200 && code != 206) || html) {
+                if (tailFuture != null) tailFuture.cancel(true);
+                return new ProbeHeadResult(false, null, -1L);
+            }
+            long parsedTotal = parseTotalLenFromContentRange(conn.getHeaderField("Content-Range"));
+            if (parsedTotal <= 0L && knownContentLen > 0L) parsedTotal = knownContentLen;
+            byte[] head = readBoundedBytes(conn.getInputStream(), 196608);
+            if (tailFuture != null) {
+                try {
+                    Boolean tailOk = tailFuture.get(3200L, TimeUnit.MILLISECONDS);
+                    if (tailOk == null || !tailOk.booleanValue()) {
+                        return new ProbeHeadResult(false, null, -1L);
+                    }
+                } catch (Exception ignoredTail) {
+                    return new ProbeHeadResult(false, null, -1L);
+                }
+            }
+            return new ProbeHeadResult(head.length > 0, head, parsedTotal);
+        } catch (Exception ignored) {
+            if (tailFuture != null) tailFuture.cancel(true);
+            return new ProbeHeadResult(false, null, -1L);
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored2) {
+                }
+            }
+        }
     }
 
     private boolean isStreamableUrlRange(String streamUrl, String userAgent, String rangeHeader) {
@@ -4971,7 +5431,7 @@ public class MainActivity extends Activity {
             conn.setRequestProperty("User-Agent", userAgent);
             conn.setRequestProperty("Range", rangeHeader);
             conn.setRequestProperty("Accept", "*/*");
-            conn.setRequestProperty("Connection", "close");
+            conn.setRequestProperty("Connection", "keep-alive");
             int code = conn.getResponseCode();
             String ctype = conn.getContentType();
             boolean html = ctype != null && ctype.toLowerCase(Locale.ROOT).startsWith("text/html");
@@ -4988,17 +5448,53 @@ public class MainActivity extends Activity {
         }
     }
 
-    private ResolvedStream fetchYoutubeIosPlayerStream(String videoId, int expectedDurSec, String qQuality) {
-        int[] botRejects = new int[] { 0 };
-        String[] modes = new String[] { "IOS", "ANDROID", "ANDROID_21", "MWEB" };
-        for (int i = 0; i < modes.length; i++) {
-            ResolvedStream stream = fetchYoutubeClientPlayerStream(videoId, expectedDurSec, modes[i], qQuality, botRejects);
+    private ResolvedStream fetchYoutubeIosPlayerStream(final String videoId, final int expectedDurSec, final String qQuality) {
+        final int[] botRejects = new int[] { 0 };
+        String[] wave1 = new String[] { "ANDROID_VR", "IOS", "ANDROID" };
+        CompletionService<ResolvedStream> ecs = new ExecutorCompletionService<ResolvedStream>(streamRacePool);
+        List<Future<ResolvedStream>> futures = new ArrayList<Future<ResolvedStream>>(wave1.length);
+        for (int i = 0; i < wave1.length; i++) {
+            final String mode = wave1[i];
+            futures.add(ecs.submit(new Callable<ResolvedStream>() {
+                @Override
+                public ResolvedStream call() {
+                    return fetchYoutubeClientPlayerStream(videoId, expectedDurSec, mode, qQuality, botRejects);
+                }
+            }));
+        }
+        long deadlineMs = System.currentTimeMillis() + 4500L;
+        ResolvedStream winner = null;
+        for (int i = 0; i < wave1.length; i++) {
+            long rem = deadlineMs - System.currentTimeMillis();
+            if (rem <= 0L) break;
+            try {
+                Future<ResolvedStream> f = ecs.poll(rem, TimeUnit.MILLISECONDS);
+                if (f == null) break;
+                ResolvedStream res = f.get();
+                if (res != null) {
+                    winner = res;
+                    break;
+                }
+            } catch (Exception ignoredPoll) {
+            }
+        }
+        for (int i = 0; i < futures.size(); i++) {
+            futures.get(i).cancel(true);
+        }
+        if (winner != null) {
+            ytBotCooldownUntilMs = 0L;
+            return winner;
+        }
+
+        String[] wave2 = new String[] { "ANDROID_21", "MWEB" };
+        for (int i = 0; i < wave2.length; i++) {
+            ResolvedStream stream = fetchYoutubeClientPlayerStream(videoId, expectedDurSec, wave2[i], qQuality, botRejects);
             if (stream != null) {
                 ytBotCooldownUntilMs = 0L;
                 return stream;
             }
         }
-        if (botRejects[0] >= modes.length) {
+        if (botRejects[0] >= wave1.length + wave2.length) {
             ytBotCooldownUntilMs = System.currentTimeMillis() + 30000L;
         }
         return null;
@@ -5218,10 +5714,8 @@ public class MainActivity extends Activity {
                     if (clStr != null && !clStr.isEmpty()) clen = Long.parseLong(clStr);
                 } catch (Exception ignored2) {
                 }
-                boolean ok = isAdap
-                        ? isAdaptiveFullStreamableUrl(candUrl, ua, clen)
-                        : isStreamableUrl(candUrl, ua);
-                if (ok) {
+                ProbeHeadResult probe = probeAndCaptureHead(candUrl, ua, clen, isAdap);
+                if (probe.ok) {
                     String mimeRaw = f.optString("mimeType", "").toLowerCase(Locale.ROOT);
                     String mime = mimeRaw.isEmpty() ? (isAdap ? "audio/mp4" : "video/mp4") : mimeRaw.split(";")[0].trim();
                     return new ResolvedStream(
@@ -5231,7 +5725,9 @@ public class MainActivity extends Activity {
                             System.currentTimeMillis() + STREAM_CACHE_TTL_MS,
                             extractJsonCodecLabel(mimeRaw),
                             effectiveFormatBitrate(f),
-                            isAdap
+                            isAdap,
+                            probe.headBytes,
+                            probe.totalContentLength
                     );
                 }
             }
@@ -5555,6 +6051,7 @@ public class MainActivity extends Activity {
             conn.setRequestProperty("User-Agent", userAgent);
             conn.setRequestProperty("Origin", origin);
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            conn.setRequestProperty("Connection", "keep-alive");
             byte[] bodyBytes = jsonBody.getBytes(StandardCharsets.UTF_8);
             conn.setRequestProperty("Content-Length", String.valueOf(bodyBytes.length));
             OutputStream os = conn.getOutputStream();

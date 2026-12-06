@@ -1,7 +1,7 @@
 export const THEME_SOLID_BG: Record<string, string> = {
-  obsidian: '#070709',
+  obsidian: '#000000',
   'nordic-light': '#F5F2EB',
-  'vinyl-amber': '#100B08',
+  'vinyl-amber': '#120C08',
   'cyber-indigo': '#070919',
   'emerald-forest': '#05100B',
   'crimson-rose': '#13070B',
@@ -22,7 +22,7 @@ export interface NativeSystemBarOptions {
 export function syncNativeSystemBars(opts: NativeSystemBarOptions): void {
   if (typeof window === 'undefined') return;
   try {
-    const bg = THEME_SOLID_BG[opts.themeId] ?? '#070709';
+    const bg = THEME_SOLID_BG[opts.themeId] ?? '#000000';
     const isLightTheme = opts.themeId === 'nordic-light';
     const darkStatusIcons = opts.nowPlayingOpen
       ? Boolean(opts.isLightBackdrop)
@@ -32,7 +32,7 @@ export function syncNativeSystemBars(opts: NativeSystemBarOptions): void {
     const targetThemeColor = opts.nowPlayingOpen
       ? opts.isLightBackdrop
         ? '#FFFFFF'
-        : '#070709'
+        : '#000000'
       : opts.transparentStatusBar && darkStatusIcons
         ? '#FFFFFF'
         : bg;

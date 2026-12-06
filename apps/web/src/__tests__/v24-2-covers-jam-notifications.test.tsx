@@ -139,8 +139,8 @@ describe('pMusic v0.24.2 HD covers, Jam OG, Android bars/widgets, Release Notifi
     expect(setBarsSpy).toHaveBeenCalledWith(true, 'transparent', 'transparent');
 
     syncNativeSystemBars({ nowPlayingOpen: false, isLightBackdrop: true, themeId: 'obsidian' });
-    expect(meta.getAttribute('content')).toBe('#070709');
-    expect(setBarsSpy).toHaveBeenLastCalledWith(false, '#070709', '#070709');
+    expect(meta.getAttribute('content')).toBe('#000000');
+    expect(setBarsSpy).toHaveBeenLastCalledWith(false, '#000000', '#000000');
   });
 
   it('extracts priority artists from likes and play history and detects recent releases from mocked feeds', async () => {

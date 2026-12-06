@@ -244,10 +244,8 @@ describe('v0.36.4 single vs album stream sharing, ghost artist search fix & clea
     const fsBtn = screen.getByTestId('toggle-real-fullscreen-btn');
     expect(fsBtn.parentElement?.className).toContain('ml-auto');
 
-    // 2. Enable granular "Modo solo música"
+    // 2. Enable pure "Modo solo música" (1 click toggles all UI chrome into clean mode)
     fireEvent.click(screen.getByTestId('np-clean-mode-btn'));
-    expect(screen.getByTestId('nowplaying-clean-mode-popover')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('np-clean-master-switch'));
 
     rerender(<NowPlayingSheet />);
     expect(usePMusicStore.getState().nowPlayingCleanPrefs).toEqual({

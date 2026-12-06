@@ -19,9 +19,11 @@ interface MobileFluidBackdropCanvasProps {
 
 const decodedCoverImgCache = new Map<string, HTMLImageElement>();
 const corsBakedCache = new Map<string, [HTMLCanvasElement, HTMLCanvasElement]>();
+const mobileSmoothBakedCache = new Map<string, [HTMLCanvasElement, HTMLCanvasElement]>();
 let fluidScratch1: HTMLCanvasElement | null = null;
 let fluidScratchA: HTMLCanvasElement | null = null;
 let fluidScratchB: HTMLCanvasElement | null = null;
+let mobileBlurScratch: HTMLCanvasElement | null = null;
 
 function clearFluidBackdropCaches(): void {
   for (const pair of corsBakedCache.values()) {
@@ -31,9 +33,37 @@ function clearFluidBackdropCaches(): void {
     pair[1].height = 0;
   }
   corsBakedCache.clear();
+  for (const pair of mobileSmoothBakedCache.values()) {
+    pair[0].width = 0;
+    pair[0].height = 0;
+    pair[1].width = 0;
+    pair[1].height = 0;
+  }
+  mobileSmoothBakedCache.clear();
   decodedCoverImgCache.clear();
 }
 registerBackdropCleanupHook(clearFluidBackdropCaches);
+
+function rememberMobileSmoothPair(
+  cleanUrl: string,
+  pair: [HTMLCanvasElement, HTMLCanvasElement]
+): void {
+  mobileSmoothBakedCache.delete(cleanUrl);
+  mobileSmoothBakedCache.set(cleanUrl, pair);
+  if (mobileSmoothBakedCache.size > 10) {
+    const oldest = mobileSmoothBakedCache.keys().next().value;
+    if (oldest) {
+      const oldP = mobileSmoothBakedCache.get(oldest);
+      if (oldP) {
+        oldP[0].width = 0;
+        oldP[0].height = 0;
+        oldP[1].width = 0;
+        oldP[1].height = 0;
+      }
+      mobileSmoothBakedCache.delete(oldest);
+    }
+  }
+}
 
 function rememberCorsBakedPair(
   cleanUrl: string,
@@ -128,20 +158,115 @@ function buildCleanFluidPair(
 }
 
 /**
- * Pre-bakes a CORS-clean 48x48 dual-layer fluid texture pair ahead of time (using the
+ * Portrait mobile blurred-cover generator (128x128 silky multi-pass Gaussian blur):
+ * preserves real blurred cover silhouette & moving color fields with zero blocky 16x16 pixelation.
+ */
+function buildMobileSmoothCoverPair(
+  img: HTMLImageElement
+): [HTMLCanvasElement, HTMLCanvasElement] | null {
+  if (typeof document === 'undefined' || !img.complete || img.naturalWidth <= 0) return null;
+  try {
+    const iw = img.naturalWidth;
+    const ih = img.naturalHeight;
+    const side = Math.min(iw, ih);
+    const sx = (iw - side) * 0.5;
+    const sy = (ih - side) * 0.5;
+
+    if (!mobileBlurScratch) {
+      mobileBlurScratch = document.createElement('canvas');
+      mobileBlurScratch.width = 128;
+      mobileBlurScratch.height = 128;
+    }
+    const cBase = mobileBlurScratch.getContext('2d');
+    if (!cBase) return null;
+    cBase.clearRect(0, 0, 128, 128);
+    cBase.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in cBase) cBase.imageSmoothingQuality = 'high';
+    cBase.drawImage(img, sx, sy, side, side, 0, 0, 128, 128);
+
+    const outA = document.createElement('canvas');
+    outA.width = 128;
+    outA.height = 128;
+    const ctxA = outA.getContext('2d');
+
+    const outB = document.createElement('canvas');
+    outB.width = 128;
+    outB.height = 128;
+    const ctxB = outB.getContext('2d');
+    if (!ctxA || !ctxB) return null;
+
+    // Layer A: rich silky blurred cover artwork (recognizable mood, zero pixel blocks)
+    const midA = document.createElement('canvas');
+    midA.width = 48;
+    midA.height = 48;
+    const mCtxA = midA.getContext('2d');
+    if (mCtxA) {
+      mCtxA.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in mCtxA) mCtxA.imageSmoothingQuality = 'high';
+      mCtxA.drawImage(mobileBlurScratch, 0, 0, 48, 48);
+    }
+    ctxA.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctxA) ctxA.imageSmoothingQuality = 'high';
+    if ('filter' in (ctxA as unknown as Record<string, unknown>)) {
+      (ctxA as unknown as { filter: string }).filter = 'blur(7px)';
+      ctxA.drawImage(mCtxA ? midA : mobileBlurScratch, -14, -14, 156, 156);
+      (ctxA as unknown as { filter: string }).filter = 'none';
+    } else {
+      ctxA.drawImage(mCtxA ? midA : mobileBlurScratch, 0, 0, 128, 128);
+    }
+    if (midA) {
+      midA.width = 0;
+      midA.height = 0;
+    }
+
+    // Layer B: deeply diffused color-cloud companion for flowing secondary color tides
+    const midB = document.createElement('canvas');
+    midB.width = 24;
+    midB.height = 24;
+    const mCtxB = midB.getContext('2d');
+    if (mCtxB) {
+      mCtxB.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in mCtxB) mCtxB.imageSmoothingQuality = 'high';
+      mCtxB.drawImage(mobileBlurScratch, 0, 0, 24, 24);
+    }
+    ctxB.imageSmoothingEnabled = true;
+    if ('imageSmoothingQuality' in ctxB) ctxB.imageSmoothingQuality = 'high';
+    if ('filter' in (ctxB as unknown as Record<string, unknown>)) {
+      (ctxB as unknown as { filter: string }).filter = 'blur(11px)';
+      ctxB.drawImage(mCtxB ? midB : mobileBlurScratch, -18, -18, 164, 164);
+      (ctxB as unknown as { filter: string }).filter = 'none';
+    } else {
+      ctxB.drawImage(mCtxB ? midB : mobileBlurScratch, 0, 0, 128, 128);
+    }
+    if (midB) {
+      midB.width = 0;
+      midB.height = 0;
+    }
+
+    return [outA, outB];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Pre-bakes a CORS-clean dual-layer fluid texture pair ahead of time (using the
  * deduplicated shared CORS cover loader) so crossfade t=0 hits cache in 0ms on WebGL & 2D.
  */
 export function prefetchFluidBackdropCover(url?: string | null): void {
   const cleanUrl = url?.trim();
   if (!cleanUrl || typeof document === 'undefined' || typeof Image === 'undefined') return;
-  if (corsBakedCache.has(cleanUrl)) return;
+  if (corsBakedCache.has(cleanUrl) && mobileSmoothBakedCache.has(cleanUrl)) return;
   loadSharedCorsCoverImage(
     cleanUrl,
     (img) => {
-      if (corsBakedCache.has(cleanUrl)) return;
-      const pair = buildCleanFluidPair(img);
-      if (pair) {
-        rememberCorsBakedPair(cleanUrl, pair);
+      if (!corsBakedCache.has(cleanUrl)) {
+        const pair = buildCleanFluidPair(img);
+        if (pair) rememberCorsBakedPair(cleanUrl, pair);
+      }
+      if (!mobileSmoothBakedCache.has(cleanUrl)) {
+        const mobPair = buildMobileSmoothCoverPair(img);
+        if (mobPair) rememberMobileSmoothPair(cleanUrl, mobPair);
       }
       prebakeMobileBackdrop(cleanUrl, img);
     },
@@ -250,6 +375,113 @@ void main() {
   // Soft dark top balance stop so high-key covers never look chalky at the top edge
   float topT = clamp(1.0 - (px.y / (h * 0.38)), 0.0, 1.0);
   col = mix(col, vec3(0.0275, 0.0275, 0.0353), topT * 0.28);
+
+  gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+}
+`;
+
+// Dedicated Portrait Mobile Blurred-Cover Fluid Shader (Apple Music aesthetic):
+// Smoothly drifts & counter-rotates multi-tap blurred cover artwork with luminous color tides
+// tailored specifically for 9:19.5 vertical phone screens (zero blocky pixels, zero flat orbs).
+const MOBILE_FLUID_FRAGMENT_SRC = `
+precision mediump float;
+varying vec2 v_uv;
+uniform float u_time;
+uniform vec2 u_res;
+uniform sampler2D u_prevA;
+uniform sampler2D u_prevB;
+uniform sampler2D u_currA;
+uniform sampler2D u_currB;
+uniform float u_blend;
+uniform float u_hasPrev;
+uniform float u_hasCurr;
+uniform vec3 u_c1;
+uniform vec3 u_c2;
+uniform vec3 u_c3;
+
+vec2 rot2(vec2 p, float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c) * p;
+}
+
+vec2 mirrorUv(vec2 uv) {
+  vec2 m = mod(uv, 2.0);
+  return vec2(
+    m.x > 1.0 ? 2.0 - m.x : m.x,
+    m.y > 1.0 ? 2.0 - m.y : m.y
+  );
+}
+
+vec3 blurSample5(sampler2D tex, vec2 uv, float spread) {
+  vec2 c = mirrorUv(uv);
+  vec3 acc = texture2D(tex, c).rgb * 0.36;
+  acc += texture2D(tex, mirrorUv(uv + vec2(spread, 0.0))).rgb * 0.16;
+  acc += texture2D(tex, mirrorUv(uv - vec2(spread, 0.0))).rgb * 0.16;
+  acc += texture2D(tex, mirrorUv(uv + vec2(0.0, spread))).rgb * 0.16;
+  acc += texture2D(tex, mirrorUv(uv - vec2(0.0, spread))).rgb * 0.16;
+  return acc;
+}
+
+vec3 sampleFluidPortrait(sampler2D texA, sampler2D texB, vec2 p, float t) {
+  // Base softly drifting full-bleed blurred cover
+  vec2 baseUv = rot2(p * 0.46, sin(t * 0.24) * 0.16) + 0.5 + vec2(sin(t * 0.31) * 0.08, cos(t * 0.26) * 0.09);
+  vec3 baseCol = blurSample5(texA, baseUv, 0.045);
+
+  // Flowing secondary blurred cover swirl (diagonal drift across vertical phone screen)
+  vec2 swirlUv = rot2(p * 0.36, 0.85 + cos(t * 0.21) * 0.26) + 0.5 + vec2(cos(t * 0.37 + 1.1) * 0.14, sin(t * 0.29 + 0.6) * 0.14);
+  vec3 swirlCol = blurSample5(texA, vec2(1.0 - swirlUv.x, swirlUv.y), 0.065);
+
+  // Deep color tide cloud gliding vertically so cover colors breathe smoothly behind artwork & controls
+  vec2 tideUv = rot2(p * 0.28, -0.95 + sin(t * 0.18 + 2.0) * 0.32) + 0.5 + vec2(sin(t * 0.22 + 2.4) * 0.16, cos(t * 0.34) * 0.18);
+  vec3 tideCol = blurSample5(texB, tideUv, 0.085);
+
+  float tideMix = 0.42 + 0.16 * sin(p.y * 2.1 + t * 0.52 + cos(p.x * 2.4 - t * 0.41));
+  vec3 col = mix(baseCol, swirlCol, 0.44);
+  col = mix(col, tideCol, clamp(tideMix, 0.24, 0.64));
+  return col;
+}
+
+void main() {
+  float w = max(1.0, u_res.x);
+  float h = max(1.0, u_res.y);
+  vec2 aspect = vec2(w / max(w, h), h / max(w, h));
+  vec2 p = (v_uv - 0.5) * (aspect * 1.45);
+  float t = u_time * 0.72;
+
+  // Palette fallback wash when cover has CORS restrictions or is warming up
+  float gY = clamp(v_uv.y, 0.0, 1.0);
+  float waveA = 0.5 + 0.5 * sin(p.x * 2.4 + p.y * 1.8 + t * 0.55);
+  float waveB = 0.5 + 0.5 * cos(p.y * 2.6 - p.x * 1.9 + t * 0.46);
+  vec3 palBase = mix(mix(u_c3 * 0.55, u_c2, waveB), u_c1, waveA * 0.68);
+  palBase = mix(palBase, mix(u_c1, u_c2, 0.5), smoothstep(0.15, 0.85, gY) * 0.35);
+
+  vec3 col = palBase;
+  float b = clamp(u_blend, 0.0, 1.0);
+  float prevA = 1.0 - b;
+
+  if (u_hasPrev > 0.5 && u_hasCurr > 0.5 && prevA > 0.005) {
+    vec3 pCol = sampleFluidPortrait(u_prevA, u_prevB, p, t);
+    vec3 cCol = sampleFluidPortrait(u_currA, u_currB, p, t);
+    col = mix(pCol, cCol, b);
+  } else if (u_hasCurr > 0.5) {
+    vec3 cCol = sampleFluidPortrait(u_currA, u_currB, p, t);
+    col = mix(palBase, cCol, mix(0.92, 1.0, b));
+  } else if (u_hasPrev > 0.5 && prevA > 0.005) {
+    vec3 pCol = sampleFluidPortrait(u_prevA, u_prevB, p, t);
+    col = mix(palBase, pCol, prevA);
+  }
+
+  // Perceptual vibrance boost so blurred covers feel luminous without washed-out highlights
+  float luma = dot(col, vec3(0.299, 0.587, 0.114));
+  col = mix(vec3(luma), col, 1.24);
+  col = mix(col, pow(max(col, vec3(0.0)), vec3(0.94)), 0.25);
+
+  // Subtle ambient color shimmer & vertical top/bottom vignette for control legibility
+  float edgeTop = smoothstep(1.0, 0.66, v_uv.y);
+  float edgeBot = smoothstep(0.0, 0.34, v_uv.y);
+  float lumWeight = mix(0.84, 1.0, min(edgeTop, edgeBot));
+  col *= lumWeight;
 
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
@@ -444,7 +676,10 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
           if (vs && fs && prog) {
             gl.shaderSource(vs, VERTEX_SRC);
             gl.compileShader(vs);
-            gl.shaderSource(fs, FLUID_FRAGMENT_SRC);
+            gl.shaderSource(
+              fs,
+              desktopModeRef.current ? FLUID_FRAGMENT_SRC : MOBILE_FLUID_FRAGMENT_SRC
+            );
             gl.compileShader(fs);
             if (
               gl.getShaderParameter(vs, gl.COMPILE_STATUS) &&
@@ -533,7 +768,9 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
       gs.currB = texCurrB;
 
       // Upload already-cached CORS pair immediately if available
-      const existingPair = gs.currPair ?? (activeUrlRef.current ? corsBakedCache.get(activeUrlRef.current) ?? null : null);
+      const activeBakedCache = desktopModeRef.current ? corsBakedCache : mobileSmoothBakedCache;
+      const existingPair =
+        gs.currPair ?? (activeUrlRef.current ? activeBakedCache.get(activeUrlRef.current) ?? null : null);
       if (gl && existingPair && texCurrA && texCurrB) {
         try {
           gl.activeTexture(gl.TEXTURE2);
@@ -558,19 +795,21 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
 
       const drawBakedPair2d = (url: string, alpha: number, t: number, w: number, h: number) => {
         if (!ctx2d || !url || alpha <= 0.005) return;
-        const pair = getPrebakedMobileBackdrop(url);
+        const pair =
+          (!desktopModeRef.current ? mobileSmoothBakedCache.get(url) : undefined) ??
+          getPrebakedMobileBackdrop(url);
         if (!pair) return;
 
         const minDim = Math.max(1, Math.min(w, h));
-        const coverDim = Math.max(w, h) * 1.18;
+        const coverDim = Math.max(w, h) * (desktopModeRef.current ? 1.18 : 1.32);
         const [layerA, layerB] = pair;
         if (layerA) {
           ctx2d.save();
-          ctx2d.globalAlpha = 0.64 * alpha;
-          const dx = Math.sin(t * 0.72) * minDim * 0.14;
-          const dy = Math.cos(t * 0.54) * minDim * 0.16;
-          const sc = 1.24 + Math.sin(t * 0.42) * 0.07;
-          const rot = Math.sin(t * 0.34) * 0.18;
+          ctx2d.globalAlpha = (desktopModeRef.current ? 0.64 : 0.84) * alpha;
+          const dx = Math.sin(t * 0.52) * minDim * 0.11;
+          const dy = Math.cos(t * 0.42) * minDim * 0.14;
+          const sc = 1.24 + Math.sin(t * 0.34) * 0.06;
+          const rot = Math.sin(t * 0.28) * 0.16;
           ctx2d.translate(w * 0.5 + dx, h * 0.5 + dy);
           ctx2d.rotate(rot);
           ctx2d.scale(sc, sc);
@@ -579,11 +818,11 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
         }
         if (layerB) {
           ctx2d.save();
-          ctx2d.globalAlpha = 0.42 * alpha;
-          const dx2 = Math.cos(t * 0.62) * minDim * 0.16;
-          const dy2 = Math.sin(t * 0.66) * minDim * 0.18;
-          const sc2 = 1.28 + Math.cos(t * 0.38) * 0.07;
-          const rot2 = -Math.cos(t * 0.31) * 0.2;
+          ctx2d.globalAlpha = (desktopModeRef.current ? 0.42 : 0.56) * alpha;
+          const dx2 = Math.cos(t * 0.44) * minDim * 0.13;
+          const dy2 = Math.sin(t * 0.48) * minDim * 0.15;
+          const sc2 = 1.28 + Math.cos(t * 0.31) * 0.06;
+          const rot2 = -Math.cos(t * 0.25) * 0.18;
           ctx2d.translate(w * 0.5 + dx2, h * 0.5 + dy2);
           ctx2d.rotate(rot2);
           ctx2d.scale(-sc2, sc2);
@@ -831,7 +1070,7 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
         canvas.width = 0;
         canvas.height = 0;
       };
-    }, [ambientMotionEnabled, reducedMotionPref]);
+    }, [ambientMotionEnabled, reducedMotionPref, desktopMode]);
 
     // Transition cover URL seamlessly AFTER WebGL/2D init so WebGL ALWAYS receives a CORS-clean pair!
     useEffect(() => {
@@ -878,7 +1117,8 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
         return;
       }
 
-      const cachedCorsPair = corsBakedCache.get(cleanUrl);
+      const activeBakedCache = desktopModeRef.current ? corsBakedCache : mobileSmoothBakedCache;
+      const cachedCorsPair = activeBakedCache.get(cleanUrl);
       if (cachedCorsPair) {
         triggerBlend(cleanUrl, cachedCorsPair);
         return;
@@ -917,10 +1157,11 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
           }
           prebakeMobileBackdrop(cleanUrl, img);
           if (isCorsClean) {
-            cleanPair = buildCleanFluidPair(img);
-            if (cleanPair) {
-              rememberCorsBakedPair(cleanUrl, cleanPair);
-            }
+            const dPair = buildCleanFluidPair(img);
+            if (dPair) rememberCorsBakedPair(cleanUrl, dPair);
+            const mPair = buildMobileSmoothCoverPair(img);
+            if (mPair) rememberMobileSmoothPair(cleanUrl, mPair);
+            cleanPair = desktopModeRef.current ? dPair : (mPair ?? dPair);
           }
         }
         triggerBlend(cleanUrl, cleanPair);
@@ -952,7 +1193,7 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
         cancelCorsLoad();
         clearTimeout(timer);
       };
-    }, [coverUrl, reducedMotionPref]);
+    }, [coverUrl, reducedMotionPref, desktopMode]);
 
     return (
       <canvas
@@ -960,6 +1201,7 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
         width={desktopMode ? 240 : 160}
         height={desktopMode ? 144 : 280}
         data-testid="live-backdrop-img"
+        data-backdrop-variant={desktopMode ? 'desktop-fluid' : 'mobile-portrait-fluid'}
         aria-hidden="true"
         className="pointer-events-none absolute inset-0 h-full w-full select-none"
         style={{ transform: 'translateZ(0)' }}
