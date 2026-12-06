@@ -55,6 +55,7 @@ import {
 } from './store/usePMusicStore.ts';
 import {
   closeDesktopWindow,
+  exitRealFullscreen,
   getDesktopMiniPlayerState,
   getRealFullscreen,
   isDesktopRuntime,
@@ -1157,6 +1158,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   useEffect(() => {
     const wasOpen = prevNowPlayingOpenRef.current;
     prevNowPlayingOpenRef.current = nowPlayingOpen;
+    if (wasOpen && !nowPlayingOpen) {
+      void exitRealFullscreen();
+    }
     if (wasOpen && !nowPlayingOpen && !isAppHidden) {
       const now = typeof performance !== 'undefined' ? performance.now() : 0;
       const live = getLivePlaybackPosition();

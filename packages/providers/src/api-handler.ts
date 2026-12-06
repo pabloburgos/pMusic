@@ -1841,12 +1841,16 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           rawQuality === 'low' || rawQuality === 'medium' || rawQuality === 'high'
             ? rawQuality
             : 'high';
+        const fresh =
+          urlObj.searchParams.get('fresh') === '1' ||
+          urlObj.searchParams.get('fresh') === 'true';
         if (
           await streamResolver.pipe(streamId, req, res, {
             title: titleParam,
             artist: artistParam,
             durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
             quality,
+            fresh,
           })
         ) {
           return true;

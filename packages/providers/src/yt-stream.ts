@@ -10,6 +10,7 @@ export interface AudioStreamMeta {
   artist?: string;
   durationSec?: number;
   quality?: AudioStreamQuality;
+  fresh?: boolean;
 }
 
 export type StreamSourceKind = 'youtube-full' | 'audius-full';
@@ -454,11 +455,14 @@ export class AudioStreamResolver {
   private static readonly MAX_CACHE_ENTRIES = 80;
   private static readonly MAX_VIDEO_ID_CACHE_ENTRIES = 500;
   private static readonly VIDEO_ID_TTL_MS = 24 * 60 * 60_000;
+  private static readonly FAILED_VIDEO_ID_TTL_MS = 10 * 60_000;
 
   private ytPromise: Promise<any> | null = null;
   private ytCreatedAtMs = 0;
   private readonly cache = new Map<string, Resolved>();
   private readonly videoIdCache = new Map<string, { videoId: string; cachedAtMs: number }>();
+  private readonly metaVideoIdCache = new Map<string, { videoId: string; cachedAtMs: number }>();
+  private readonly failedVideoIdsByKey = new Map<string, { ids: Set<string>; expiresAt: number }>();
   private readonly inflight = new Map<string, Promise<Resolved | null>>();
   private readonly catalog: DeezerCatalog;
   private lastFailureReason: 'bot_check' | 'not_found' | null = null;
@@ -467,6 +471,46 @@ export class AudioStreamResolver {
 
   public constructor(catalog: DeezerCatalog) {
     this.catalog = catalog;
+  }
+
+  private buildTrackMetaCacheKey(artist?: string, title?: string): string {
+    const primaryArtist =
+      String(artist ?? '')
+        .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]
+        ?.trim() ?? '';
+    const cleanTitle = stripTrackTitleNoise(String(title ?? '')) || String(title ?? '');
+    const normArt = normText(primaryArtist);
+    const normTitle = normText(cleanTitle);
+    return normArt && normTitle ? `${normArt}::${normTitle}` : '';
+  }
+
+  private markVideoIdFailed(key: string, videoId: string): void {
+    if (!key || !YOUTUBE_ID_RE.test(videoId)) return;
+    const now = Date.now();
+    const existing = this.failedVideoIdsByKey.get(key);
+    const ids =
+      existing && existing.expiresAt > now ? existing.ids : new Set<string>();
+    ids.add(videoId);
+    this.failedVideoIdsByKey.set(key, {
+      ids,
+      expiresAt: now + AudioStreamResolver.FAILED_VIDEO_ID_TTL_MS,
+    });
+  }
+
+  private getFailedVideoIds(trackId: string, metaKey: string): Set<string> {
+    const now = Date.now();
+    const out = new Set<string>();
+    for (const key of [trackId, metaKey]) {
+      if (!key) continue;
+      const entry = this.failedVideoIdsByKey.get(key);
+      if (!entry) continue;
+      if (entry.expiresAt <= now) {
+        this.failedVideoIdsByKey.delete(key);
+        continue;
+      }
+      for (const vid of entry.ids) out.add(vid);
+    }
+    return out;
   }
 
   public getLastFailureReason(): 'bot_check' | 'not_found' | null {
@@ -495,27 +539,57 @@ export class AudioStreamResolver {
     void this.resolve(trackId, meta).catch(() => {});
   }
 
-  private getCachedVideoId(trackId: string): string | null {
+  private getCachedVideoId(trackId: string, metaKey = ''): string | null {
     if (YOUTUBE_ID_RE.test(trackId)) return trackId;
-    const hit = this.videoIdCache.get(trackId);
-    if (!hit) return null;
-    if (Date.now() - hit.cachedAtMs > AudioStreamResolver.VIDEO_ID_TTL_MS) {
-      this.videoIdCache.delete(trackId);
-      return null;
+    const failed = this.getFailedVideoIds(trackId, metaKey);
+    const readEntry = (
+      map: Map<string, { videoId: string; cachedAtMs: number }>,
+      key: string
+    ): string | null => {
+      if (!key) return null;
+      const hit = map.get(key);
+      if (!hit) return null;
+      if (
+        Date.now() - hit.cachedAtMs > AudioStreamResolver.VIDEO_ID_TTL_MS ||
+        failed.has(hit.videoId)
+      ) {
+        map.delete(key);
+        return null;
+      }
+      map.delete(key);
+      map.set(key, hit);
+      return hit.videoId;
+    };
+    const byTrack = readEntry(this.videoIdCache, trackId);
+    if (byTrack) return byTrack;
+    const byMeta = readEntry(this.metaVideoIdCache, metaKey);
+    if (byMeta) {
+      this.setCachedVideoId(trackId, byMeta, metaKey);
+      return byMeta;
     }
-    this.videoIdCache.delete(trackId);
-    this.videoIdCache.set(trackId, hit);
-    return hit.videoId;
+    return null;
   }
 
-  private setCachedVideoId(trackId: string, videoId: string): void {
-    if (!trackId || !YOUTUBE_ID_RE.test(videoId) || YOUTUBE_ID_RE.test(trackId)) return;
-    this.videoIdCache.delete(trackId);
-    if (this.videoIdCache.size >= AudioStreamResolver.MAX_VIDEO_ID_CACHE_ENTRIES) {
-      const oldestKey = this.videoIdCache.keys().next().value;
-      if (oldestKey) this.videoIdCache.delete(oldestKey);
+  private setCachedVideoId(trackId: string, videoId: string, metaKey = ''): void {
+    if (!YOUTUBE_ID_RE.test(videoId)) return;
+    const putEntry = (
+      map: Map<string, { videoId: string; cachedAtMs: number }>,
+      key: string
+    ) => {
+      if (!key) return;
+      map.delete(key);
+      if (map.size >= AudioStreamResolver.MAX_VIDEO_ID_CACHE_ENTRIES) {
+        const oldestKey = map.keys().next().value;
+        if (oldestKey) map.delete(oldestKey);
+      }
+      map.set(key, { videoId, cachedAtMs: Date.now() });
+    };
+    if (trackId && !YOUTUBE_ID_RE.test(trackId)) {
+      putEntry(this.videoIdCache, trackId);
     }
-    this.videoIdCache.set(trackId, { videoId, cachedAtMs: Date.now() });
+    if (metaKey) {
+      putEntry(this.metaVideoIdCache, metaKey);
+    }
   }
 
   private async yt(): Promise<any> {
@@ -1098,7 +1172,26 @@ export class AudioStreamResolver {
     this.lastFailureReason = null;
     const quality: AudioStreamQuality = meta?.quality ?? 'high';
     const isDirectYtId = YOUTUBE_ID_RE.test(trackId);
-    const cachedVideoId = isDirectYtId ? trackId : this.getCachedVideoId(trackId);
+    let metaKey = this.buildTrackMetaCacheKey(meta?.artist, meta?.title);
+
+    if (meta?.fresh && !isDirectYtId) {
+      const prevTrackVid = this.videoIdCache.get(trackId)?.videoId;
+      const prevMetaVid = metaKey ? this.metaVideoIdCache.get(metaKey)?.videoId : undefined;
+      for (const badVid of [prevTrackVid, prevMetaVid]) {
+        if (badVid) {
+          this.markVideoIdFailed(trackId, badVid);
+          if (metaKey) this.markVideoIdFailed(metaKey, badVid);
+        }
+      }
+      this.videoIdCache.delete(trackId);
+      if (metaKey) this.metaVideoIdCache.delete(metaKey);
+    }
+
+    const cachedVideoId = isDirectYtId
+      ? trackId
+      : meta?.fresh
+        ? null
+        : this.getCachedVideoId(trackId, metaKey);
 
     // Bypass heavy Innertube player cold-start & YouTube search when we already have a videoId
     let triedDirectMobileForYtId = false;
@@ -1118,6 +1211,10 @@ export class AudioStreamResolver {
       isDirectYtId ? Promise.resolve(null) : this.lookupTrackInfo(trackId, meta),
     ]);
 
+    if (!metaKey && info) {
+      metaKey = this.buildTrackMetaCacheKey(info.artist, info.title);
+    }
+
     if (cachedVideoId) {
       const deciphered = await this.decipherVideo(
         yt,
@@ -1130,8 +1227,11 @@ export class AudioStreamResolver {
       if (deciphered) return deciphered;
       if (this.lastFailureReason === 'bot_check') return null;
       if (!isDirectYtId) {
-        // Cached videoId went stale/unavailable; purge and re-search cleanly
+        // Cached videoId went stale/unavailable; purge, blacklist and re-search cleanly
+        this.markVideoIdFailed(trackId, cachedVideoId);
+        if (metaKey) this.markVideoIdFailed(metaKey, cachedVideoId);
         this.videoIdCache.delete(trackId);
+        if (metaKey) this.metaVideoIdCache.delete(metaKey);
       }
     }
 
@@ -1145,10 +1245,39 @@ export class AudioStreamResolver {
       return null;
     }
 
+    const metaCachedVid = !meta?.fresh ? this.getCachedVideoId(trackId, metaKey) : null;
+    if (metaCachedVid && metaCachedVid !== cachedVideoId) {
+      const hitFromMeta = await this.decipherVideo(
+        yt,
+        metaCachedVid,
+        info.durationSec,
+        quality,
+        false,
+        retainForRange
+      );
+      if (hitFromMeta) {
+        this.setCachedVideoId(trackId, metaCachedVid, metaKey);
+        return hitFromMeta;
+      }
+      if (this.lastFailureReason === 'bot_check') return null;
+      this.markVideoIdFailed(trackId, metaCachedVid);
+      if (metaKey) this.markVideoIdFailed(metaKey, metaCachedVid);
+      this.metaVideoIdCache.delete(metaKey);
+    }
+
+    const skipIds = this.getFailedVideoIds(trackId, metaKey);
     const strippedTitle = stripTrackTitleNoise(info.title) || info.title.trim();
-    const primaryArtist =
-      info.artist.split(/,|&|\bfeat\.?\b|\bft\.?\b/i)[0]?.trim() || info.artist.trim();
+    const artistParts = info.artist
+      .split(/,|&|\bfeat\.?\b|\bft\.?\b/i)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const primaryArtist = artistParts[0] || info.artist.trim();
+    const allArtistsSpace = artistParts.slice(0, 3).join(' ').trim();
     const focusedQuery = `${primaryArtist} ${strippedTitle}`.trim();
+    const multiArtistQuery =
+      allArtistsSpace && allArtistsSpace !== primaryArtist
+        ? `${allArtistsSpace} ${strippedTitle}`.trim()
+        : '';
     const maxRelaxDelta =
       info.durationSec >= 45 ? Math.max(25, Math.round(info.durationSec * 0.25)) : 120;
     const isRelaxDurationOk = (dur: number): boolean =>
@@ -1161,47 +1290,62 @@ export class AudioStreamResolver {
 
     // 1) Priority: YouTube Music official songs search (strict then relaxed for underground tracks)
     const relaxedYtm: Array<{ id: string; score: number }> = [];
+    const ytmSearchQueries = Array.from(
+      new Set(
+        meta?.fresh && multiArtistQuery
+          ? [multiArtistQuery, focusedQuery]
+          : [focusedQuery, multiArtistQuery].filter(Boolean)
+      )
+    );
     try {
-      const ytMusicRes = await yt.music.search(focusedQuery, { type: 'song' });
       const musicCandidates: Array<{ id: string; score: number }> = [];
-      for (const sec of ytMusicRes?.contents ?? []) {
-        for (const item of sec?.contents ?? []) {
-          const id = item?.id ?? item?.video_id;
-          const dur = Number(item?.duration?.seconds ?? 0);
-          if (typeof id !== 'string' || !YOUTUBE_ID_RE.test(id) || dur < 40) continue;
-          const artistArr = Array.isArray(item?.artists) ? item.artists : [];
-          const itemArtists = artistArr
-            .map((a: any) => a?.name ?? '')
-            .filter(Boolean)
-            .join(', ');
-          const candTitleStr = String(item?.title ?? item?.name ?? '');
-          const score = scoreAudioCandidate(info, {
-            candidateTitle: candTitleStr,
-            candidateArtists: itemArtists,
-            candidateDurationSec: dur,
-            isYtMusicSong: true,
-          });
-          if (score >= 6) {
-            musicCandidates.push({ id, score });
-          } else if (isRelaxDurationOk(dur)) {
-            const normCand = normText(candTitleStr);
-            const normArt = normText(itemArtists);
-            const normCombined = normText(`${candTitleStr} ${itemArtists}`);
-            const normTok = tokenize(strippedTitle).filter((t) => t.length >= 3);
-            const artistOk =
-              artistTokens.length === 0 || artistTokens.some((a) => normCombined.includes(a));
-            if (
-              normTok.some((t) => normCand.includes(t)) &&
-              artistOk &&
-              !isCandidateVersionDisallowed(rawNormInfoTitle, normCand, normArt)
-            ) {
-              relaxedYtm.push({ id, score: Number.isFinite(score) ? score : 0 });
+      for (const ytmQuery of ytmSearchQueries) {
+        const ytMusicRes = await yt.music.search(ytmQuery, { type: 'song' });
+        for (const sec of ytMusicRes?.contents ?? []) {
+          for (const item of sec?.contents ?? []) {
+            const id = item?.id ?? item?.video_id;
+            const dur = Number(item?.duration?.seconds ?? 0);
+            if (typeof id !== 'string' || !YOUTUBE_ID_RE.test(id) || dur < 40 || skipIds.has(id)) {
+              continue;
+            }
+            const artistArr = Array.isArray(item?.artists) ? item.artists : [];
+            const itemArtists = artistArr
+              .map((a: any) => a?.name ?? '')
+              .filter(Boolean)
+              .join(', ');
+            const candTitleStr = String(item?.title ?? item?.name ?? '');
+            const score = scoreAudioCandidate(info, {
+              candidateTitle: candTitleStr,
+              candidateArtists: itemArtists,
+              candidateDurationSec: dur,
+              isYtMusicSong: true,
+            });
+            if (score >= 6) {
+              musicCandidates.push({ id, score });
+            } else if (isRelaxDurationOk(dur)) {
+              const normCand = normText(candTitleStr);
+              const normArt = normText(itemArtists);
+              const normCombined = normText(`${candTitleStr} ${itemArtists}`);
+              const normTok = tokenize(strippedTitle).filter((t) => t.length >= 3);
+              const artistOk =
+                artistTokens.length === 0 || artistTokens.some((a) => normCombined.includes(a));
+              if (
+                normTok.some((t) => normCand.includes(t)) &&
+                artistOk &&
+                !isCandidateVersionDisallowed(rawNormInfoTitle, normCand, normArt)
+              ) {
+                relaxedYtm.push({ id, score: Number.isFinite(score) ? score : 0 });
+              }
             }
           }
         }
+        if (musicCandidates.length > 0 && !meta?.fresh) break;
       }
       musicCandidates.sort((a, b) => b.score - a.score);
-      for (const c of musicCandidates.slice(0, 3)) {
+      const triedMusicIds = new Set<string>();
+      for (const c of musicCandidates) {
+        if (triedMusicIds.has(c.id)) continue;
+        triedMusicIds.add(c.id);
         const resolved = await this.decipherVideo(
           yt,
           c.id,
@@ -1211,10 +1355,11 @@ export class AudioStreamResolver {
           retainForRange
         );
         if (resolved) {
-          this.setCachedVideoId(trackId, c.id);
+          this.setCachedVideoId(trackId, c.id, metaKey);
           return resolved;
         }
         if (this.lastFailureReason === 'bot_check') return null;
+        if (triedMusicIds.size >= 5) break;
       }
     } catch {
       // fall through to standard YouTube video search
@@ -1224,6 +1369,7 @@ export class AudioStreamResolver {
     const queries = Array.from(
       new Set([
         primaryArtist ? `${primaryArtist} - ${strippedTitle} audio` : strippedTitle,
+        multiArtistQuery ? `${multiArtistQuery} audio` : '',
         primaryArtist ? `${primaryArtist} ${strippedTitle} topic` : '',
         focusedQuery,
         primaryArtist ? `${strippedTitle} ${primaryArtist}` : '',
@@ -1243,7 +1389,7 @@ export class AudioStreamResolver {
         for (const v of sRes.value?.videos ?? []) {
           const vid = String(v?.id ?? '');
           const dur = Number(v?.duration?.seconds ?? 0);
-          if (!vid || dur < 40) continue;
+          if (!vid || dur < 40 || skipIds.has(vid)) continue;
           const candTitleStr = String(v.title?.text ?? '');
           const candAuthor = String(v.author?.name ?? '');
           const sc = scoreAudioCandidate(info, {
@@ -1285,11 +1431,11 @@ export class AudioStreamResolver {
           retainForRange
         );
         if (resolved) {
-          this.setCachedVideoId(trackId, c.id);
+          this.setCachedVideoId(trackId, c.id, metaKey);
           return resolved;
         }
         if (this.lastFailureReason === 'bot_check') return null;
-        if (seenCandIds.size >= 3) break;
+        if (seenCandIds.size >= 5) break;
       }
       return null;
     };
@@ -1307,7 +1453,7 @@ export class AudioStreamResolver {
     const allRelaxed = [...relaxedYtm, ...relaxedYt].sort((a, b) => b.score - a.score);
     const seenIds = new Set<string>();
     for (const c of allRelaxed) {
-      if (seenIds.has(c.id)) continue;
+      if (seenIds.has(c.id) || skipIds.has(c.id)) continue;
       seenIds.add(c.id);
       const resolved = await this.decipherVideo(
         yt,
@@ -1318,11 +1464,11 @@ export class AudioStreamResolver {
         retainForRange
       );
       if (resolved) {
-        this.setCachedVideoId(trackId, c.id);
+        this.setCachedVideoId(trackId, c.id, metaKey);
         return resolved;
       }
       if (this.lastFailureReason === 'bot_check') return null;
-      if (seenIds.size >= 4) break;
+      if (seenIds.size >= 5) break;
     }
 
     this.lastFailureReason = 'not_found';
@@ -1428,7 +1574,10 @@ export class AudioStreamResolver {
   ): Promise<Resolved | null> {
     const quality: AudioStreamQuality = meta?.quality ?? 'high';
     const cacheKey = `${trackId}::${meta?.title ?? ''}::${quality}`;
-    const hit = this.cache.get(cacheKey);
+    if (meta?.fresh) {
+      this.cache.delete(cacheKey);
+    }
+    const hit = meta?.fresh ? undefined : this.cache.get(cacheKey);
     if (hit && hit.expiresAt > Date.now()) {
       // Refresh LRU recency
       this.cache.delete(cacheKey);

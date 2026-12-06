@@ -9,6 +9,7 @@ import {
   Disc3,
   Download,
   Eye,
+  EyeOff,
   Image as ImageIcon,
   Laptop,
   ListMusic,
@@ -86,6 +87,7 @@ import {
   type NowPlayingBackdropStyle,
 } from '../store/usePMusicStore.ts';
 import {
+  exitRealFullscreen,
   getRealFullscreen,
   isElectronDesktopRuntime,
   onRealFullscreenChange,
@@ -273,6 +275,9 @@ const NowPlayingSheetInner: React.FC = () => {
     setLyricsStyle,
     ambientMotionEnabled,
     nowPlayingBackdropStyle,
+    nowPlayingCleanPrefs,
+    setNowPlayingMusicOnlyMode,
+    setNowPlayingCleanPrefs,
     skipSameAlbumCoverTransition,
     marqueeTextEnabled,
     showRemainingTime,
@@ -339,6 +344,9 @@ const NowPlayingSheetInner: React.FC = () => {
         setLyricsStyle: s.setLyricsStyle,
         ambientMotionEnabled: s.ambientMotionEnabled,
         nowPlayingBackdropStyle: s.nowPlayingBackdropStyle,
+        nowPlayingCleanPrefs: s.nowPlayingCleanPrefs,
+        setNowPlayingMusicOnlyMode: s.setNowPlayingMusicOnlyMode,
+        setNowPlayingCleanPrefs: s.setNowPlayingCleanPrefs,
         skipSameAlbumCoverTransition: s.skipSameAlbumCoverTransition,
         marqueeTextEnabled: s.marqueeTextEnabled,
         showRemainingTime: s.showRemainingTime,
@@ -436,6 +444,36 @@ const NowPlayingSheetInner: React.FC = () => {
   const [smoothPosSec, setSmoothPosSec] = useState(initialPosSec);
   const [sheetDisplayDurSec, setSheetDisplayDurSec] = useState(durationSec);
   const [isRealFullscreen, setIsRealFullscreen] = useState(false);
+  const [cleanPopoverOpen, setCleanPopoverOpen] = useState(false);
+  const [coverControlsPinned, setCoverControlsPinned] = useState(false);
+  const handleCloseNowPlaying = () => {
+    setCleanPopoverOpen(false);
+    setCoverControlsPinned(false);
+    if (isRealFullscreen) setIsRealFullscreen(false);
+    void exitRealFullscreen();
+    setNowPlayingOpen(false);
+  };
+  useEffect(() => {
+    if (!nowPlayingOpen) {
+      setCleanPopoverOpen(false);
+      setCoverControlsPinned(false);
+    }
+  }, [nowPlayingOpen]);
+  useEffect(() => {
+    if (!cleanPopoverOpen) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-testid="nowplaying-clean-mode-popover"], [data-testid="np-clean-mode-btn"]')
+      ) {
+        return;
+      }
+      setCleanPopoverOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => document.removeEventListener('pointerdown', onPointerDown);
+  }, [cleanPopoverOpen]);
   const [coverBrightness, setCoverBrightness] = useState(getLiveCoverBrightness);
   const [isLightBackdrop, setIsLightBackdrop] = useState(() =>
     shouldUseDarkInkOnBackdrop({
@@ -1255,17 +1293,37 @@ const NowPlayingSheetInner: React.FC = () => {
       !reducedMotionPref
   );
 
-  const PlayerDeckColumn = (compact = false) => (
+  const cleanPlaybackActive = nowPlayingCleanPrefs.autoHidePlaybackGroup;
+  const anyCleanOptionActive =
+    nowPlayingCleanPrefs.musicOnlyMode ||
+    nowPlayingCleanPrefs.autoHideTopBar ||
+    nowPlayingCleanPrefs.autoHidePlaybackGroup ||
+    nowPlayingCleanPrefs.autoHideBottomBar;
+
+  const PlayerDeckColumn = (compact = false) => {
+    const useShowcaseCleanLayout = !compact && cleanPlaybackActive;
+    const openAudioOptions = () => {
+      setAudioPanelTab('eq');
+      setEqSheetOpen(true);
+    };
+    return (
     <div
+      data-testid={compact ? 'np-deck-compact' : 'np-deck-main'}
       className={`flex flex-col items-center ${
         compact
           ? 'w-full gap-3 xl:gap-3.5'
-          : 'mx-auto flex h-full w-full max-w-[420px] justify-evenly gap-2 pb-2 md:h-auto md:justify-center md:gap-4 md:py-0'
+          : useShowcaseCleanLayout
+            ? 'mx-auto flex h-full w-full max-w-[600px] justify-center gap-4 pb-2 md:h-auto md:justify-center md:gap-5 md:py-0'
+            : 'mx-auto flex h-full w-full max-w-[420px] justify-evenly gap-2 pb-2 md:h-auto md:justify-center md:gap-4 md:py-0'
       }`}
     >
       {/* Large Borderless Centerpiece Artwork with pMusic Fractal Ink-Bleed Transition (Permanent Stage Key: Zero Cut at t=0) */}
       <div
         key="np-cover-stage"
+        data-testid="np-cover-stage"
+        onClick={() => {
+          if (useShowcaseCleanLayout) setCoverControlsPinned((v) => !v);
+        }}
         onTouchStart={(e) => {
           if (isGuestInJam) return;
           const t = e.touches[0];
@@ -1298,12 +1356,14 @@ const NowPlayingSheetInner: React.FC = () => {
             : lastTrackDirection === 'prev'
               ? 'pm-cover-slide-prev'
               : 'pm-cover-slide-next'
-        } relative aspect-square overflow-hidden rounded-[16px] bg-[#111115] shadow-[0_26px_64px_rgba(0,0,0,0.58)] ${
-          reducedMotionPref ? '' : 'transition-transform duration-300 ease-out '
+        } ${useShowcaseCleanLayout ? 'group/npcover cursor-pointer rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.68)]' : 'rounded-[16px] shadow-[0_26px_64px_rgba(0,0,0,0.58)]'} relative aspect-square overflow-hidden bg-[#111115] ${
+          reducedMotionPref ? '' : 'transition-all duration-300 ease-out '
         }${
           compact
             ? 'w-[min(64vw,290px,34dvh)] xl:w-[min(68vw,346px,38dvh)]'
-            : 'w-[min(74vw,300px,33dvh)] md:w-[min(70vw,310px,35dvh)] xl:w-[min(74vw,380px,42dvh)]'
+            : useShowcaseCleanLayout
+              ? 'w-[min(86vw,430px,54dvh)] md:w-[min(76vw,480px,58dvh)] xl:w-[min(74vw,540px,62dvh)]'
+              : 'w-[min(74vw,300px,33dvh)] md:w-[min(70vw,310px,35dvh)] xl:w-[min(74vw,380px,42dvh)]'
         } ${isPlaying || reducedMotionPref ? 'scale-100' : 'scale-[0.96]'}`}
       >
         <TrackArtwork
@@ -1333,14 +1393,255 @@ const NowPlayingSheetInner: React.FC = () => {
             />
           </div>
         )}
+        {useShowcaseCleanLayout && (
+          <div
+            data-testid="np-cover-hover-controls"
+            onClick={(e) => e.stopPropagation()}
+            className={`absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-t from-black/90 via-black/40 to-black/65 p-4 backdrop-blur-[3px] transition-opacity duration-300 sm:p-5 ${
+              coverControlsPinned || cleanPopoverOpen
+                ? 'opacity-100'
+                : 'opacity-0 group-hover/npcover:opacity-100 focus-within:opacity-100'
+            }`}
+          >
+            {/* Top Adapted Actions & Quick Settings inside Cover */}
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 rounded-full border border-white/15 bg-black/45 p-1 backdrop-blur-md">
+                <button
+                  type="button"
+                  aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
+                  aria-pressed={isLiked}
+                  onClick={() => void toggleLike(currentTrack)}
+                  className={`pm-pressable flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/15 ${
+                    isLiked ? 'text-[#FB7185]' : 'text-white/90 hover:text-white'
+                  }`}
+                >
+                  <LiquidHeartIcon liked={isLiked} className="h-4.5 w-4.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={
+                    dlStatus === 'downloaded'
+                      ? 'Descargada offline'
+                      : 'Descargar para escuchar offline'
+                  }
+                  onClick={() => void downloadTrackOffline(currentTrack)}
+                  className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+                >
+                  {dlStatus === 'downloading' ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-white" />
+                  ) : dlStatus === 'downloaded' ? (
+                    <Check className="h-4 w-4 text-[#34D399]" />
+                  ) : (
+                    <Download className="h-4 w-4" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label={`Más opciones para ${currentTrack.title}`}
+                  onClick={(e) => {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    openTrackMenu(currentTrack, r.left, r.bottom + 8);
+                  }}
+                  className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+                >
+                  <MoreHorizontal className="h-4.5 w-4.5" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1 rounded-full border border-white/15 bg-black/45 p-1 backdrop-blur-md">
+                <button
+                  type="button"
+                  aria-label="Letras"
+                  onClick={() => setNowPlayingTab('Letras')}
+                  className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+                >
+                  <MessageSquareQuote className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Cola"
+                  onClick={() => setNowPlayingTab('Cola')}
+                  className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/15 hover:text-white"
+                >
+                  <ListMusic className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  data-testid="np-cover-settings-btn"
+                  aria-label="Ajustes de audio y visualización"
+                  onClick={openAudioOptions}
+                  className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/15 hover:text-white"
+                >
+                  <SlidersHorizontal className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Configurar modo solo música"
+                  onClick={() => setCleanPopoverOpen((v) => !v)}
+                  className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/90 transition-colors hover:bg-white/15 hover:text-white"
+                >
+                  <EyeOff className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Center Cover Transport */}
+            <div className="flex items-center justify-center gap-5">
+              <button
+                type="button"
+                disabled={lockGuestPlayback}
+                aria-label="Canción anterior"
+                onClick={() => {
+                  triggerTransportAnim('prev');
+                  void prevTrack();
+                }}
+                className={`pm-pressable flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition-transform ${
+                  lockGuestPlayback ? 'cursor-not-allowed opacity-40' : 'hover:scale-110 hover:bg-black/65'
+                }`}
+              >
+                <AnimatedSkipBackIcon
+                  className="h-6 w-6"
+                  filled
+                  animate={transportAnim === 'prev' && !reducedMotionPref}
+                />
+              </button>
+              <button
+                type="button"
+                disabled={lockGuestPlayback}
+                data-testid="nowplaying-play-btn"
+                aria-label={showBuffering ? 'Cargando canción' : isPlaying ? 'Pausar' : 'Reproducir'}
+                onClick={() => {
+                  triggerTransportAnim('play');
+                  void togglePlayPause();
+                }}
+                className={`pm-pressable flex h-15 w-15 items-center justify-center rounded-full bg-white text-[#070709] shadow-2xl transition-transform ${
+                  lockGuestPlayback ? 'cursor-not-allowed opacity-45' : 'hover:scale-105 active:scale-95'
+                }`}
+              >
+                {showBuffering ? (
+                  <Loader2 className="h-7 w-7 animate-spin" />
+                ) : isPlaying ? (
+                  <RoundedPauseIcon className="h-7 w-7" />
+                ) : (
+                  <RoundedPlayIcon className="h-7 w-7 translate-x-[1.5px]" />
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={lockGuestPlayback}
+                aria-label="Siguiente canción"
+                onClick={() => {
+                  triggerTransportAnim('next');
+                  void nextTrack();
+                }}
+                className={`pm-pressable flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-md transition-transform ${
+                  lockGuestPlayback ? 'cursor-not-allowed opacity-40' : 'hover:scale-110 hover:bg-black/65'
+                }`}
+              >
+                <AnimatedSkipForwardIcon
+                  className="h-6 w-6"
+                  filled
+                  animate={transportAnim === 'next' && !reducedMotionPref}
+                />
+              </button>
+            </div>
+
+            {/* Bottom Adapted Seek + Mode Strip inside Cover */}
+            <div className="space-y-1.5 rounded-[14px] border border-white/12 bg-black/50 px-3 py-2.5 backdrop-blur-md">
+              <div className="flex items-center gap-2.5">
+                <span className="tabular-nums text-[10.5px] font-medium text-white/75">
+                  {formatDurationSec(liveRenderPosSec)}
+                </span>
+                <input
+                  type="range"
+                  role="slider"
+                  aria-label="Progreso de la canción"
+                  disabled={lockGuestPlayback}
+                  min={0}
+                  max={Math.max(1, Math.round(activeSheetDurSec))}
+                  step={0.5}
+                  value={Math.min(activeSheetDurSec, Math.max(0, liveRenderPosSec))}
+                  onChange={(e) => {
+                    if (!lockGuestPlayback) {
+                      seekTo(Number(e.target.value));
+                    }
+                  }}
+                  style={{ '--pm-fill': `${activeSheetFillPct}%` } as React.CSSProperties}
+                  className="pm-range-pill flex-1 cursor-pointer"
+                />
+                <span className="tabular-nums text-[10.5px] font-medium text-white/75">
+                  {showRemainingTime
+                    ? `-${formatDurationSec(remainingSec)}`
+                    : formatDurationSec(activeSheetDurSec)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-0.5">
+                <button
+                  type="button"
+                  disabled={isGuestInJam}
+                  aria-label={shuffleEnabled ? 'Desactivar aleatorio' : 'Activar aleatorio'}
+                  onClick={() => toggleShuffle()}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                    shuffleEnabled ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
+                  aria-label={volume === 0 ? 'Activar sonido' : 'Silenciar'}
+                  onClick={() => toggleMute()}
+                  className="flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[10.5px] font-semibold text-white/75 transition-colors hover:bg-white/10 hover:text-white"
+                >
+                  {volume === 0 ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+                  <span className="tabular-nums">{volumePct}%</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={isGuestInJam}
+                  aria-label={repeatLabel}
+                  onClick={() => cycleRepeatMode()}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                    repeatMode !== 'off' ? 'bg-white/20 text-white' : 'text-white/60 hover:text-white'
+                  }`}
+                >
+                  {repeatMode === 'one' ? (
+                    <Repeat1 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Repeat className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Minimalist Title, Full Multi-Artist Line & Borderless Actions (Permanent Stage Key: Zero Cut at t=0) */}
       <div
         key="np-meta-stage"
-        className={`${reducedMotionPref || cfActive || isPostCrossfadeSameTrack ? '' : 'pm-track-meta-in'} flex w-full flex-col gap-0`}
+        className={`${reducedMotionPref || cfActive || isPostCrossfadeSameTrack ? '' : 'pm-track-meta-in'} flex w-full flex-col ${
+          useShowcaseCleanLayout ? 'items-center gap-1 text-center' : 'gap-0'
+        }`}
       >
-        {cfActive && outgoingTransitionTrack && incomingTransitionTrack && !reducedMotionPref ? (
+        {useShowcaseCleanLayout ? (
+          <>
+            <h1
+              data-testid="np-showcase-title"
+              className="w-full break-words px-2 text-center text-[24px] font-extrabold leading-[1.14] tracking-tight text-white md:text-[30px]"
+            >
+              {currentTrack.title}
+            </h1>
+            <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[15px] font-medium leading-[1.3] text-white/75 md:text-[17px]">
+              <ArtistLinks
+                artists={currentTrack.artists}
+                className="inline-flex flex-wrap justify-center !py-0"
+                onBeforeNavigate={handleCloseNowPlaying}
+                linkClassName="hover:text-white hover:underline"
+              />
+            </div>
+          </>
+        ) : cfActive && outgoingTransitionTrack && incomingTransitionTrack && !reducedMotionPref ? (
           <>
             <div className="flex h-[30px] w-full items-center justify-between gap-2">
               <div className="relative h-[30px] min-w-0 flex-1 overflow-hidden">
@@ -1555,7 +1856,7 @@ const NowPlayingSheetInner: React.FC = () => {
                 <ArtistLinks
                   artists={currentTrack.artists}
                   className="inline-flex whitespace-nowrap !py-0 !leading-[1.2]"
-                  onBeforeNavigate={() => setNowPlayingOpen(false)}
+                  onBeforeNavigate={handleCloseNowPlaying}
                   linkClassName="hover:text-white hover:underline"
                 />
                 {currentTrack.album && currentTrack.artists.length <= 2 && (
@@ -1568,7 +1869,7 @@ const NowPlayingSheetInner: React.FC = () => {
                       tabIndex={0}
                       onClick={() => {
                         const album = currentTrack.album;
-                        setNowPlayingOpen(false);
+                        handleCloseNowPlaying();
                         if (album?.id) {
                           void openAlbumDetail(album.id, {
                             title: album.name,
@@ -1580,7 +1881,7 @@ const NowPlayingSheetInner: React.FC = () => {
                         if (e.key === 'Enter' || e.key === ' ') {
                           e.preventDefault();
                           const album = currentTrack.album;
-                          setNowPlayingOpen(false);
+                          handleCloseNowPlaying();
                           if (album?.id) {
                             void openAlbumDetail(album.id, {
                               title: album.name,
@@ -1601,8 +1902,10 @@ const NowPlayingSheetInner: React.FC = () => {
         )}
       </div>
 
+      {!useShowcaseCleanLayout && (
+      <>
       {/* Thin Apple Music GPU-Composited Pill Progress Bar + Clickable Remaining Time */}
-      <div className="w-full space-y-1">
+      <div data-testid="np-bottom-progress-section" className="w-full space-y-1">
         <div className="group relative flex h-[18px] w-full items-center">
           <div
             aria-hidden="true"
@@ -2058,8 +2361,11 @@ const NowPlayingSheetInner: React.FC = () => {
           {volumePct}%
         </span>
       </div>
+      </>
+      )}
     </div>
-  );
+    );
+  };
 
   return (
     <div
@@ -2164,6 +2470,7 @@ const NowPlayingSheetInner: React.FC = () => {
 
       {/* Minimalist Top Area: Grabber Pill on Mobile Portada, Sleek Mini Track Bar on Letras/Cola, Subtle Cerrar on Desktop */}
       <header
+        data-testid="nowplaying-top-header"
         onTouchStart={(e) => {
           const t = e.touches[0];
           if (t) sheetSwipeDownRef.current = { y: t.clientY, x: t.clientX };
@@ -2174,24 +2481,58 @@ const NowPlayingSheetInner: React.FC = () => {
           const t = e.changedTouches[0];
           if (!s || !t) return;
           if (t.clientY - s.y > 56 && Math.abs(t.clientX - s.x) < 60) {
-            setNowPlayingOpen(false);
+            handleCloseNowPlaying();
           }
         }}
-        className={`pm-drag-region relative z-20 flex shrink-0 items-center justify-between px-4 pt-[max(0.6rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-1 md:px-8 md:pb-2 ${
+        className={`pm-drag-region ${
+          nowPlayingCleanPrefs.autoHideTopBar
+            ? 'group/nptop absolute inset-x-0 top-0 z-30 pb-6'
+            : 'relative z-20 shrink-0 pb-1 md:pb-2'
+        } flex items-center justify-between px-4 pt-[max(0.6rem,var(--pm-safe-top,env(safe-area-inset-top)))] md:px-6 ${
           isElectronDesktop && !isRealFullscreen ? 'pr-[152px] md:pr-[152px]' : ''
         }`}
       >
-        {/* Mobile Portada: clean centered top grabber capsule + fullscreen button */}
+        <div
+          className={`flex w-full items-center justify-between gap-2 transition-all duration-300 ${
+            nowPlayingCleanPrefs.autoHideTopBar && !cleanPopoverOpen
+              ? 'opacity-0 group-hover/nptop:opacity-100 focus-within:opacity-100'
+              : 'opacity-100'
+          }`}
+        >
+        {/* Mobile Portada: clean centered top grabber capsule */}
         {nowPlayingTab === 'Portada' ? (
           <div className="relative flex w-full items-center justify-center py-1 md:hidden">
             <button
               type="button"
               aria-label="Bajar reproductor"
-              onClick={() => setNowPlayingOpen(false)}
+              onClick={handleCloseNowPlaying}
               className="flex h-7 w-16 items-center justify-center rounded-full"
             >
               <span className="h-1 w-10 rounded-full bg-white/35" />
             </button>
+            <div className="pm-no-drag absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-1">
+              <button
+                type="button"
+                data-testid="np-clean-mode-btn-mobile"
+                aria-label="Modo solo música"
+                onClick={() => setCleanPopoverOpen((v) => !v)}
+                className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                  anyCleanOptionActive
+                    ? 'bg-white text-[#070709]'
+                    : 'bg-white/[0.08] text-white/85 hover:bg-white/[0.16]'
+                }`}
+              >
+                {anyCleanOptionActive ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+              <button
+                type="button"
+                aria-label={isRealFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+                onClick={() => void toggleRealFullscreen().then(setIsRealFullscreen)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/85 hover:bg-white/[0.16]"
+              >
+                {isRealFullscreen ? <Minimize className="h-4 w-4" /> : <Maximize className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
         ) : (
           /* Mobile Letras / Cola: compact top mini-track header matching Apple Music style */
@@ -2245,7 +2586,7 @@ const NowPlayingSheetInner: React.FC = () => {
             <button
               type="button"
               aria-label="Bajar reproductor"
-              onClick={() => setNowPlayingOpen(false)}
+              onClick={handleCloseNowPlaying}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white/75 hover:bg-white/10 hover:text-white"
             >
               <ChevronDown className="h-5 w-5" />
@@ -2256,34 +2597,131 @@ const NowPlayingSheetInner: React.FC = () => {
         {/* Desktop Minimal Left Dismiss Pill */}
         <button
           type="button"
+          data-testid="nowplaying-minimize-btn"
           aria-label="Cerrar reproductor"
-          onClick={() => setNowPlayingOpen(false)}
+          onClick={handleCloseNowPlaying}
           className="pm-pressable pm-no-drag hidden items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 py-1.5 text-xs font-semibold text-white/90 transition-colors hover:bg-white/[0.16] md:inline-flex"
         >
           <ChevronDown className="h-4 w-4" />
           <span>Minimizar</span>
         </button>
 
-        <button
-          type="button"
-          data-testid="toggle-real-fullscreen-btn"
-          aria-label={isRealFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa real'}
-          title={isRealFullscreen ? 'Salir de pantalla completa (F11 / Esc)' : 'Pantalla completa real (F11)'}
-          onClick={() => void toggleRealFullscreen().then(setIsRealFullscreen)}
-          className="pm-pressable pm-no-drag hidden items-center gap-1.5 rounded-full bg-white/[0.08] px-3.5 py-1.5 text-xs font-semibold text-white/90 transition-colors hover:bg-white/[0.16] md:inline-flex"
-        >
-          {isRealFullscreen ? (
-            <>
-              <Minimize className="h-3.5 w-3.5" />
-              <span>Salir pantalla completa</span>
-            </>
-          ) : (
-            <>
-              <Maximize className="h-3.5 w-3.5" />
-              <span>Pantalla completa</span>
-            </>
-          )}
-        </button>
+        {/* Desktop Far Top-Right Controls: Modo solo música + Pantalla completa */}
+        <div className="pm-no-drag ml-auto hidden items-center gap-1.5 md:flex">
+          <button
+            type="button"
+            data-testid="np-clean-mode-btn"
+            aria-label="Modo solo música y visibilidad de controles"
+            aria-expanded={cleanPopoverOpen}
+            onClick={() => setCleanPopoverOpen((v) => !v)}
+            className={`pm-pressable inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
+              anyCleanOptionActive
+                ? 'bg-white text-[#070709] shadow-sm'
+                : 'bg-white/[0.08] text-white/90 hover:bg-white/[0.16]'
+            }`}
+          >
+            {anyCleanOptionActive ? (
+              <EyeOff className="h-3.5 w-3.5" />
+            ) : (
+              <Eye className="h-3.5 w-3.5" />
+            )}
+            <span>Solo música</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="toggle-real-fullscreen-btn"
+            aria-label={isRealFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
+            title={isRealFullscreen ? 'Salir de pantalla completa (F11 / Esc)' : 'Pantalla completa (F11)'}
+            onClick={() => void toggleRealFullscreen().then(setIsRealFullscreen)}
+            className="pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/90 transition-colors hover:bg-white/[0.18]"
+          >
+            {isRealFullscreen ? (
+              <Minimize className="h-4 w-4" />
+            ) : (
+              <Maximize className="h-4 w-4" />
+            )}
+          </button>
+        </div>
+        </div>
+
+        {cleanPopoverOpen && (
+          <div
+            role="dialog"
+            aria-label="Modo solo música"
+            data-testid="nowplaying-clean-mode-popover"
+            onClick={(e) => e.stopPropagation()}
+            className="pm-no-drag pm-glass-frosted-neutral pm-hud-dark pm-modal-pop absolute right-4 top-[calc(100%-10px)] z-50 w-[min(90vw,330px)] rounded-[20px] p-4 shadow-2xl md:right-6"
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-bold text-white">Modo solo música</h3>
+                <p className="text-[10.5px] text-white/60">
+                  Oculta controles hasta pasar el cursor por encima
+                </p>
+              </div>
+              <PMusicSwitch
+                variant="hud"
+                testId="np-clean-master-switch"
+                ariaLabel="Activar modo solo música"
+                checked={nowPlayingCleanPrefs.musicOnlyMode}
+                onChange={() =>
+                  setNowPlayingMusicOnlyMode(!nowPlayingCleanPrefs.musicOnlyMode)
+                }
+              />
+            </div>
+            <div className="space-y-2.5 border-t border-white/10 pt-2.5">
+              {[
+                {
+                  testId: 'np-clean-playback-switch',
+                  label: 'Reproducción y acciones',
+                  desc: 'Centra y agranda portada + título; controles y ajustes al pasar sobre la portada',
+                  checked: nowPlayingCleanPrefs.autoHidePlaybackGroup,
+                  onToggle: () =>
+                    setNowPlayingCleanPrefs({
+                      autoHidePlaybackGroup: !nowPlayingCleanPrefs.autoHidePlaybackGroup,
+                    }),
+                },
+                {
+                  testId: 'np-clean-top-switch',
+                  label: 'Minimizar y pantalla completa',
+                  desc: 'Solo al acercarte arriba',
+                  checked: nowPlayingCleanPrefs.autoHideTopBar,
+                  onToggle: () =>
+                    setNowPlayingCleanPrefs({
+                      autoHideTopBar: !nowPlayingCleanPrefs.autoHideTopBar,
+                    }),
+                },
+                {
+                  testId: 'np-clean-bottom-switch',
+                  label: 'Barra inferior (Letras, Cola, Opciones)',
+                  desc: 'Solo al acercarte abajo',
+                  checked: nowPlayingCleanPrefs.autoHideBottomBar,
+                  onToggle: () =>
+                    setNowPlayingCleanPrefs({
+                      autoHideBottomBar: !nowPlayingCleanPrefs.autoHideBottomBar,
+                    }),
+                },
+              ].map((row) => (
+                <div key={row.testId} className="flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-[11.5px] font-semibold leading-tight text-white">
+                      {row.label}
+                    </div>
+                    <p className="text-[10px] leading-tight text-white/60">{row.desc}</p>
+                  </div>
+                  <PMusicSwitch
+                    variant="hud"
+                    testId={row.testId}
+                    ariaLabel={row.label}
+                    checked={row.checked}
+                    onChange={row.onToggle}
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
       </header>
 
       {/* Main Content */}
@@ -2862,9 +3300,19 @@ const NowPlayingSheetInner: React.FC = () => {
       <nav
         aria-label="Controles inferiores del reproductor"
         data-testid="nowplaying-bottom-nav"
-        className="relative z-20 flex shrink-0 items-center justify-center bg-transparent px-6 pt-1 pb-[max(0.95rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5"
+        className={`${
+          nowPlayingCleanPrefs.autoHideBottomBar
+            ? 'group/npbottom absolute inset-x-0 bottom-0 z-30 pt-10'
+            : 'relative z-20 shrink-0 pt-1'
+        } flex items-center justify-center bg-transparent px-6 pb-[max(0.95rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5`}
       >
-        <div className="flex w-full max-w-[300px] items-center justify-around md:w-auto md:max-w-none md:justify-center md:gap-2">
+        <div
+          className={`flex w-full max-w-[300px] items-center justify-around transition-all duration-300 md:w-auto md:max-w-none md:justify-center md:gap-2 ${
+            nowPlayingCleanPrefs.autoHideBottomBar && !(djPopoverOpen || eqSheetOpen)
+              ? 'translate-y-2 opacity-0 group-hover/npbottom:translate-y-0 group-hover/npbottom:opacity-100 focus-within:translate-y-0 focus-within:opacity-100'
+              : 'translate-y-0 opacity-100'
+          }`}
+        >
           <button
             type="button"
             aria-label="Portada"
@@ -3089,6 +3537,9 @@ const AudioStudioSheetInner: React.FC = () => {
     setAudioNormalization,
     nowPlayingBackdropStyle,
     setNowPlayingBackdropStyle,
+    nowPlayingCleanPrefs,
+    setNowPlayingMusicOnlyMode,
+    setNowPlayingCleanPrefs,
     lyricsStyle,
     setLyricsStyle,
     lyricsSize,
@@ -3146,6 +3597,9 @@ const AudioStudioSheetInner: React.FC = () => {
         setAudioNormalization: s.setAudioNormalization,
         nowPlayingBackdropStyle: s.nowPlayingBackdropStyle,
         setNowPlayingBackdropStyle: s.setNowPlayingBackdropStyle,
+        nowPlayingCleanPrefs: s.nowPlayingCleanPrefs,
+        setNowPlayingMusicOnlyMode: s.setNowPlayingMusicOnlyMode,
+        setNowPlayingCleanPrefs: s.setNowPlayingCleanPrefs,
         lyricsStyle: s.lyricsStyle,
         setLyricsStyle: s.setLyricsStyle,
         lyricsSize: s.lyricsSize,
@@ -3776,6 +4230,44 @@ const AudioStudioSheetInner: React.FC = () => {
                   desc: 'Cuenta regresiva en lugar de duración total',
                   checked: showRemainingTime,
                   onToggle: () => setShowRemainingTime(!showRemainingTime),
+                },
+                {
+                  testId: 'pref-music-only-switch',
+                  label: 'Modo solo música (videos/limpio)',
+                  desc: 'Oculta barra superior, reproducción e inferior hasta pasar por encima',
+                  checked: nowPlayingCleanPrefs.musicOnlyMode,
+                  onToggle: () =>
+                    setNowPlayingMusicOnlyMode(!nowPlayingCleanPrefs.musicOnlyMode),
+                },
+                {
+                  testId: 'pref-clean-playback-switch',
+                  label: 'Solo portada y título grandes',
+                  desc: 'Centra y agranda portada; controles y ajustes al pasar sobre ella',
+                  checked: nowPlayingCleanPrefs.autoHidePlaybackGroup,
+                  onToggle: () =>
+                    setNowPlayingCleanPrefs({
+                      autoHidePlaybackGroup: !nowPlayingCleanPrefs.autoHidePlaybackGroup,
+                    }),
+                },
+                {
+                  testId: 'pref-clean-top-switch',
+                  label: 'Ocultar minimizar y pantalla completa',
+                  desc: 'Solo al acercarte arriba',
+                  checked: nowPlayingCleanPrefs.autoHideTopBar,
+                  onToggle: () =>
+                    setNowPlayingCleanPrefs({
+                      autoHideTopBar: !nowPlayingCleanPrefs.autoHideTopBar,
+                    }),
+                },
+                {
+                  testId: 'pref-clean-bottom-switch',
+                  label: 'Ocultar barra inferior al reproducir',
+                  desc: 'Portada, Letras, Cola y Opciones solo al pasar abajo',
+                  checked: nowPlayingCleanPrefs.autoHideBottomBar,
+                  onToggle: () =>
+                    setNowPlayingCleanPrefs({
+                      autoHideBottomBar: !nowPlayingCleanPrefs.autoHideBottomBar,
+                    }),
                 },
               ].map((item) => (
                 <div key={item.testId} className="flex items-center justify-between gap-3">

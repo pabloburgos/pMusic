@@ -932,6 +932,24 @@ export async function resolveTrackStreamUrl(
       recordResolvedTrackQuality(track.id, info);
       return offlineUrl;
     }
+    const reqMetaKey = normalizeTrackMetaKey(track);
+    const altOfflineMeta =
+      reqMetaKey !== '::'
+        ? Object.values(storeSnap?.offlineTrackMeta ?? {}).find(
+            (m) => m?.id && m.id !== track.id && normalizeTrackMetaKey(m) === reqMetaKey
+          )
+        : undefined;
+    if (altOfflineMeta) {
+      const altUrl = await defaultPlatformBridge.offlineStorage.getAudioUrl(altOfflineMeta.id);
+      if (altUrl) {
+        const savedMeta = activeOfflineQualityMap[altOfflineMeta.id];
+        const info: AudioPlaybackQualityInfo = savedMeta
+          ? { ...savedMeta, isOffline: true }
+          : standardQualityInfoForPref('high', true);
+        recordResolvedTrackQuality(track.id, info);
+        return altUrl;
+      }
+    }
   }
 
   if (offlineNow) {
@@ -1016,7 +1034,12 @@ export async function resolveTrackStreamUrl(
   }
   recordResolvedTrackQuality(track.id, standardQualityInfoForPref(quality, false));
   const sep = baseUrl.includes('?') ? '&' : '?';
-  const artist = track.artists[0]?.name ?? '';
+  const artist =
+    track.artists
+      .slice(0, 3)
+      .map((a) => a.name)
+      .filter(Boolean)
+      .join(', ') || '';
   return `${baseUrl}${sep}title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(artist)}&durationSec=${Math.round(track.durationSec || 200)}`;
 }
 
@@ -1030,8 +1053,13 @@ const audioEngine = new DualDeckAudioEngine({
     if (failedSrc.includes('/api/drive-stream/')) {
       return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true });
     }
-    if (currentStreamQualityPref === 'auto' && !failedSrc.includes('quality=low')) {
-      return resolveTrackStreamUrl(track, 'low', { skipOffline: true, skipDrive: true });
+    if (failedSrc.includes('/api/stream/')) {
+      if (!failedSrc.includes('quality=medium') && !failedSrc.includes('quality=low')) {
+        return resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true });
+      }
+      if (!failedSrc.includes('quality=low')) {
+        return resolveTrackStreamUrl(track, 'low', { skipOffline: true, skipDrive: true });
+      }
     }
     return null;
   },
@@ -1292,6 +1320,42 @@ const BACKDROP_STYLES: readonly NowPlayingBackdropStyle[] = [
   'paint',
   'minimal',
 ];
+
+export interface NowPlayingCleanPrefs {
+  musicOnlyMode: boolean;
+  autoHideTopBar: boolean;
+  autoHidePlaybackGroup: boolean;
+  autoHideBottomBar: boolean;
+}
+
+export const DEFAULT_NOW_PLAYING_CLEAN_PREFS: NowPlayingCleanPrefs = {
+  musicOnlyMode: false,
+  autoHideTopBar: false,
+  autoHidePlaybackGroup: false,
+  autoHideBottomBar: false,
+};
+
+function parseNowPlayingCleanPrefs(
+  value: unknown,
+  fallback: NowPlayingCleanPrefs = DEFAULT_NOW_PLAYING_CLEAN_PREFS
+): NowPlayingCleanPrefs {
+  if (!value || typeof value !== 'object') return fallback;
+  const raw = value as Record<string, unknown>;
+  const autoHideTopBar =
+    typeof raw.autoHideTopBar === 'boolean' ? raw.autoHideTopBar : fallback.autoHideTopBar;
+  const autoHidePlaybackGroup =
+    typeof raw.autoHidePlaybackGroup === 'boolean'
+      ? raw.autoHidePlaybackGroup
+      : fallback.autoHidePlaybackGroup;
+  const autoHideBottomBar =
+    typeof raw.autoHideBottomBar === 'boolean' ? raw.autoHideBottomBar : fallback.autoHideBottomBar;
+  return {
+    musicOnlyMode: autoHideTopBar && autoHidePlaybackGroup && autoHideBottomBar,
+    autoHideTopBar,
+    autoHidePlaybackGroup,
+    autoHideBottomBar,
+  };
+}
 
 function parseNowPlayingBackdropStyle(
   value: unknown,
@@ -1977,6 +2041,7 @@ export interface PMusicStoreState {
   lyricsBlurEnabled: boolean;
   lyricsStyle: LyricsVisualStyle;
   nowPlayingBackdropStyle: NowPlayingBackdropStyle;
+  nowPlayingCleanPrefs: NowPlayingCleanPrefs;
   alwaysShuffle: boolean;
   skipSameAlbumCoverTransition: boolean;
   marqueeTextEnabled: boolean;
@@ -2270,6 +2335,8 @@ export interface PMusicStoreState {
   setAutoplayEnabled: (enabled: boolean) => void;
   setAmbientMotionEnabled: (enabled: boolean) => void;
   setNowPlayingBackdropStyle: (style: NowPlayingBackdropStyle) => void;
+  setNowPlayingMusicOnlyMode: (enabled: boolean) => void;
+  setNowPlayingCleanPrefs: (patch: Partial<NowPlayingCleanPrefs>) => void;
   setAlwaysShuffle: (enabled: boolean) => void;
   setSkipSameAlbumCoverTransition: (enabled: boolean) => void;
   setMarqueeTextEnabled: (enabled: boolean) => void;
@@ -4950,6 +5017,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       lyricsBlurEnabled: st.lyricsBlurEnabled,
       lyricsStyle: st.lyricsStyle,
       nowPlayingBackdropStyle: st.nowPlayingBackdropStyle,
+      nowPlayingCleanPrefs: st.nowPlayingCleanPrefs,
       alwaysShuffle: st.alwaysShuffle,
       shuffleEnabled: st.shuffleEnabled,
       skipSameAlbumCoverTransition: st.skipSameAlbumCoverTransition,
@@ -5105,6 +5173,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       nowPlayingBackdropStyle: parseNowPlayingBackdropStyle(
         prefs.nowPlayingBackdropStyle,
         prev.nowPlayingBackdropStyle
+      ),
+      nowPlayingCleanPrefs: parseNowPlayingCleanPrefs(
+        prefs.nowPlayingCleanPrefs,
+        prev.nowPlayingCleanPrefs
       ),
       alwaysShuffle: Boolean(prefs.alwaysShuffle ?? prev.alwaysShuffle),
       shuffleEnabled:
@@ -5534,6 +5606,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   lyricsBlurEnabled: true,
   lyricsStyle: 'classic',
   nowPlayingBackdropStyle: 'pulse',
+  nowPlayingCleanPrefs: DEFAULT_NOW_PLAYING_CLEAN_PREFS,
   alwaysShuffle: false,
   skipSameAlbumCoverTransition: true,
   marqueeTextEnabled: true,
@@ -6247,6 +6320,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             nowPlayingBackdropStyle: parseNowPlayingBackdropStyle(
               hydratedPrefs.nowPlayingBackdropStyle,
               prev.nowPlayingBackdropStyle
+            ),
+            nowPlayingCleanPrefs: parseNowPlayingCleanPrefs(
+              hydratedPrefs.nowPlayingCleanPrefs,
+              prev.nowPlayingCleanPrefs
             ),
             alwaysShuffle: Boolean(hydratedPrefs.alwaysShuffle ?? prev.alwaysShuffle),
             skipSameAlbumCoverTransition: Boolean(
@@ -13343,6 +13420,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       playHistory: [],
       playlistPlayCounts: {},
       nowPlayingBackdropStyle: 'pulse',
+  nowPlayingCleanPrefs: DEFAULT_NOW_PLAYING_CLEAN_PREFS,
       alwaysShuffle: false,
       shuffleEnabled: false,
       repeatMode: 'off',
@@ -14413,6 +14491,41 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   setNowPlayingBackdropStyle: (style) => {
     const valid = parseNowPlayingBackdropStyle(style, get().nowPlayingBackdropStyle);
     set({ nowPlayingBackdropStyle: valid });
+    persistPrefsFromStore(true);
+  },
+
+  setNowPlayingMusicOnlyMode: (enabled) => {
+    const clean = Boolean(enabled);
+    set({
+      nowPlayingCleanPrefs: {
+        musicOnlyMode: clean,
+        autoHideTopBar: clean,
+        autoHidePlaybackGroup: clean,
+        autoHideBottomBar: clean,
+      },
+    });
+    persistPrefsFromStore(true);
+  },
+
+  setNowPlayingCleanPrefs: (patch) => {
+    const prev = get().nowPlayingCleanPrefs;
+    const autoHideTopBar =
+      typeof patch.autoHideTopBar === 'boolean' ? patch.autoHideTopBar : prev.autoHideTopBar;
+    const autoHidePlaybackGroup =
+      typeof patch.autoHidePlaybackGroup === 'boolean'
+        ? patch.autoHidePlaybackGroup
+        : prev.autoHidePlaybackGroup;
+    const autoHideBottomBar =
+      typeof patch.autoHideBottomBar === 'boolean'
+        ? patch.autoHideBottomBar
+        : prev.autoHideBottomBar;
+    const next: NowPlayingCleanPrefs = {
+      musicOnlyMode: autoHideTopBar && autoHidePlaybackGroup && autoHideBottomBar,
+      autoHideTopBar,
+      autoHidePlaybackGroup,
+      autoHideBottomBar,
+    };
+    set({ nowPlayingCleanPrefs: next });
     persistPrefsFromStore(true);
   },
 

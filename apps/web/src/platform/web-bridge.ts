@@ -566,6 +566,43 @@ export async function toggleRealFullscreen(): Promise<boolean> {
   return false;
 }
 
+export async function exitRealFullscreen(): Promise<boolean> {
+  if (typeof window === 'undefined') return false;
+  const currentlyFs = await getRealFullscreen();
+  if (!currentlyFs) return false;
+  const tauriInvoke = getTauriInvoke();
+  if (tauriInvoke) {
+    await tauriInvoke<boolean>('toggle_fullscreen').catch(() => false);
+    return false;
+  }
+  const win = window as unknown as {
+    pmusicDesktop?: ElectronDesktopWindowBridge;
+    PMusicNative?: { setImmersiveFullscreen?: (enabled: boolean) => void };
+  };
+  if (win.pmusicDesktop?.toggleFullscreen) {
+    await win.pmusicDesktop.toggleFullscreen().catch(() => false);
+    return false;
+  }
+  if (win.PMusicNative?.setImmersiveFullscreen) {
+    androidFullscreenState = false;
+    try {
+      win.PMusicNative.setImmersiveFullscreen(false);
+    } catch {
+      // ignore native toggle error
+    }
+    for (const cb of androidFsListeners) cb(false);
+    return false;
+  }
+  if (typeof document !== 'undefined' && document.fullscreenElement) {
+    try {
+      await document.exitFullscreen?.();
+    } catch {
+      // ignore web exitFullscreen error
+    }
+  }
+  return false;
+}
+
 export async function getRealFullscreen(): Promise<boolean> {
   if (typeof window === 'undefined') return false;
   const tauriInvoke = getTauriInvoke();

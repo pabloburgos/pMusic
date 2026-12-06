@@ -745,6 +745,28 @@ export function buildInstantLocalSearchBundle(
   };
 }
 
+export function parseArtistSubscribersCount(subscribersText?: string): number {
+  const raw = (subscribersText ?? '').trim().toLowerCase();
+  if (!raw) return 0;
+  const numMatch = /(\d[\d.,\s]*)/.exec(raw);
+  if (!numMatch?.[1]) return 0;
+  let cleaned = numMatch[1].replace(/\s+/g, '');
+  if (/\d\.\d{3}/.test(cleaned) && !cleaned.includes(',')) {
+    cleaned = cleaned.replace(/\./g, '');
+  } else {
+    cleaned = cleaned.replace(/,/g, '.');
+  }
+  const val = Number.parseFloat(cleaned);
+  if (!Number.isFinite(val)) return 0;
+  if (/\b(?:m|millones|millions)\b/i.test(raw) || /\d\s*m\b/i.test(raw)) {
+    return Math.round(val * 1_000_000);
+  }
+  if (/\b(?:k|mil|thousand)\b/i.test(raw)) {
+    return Math.round(val * 1_000);
+  }
+  return Math.round(val);
+}
+
 export function preferExactArtistTopResult(
   query: string,
   bundle: Pick<SearchResultBundle, 'artists' | 'songs' | 'topResult'>,
@@ -763,20 +785,62 @@ export function preferExactArtistTopResult(
   const artists = bundle.artists ?? [];
   const songs = bundle.songs ?? [];
   if (qNorm.length >= 2) {
-    // 1. Exact artist name match ALWAYS surfaces the Artist card as "Mejor resultado"
+    const artistSongHits = new Map<string, number>();
+    for (const s of songs) {
+      for (const ar of s.artists ?? []) {
+        const aNorm = norm(ar?.name);
+        if (aNorm) artistSongHits.set(aNorm, (artistSongHits.get(aNorm) ?? 0) + 1);
+      }
+    }
+
+    const prefixMatches = artists
+      .filter((a) => {
+        const aNorm = norm(a?.name);
+        return (
+          aNorm !== qNorm &&
+          (aNorm.startsWith(qNorm) || aNorm.split(' ').some((w) => w.startsWith(qNorm)))
+        );
+      })
+      .sort((a, b) => {
+        const sa =
+          (artistSongHits.get(norm(a.name)) ?? 0) * 1000 +
+          Math.log10(parseArtistSubscribersCount(a.subscribersText) + 1) * 100;
+        const sb =
+          (artistSongHits.get(norm(b.name)) ?? 0) * 1000 +
+          Math.log10(parseArtistSubscribersCount(b.subscribersText) + 1) * 100;
+        return sb - sa;
+      });
+    const bestPrefixArtist = prefixMatches[0];
+    const bestPrefixPop = bestPrefixArtist
+      ? parseArtistSubscribersCount(bestPrefixArtist.subscribersText)
+      : 0;
+    const bestPrefixHits = bestPrefixArtist
+      ? (artistSongHits.get(norm(bestPrefixArtist.name)) ?? 0)
+      : 0;
+
+    // 1. Exact artist name match surfaces Artist card — UNLESS it's an empty ghost profile eclipsed by a major prefix artist
     const exactArtist = artists.find((a) => norm(a?.name) === qNorm);
     if (exactArtist) {
-      return { kind: 'artist', item: exactArtist };
+      const exactPop = parseArtistSubscribersCount(exactArtist.subscribersText);
+      const exactHits = artistSongHits.get(norm(exactArtist.name)) ?? 0;
+      const isGhostEclipsed =
+        exactPop < 300 &&
+        exactHits === 0 &&
+        Boolean(bestPrefixArtist) &&
+        bestPrefixArtist!.id !== exactArtist.id &&
+        (bestPrefixPop >= 1500 || bestPrefixHits >= 2);
+      if (!isGhostEclipsed) {
+        return { kind: 'artist', item: exactArtist };
+      }
+      if (bestPrefixArtist) {
+        return { kind: 'artist', item: bestPrefixArtist };
+      }
     }
     // 2. Strong artist prefix match promotes Artist when no exact song title matches qNorm
-    if (qNorm.length >= 3) {
+    if (qNorm.length >= 3 && bestPrefixArtist) {
       const exactSong = songs.find((s) => norm(s?.title) === qNorm);
-      const prefixArtist = artists.find((a) => {
-        const aNorm = norm(a?.name);
-        return aNorm.startsWith(qNorm) || aNorm.split(' ').some((w) => w.startsWith(qNorm));
-      });
-      if (prefixArtist && !exactSong) {
-        return { kind: 'artist', item: prefixArtist };
+      if (!exactSong) {
+        return { kind: 'artist', item: bestPrefixArtist };
       }
     }
   }

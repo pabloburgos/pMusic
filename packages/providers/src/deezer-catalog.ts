@@ -1414,18 +1414,70 @@ export class DeezerCatalog {
           .sort((a, b) => b.score - a.score || a.idx - b.idx)
           .map((x) => x.track);
 
+        const songHitsByArtistNorm = new Map<string, number>();
+        for (const s of songList) {
+          for (const ar of s.artists) {
+            const norm = normalizeSearchStr(ar.name);
+            if (norm) songHitsByArtistNorm.set(norm, (songHitsByArtistNorm.get(norm) ?? 0) + 1);
+          }
+        }
+
+        const normQForRank = normalizeSearchStr(rawQ);
+        const collapsedQForRank = collapseSearchStr(rawQ);
+        let maxPrefixFans = 0;
+        let hasActiveMajorPrefixArtist = false;
+        for (const raw of combinedRawArtists) {
+          const arName = String(raw?.name ?? '');
+          const normAr = normalizeSearchStr(arName);
+          const colAr = collapseSearchStr(arName);
+          const fans = Number(raw?.nb_fan) || 0;
+          const isStrictPrefix =
+            (normQForRank.length >= 3 && normAr.startsWith(normQForRank) && normAr !== normQForRank) ||
+            (collapsedQForRank.length >= 3 && colAr.startsWith(collapsedQForRank) && colAr !== collapsedQForRank);
+          if (isStrictPrefix) {
+            if (fans > maxPrefixFans) maxPrefixFans = fans;
+            if (fans >= 1500 || (songHitsByArtistNorm.get(normAr) ?? 0) >= 2) {
+              hasActiveMajorPrefixArtist = true;
+            }
+          }
+        }
+
         const artistRanked = combinedRawArtists
           .map((raw: Json, idx: number) => {
             const artist = this.mapArtist(raw);
             const fans = Number(raw.nb_fan) || 0;
-            const fanBoost = Math.log10(Math.max(1, fans) + 1) * 8;
+            const normName = normalizeSearchStr(artist.name);
+            const songHits = songHitsByArtistNorm.get(normName) ?? 0;
+            let baseScore = scoreArtistForQuery(artist, rawQ);
+            // Prevent empty 0-fan ghost profiles (e.g. "Queve") from beating superstars like "Quevedo"
+            if (
+              baseScore >= 600 &&
+              fans < 300 &&
+              songHits === 0 &&
+              (maxPrefixFans >= 1500 || hasActiveMajorPrefixArtist)
+            ) {
+              baseScore = 200;
+            }
+            const fanBoost = Math.log10(Math.max(1, fans) + 1) * 16;
+            const hitBoost = Math.min(4, songHits) * 24;
             return {
               artist,
               fans,
+              songHits,
+              normName,
               idx,
-              score: scoreArtistForQuery(artist, rawQ) + fanBoost,
+              score: baseScore + fanBoost + hitBoost,
             };
           })
+          .filter(
+            (entry) =>
+              !(
+                entry.fans === 0 &&
+                entry.songHits === 0 &&
+                entry.normName === normQForRank &&
+                maxPrefixFans >= 5000
+              )
+          )
           .sort(
             (a: { score: number; idx: number }, b: { score: number; idx: number }) =>
               b.score - a.score || a.idx - b.idx
@@ -2179,6 +2231,7 @@ export class DeezerCatalog {
 
       const items = collectObjectsByKey(searchJson, 'musicResponsiveListItemRenderer');
       const wantNorm = normalizeSearchStr(cleanName);
+      const wantCollapsed = collapseSearchStr(cleanName);
       const aliasNorm = CANONICAL_ARTIST_ALIASES[wantNorm]
         ? normalizeSearchStr(CANONICAL_ARTIST_ALIASES[wantNorm]!.canonicalName)
         : '';
@@ -2196,13 +2249,19 @@ export class DeezerCatalog {
           item?.flexColumns?.[1]?.musicResponsiveListItemFlexColumnRenderer?.text
         );
         const normFlex = normalizeSearchStr(flex0);
+        const flexCollapsed = collapseSearchStr(flex0);
         const normSub = normalizeSearchStr(flex1);
 
         let score = 0;
-        if (normFlex === wantNorm || (aliasNorm && normFlex === aliasNorm)) {
+        if (
+          normFlex === wantNorm ||
+          (aliasNorm && normFlex === aliasNorm) ||
+          (wantCollapsed.length >= 3 && flexCollapsed === wantCollapsed)
+        ) {
           score += 320;
-        } else if (normFlex.includes(wantNorm) || wantNorm.includes(normFlex)) {
-          score += 140;
+        } else {
+          // Strict name match required so ghost/partial names ("Queve") never steal real artist visuals ("Quevedo")
+          continue;
         }
         if (/\b(?:artista|artist)\b/.test(normSub)) score += 90;
         if (/\b(?:usuarios mensuales|oyentes mensuales|monthly listeners)\b/.test(normSub)) {
