@@ -1234,7 +1234,7 @@ export async function compressChatImageToDataUrl(
 // -----------------------------------------------------------------------------
 // Live Jam Host & Public Web Guest Requests
 // -----------------------------------------------------------------------------
-export const JAM_IDLE_CLOSE_MS = 60 * 60 * 1000;
+export const JAM_IDLE_CLOSE_MS = 10 * 60 * 1000;
 
 export function isJamSessionIdleExpired(
   jam: JamSessionRecord | null | undefined,

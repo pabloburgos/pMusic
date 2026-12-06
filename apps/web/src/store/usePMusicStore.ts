@@ -1240,7 +1240,7 @@ function readShareListeningPref(): boolean {
   }
 }
 
-export const JAM_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
+export const JAM_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
 
 let jamRealtimeChannel: any = null;
 let jamFallbackPollTimer: ReturnType<typeof setInterval> | null = null;
@@ -3912,7 +3912,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
     if (isJamSessionIdleExpired(st.activeJamSession, nowMs, JAM_IDLE_TIMEOUT_MS)) {
       jamIdleSinceMs = null;
-      await st.leaveOrEndJam('Jam finalizada automáticamente tras 1 hora sin música');
+      await st.leaveOrEndJam('Jam finalizada automáticamente tras 10 min sin música');
       return true;
     }
     if (jamIdleSinceMs === null) {
@@ -3921,7 +3921,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
     if (nowMs - jamIdleSinceMs >= JAM_IDLE_TIMEOUT_MS) {
       jamIdleSinceMs = null;
-      await st.leaveOrEndJam('Jam finalizada automáticamente tras 1 hora sin música');
+      await st.leaveOrEndJam('Jam finalizada automáticamente tras 10 min sin música');
       return true;
     }
     return false;

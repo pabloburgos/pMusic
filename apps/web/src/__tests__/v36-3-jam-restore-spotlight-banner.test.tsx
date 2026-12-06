@@ -30,7 +30,7 @@ function makeTrack(id: string, title: string, artist: string): Track {
   };
 }
 
-describe('v0.36.3 Jam 1h idle auto-close, disk vault track restore & thematic full-name artist banners', () => {
+describe('v0.36.3 Jam 10-min idle auto-close, disk vault track restore & thematic full-name artist banners', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
@@ -49,12 +49,12 @@ describe('v0.36.3 Jam 1h idle auto-close, disk vault track restore & thematic fu
     });
   });
 
-  it('auto-closes idle Jams only after 1 full hour when nothing is playing', async () => {
-    expect(JAM_IDLE_TIMEOUT_MS).toBe(60 * 60 * 1000);
-    expect(JAM_IDLE_CLOSE_MS).toBe(60 * 60 * 1000);
+  it('auto-closes idle Jams after 10 minutes when nothing is playing', async () => {
+    expect(JAM_IDLE_TIMEOUT_MS).toBe(10 * 60 * 1000);
+    expect(JAM_IDLE_CLOSE_MS).toBe(10 * 60 * 1000);
 
     const baseJam: JamSessionRecord = {
-      code: 'IDLE1H',
+      code: 'IDLE10',
       hostUserId: 'host-1',
       hostName: 'Pablo',
       currentTrack: makeTrack('dz:10', 'Cayó La Noche', 'La Pantera'),
@@ -66,10 +66,10 @@ describe('v0.36.3 Jam 1h idle auto-close, disk vault track restore & thematic fu
       updatedAt: new Date(1_000_000).toISOString(),
     };
 
-    expect(isJamSessionIdleExpired(baseJam, 1_000_000 + 59 * 60 * 1000)).toBe(false);
-    expect(isJamSessionIdleExpired(baseJam, 1_000_000 + 60 * 60 * 1000)).toBe(true);
+    expect(isJamSessionIdleExpired(baseJam, 1_000_000 + 9 * 60 * 1000)).toBe(false);
+    expect(isJamSessionIdleExpired(baseJam, 1_000_000 + 10 * 60 * 1000)).toBe(true);
     expect(
-      isJamSessionIdleExpired({ ...baseJam, isPlaying: true }, 1_000_000 + 120 * 60 * 1000)
+      isJamSessionIdleExpired({ ...baseJam, isPlaying: true }, 1_000_000 + 30 * 60 * 1000)
     ).toBe(false);
 
     const origLeaveOrEnd = usePMusicStore.getState().leaveOrEndJam;
@@ -88,7 +88,7 @@ describe('v0.36.3 Jam 1h idle auto-close, disk vault track restore & thematic fu
     });
 
     expect(await usePMusicStore.getState().checkJamIdleAutoEnd(t0)).toBe(false);
-    expect(await usePMusicStore.getState().checkJamIdleAutoEnd(t0 + 59 * 60 * 1000)).toBe(false);
+    expect(await usePMusicStore.getState().checkJamIdleAutoEnd(t0 + 9 * 60 * 1000)).toBe(false);
     expect(await usePMusicStore.getState().checkJamIdleAutoEnd(t0 + JAM_IDLE_TIMEOUT_MS)).toBe(true);
     expect(leaveSpy).toHaveBeenCalledTimes(1);
 
