@@ -21,7 +21,6 @@ import {
   Mic2,
   MoreHorizontal,
   PanelLeftClose,
-  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -2290,49 +2289,99 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             : ''
         }`}
       >
-        {/* Desktop Floating Collapsible Liquid Glass Sidebar */}
-        {!isMobileViewport && (
+        {/* Desktop Liner-Style Compressed Rail & Epic Expanded pMusic Sidebar */}
+        {!isMobileViewport && (() => {
+          const likesTileCover =
+            likedTracks[0]?.track?.thumbnailUrl || currentTrack?.thumbnailUrl || '';
+          const firstOffId = offlineEntries[0]?.trackId;
+          const offTrack = firstOffId
+            ? likedTracks.find((l) => l.track.id === firstOffId)?.track ??
+              playlists.flatMap((p) => p.tracks).find((t) => t.id === firstOffId) ??
+              queue.find((t) => t.id === firstOffId)
+            : undefined;
+          const downloadsTileCover =
+            offTrack?.thumbnailUrl ||
+            playlists[0]?.tracks[0]?.thumbnailUrl ||
+            currentTrack?.thumbnailUrl ||
+            '';
+          const sidebarProfileLabel = (
+            userProfile?.displayName ||
+            userProfile?.username ||
+            authState.email ||
+            'pMusic'
+          ).trim();
+          const sidebarProfileInitial = (sidebarProfileLabel.charAt(0) || 'P').toUpperCase();
+
+          return (
           <aside
             aria-label="Navegación principal"
             data-testid="desktop-sidebar"
             data-collapsed={sidebarCollapsed ? 'true' : 'false'}
-            className={`pm-glass-regular pm-sidebar-shell z-30 flex h-full shrink-0 flex-col justify-between overflow-hidden rounded-[14px] sm:rounded-[20px] ${
+            className={`pm-glass-regular pm-sidebar-shell pm-sidebar-liner z-30 flex h-full shrink-0 flex-col justify-between overflow-hidden rounded-[14px] sm:rounded-[20px] ${
               sidebarCollapsed
-                ? 'w-[54px] items-center px-1 py-2 sm:w-[68px] sm:px-2 sm:py-2.5'
-                : 'w-[208px] p-3 lg:w-[236px] xl:w-[244px]'
+                ? 'w-[56px] items-center px-1.5 py-2.5 sm:w-[66px] sm:px-1.5 sm:py-3'
+                : 'w-[222px] p-3 lg:w-[244px] xl:w-[254px]'
             }`}
           >
             <div className={`flex w-full min-h-0 flex-1 flex-col overflow-y-auto pm-no-scrollbar ${sidebarCollapsed ? 'gap-2' : 'gap-3'}`}>
-              {/* Unified Sidebar Panel Toggle Header */}
+              {/* Top Brand + Collapse/Expand Toggle Header */}
               <div
                 className={`flex shrink-0 items-center ${
-                  sidebarCollapsed ? 'justify-center' : 'justify-between px-2'
+                  sidebarCollapsed ? 'justify-center py-0.5' : 'justify-between px-1.5 pt-0.5'
                 }`}
               >
-                <span className="pm-sidebar-label text-[11px] font-semibold tracking-wider pm-text-tertiary">
-                  EXPLORAR
-                </span>
-                <button
-                  type="button"
-                  title={sidebarCollapsed ? 'Expandir barra lateral' : 'Colapsar barra lateral'}
-                  aria-label={sidebarCollapsed ? 'Expandir barra lateral' : 'Colapsar barra lateral'}
-                  onClick={() => {
-                    if (autoCollapseLeftSidebar) {
-                      const nextExpanded = sidebarCollapsed;
-                      setManualSidebarExpandedBelow1260(nextExpanded);
-                      setSidebarCollapsed(!nextExpanded);
-                    } else {
-                      setSidebarCollapsed(!storedSidebarCollapsed);
-                    }
-                  }}
-                  className="pm-icon-btn pm-pressable inline-flex h-7 w-7 shrink-0 items-center justify-center"
-                >
-                  {sidebarCollapsed ? (
-                    <PanelLeftOpen className="h-4 w-4 transition-transform duration-200" />
-                  ) : (
-                    <PanelLeftClose className="h-4 w-4 transition-transform duration-200" />
-                  )}
-                </button>
+                {sidebarCollapsed ? (
+                  <button
+                    type="button"
+                    data-testid="sidebar-brand-toggle"
+                    title="Expandir barra lateral"
+                    aria-label="Expandir barra lateral"
+                    onClick={() => {
+                      if (autoCollapseLeftSidebar) {
+                        setManualSidebarExpandedBelow1260(true);
+                        setSidebarCollapsed(false);
+                      } else {
+                        setSidebarCollapsed(false);
+                      }
+                    }}
+                    className="pm-pressable inline-flex h-9 w-9 items-center justify-center rounded-[12px] transition-transform duration-200 hover:scale-105"
+                    style={{ color: 'var(--pm-liner-heading-accent)' }}
+                  >
+                    <PMusicLogo variant="mark" size={22} />
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('Inicio')}
+                      aria-label="Ir al inicio"
+                      className="pm-pressable inline-flex items-center gap-2 bg-transparent px-1 py-0.5 text-left"
+                    >
+                      <span style={{ color: 'var(--pm-liner-heading-accent)' }}>
+                        <PMusicLogo variant="mark" size={21} />
+                      </span>
+                      <span className="pm-liner-mix-brand text-[16.5px] tracking-[-0.02em] pm-text-primary">
+                        pMusic
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      title="Colapsar barra lateral"
+                      aria-label="Colapsar barra lateral"
+                      onClick={() => {
+                        if (autoCollapseLeftSidebar) {
+                          setManualSidebarExpandedBelow1260(false);
+                          setSidebarCollapsed(true);
+                        } else {
+                          setSidebarCollapsed(true);
+                        }
+                      }}
+                      className="pm-icon-btn pm-pressable inline-flex h-7 w-7 shrink-0 items-center justify-center"
+                    >
+                      <PanelLeftClose className="h-4 w-4 transition-transform duration-200" />
+                    </button>
+                  </>
+                )}
               </div>
 
               {/* Primary Navigation */}
@@ -2363,8 +2412,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       }}
                       className={
                         sidebarCollapsed
-                          ? 'pm-sidebar-nav-item pm-pressable relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center gap-0'
-                          : 'pm-sidebar-nav-item pm-pressable flex w-full shrink-0 items-center gap-3 px-3 py-2 text-[13.5px] font-semibold'
+                          ? 'pm-sidebar-nav-item pm-pressable relative mx-auto flex h-10 w-10 shrink-0 items-center justify-center gap-0'
+                          : 'pm-sidebar-nav-item pm-pressable flex w-full shrink-0 items-center gap-3 px-3.5 py-2.5 text-[13.5px] font-semibold'
                       }
                     >
                       <span className="shrink-0">{item.icon}</span>
@@ -2401,12 +2450,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 })}
               </nav>
 
-              {/* Compact Collapsed Collection (Playlists FIRST, Likes/Downloads fixed shrink-0, Right-Click Enabled) */}
+              {/* Compact Collapsed Collection (Playlists FIRST, Likes/Downloads atmospheric blurred squircles, Right-Click Enabled) */}
               {sidebarCollapsed && (
                 <div
                   data-testid="sidebar-collapsed-collection"
-                  className="pm-sidebar-section-enter flex w-full shrink-0 flex-col items-center gap-1.5 border-t pm-border pt-2.5"
+                  className="pm-sidebar-section-enter flex w-full shrink-0 flex-col items-center gap-2 pt-1.5"
                 >
+                  <div aria-hidden="true" className="mx-auto mb-0.5 h-px w-6 bg-white/[0.12]" />
                   {playlists.map((pl) => {
                     const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
                     const isDropActive = sidebarDropTargetId === pl.id;
@@ -2475,11 +2525,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
                         onClick={() => openLocalPlaylistDetail(pl.id)}
-                        className={`relative mx-auto flex h-9 w-9 shrink-0 cursor-pointer select-none items-center justify-center overflow-hidden rounded-[10px] transition-colors ${
+                        className={`pm-sidebar-squircle-tile mx-auto h-10 w-10 cursor-pointer select-none ring-1 ring-inset ring-white/[0.12] ${
                           isReorderTarget
-                            ? 'ring-1 ring-inset ring-white/45 bg-white/[0.12]'
+                            ? '!ring-white/60 bg-white/[0.12]'
                             : isDropActive
-                              ? 'ring-1 ring-inset ring-white/40 bg-white/[0.11]'
+                              ? '!ring-white/50 bg-white/[0.11]'
                               : ''
                         }`}
                       >
@@ -2519,7 +2569,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                           }}
                           onClick={() => openSharedPlaylistDetail(sp.id)}
-                          className="relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-[10px] transition-all hover:scale-105"
+                          className="pm-sidebar-squircle-tile mx-auto h-10 w-10 ring-1 ring-inset ring-white/[0.12]"
                         >
                           <PlaylistCoverArt
                             coverInfo={spCover}
@@ -2557,11 +2607,27 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Me gusta');
                     }}
-                    className={`mx-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-rose-500/15 text-rose-500 transition-colors ${
-                      sidebarDropTargetId === 'liked' ? 'ring-1 ring-inset ring-white/40 bg-rose-500/25' : ''
+                    className={`pm-sidebar-squircle-tile mx-auto h-10 w-10 text-white ring-1 ring-inset ${
+                      sidebarDropTargetId === 'liked' ? 'ring-white/60 scale-105' : 'ring-white/[0.14]'
                     }`}
                   >
-                    <Heart className="h-4 w-4 fill-current" />
+                    {likesTileCover ? (
+                      <img
+                        src={likesTileCover}
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
+                      />
+                    ) : null}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(135deg, rgba(67,56,202,0.74) 0%, rgba(190,24,93,0.56) 100%)',
+                      }}
+                    />
+                    <Heart className="relative z-10 h-[17px] w-[17px] fill-current drop-shadow" />
                   </button>
 
                   <button
@@ -2573,9 +2639,25 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Descargas');
                     }}
-                    className="mx-auto flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-emerald-500/15 text-emerald-500 transition-all hover:scale-105"
+                    className="pm-sidebar-squircle-tile mx-auto h-10 w-10 text-white ring-1 ring-inset ring-white/[0.14]"
                   >
-                    <Download className="h-4 w-4" />
+                    {downloadsTileCover ? (
+                      <img
+                        src={downloadsTileCover}
+                        alt=""
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
+                      />
+                    ) : null}
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0"
+                      style={{
+                        background:
+                          'linear-gradient(135deg, rgba(13,148,136,0.76) 0%, rgba(16,185,129,0.52) 100%)',
+                      }}
+                    />
+                    <Download className="relative z-10 h-[17px] w-[17px] drop-shadow" />
                   </button>
                 </div>
               )}
@@ -2779,17 +2861,33 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Me gusta');
                     }}
-                    className={`flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left transition-colors ${
+                    className={`flex w-full items-center gap-3 rounded-[12px] px-2 py-1.5 text-left transition-colors ${
                       sidebarDropTargetId === 'liked'
                         ? 'bg-white/[0.11] ring-1 ring-inset ring-white/35'
                         : 'pm-hover'
                     }`}
                   >
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-rose-500/15 text-rose-500">
-                      <Heart className="h-4 w-4 fill-current" />
+                    <div className="pm-sidebar-squircle-tile h-9 w-9 text-white ring-1 ring-inset ring-white/[0.14]">
+                      {likesTileCover ? (
+                        <img
+                          src={likesTileCover}
+                          alt=""
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
+                        />
+                      ) : null}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0"
+                        style={{
+                          background:
+                            'linear-gradient(135deg, rgba(67,56,202,0.74) 0%, rgba(190,24,93,0.56) 100%)',
+                        }}
+                      />
+                      <Heart className="relative z-10 h-4 w-4 fill-current drop-shadow" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium pm-text-primary">
+                      <div className="truncate text-[13px] font-semibold pm-text-primary">
                         Canciones que te gustan
                       </div>
                       <div className="text-[11px] pm-text-tertiary">
@@ -2807,13 +2905,29 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Descargas');
                     }}
-                    className="pm-hover flex w-full items-center gap-3 rounded-[10px] px-2 py-2 text-left"
+                    className="pm-hover flex w-full items-center gap-3 rounded-[12px] px-2 py-1.5 text-left"
                   >
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-emerald-500/15 text-emerald-500">
-                      <Download className="h-4 w-4" />
+                    <div className="pm-sidebar-squircle-tile h-9 w-9 text-white ring-1 ring-inset ring-white/[0.14]">
+                      {downloadsTileCover ? (
+                        <img
+                          src={downloadsTileCover}
+                          alt=""
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
+                        />
+                      ) : null}
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0"
+                        style={{
+                          background:
+                            'linear-gradient(135deg, rgba(13,148,136,0.76) 0%, rgba(16,185,129,0.52) 100%)',
+                        }}
+                      />
+                      <Download className="relative z-10 h-4 w-4 drop-shadow" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-[13px] font-medium pm-text-primary">
+                      <div className="truncate text-[13px] font-semibold pm-text-primary">
                         En este dispositivo
                       </div>
                       <div className="text-[11px] pm-text-tertiary">
@@ -2825,60 +2939,137 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               )}
             </div>
 
-            {/* Bottom Sidebar Utilities */}
+            {/* Bottom Sidebar Utilities & User Profile Squircle */}
             <div
-              className={`flex w-full shrink-0 flex-col border-t pm-border pt-2 ${
-                sidebarCollapsed ? 'items-center gap-1' : 'space-y-1'
+              className={`flex w-full shrink-0 flex-col border-t pm-border pt-2.5 ${
+                sidebarCollapsed ? 'items-center gap-1.5 border-transparent pt-1.5' : 'gap-2'
               }`}
             >
-              <button
-                type="button"
-                title="Importar playlist"
-                aria-label="Importar playlist"
-                onClick={() => setImportModalOpen(true)}
-                className={
-                  sidebarCollapsed
-                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center gap-0'
-                    : 'pm-pressable flex w-full items-center gap-3 bg-transparent px-3 py-2 text-xs font-medium pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]'
-                }
-              >
-                <ListMusic className="h-4 w-4 shrink-0" />
-                <span className="pm-sidebar-label truncate">Importar playlist</span>
-              </button>
+              {sidebarCollapsed ? (
+                <>
+                  <button
+                    type="button"
+                    data-testid="sidebar-devices-btn"
+                    title="Dispositivos"
+                    aria-label="Dispositivos"
+                    onClick={() => setDevicesSheetOpen(true)}
+                    className="pm-icon-btn pm-pressable mx-auto flex h-9 w-9 items-center justify-center !text-emerald-400"
+                  >
+                    <Wifi className="h-4 w-4 shrink-0" />
+                  </button>
 
-              <button
-                type="button"
-                data-testid="sidebar-devices-btn"
-                title="Dispositivos"
-                aria-label="Dispositivos"
-                onClick={() => setDevicesSheetOpen(true)}
-                className={
-                  sidebarCollapsed
-                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center gap-0 !text-emerald-500'
-                    : 'pm-pressable flex w-full items-center gap-3 bg-transparent px-3 py-2 text-xs font-medium pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]'
-                }
-              >
-                <Wifi className="h-4 w-4 shrink-0 text-emerald-500" />
-                <span className="pm-sidebar-label truncate">Dispositivos</span>
-              </button>
+                  <button
+                    type="button"
+                    title="Ajustes"
+                    aria-label="Ajustes"
+                    onClick={() => setSettingsOpen(true)}
+                    className="pm-icon-btn pm-pressable mx-auto flex h-9 w-9 items-center justify-center"
+                  >
+                    <Settings className="h-4 w-4 shrink-0" />
+                  </button>
 
-              <button
-                type="button"
-                title="Ajustes"
-                aria-label="Ajustes"
-                onClick={() => setSettingsOpen(true)}
-                className={
-                  sidebarCollapsed
-                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center gap-0'
-                    : 'pm-pressable flex w-full items-center gap-3 bg-transparent px-3 py-2 text-xs font-medium pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]'
-                }
-              >
-                <Settings className="h-4 w-4 shrink-0" />
-                <span className="pm-sidebar-label truncate">Ajustes</span>
-              </button>
+                  <button
+                    type="button"
+                    data-testid="sidebar-profile-squircle"
+                    title={sidebarProfileLabel}
+                    aria-label={authState.connected ? `Perfil de ${sidebarProfileLabel}` : 'Tu cuenta'}
+                    onClick={() => {
+                      if (authState.connected && authState.userId) {
+                        void openFriendProfile(authState.userId);
+                      } else if (authState.connected) {
+                        setSettingsOpen(true);
+                      } else {
+                        setAuthOnboardingOpen(true);
+                      }
+                    }}
+                    className="pm-pressable mx-auto mt-1 flex h-10 w-10 items-center justify-center overflow-hidden rounded-[12px] bg-white/[0.11] text-[14px] font-black pm-text-primary ring-1 ring-inset ring-white/[0.14] transition-transform duration-200 hover:scale-105 hover:bg-white/[0.18]"
+                  >
+                    {(userProfile?.avatarUrl || authState.avatarUrl) ? (
+                      <img
+                        src={userProfile?.avatarUrl || authState.avatarUrl || ''}
+                        alt={sidebarProfileLabel}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <span>{sidebarProfileInitial}</span>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <div className="flex items-center justify-between gap-2 px-1 pt-0.5">
+                  <button
+                    type="button"
+                    data-testid="sidebar-profile-squircle"
+                    title={sidebarProfileLabel}
+                    aria-label={authState.connected ? `Perfil de ${sidebarProfileLabel}` : 'Tu cuenta'}
+                    onClick={() => {
+                      if (authState.connected && authState.userId) {
+                        void openFriendProfile(authState.userId);
+                      } else if (authState.connected) {
+                        setSettingsOpen(true);
+                      } else {
+                        setAuthOnboardingOpen(true);
+                      }
+                    }}
+                    className="pm-pressable flex min-w-0 flex-1 items-center gap-2.5 rounded-[12px] p-1 text-left transition-colors hover:bg-white/[0.06]"
+                  >
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-[10px] bg-white/[0.11] text-xs font-black pm-text-primary ring-1 ring-inset ring-white/[0.14]">
+                      {(userProfile?.avatarUrl || authState.avatarUrl) ? (
+                        <img
+                          src={userProfile?.avatarUrl || authState.avatarUrl || ''}
+                          alt={sidebarProfileLabel}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        <span>{sidebarProfileInitial}</span>
+                      )}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[12.5px] font-bold pm-text-primary">
+                        {authState.connected ? sidebarProfileLabel : 'Iniciar sesión'}
+                      </span>
+                      <span className="block truncate text-[10.5px] pm-text-tertiary">
+                        {authState.connected ? 'Tu cuenta' : 'Sincroniza tu música'}
+                      </span>
+                    </span>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      data-testid="sidebar-devices-btn"
+                      title="Dispositivos"
+                      aria-label="Dispositivos"
+                      onClick={() => setDevicesSheetOpen(true)}
+                      className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center !text-emerald-400"
+                    >
+                      <Wifi className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Importar playlist"
+                      aria-label="Importar playlist"
+                      onClick={() => setImportModalOpen(true)}
+                      className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center"
+                    >
+                      <ListMusic className="h-4 w-4" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Ajustes"
+                      aria-label="Ajustes"
+                      onClick={() => setSettingsOpen(true)}
+                      className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center"
+                    >
+                      <Settings className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </aside>
-        )}
+          );
+        })()}
 
         {/* Center Main Canvas (Rounded Framed Container with floating inset overlay scrollbar) */}
         {isMobileViewport ? (

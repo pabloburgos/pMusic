@@ -42,10 +42,9 @@ describe('v0.36.10: Seamless Home Edges (Zero Dots), Classic Sidebars/Mix Covers
     // Rounded pMusic display font kept on Mix lettering
     const mixTypeBlock = cssSrc.split('.pm-liner-mix-type {')[1]?.split('}')[0] ?? '';
     expect(mixTypeBlock).toContain('--pm-font-recap-hero');
-    // Left active bar returns to clean accent-primary without neon shadow
+    // Liner x pMusic sidebar uses glowing ambient accent pill when expanded
     const navBeforeBlock = cssSrc.split('.pm-sidebar-nav-item[aria-selected="true"]::before {')[1]?.split('}')[0] ?? '';
-    expect(navBeforeBlock).toContain('var(--pm-accent-primary)');
-    expect(navBeforeBlock).not.toContain('box-shadow:');
+    expect(navBeforeBlock).toContain('var(--pm-liner-heading-accent)');
 
     // LinerDailyMixCard restores standalone mark without extra SVG rings or corner pill/kicker
     const mixCardSrc = readFileSync(resolve(__dirname, '../components/LinerDailyMixCard.tsx'), 'utf-8');

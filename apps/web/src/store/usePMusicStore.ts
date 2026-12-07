@@ -3042,7 +3042,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         if (djPreloadedKey !== cfPreloadKey) {
           djPreloadedKey = cfPreloadKey;
           preloadTrackCoverArt(nextTrack);
-          void applyAmbientPaletteForTrack(nextTrack, 0);
+          prefetchAmbientPaletteFromCover(nextTrack.thumbnailUrl || nextTrack.thumbnailHighUrl);
           void audioEngine.preloadNextDeck(nextTrack, 0).then(() => {
             if (currentGdriveConfigPref.enabled && matchTrackToDriveFlac(nextTrack, currentGdriveIndex)) {
               void resolveTrackStreamUrl(nextTrack).then(async (u) => {

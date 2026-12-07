@@ -488,7 +488,7 @@ code {
   border-radius: 4px;
 }
 
-/* Liner / Linear-style frameless sidebar nav item with crisp ambient accent bar */
+/* Liner × pMusic Sidebar Nav Item + Compressed Rail + Epic Expanded Drawer */
 .pm-sidebar-nav-item {
   position: relative;
   background: transparent !important;
@@ -496,9 +496,11 @@ code {
   box-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
+  border-radius: 12px;
   color: var(--pm-text-secondary);
   transition:
     color 180ms var(--ease-out),
+    background-color 200ms var(--ease-out),
     transform 160ms var(--ease-out),
     padding 340ms cubic-bezier(0.22, 1, 0.36, 1),
     gap 340ms cubic-bezier(0.22, 1, 0.36, 1);
@@ -506,30 +508,78 @@ code {
 @media (hover: hover) and (pointer: fine) {
   .pm-sidebar-nav-item:hover:not(:disabled) {
     color: var(--pm-text-primary);
+    background: var(--pm-hover-tint) !important;
   }
 }
 .pm-sidebar-nav-item[aria-selected="true"] {
   color: var(--pm-text-primary);
   font-weight: 700;
+  background: color-mix(in srgb, var(--pm-ambient-1) 16%, rgba(255, 255, 255, 0.06)) !important;
+}
+html[data-theme="nordic-light"] .pm-sidebar-nav-item[aria-selected="true"] {
+  background: color-mix(in srgb, var(--pm-ambient-1) 14%, rgba(20, 20, 26, 0.06)) !important;
+}
+.pm-sidebar-shell[data-collapsed="true"] .pm-sidebar-nav-item[aria-selected="true"] {
+  background: rgba(255, 255, 255, 0.09) !important;
+}
+html[data-theme="nordic-light"] .pm-sidebar-shell[data-collapsed="true"] .pm-sidebar-nav-item[aria-selected="true"] {
+  background: rgba(20, 20, 26, 0.09) !important;
 }
 .pm-sidebar-nav-item[aria-selected="true"]::before {
   content: '';
   position: absolute;
-  left: 0;
+  left: 3px;
   top: 50%;
   transform: translateY(-50%);
   width: 2.5px;
   height: 18px;
   border-radius: 9999px;
-  background: var(--pm-accent-primary);
+  background: var(--pm-liner-heading-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--pm-ambient-1) 60%, transparent);
   transition:
     height 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 200ms var(--ease-out),
     background-color 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.pm-sidebar-shell[data-collapsed="true"] .pm-sidebar-nav-item[aria-selected="true"]::before {
+  opacity: 0;
+  width: 0;
 }
 .pm-sidebar-nav-item:focus-visible {
   outline: 1.5px solid var(--pm-border-strong);
   outline-offset: 2px;
-  border-radius: 6px;
+  border-radius: 10px;
+}
+
+.pm-sidebar-liner[data-collapsed="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+.pm-sidebar-liner[data-collapsed="false"] {
+  background:
+    radial-gradient(125% 65% at 12% 0%, color-mix(in srgb, var(--pm-ambient-1) 16%, transparent) 0%, transparent 72%),
+    var(--pm-glass-regular-bg);
+  border: 1px solid var(--pm-glass-border);
+  box-shadow: var(--pm-glass-shadow);
+}
+
+.pm-sidebar-squircle-tile {
+  position: relative;
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+  transition: transform 180ms var(--ease-out), box-shadow 180ms var(--ease-out);
+}
+.pm-sidebar-squircle-tile:hover {
+  transform: scale(1.05);
 }
 
 /* Silky Left Sidebar & Right "En reproducción" Drawer Collapse/Expand Choreography */
@@ -538,6 +588,7 @@ code {
   transition:
     width 360ms cubic-bezier(0.22, 1, 0.36, 1),
     padding 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    background 260ms var(--ease-out),
     border-color 240ms var(--ease-out);
   will-change: width;
 }
