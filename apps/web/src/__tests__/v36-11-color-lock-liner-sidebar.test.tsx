@@ -63,7 +63,8 @@ describe('v0.36.11: Fix Next-Track Color Overwrite & Liner Compressed Rail / Epi
     const asideCollapsed = screen.getByTestId('desktop-sidebar');
     expect(asideCollapsed.className).toContain('pm-sidebar-liner');
     expect(asideCollapsed.getAttribute('data-collapsed')).toBe('true');
-    expect(screen.getByTestId('sidebar-brand-toggle')).toBeDefined();
+    expect(screen.getByTestId('sidebar-toggle-btn')).toBeDefined();
+    expect(screen.queryByTestId('sidebar-brand-toggle')).toBeNull();
     expect(screen.getByTestId('sidebar-collapsed-likes-btn').className).toContain(
       'pm-sidebar-squircle-tile'
     );
@@ -72,7 +73,7 @@ describe('v0.36.11: Fix Next-Track Color Overwrite & Liner Compressed Rail / Epi
     );
     expect(screen.getByTestId('sidebar-profile-squircle')).toBeDefined();
 
-    // Expand sidebar -> switches cleanly to epic expanded pMusic drawer
+    // Expand sidebar -> switches cleanly to borderless expanded Liner drawer (no redundant logo inside navbar)
     act(() => {
       usePMusicStore.setState({ sidebarCollapsed: false });
     });
@@ -81,7 +82,7 @@ describe('v0.36.11: Fix Next-Track Color Overwrite & Liner Compressed Rail / Epi
     const asideExpanded = screen.getByTestId('desktop-sidebar');
     expect(asideExpanded.getAttribute('data-collapsed')).toBe('false');
     expect(screen.queryByTestId('sidebar-brand-toggle')).toBeNull();
-    expect(asideExpanded.textContent).toContain('pMusic');
+    expect(screen.getByTestId('sidebar-toggle-btn')).toBeDefined();
     expect(screen.getByTestId('sidebar-expanded-likes-btn')).toBeDefined();
     expect(screen.getByTestId('sidebar-expanded-downloads-btn')).toBeDefined();
     expect(screen.getByTestId('sidebar-profile-squircle')).toBeDefined();

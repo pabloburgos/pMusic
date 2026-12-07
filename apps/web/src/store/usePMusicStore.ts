@@ -432,6 +432,7 @@ export type SearchScopeTab = 'Todo' | 'Canciones' | 'Artistas' | 'Álbumes' | 'P
 export type LibraryCategoryTab =
   | 'Todo'
   | 'Playlists'
+  | 'Álbumes'
   | 'Artistas'
   | 'Me gusta'
   | 'Descargas'

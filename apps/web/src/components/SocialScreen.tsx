@@ -222,12 +222,21 @@ export const SocialScreen: React.FC = React.memo(() => {
 
   if (!authState.connected) {
     return (
-      <div className="pm-page-enter flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
+      <div className="pm-page-enter relative isolate flex min-h-[60vh] flex-col items-center justify-center px-4 text-center">
+        <div
+          aria-hidden="true"
+          data-testid="social-thematic-backdrop"
+          className="pm-home-thematic-backdrop pointer-events-none"
+        >
+          <div className="pm-home-thematic-aurora" />
+        </div>
         <div className="pm-surface-card max-w-md space-y-4 rounded-3xl p-8">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10">
             <Users className="h-7 w-7 pm-text-primary" />
           </div>
-          <h1 className="text-2xl font-bold pm-text-primary">Social & Jam</h1>
+          <h1 className="pm-liner-heading text-2xl">
+            Social & <span className="pm-liner-heading-accent">Jam</span>
+          </h1>
           <p className="text-sm pm-text-secondary">
             Inicia sesión para añadir amigos por @usuario al instante, crear Blends, listas
             colaborativas y sesiones Jam integradas en tu reproductor.
@@ -235,7 +244,7 @@ export const SocialScreen: React.FC = React.memo(() => {
           <button
             type="button"
             onClick={() => setAuthOnboardingOpen(true)}
-            className="pm-btn-primary rounded-full px-6 py-3 text-sm font-bold"
+            className="pm-accent-pill rounded-full px-6 py-3 text-sm"
           >
             Iniciar sesión
           </button>
@@ -255,10 +264,17 @@ export const SocialScreen: React.FC = React.memo(() => {
     <div
       className={
         isChatView
-          ? 'pm-page-enter flex h-full min-h-0 flex-col gap-4'
-          : 'pm-page-enter space-y-6'
+          ? 'pm-page-enter relative isolate flex h-full min-h-0 flex-col gap-4'
+          : 'pm-page-enter relative isolate space-y-6'
       }
     >
+      <div
+        aria-hidden="true"
+        data-testid="social-thematic-backdrop"
+        className="pm-home-thematic-backdrop pointer-events-none"
+      >
+        <div className="pm-home-thematic-aurora" />
+      </div>
       <div className="flex shrink-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3.5">
           <UserAvatar
@@ -268,8 +284,8 @@ export const SocialScreen: React.FC = React.memo(() => {
             showRing
           />
           <div className="min-w-0">
-            <h1 className="text-[28px] font-black leading-tight tracking-tight pm-text-primary sm:text-[30px]">
-              Social
+            <h1 className="pm-liner-heading text-[26px] leading-tight sm:text-[30px]">
+              Tu <span className="pm-liner-heading-accent">social</span>
             </h1>
             <p className="truncate text-xs pm-text-secondary">
               {userProfile?.username ? `@${userProfile.username}` : authState.email} · Jam en directo, amigos y listas compartidas
@@ -301,7 +317,7 @@ export const SocialScreen: React.FC = React.memo(() => {
               onClick={() => setSocialSubTab(tab.id)}
               className={`pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-xs font-bold transition sm:px-4 ${
                 socialSubTab === tab.id
-                  ? 'pm-btn-primary shadow-sm'
+                  ? 'pm-accent-pill shadow-sm'
                   : 'bg-white/[0.05] pm-text-secondary hover:text-white sm:bg-transparent'
               }`}
             >

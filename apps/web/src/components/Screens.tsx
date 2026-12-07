@@ -1522,7 +1522,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
         data-testid="hero-characteristic-backdrop"
         className="pointer-events-none absolute inset-0 transition-opacity duration-300"
         style={{
-          backgroundImage: `radial-gradient(108% 92% at 16% 10%, rgba(${r}, ${g}, ${b}, 0.94) 0%, rgba(${r}, ${g}, ${b}, 0.44) 52%, transparent 88%), radial-gradient(82% 76% at 88% 14%, rgba(${r}, ${g}, ${b}, 0.52) 0%, transparent 72%), linear-gradient(180deg, rgba(${r}, ${g}, ${b}, 0.72) 0%, color-mix(in srgb, var(--pm-bg-canvas) 48%, rgba(${r}, ${g}, ${b}, 0.46)) 58%, var(--pm-bg-canvas) 100%)`,
+          backgroundImage: `radial-gradient(108% 92% at 16% 10%, rgba(${r}, ${g}, ${b}, 0.94) 0%, rgba(${r}, ${g}, ${b}, 0.44) 52%, transparent 88%), radial-gradient(82% 76% at 88% 14%, rgba(${r}, ${g}, ${b}, 0.52) 0%, transparent 72%), linear-gradient(180deg, rgba(${r}, ${g}, ${b}, 0.72) 0%, color-mix(in srgb, var(--pm-bg-stage) 48%, rgba(${r}, ${g}, ${b}, 0.46)) 58%, var(--pm-bg-stage) 100%)`,
         }}
       />
     );
@@ -2026,8 +2026,8 @@ const activeArtistLatestAppearanceCandidate = (() => {
           data-surface="content"
           className={
             hasHeroPhoto
-              ? 'relative -mx-4 flex min-h-[340px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-5 pt-[calc(5.2rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-7 sm:min-h-[360px] sm:p-8 sm:pb-7'
-              : 'relative -mx-4 flex min-h-0 flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-5 pt-[calc(4.7rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-3 sm:-mx-7 sm:px-7 sm:pt-7 sm:pb-3'
+              ? 'relative -mx-4 flex min-h-[340px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-5 pt-[calc(5.2rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-7 sm:min-h-[360px] sm:p-8 sm:pb-7'
+              : 'relative -mx-4 flex min-h-0 flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-5 pt-[calc(4.7rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-3 sm:-mx-7 sm:px-7 sm:pt-7 sm:pb-3'
           }
         >
           {(optimizedHeroUrl || lowResHeroPlaceholder) && (
@@ -2059,8 +2059,8 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 className="pointer-events-none absolute inset-0"
                 style={{
                   background: heroBarIsLight
-                    ? 'linear-gradient(180deg, transparent 0%, transparent 32%, color-mix(in srgb, var(--pm-bg-canvas) 45%, transparent) 66%, color-mix(in srgb, var(--pm-bg-canvas) 84%, transparent) 84%, var(--pm-bg-canvas) 100%)'
-                    : 'linear-gradient(180deg, transparent 0%, transparent 22%, color-mix(in srgb, var(--pm-bg-canvas) 16%, transparent) 46%, color-mix(in srgb, var(--pm-bg-canvas) 52%, transparent) 66%, color-mix(in srgb, var(--pm-bg-canvas) 84%, transparent) 82%, color-mix(in srgb, var(--pm-bg-canvas) 97%, transparent) 93%, var(--pm-bg-canvas) 100%)',
+                    ? 'linear-gradient(180deg, transparent 0%, transparent 32%, color-mix(in srgb, var(--pm-bg-stage) 45%, transparent) 66%, color-mix(in srgb, var(--pm-bg-stage) 84%, transparent) 84%, var(--pm-bg-stage) 100%)'
+                    : 'linear-gradient(180deg, transparent 0%, transparent 22%, color-mix(in srgb, var(--pm-bg-stage) 16%, transparent) 46%, color-mix(in srgb, var(--pm-bg-stage) 52%, transparent) 66%, color-mix(in srgb, var(--pm-bg-stage) 84%, transparent) 82%, color-mix(in srgb, var(--pm-bg-stage) 97%, transparent) 93%, var(--pm-bg-stage) 100%)',
                 }}
               />
               <div
@@ -2068,12 +2068,12 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 className="pointer-events-none absolute inset-0"
                 style={{
                   background:
-                    'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-canvas) 62%, transparent) 0%, transparent 55%)',
+                    'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-stage) 62%, transparent) 0%, transparent 55%)',
                 }}
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 bottom-0 h-2 bg-[var(--pm-bg-canvas)]"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-2 bg-[var(--pm-bg-stage)]"
               />
             </>
           )}
@@ -2585,7 +2585,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
         <section
           data-surface="content"
           data-testid="album-hero-banner"
-          className="relative -mx-2.5 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[330px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
+          className="relative -mx-2.5 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[330px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
         >
           {albumHeroCover && renderCharacteristicHeroBackdrop(heroTintRgb)}
           <div
@@ -2593,7 +2593,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-canvas) 46%, transparent) 58%, var(--pm-bg-canvas) 100%)',
+                'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-stage) 46%, transparent) 58%, var(--pm-bg-stage) 100%)',
             }}
           />
           <div
@@ -2601,7 +2601,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-canvas) 55%, transparent) 0%, transparent 60%)',
+                'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-stage) 55%, transparent) 0%, transparent 60%)',
             }}
           />
 
@@ -2782,19 +2782,21 @@ const activeArtistLatestAppearanceCandidate = (() => {
             ))}
           </div>
         ) : (
-          <VirtualizedTrackList
-            listKey={`album-${album.id}`}
-            items={tracks}
-            getKey={(t, idx) => `${t.id}-${idx}`}
-            className="space-y-0.5"
-            renderRow={(t, idx) => (
-              <TrackListRow
-                track={t}
-                index={idx}
-                queueContext={tracks}
-              />
-            )}
-          />
+          <div data-testid="detail-tracklist-card" className="pm-tracklist-card">
+            <VirtualizedTrackList
+              listKey={`album-${album.id}`}
+              items={tracks}
+              getKey={(t, idx) => `${t.id}-${idx}`}
+              className="space-y-0.5"
+              renderRow={(t, idx) => (
+                <TrackListRow
+                  track={t}
+                  index={idx}
+                  queueContext={tracks}
+                />
+              )}
+            />
+          </div>
         )}
         <HeroMorePortalMenu
           menu={heroMoreMenu}
@@ -2830,7 +2832,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
         <section
           data-surface="content"
           data-testid="playlist-hero-banner"
-          className="relative -mx-2.5 flex min-h-[290px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[330px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
+          className="relative -mx-2.5 flex min-h-[290px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[330px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
         >
           {renderCharacteristicHeroBackdrop(heroTintRgb)}
           <div
@@ -2838,7 +2840,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-canvas) 48%, transparent) 58%, var(--pm-bg-canvas) 100%)',
+                'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-stage) 48%, transparent) 58%, var(--pm-bg-stage) 100%)',
             }}
           />
           <div className="relative z-10 flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
@@ -2990,19 +2992,21 @@ const activeArtistLatestAppearanceCandidate = (() => {
             ))}
           </div>
         ) : (
-          <VirtualizedTrackList
-            listKey={`editorial-${playlist.id}`}
-            items={tracks}
-            getKey={(t, idx) => `${t.id}-${idx}`}
-            className="space-y-0.5"
-            renderRow={(t, idx) => (
-              <TrackListRow
-                track={t}
-                index={idx}
-                queueContext={tracks}
-              />
-            )}
-          />
+          <div data-testid="detail-tracklist-card" className="pm-tracklist-card">
+            <VirtualizedTrackList
+              listKey={`editorial-${playlist.id}`}
+              items={tracks}
+              getKey={(t, idx) => `${t.id}-${idx}`}
+              className="space-y-0.5"
+              renderRow={(t, idx) => (
+                <TrackListRow
+                  track={t}
+                  index={idx}
+                  queueContext={tracks}
+                />
+              )}
+            />
+          </div>
         )}
         <HeroMorePortalMenu
           menu={heroMoreMenu}
@@ -3064,7 +3068,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
         <section
           data-surface="content"
           data-testid="friend-playlist-hero-banner"
-          className="relative -mx-2.5 flex min-h-[270px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[340px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
+          className="relative -mx-2.5 flex min-h-[270px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[340px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
         >
           {fpBackdropUrl && renderCharacteristicHeroBackdrop(heroTintRgb)}
           <div
@@ -3072,7 +3076,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-canvas) 44%, transparent) 56%, color-mix(in srgb, var(--pm-bg-canvas) 88%, transparent) 84%, var(--pm-bg-canvas) 100%)',
+                'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-stage) 44%, transparent) 56%, color-mix(in srgb, var(--pm-bg-stage) 88%, transparent) 84%, var(--pm-bg-stage) 100%)',
             }}
           />
           <div
@@ -3080,7 +3084,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             className="pointer-events-none absolute inset-0"
             style={{
               background:
-                'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-canvas) 55%, transparent) 0%, transparent 60%)',
+                'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-stage) 55%, transparent) 0%, transparent 60%)',
             }}
           />
 
@@ -3200,19 +3204,21 @@ const activeArtistLatestAppearanceCandidate = (() => {
               : `No hay canciones que coincidan con «${playlistFilterQuery}».`}
           </div>
         ) : (
-          <VirtualizedTrackList
-            listKey={`friend-${fp.id}`}
-            items={visibleFpTracks}
-            getKey={(t, idx) => `${t.id}-${idx}`}
-            className="space-y-0.5"
-            renderRow={(t, idx) => (
-              <TrackListRow
-                track={t}
-                index={idx}
-                queueContext={fpTracks}
-              />
-            )}
-          />
+          <div data-testid="detail-tracklist-card" className="pm-tracklist-card">
+            <VirtualizedTrackList
+              listKey={`friend-${fp.id}`}
+              items={visibleFpTracks}
+              getKey={(t, idx) => `${t.id}-${idx}`}
+              className="space-y-0.5"
+              renderRow={(t, idx) => (
+                <TrackListRow
+                  track={t}
+                  index={idx}
+                  queueContext={fpTracks}
+                />
+              )}
+            />
+          </div>
         )}
       </div>
     );
@@ -3522,7 +3528,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
       <section
         data-surface="content"
         data-testid="playlist-hero-banner"
-        className="@container relative -mx-2.5 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[340px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
+        className="@container relative -mx-2.5 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[340px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
       >
         {resolvedBanner &&
           (isBannerAutoFromCover ? (
@@ -3540,7 +3546,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-canvas) 44%, transparent) 56%, color-mix(in srgb, var(--pm-bg-canvas) 88%, transparent) 84%, var(--pm-bg-canvas) 100%)',
+              'linear-gradient(180deg, transparent 0%, color-mix(in srgb, var(--pm-bg-stage) 44%, transparent) 56%, color-mix(in srgb, var(--pm-bg-stage) 88%, transparent) 84%, var(--pm-bg-stage) 100%)',
           }}
         />
         <div
@@ -3548,7 +3554,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
           className="pointer-events-none absolute inset-0"
           style={{
             background:
-              'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-canvas) 55%, transparent) 0%, transparent 60%)',
+              'linear-gradient(90deg, color-mix(in srgb, var(--pm-bg-stage) 55%, transparent) 0%, transparent 60%)',
           }}
         />
 
@@ -3793,33 +3799,35 @@ const activeArtistLatestAppearanceCandidate = (() => {
                     Ninguna canción coincide con «{playlistFilterQuery}»
                   </div>
                 ) : (
-                  <VirtualizedTrackList
-                    listKey={`shared-${sharedPl.id}`}
-                    items={sharedViewRows}
-                    getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
-                    className="space-y-0.5"
-                    renderRow={({ track: t, originalIndex }) => (
-                      <div className="group flex items-center gap-1">
-                        <div className="min-w-0 flex-1">
-                          <TrackListRow
-                            track={t}
-                            index={originalIndex}
-                            queueContext={sharedQueue}
-                          />
+                  <div data-testid="detail-tracklist-card" className="pm-tracklist-card">
+                    <VirtualizedTrackList
+                      listKey={`shared-${sharedPl.id}`}
+                      items={sharedViewRows}
+                      getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
+                      className="space-y-0.5"
+                      renderRow={({ track: t, originalIndex }) => (
+                        <div className="group flex items-center gap-1">
+                          <div className="min-w-0 flex-1">
+                            <TrackListRow
+                              track={t}
+                              index={originalIndex}
+                              queueContext={sharedQueue}
+                            />
+                          </div>
+                          {(sharedPl.ownerId === authState.userId || t.addedBy?.userId === authState.userId) && (
+                            <button
+                              type="button"
+                              aria-label={`Quitar ${t.title}`}
+                              onClick={() => void removeTrackFromCollaborativePlaylist(sharedPl.id, t.id)}
+                              className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:bg-rose-500/15 hover:text-rose-400 group-hover:flex"
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </button>
+                          )}
                         </div>
-                        {(sharedPl.ownerId === authState.userId || t.addedBy?.userId === authState.userId) && (
-                          <button
-                            type="button"
-                            aria-label={`Quitar ${t.title}`}
-                            onClick={() => void removeTrackFromCollaborativePlaylist(sharedPl.id, t.id)}
-                            className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:bg-rose-500/15 hover:text-rose-400 group-hover:flex"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  />
+                      )}
+                    />
+                  </div>
                 )}
               </div>
             </>
@@ -4498,25 +4506,27 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   Ninguna canción coincide con «{playlistFilterQuery}»
                 </div>
               ) : (
-                <VirtualizedTrackList
-                  listKey={`local-${localPl.id}`}
-                  items={localViewRows}
-                  getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
-                  className="space-y-0.5"
-                  renderRow={({ track: t, originalIndex }) => (
-                    <TrackListRow
-                      track={t}
-                      index={originalIndex}
-                      queueContext={localQueue}
-                      playlistId={localPl.id}
-                      onDropReorder={
-                        allowManualReorder
-                          ? (from, to) => void reorderPlaylistTrack(localPl.id, from, to)
-                          : undefined
-                      }
-                    />
-                  )}
-                />
+                <div data-testid="detail-tracklist-card" className="pm-tracklist-card">
+                  <VirtualizedTrackList
+                    listKey={`local-${localPl.id}`}
+                    items={localViewRows}
+                    getKey={({ track: t, originalIndex }) => `${t.id}-${originalIndex}`}
+                    className="space-y-0.5"
+                    renderRow={({ track: t, originalIndex }) => (
+                      <TrackListRow
+                        track={t}
+                        index={originalIndex}
+                        queueContext={localQueue}
+                        playlistId={localPl.id}
+                        onDropReorder={
+                          allowManualReorder
+                            ? (from, to) => void reorderPlaylistTrack(localPl.id, from, to)
+                            : undefined
+                        }
+                      />
+                    )}
+                  />
+                </div>
               )}
             </div>
           </>
@@ -6803,11 +6813,19 @@ export const SearchScreen: React.FC = React.memo(() => {
   };
 
   return (
-    <div className="pm-page-enter space-y-5 sm:space-y-6">
+    <div className="pm-page-enter relative isolate space-y-5 sm:space-y-6">
+      <div
+        aria-hidden="true"
+        data-testid="search-thematic-backdrop"
+        className="pm-home-thematic-backdrop pointer-events-none"
+      >
+        <div className="pm-home-thematic-aurora" />
+      </div>
+
       <div className="flex items-center justify-between gap-2.5">
         <div className="min-w-0">
-          <h1 className="text-[28px] font-black tracking-tight pm-text-primary sm:text-[30px]">
-            Buscar
+          <h1 className="pm-liner-heading text-[26px] sm:text-[30px]">
+            Explora y <span className="pm-liner-heading-accent">busca</span>
           </h1>
           <p className="hidden text-[13px] pm-text-tertiary sm:block">
             Canciones, artistas, álbumes y descubrimiento para tu vibra
@@ -7765,6 +7783,8 @@ export const LibraryScreen: React.FC = React.memo(() => {
     addTracksToPlaylistBatch,
     openLocalPlaylistDetail,
     openSharedPlaylistDetail,
+    openAlbumDetail,
+    prefetchAlbumDetail,
     openPlaylistContextMenu,
     openArtistDetail,
     prefetchArtistDetail,
@@ -7800,6 +7820,8 @@ export const LibraryScreen: React.FC = React.memo(() => {
       addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openSharedPlaylistDetail: s.openSharedPlaylistDetail,
+      openAlbumDetail: s.openAlbumDetail,
+      prefetchAlbumDetail: s.prefetchAlbumDetail,
       openPlaylistContextMenu: s.openPlaylistContextMenu,
       openArtistDetail: s.openArtistDetail,
       prefetchArtistDetail: s.prefetchArtistDetail,
@@ -7851,14 +7873,17 @@ export const LibraryScreen: React.FC = React.memo(() => {
     );
   };
 
-  const categories: readonly LibraryCategoryTab[] = [
-    'Todo',
-    'Playlists',
-    'Artistas',
-    'Me gusta',
-    'Descargas',
-    'Historial',
+  const categories: Array<{ id: LibraryCategoryTab; label: string }> = [
+    { id: 'Todo', label: 'Todo' },
+    { id: 'Playlists', label: 'Listas' },
+    { id: 'Álbumes', label: 'Álbumes' },
+    { id: 'Artistas', label: 'Artistas' },
   ];
+
+  const isSubView =
+    libraryCategory === 'Me gusta' ||
+    libraryCategory === 'Descargas' ||
+    libraryCategory === 'Historial';
 
   const filterNorm = libraryFilterQuery.trim().toLowerCase();
 
@@ -8000,6 +8025,69 @@ export const LibraryScreen: React.FC = React.memo(() => {
     [favoriteArtists, filterNorm, sortBy]
   );
 
+  const filteredAlbums = useMemo(() => {
+    const rawAlbums: AlbumSummary[] = [];
+    const derivedMap = new Map<string, { album: AlbumSummary; trackCount: number }>();
+
+    for (const shelf of homeShelves) {
+      for (const al of shelf.albums ?? []) {
+        if (al?.id && al?.title) rawAlbums.push(al);
+      }
+    }
+
+    const collectFromTrack = (tr?: Track | null) => {
+      if (!tr?.album?.id || !tr?.album?.name) return;
+      const key = `${tr.album.name.toLowerCase().trim()}::${(tr.artists[0]?.name ?? '').toLowerCase().trim()}`;
+      const existing = derivedMap.get(key);
+      if (existing) {
+        existing.trackCount += 1;
+        if (!existing.album.thumbnailUrl && (tr.thumbnailHighUrl || tr.thumbnailUrl)) {
+          existing.album.thumbnailUrl = tr.thumbnailHighUrl ?? tr.thumbnailUrl;
+        }
+        return;
+      }
+      derivedMap.set(key, {
+        trackCount: 1,
+        album: {
+          id: tr.album.id,
+          title: tr.album.name,
+          artists: tr.artists.length > 0 ? tr.artists : [{ id: undefined, name: 'Artista' }],
+          thumbnailUrl: tr.thumbnailHighUrl ?? tr.thumbnailUrl,
+        },
+      });
+    };
+
+    for (const l of likedTracks) collectFromTrack(l.track);
+    for (const pl of playlists) {
+      for (const tr of pl.tracks) collectFromTrack(tr);
+    }
+    for (const h of playHistory) collectFromTrack(h.track);
+    for (const entry of derivedMap.values()) {
+      if (entry.trackCount >= 2) {
+        rawAlbums.push({ ...entry.album, trackCount: entry.trackCount });
+      }
+    }
+
+    return filterFeaturedAlbums(rawAlbums)
+      .filter((al) => {
+        const artistLabel = al.artists?.map((a) => a.name).join(', ') ?? '';
+        return (
+          !filterNorm ||
+          al.title.toLowerCase().includes(filterNorm) ||
+          artistLabel.toLowerCase().includes(filterNorm)
+        );
+      })
+      .slice()
+      .sort((a, b) => (sortBy === 'alpha' ? a.title.localeCompare(b.title, 'es') : 0));
+  }, [homeShelves, likedTracks, playlists, playHistory, filterNorm, sortBy]);
+
+  const likedHeroCover =
+    likedTracks[0]?.track.thumbnailHighUrl ?? likedTracks[0]?.track.thumbnailUrl ?? '';
+  const recentHeroCover =
+    playHistory[0]?.track.thumbnailHighUrl ?? playHistory[0]?.track.thumbnailUrl ?? '';
+  const offlineHeroCover =
+    playableOfflineTracks[0]?.thumbnailHighUrl ?? playableOfflineTracks[0]?.thumbnailUrl ?? '';
+
   const sortLabel =
     sortBy === 'alpha' ? 'A–Z' : sortBy === 'tracks' ? 'Más pistas' : 'Recientes';
 
@@ -8069,20 +8157,175 @@ export const LibraryScreen: React.FC = React.memo(() => {
     );
   };
 
+  const renderSmartHeroCard = ({
+    testId,
+    title,
+    subtitle,
+    coverUrl,
+    fallbackGradient,
+    icon,
+    onOpen,
+    onPlay,
+    playLabel,
+  }: {
+    testId: string;
+    title: string;
+    subtitle: string;
+    coverUrl?: string;
+    fallbackGradient: string;
+    icon: React.ReactNode;
+    onOpen: () => void;
+    onPlay?: () => void;
+    playLabel?: string;
+  }) => {
+    if (viewMode === 'list') {
+      return (
+        <article
+          key={testId}
+          data-testid={testId}
+          data-surface="content"
+          onClick={onOpen}
+          className="pm-hover sm:pm-surface-card group flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5"
+        >
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <div
+              className="relative flex h-12 w-12 shrink-0 items-center justify-center overflow-hidden rounded-[12px] shadow-sm sm:h-13 sm:w-13"
+              style={!coverUrl ? { background: fallbackGradient } : undefined}
+            >
+              {coverUrl && (
+                <img
+                  src={optimizeArtworkUrl(coverUrl, 'thumb')}
+                  alt=""
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-[7px] brightness-[0.62] saturate-150"
+                />
+              )}
+              <span className="relative z-10 text-white drop-shadow-[0_2px_6px_rgba(0,0,0,0.6)]">
+                {icon}
+              </span>
+            </div>
+            <div className="min-w-0 flex-1">
+              <h3 className="truncate text-[15px] font-bold leading-tight pm-text-primary">
+                {title}
+              </h3>
+              <p className="mt-0.5 truncate text-xs pm-text-tertiary">{subtitle}</p>
+            </div>
+          </div>
+          {onPlay && (
+            <button
+              type="button"
+              aria-label={playLabel ?? `Reproducir ${title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlay();
+              }}
+              className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center sm:h-9 sm:w-9"
+            >
+              <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
+            </button>
+          )}
+        </article>
+      );
+    }
+
+    return (
+      <article
+        key={testId}
+        data-testid={testId}
+        data-surface="content"
+        onClick={onOpen}
+        className="pm-pressable group relative cursor-pointer"
+      >
+        <div
+          className="relative aspect-square w-full overflow-hidden rounded-[16px] ring-1 ring-white/[0.09] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]"
+          style={{ background: fallbackGradient }}
+        >
+          {coverUrl && (
+            <img
+              src={optimizeArtworkUrl(coverUrl, 'card')}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-[16px] brightness-[0.6] saturate-150"
+            />
+          )}
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/15" />
+          <div className="relative z-10 flex h-full w-full items-center justify-center text-white/95 drop-shadow-[0_4px_16px_rgba(0,0,0,0.55)]">
+            <div className="flex h-14 w-14 items-center justify-center rounded-[18px] bg-white/[0.12] backdrop-blur-md ring-1 ring-white/20">
+              {icon}
+            </div>
+          </div>
+          {onPlay && (
+            <button
+              type="button"
+              aria-label={playLabel ?? `Reproducir ${title}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                onPlay();
+              }}
+              className="pm-accent-pill pm-compact-btn pm-pressable absolute bottom-2.5 right-2.5 inline-flex h-9 w-9 items-center justify-center rounded-full opacity-95 shadow-lg transition-transform duration-150 group-hover:scale-105"
+            >
+              <Play className="h-4 w-4 translate-x-[1px] fill-current" />
+            </button>
+          )}
+        </div>
+        <div className="mt-2 px-0.5">
+          <h3 className="truncate text-[13.5px] font-bold leading-snug pm-text-primary">
+            {title}
+          </h3>
+          <p className="tabular-nums truncate text-[11.5px] pm-text-tertiary">{subtitle}</p>
+        </div>
+      </article>
+    );
+  };
+
   return (
-    <div className="pm-page-enter space-y-5 sm:space-y-6">
-      {/* Spotify / Tidal Clean Library Header (compact zero-overlap spacing on mobile) */}
-      <div className="flex items-center justify-between gap-2">
+    <div className="pm-page-enter relative isolate space-y-5 sm:space-y-6">
+      <div
+        aria-hidden="true"
+        data-testid="library-thematic-backdrop"
+        className="pm-home-thematic-backdrop pointer-events-none"
+      >
+        <div className="pm-home-thematic-aurora" />
+      </div>
+
+      {/* Liner × pMusic Editorial Library Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
-          <h1 className="truncate text-[24px] font-black leading-tight tracking-tight pm-text-primary sm:text-[30px]">
-            Biblioteca
+          {isSubView ? (
+            <button
+              type="button"
+              onClick={() => setLibraryCategory('Todo')}
+              className="pm-compact-btn pm-pressable mb-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold pm-text-secondary hover:bg-white/[0.08] hover:text-[var(--pm-text-primary)]"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Volver a biblioteca</span>
+            </button>
+          ) : null}
+          <h1 className="pm-liner-heading truncate text-[26px] sm:text-[32px]">
+            {libraryCategory === 'Me gusta' ? (
+              <>
+                Canciones que <span className="pm-liner-heading-accent">te gustan</span>
+              </>
+            ) : libraryCategory === 'Descargas' ? (
+              <>
+                En este <span className="pm-liner-heading-accent">dispositivo</span>
+              </>
+            ) : libraryCategory === 'Historial' ? (
+              <>
+                Escuchadas <span className="pm-liner-heading-accent">recientemente</span>
+              </>
+            ) : (
+              <>
+                Tu <span className="pm-liner-heading-accent">biblioteca</span>
+              </>
+            )}
           </h1>
           <p className="hidden text-[13px] pm-text-tertiary sm:block">
-            Colección sincronizada entre tu móvil Android y tu PC Windows
+            Listas, álbumes, descargas y colección sincronizada en tiempo real
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
             aria-label="Buscar en biblioteca"
@@ -8096,19 +8339,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
               <span
                 aria-hidden="true"
                 className="absolute bottom-1 h-[3px] w-[3px] rounded-full"
-                style={{ backgroundColor: 'var(--pm-accent-primary)' }}
+                style={{ backgroundColor: 'var(--pm-liner-heading-accent)' }}
               />
             )}
-          </button>
-          <button
-            type="button"
-            data-testid="library-create-playlist-btn"
-            aria-label="Nueva playlist"
-            onClick={() => setCreatePlaylistModalOpen(true)}
-            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center justify-center gap-1.5 px-1 text-xs font-bold"
-          >
-            <Plus className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">Nueva playlist</span>
           </button>
           <button
             type="button"
@@ -8118,7 +8351,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
               setActiveTab('Social');
               setSocialSubTab('top');
             }}
-            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 px-1 text-xs font-bold"
+            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs font-semibold"
           >
             <BarChart3 className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden min-[380px]:inline">Mi Top</span>
@@ -8127,48 +8360,58 @@ export const LibraryScreen: React.FC = React.memo(() => {
             type="button"
             aria-label="Importar playlist"
             onClick={() => setImportModalOpen(true)}
-            className="pm-btn-primary pm-compact-btn pm-pressable inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold sm:px-5"
+            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 items-center gap-1.5 px-2 text-xs font-semibold"
           >
             <ListMusic className="h-4 w-4 shrink-0" />
-            <span className="sm:hidden">Importar</span>
-            <span className="hidden sm:inline">Importar playlist</span>
+            <span className="hidden sm:inline">Importar</span>
+          </button>
+          <button
+            type="button"
+            data-testid="library-create-playlist-btn"
+            aria-label="Nueva playlist"
+            onClick={() => setCreatePlaylistModalOpen(true)}
+            className="pm-accent-pill pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs sm:px-4"
+          >
+            <Plus className="h-4 w-4 shrink-0" />
+            <span>Crear lista</span>
           </button>
         </div>
       </div>
 
-      {/* Category Tabs (Liner-style underline navigation) & Interactive Filter / Sort / Grid Bar */}
-      <div className="space-y-2.5">
-        <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
-          <div
-            role="tablist"
-            aria-label="Categorías de biblioteca"
-            className="flex w-full flex-nowrap gap-4 overflow-x-auto pb-0.5 pm-no-scrollbar sm:w-auto sm:flex-wrap sm:gap-5 sm:overflow-visible sm:pb-0"
-          >
-            {categories.map((cat) => {
-              const active = libraryCategory === cat;
-              const badgeCount = cat === 'Descargas' ? offlineEntries.length : 0;
-              return (
-                <button
-                  key={cat}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setLibraryCategory(cat)}
-                  className="pm-tab-liner pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center gap-1.5 text-xs"
-                >
-                  <span>{cat}</span>
-                  {badgeCount > 0 && (
-                    <span className="tabular-nums text-[10px] opacity-65">
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+      {/* Unified Liner Filter, Search, Sort & View Command Bar */}
+      <div
+        data-testid="library-controls-bar"
+        className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3"
+      >
+        <div
+          role="tablist"
+          aria-label="Categorías de biblioteca"
+          className="flex w-full flex-nowrap items-center gap-1.5 overflow-x-auto pb-0.5 pm-no-scrollbar sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0"
+        >
+          {categories.map((cat) => {
+            const active = libraryCategory === cat.id;
+            return (
+              <button
+                key={cat.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setLibraryCategory(cat.id)}
+                className={`pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition-all ${
+                  active
+                    ? 'pm-accent-pill shadow-sm'
+                    : 'pm-text-secondary hover:bg-white/[0.08] hover:text-[var(--pm-text-primary)]'
+                }`}
+              >
+                <span>{cat.label}</span>
+              </button>
+            );
+          })}
+        </div>
 
+        <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
           <div
-            className={`pm-input h-9 w-full items-center gap-2 rounded-full px-3.5 sm:flex sm:w-56 ${
+            className={`pm-input h-8.5 w-full items-center gap-2 rounded-full px-3 sm:flex sm:w-52 ${
               showMobileFilter || libraryFilterQuery ? 'flex' : 'hidden'
             }`}
           >
@@ -8176,7 +8419,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
             <input
               type="search"
               aria-label="Filtrar en biblioteca"
-              placeholder="Filtrar en tu biblioteca..."
+              placeholder="Filtrar biblioteca..."
               value={libraryFilterQuery}
               onChange={(e) => setLibraryFilterQuery(e.target.value)}
               className="pm-text-btn w-full bg-transparent text-xs pm-text-primary placeholder:pm-text-tertiary focus:outline-none"
@@ -8186,179 +8429,108 @@ export const LibraryScreen: React.FC = React.memo(() => {
                 type="button"
                 aria-label="Limpiar filtro"
                 onClick={() => setLibraryFilterQuery('')}
-                className="pm-compact-btn flex h-6 w-6 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)]"
+                className="pm-compact-btn flex h-5 w-5 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)]"
               >
-                <X className="h-3.5 w-3.5" />
+                <X className="h-3 w-3" />
               </button>
             )}
           </div>
-        </div>
 
-        {/* Sort & View Switcher Toolbar */}
-        <div
-          data-testid="library-controls-bar"
-          className="flex items-center justify-between gap-2 pt-0.5"
-        >
-          <button
-            type="button"
-            data-testid="library-sort-btn"
-            aria-label={`Ordenar por ${sortLabel}`}
-            onClick={cycleSortBy}
-            className="pm-hover pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold pm-text-secondary hover:text-[var(--pm-text-primary)]"
-          >
-            <ArrowUpDown className="h-3.5 w-3.5" />
-            <span>{sortLabel}</span>
-          </button>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              data-testid="library-sort-btn"
+              aria-label={`Ordenar por ${sortLabel}`}
+              onClick={cycleSortBy}
+              className="pm-hover pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold pm-text-secondary hover:text-[var(--pm-text-primary)]"
+            >
+              <ArrowUpDown className="h-3.5 w-3.5" />
+              <span>{sortLabel}</span>
+            </button>
 
-          <button
-            type="button"
-            data-testid="library-view-toggle"
-            aria-label={viewMode === 'list' ? 'Cambiar a vista en cuadrícula' : 'Cambiar a vista en lista'}
-            onClick={toggleViewMode}
-            className="pm-hover pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold pm-text-secondary hover:text-[var(--pm-text-primary)]"
-          >
-            {viewMode === 'list' ? (
-              <LayoutGrid className="h-3.5 w-3.5" />
-            ) : (
-              <List className="h-3.5 w-3.5" />
-            )}
-            <span>{viewMode === 'list' ? 'Cuadrícula' : 'Lista'}</span>
-          </button>
+            <button
+              type="button"
+              data-testid="library-view-toggle"
+              aria-label={viewMode === 'list' ? 'Cambiar a vista en cuadrícula' : 'Cambiar a vista en lista'}
+              onClick={toggleViewMode}
+              className="pm-hover pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-2.5 text-xs font-semibold pm-text-secondary hover:text-[var(--pm-text-primary)]"
+            >
+              {viewMode === 'list' ? (
+                <LayoutGrid className="h-3.5 w-3.5" />
+              ) : (
+                <List className="h-3.5 w-3.5" />
+              )}
+              <span>{viewMode === 'list' ? 'Cuadrícula' : 'Lista'}</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Pinned pMusic Glass Quick Smart Tiles in Todo */}
-      {libraryCategory === 'Todo' &&
-        !filterNorm &&
-        (likedTracks.length > 0 || offlineEntries.length > 0) && (
-          <div className="grid grid-cols-1 gap-2 min-[380px]:grid-cols-2 sm:gap-2.5">
-            {likedTracks.length > 0 && (
-              <div
-                data-surface="content"
-                role="button"
-                tabIndex={0}
-                onClick={() => setLibraryCategory('Me gusta')}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setLibraryCategory('Me gusta');
-                  }
-                }}
-                className="pm-quick-tile pm-card-lift pm-pressable flex cursor-pointer items-center justify-between gap-3 rounded-[12px] p-2.5 pr-3"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-rose-500/15 text-rose-400">
-                    <Heart className="h-5 w-5 fill-current" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="truncate text-[14px] font-bold pm-text-primary">
-                      Canciones que te gustan
-                    </div>
-                    <div className="tabular-nums truncate text-xs pm-text-tertiary">
-                      {likedTracks.length} {likedTracks.length === 1 ? 'pista' : 'pistas'}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Reproducir Me gusta"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const list = likedTracks.map((l) => l.track);
-                    if (list.length > 0) void playCollection(list, { isPlaylist: true });
-                  }}
-                  className="pm-btn-primary pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full shadow-md"
-                >
-                  <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-                </button>
-              </div>
-            )}
-
-            {offlineEntries.length > 0 && (
-              <div
-                data-surface="content"
-                role="button"
-                tabIndex={0}
-                onClick={() => setLibraryCategory('Descargas')}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    setLibraryCategory('Descargas');
-                  }
-                }}
-                className="pm-quick-tile pm-card-lift pm-pressable flex cursor-pointer items-center justify-between gap-3 rounded-[12px] p-2.5 pr-3"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  {playableOfflineTracks.length > 0 ? (
-                    <div className="grid h-11 w-11 shrink-0 grid-cols-2 grid-rows-2 gap-[1px] overflow-hidden rounded-[10px] bg-white/[0.06]">
-                      {Array.from({ length: 4 }).map((_, idx) => {
-                        const tileTrack =
-                          playableOfflineTracks[idx] ?? playableOfflineTracks[0]!;
-                        return (
-                          <div key={`dl-collage-${idx}`} className="relative h-full w-full overflow-hidden">
-                            <TrackArtwork
-                              trackId={tileTrack.id}
-                              src={tileTrack.thumbnailHighUrl ?? tileTrack.thumbnailUrl}
-                              title={tileTrack.title}
-                              artistName={tileTrack.artists[0]?.name}
-                              alt={tileTrack.title}
-                              variant="list"
-                              imgClassName="h-full w-full object-cover"
-                            />
-                          </div>
-                        );
-                      })}
-                    </div>
-                  ) : (
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-[10px] bg-emerald-500/15 text-emerald-400">
-                      <Download className="h-5 w-5" />
-                    </div>
-                  )}
-                  <div className="min-w-0">
-                    <div className="truncate text-[14px] font-bold pm-text-primary">
-                      Descargas offline
-                    </div>
-                    <div className="tabular-nums truncate text-xs pm-text-tertiary">
-                      {offlineEntries.length}{' '}
-                      {offlineEntries.length === 1 ? 'descargada' : 'descargadas'}
-                      {totalOfflineSizeLabel ? ` · ${totalOfflineSizeLabel}` : ''}
-                    </div>
-                  </div>
-                </div>
-                {playableOfflineTracks.length > 0 && (
-                  <button
-                    type="button"
-                    aria-label="Reproducir descargas offline"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      void playCollection(playableOfflineTracks, { isPlaylist: true });
-                    }}
-                    className="pm-btn-primary pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full shadow-md"
-                  >
-                    <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-      {/* Playlists Section (Interactive List or Grid mode) */}
+      {/* Unified Liner Square-Card Collection Grid (Todo & Playlists) */}
       {(libraryCategory === 'Todo' || libraryCategory === 'Playlists') && (
-        <section className="space-y-2.5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
-              Tus Playlists ({totalUnifiedPlaylistCount})
-            </h2>
-          </div>
-          {totalUnifiedPlaylistCount > 0 ? (
+        <section className="space-y-3">
+          {libraryCategory === 'Playlists' && (
+            <div className="flex items-center justify-between">
+              <h2 className="text-[16px] font-bold pm-text-primary sm:text-[18px]">
+                Tus listas ({totalUnifiedPlaylistCount})
+              </h2>
+            </div>
+          )}
+          {libraryCategory === 'Todo' || totalUnifiedPlaylistCount > 0 ? (
             <div
+              data-testid="library-liner-grid"
               className={
                 viewMode === 'grid'
-                  ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 sm:gap-3.5'
-                  : 'grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-3'
+                  ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 sm:gap-4'
+                  : 'grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2.5'
               }
             >
+              {libraryCategory === 'Todo' && !filterNorm && (
+                <>
+                  {renderSmartHeroCard({
+                    testId: 'library-hero-card-likes',
+                    title: 'Canciones que te gustan',
+                    subtitle: `${likedTracks.length} ${likedTracks.length === 1 ? 'pista' : 'pistas'}`,
+                    coverUrl: likedHeroCover,
+                    fallbackGradient: 'linear-gradient(135deg, #4f1d6b 0%, #831843 52%, #1f122b 100%)',
+                    icon: <Heart className="h-7 w-7 fill-current" />,
+                    onOpen: () => setLibraryCategory('Me gusta'),
+                    onPlay:
+                      likedTracks.length > 0
+                        ? () => void playCollection(likedTracks.map((l) => l.track), { isPlaylist: true })
+                        : undefined,
+                    playLabel: 'Reproducir Me gusta',
+                  })}
+                  {renderSmartHeroCard({
+                    testId: 'library-hero-card-recent',
+                    title: 'Escuchadas recientemente',
+                    subtitle: `${playHistory.length} ${playHistory.length === 1 ? 'pista' : 'pistas'}`,
+                    coverUrl: recentHeroCover,
+                    fallbackGradient: 'linear-gradient(135deg, #7c2d12 0%, #9a3412 48%, #1c1917 100%)',
+                    icon: <Clock className="h-7 w-7" />,
+                    onOpen: () => setLibraryCategory('Historial'),
+                    onPlay:
+                      playHistory.length > 0
+                        ? () => void playCollection(playHistory.map((h) => h.track), { isPlaylist: true })
+                        : undefined,
+                    playLabel: 'Reproducir historial reciente',
+                  })}
+                  {renderSmartHeroCard({
+                    testId: 'library-hero-card-offline',
+                    title: 'En este dispositivo',
+                    subtitle: `${offlineEntries.length} ${offlineEntries.length === 1 ? 'descargada' : 'descargadas'}`,
+                    coverUrl: offlineHeroCover,
+                    fallbackGradient: 'linear-gradient(135deg, #065f46 0%, #0f766e 50%, #062822 100%)',
+                    icon: <Download className="h-7 w-7" />,
+                    onOpen: () => setLibraryCategory('Descargas'),
+                    onPlay:
+                      playableOfflineTracks.length > 0
+                        ? () => void playCollection(playableOfflineTracks, { isPlaylist: true })
+                        : undefined,
+                    playLabel: 'Reproducir descargas offline',
+                  })}
+                </>
+              )}
               {filteredSharedPlaylists.map((sp) => {
                 const spApp = playlistAppearances[sp.id];
                 const coverInfo = resolvePlaylistCoverInfo(sp, spApp);
@@ -8693,6 +8865,112 @@ export const LibraryScreen: React.FC = React.memo(() => {
         </section>
       )}
 
+      {/* Albums View Section (filteredFeaturedAlbums — no singles clutter) */}
+      {libraryCategory === 'Álbumes' && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
+              Álbumes y EPs ({filteredAlbums.length})
+            </h2>
+          </div>
+          {filteredAlbums.length > 0 ? (
+            <div
+              data-testid="library-albums-grid"
+              className={
+                viewMode === 'grid'
+                  ? 'grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 sm:gap-4'
+                  : 'grid grid-cols-1 gap-1.5 sm:grid-cols-2 sm:gap-2.5'
+              }
+            >
+              {filteredAlbums.map((al) => {
+                const albumArtistLabel =
+                  al.artists?.map((a) => a.name).filter(Boolean).join(', ') || 'Álbum';
+                const primaryArtist = al.artists?.[0];
+                return viewMode === 'grid' ? (
+                  <article
+                    key={`lib-album-${al.id}`}
+                    data-surface="content"
+                    onMouseEnter={() =>
+                      prefetchAlbumDetail(al.id, {
+                        title: al.title,
+                        artist: albumArtistLabel,
+                        thumbnailUrl: al.thumbnailUrl,
+                      })
+                    }
+                    onClick={() =>
+                      void openAlbumDetail(al.id, {
+                        title: al.title,
+                        artist: albumArtistLabel,
+                        thumbnailUrl: al.thumbnailUrl,
+                      })
+                    }
+                    className="pm-pressable group cursor-pointer"
+                  >
+                    <div className="relative aspect-square w-full overflow-hidden rounded-[16px] bg-white/[0.04] ring-1 ring-white/[0.08] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
+                      <TrackArtwork
+                        src={al.thumbnailUrl}
+                        alt={al.title}
+                        title={al.title}
+                        artistName={primaryArtist?.name}
+                        artistId={primaryArtist?.id}
+                        variant="card"
+                        imgClassName="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="mt-2 px-0.5">
+                      <h3 className="truncate text-[13.5px] font-bold leading-snug pm-text-primary">
+                        {al.title}
+                      </h3>
+                      <p className="truncate text-[11.5px] pm-text-tertiary">
+                        {albumArtistLabel}
+                      </p>
+                    </div>
+                  </article>
+                ) : (
+                  <article
+                    key={`lib-album-${al.id}`}
+                    data-surface="content"
+                    onClick={() =>
+                      void openAlbumDetail(al.id, {
+                        title: al.title,
+                        artist: albumArtistLabel,
+                        thumbnailUrl: al.thumbnailUrl,
+                      })
+                    }
+                    className="pm-hover sm:pm-surface-card flex cursor-pointer items-center gap-3 rounded-[14px] px-2 py-2 sm:p-3"
+                  >
+                    <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[10px]">
+                      <TrackArtwork
+                        src={al.thumbnailUrl}
+                        alt={al.title}
+                        title={al.title}
+                        artistName={primaryArtist?.name}
+                        artistId={primaryArtist?.id}
+                        variant="list"
+                        imgClassName="h-full w-full object-cover"
+                      />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="truncate text-[14px] font-bold pm-text-primary">{al.title}</h3>
+                      <p className="truncate text-xs pm-text-tertiary">{albumArtistLabel}</p>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="pm-tracklist-card flex items-center justify-between gap-3 p-5">
+              <div className="flex items-center gap-3">
+                <Disc3 className="h-5 w-5 pm-text-tertiary" />
+                <p className="text-xs pm-text-secondary">
+                  Guarda canciones de tus álbumes favoritos o explora el inicio para verlos aquí.
+                </p>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {/* Favorite Artists Section (circular portrait grid in grid mode) */}
       {(libraryCategory === 'Artistas' ||
         (libraryCategory === 'Todo' && filteredArtists.length > 0)) && (
@@ -8826,31 +9104,33 @@ export const LibraryScreen: React.FC = React.memo(() => {
         </section>
       )}
 
-      {/* Liked Tracks Section */}
+      {/* Liked Tracks Sub-view (or filter matches) */}
       {(libraryCategory === 'Me gusta' ||
-        (libraryCategory === 'Todo' && filteredLikes.length > 0)) && (
+        (libraryCategory === 'Todo' && filterNorm.length > 0 && filteredLikes.length > 0)) && (
         <section className="space-y-2.5">
           <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
             Canciones que te gustan ({filteredLikes.length})
           </h2>
           {filteredLikes.length > 0 ? (
-            <VirtualizedTrackList
-              listKey="liked-tracks"
-              items={filteredLikes}
-              rowHeight={66}
-              initialChunk={12}
-              overscan={6}
-              getKey={(item) => item.trackId}
-              renderRow={(item, idx) => (
-                <TrackListRow
-                  key={item.trackId}
-                  track={item.track}
-                  index={idx}
-                  queueContext={likedQueueContext}
-                />
-              )}
-              className="space-y-0.5"
-            />
+            <div className="pm-tracklist-card">
+              <VirtualizedTrackList
+                listKey="liked-tracks"
+                items={filteredLikes}
+                rowHeight={66}
+                initialChunk={12}
+                overscan={6}
+                getKey={(item) => item.trackId}
+                renderRow={(item, idx) => (
+                  <TrackListRow
+                    key={item.trackId}
+                    track={item.track}
+                    index={idx}
+                    queueContext={likedQueueContext}
+                  />
+                )}
+                className="space-y-0.5"
+              />
+            </div>
           ) : (
             <p className="text-xs pm-text-tertiary">
               Pulsa el icono del corazón en cualquier canción para guardarla aquí.
@@ -8859,7 +9139,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
         </section>
       )}
 
-      {/* Interactive Spotify / Tidal Offline Downloads Section */}
+      {/* Interactive Offline Downloads Section */}
       {(libraryCategory === 'Descargas' ||
         (libraryCategory === 'Todo' && offlineEntries.length > 0)) && (
         <section data-testid="library-downloads-section" className="space-y-3">
@@ -8883,7 +9163,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       type="button"
                       aria-label="Reproducir canciones descargadas"
                       onClick={() => void playCollection(playableOfflineTracks, { isPlaylist: true })}
-                      className="pm-btn-primary pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold"
+                      className="pm-accent-pill pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"
                     >
                       <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
                       <span>Reproducir</span>
@@ -8895,7 +9175,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                         const shuffled = [...playableOfflineTracks].sort(() => Math.random() - 0.5);
                         if (shuffled.length > 0) void playCollection(shuffled, { isPlaylist: true });
                       }}
-                      className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 items-center justify-center gap-1.5 px-1 text-xs font-semibold"
+                      className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 items-center justify-center gap-1.5 px-2 text-xs font-semibold"
                     >
                       <Shuffle className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline text-xs font-semibold">Aleatorio</span>
@@ -8930,7 +9210,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
           </div>
 
           {visibleOfflineItems.length > 0 ? (
-            <div className="space-y-1">
+            <div className="pm-tracklist-card space-y-1">
               {libraryCategory === 'Descargas' && visibleOfflineItems.length > 24 ? (
                 <VirtualizedTrackList
                   listKey="offline-downloads"
@@ -8964,16 +9244,16 @@ export const LibraryScreen: React.FC = React.memo(() => {
         </section>
       )}
 
-      {/* Listening History Section */}
+      {/* Listening History Sub-view (or filter matches) */}
       {(libraryCategory === 'Historial' ||
-        (libraryCategory === 'Todo' && playHistory.length > 0)) && (
+        (libraryCategory === 'Todo' && filterNorm.length > 0 && playHistory.length > 0)) && (
         <section className="space-y-2.5">
           <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
             Historial reciente ({playHistory.length})
           </h2>
           {playHistory.length > 0 ? (
-            <div className="space-y-0.5">
-              {playHistory.slice(0, 12).map((h, idx) => (
+            <div className="pm-tracklist-card space-y-0.5">
+              {playHistory.slice(0, 20).map((h, idx) => (
                 <TrackListRow key={h.id} track={h.track} index={idx} />
               ))}
             </div>

@@ -6,7 +6,6 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
-  Compass,
   Disc3,
   Download,
   GripVertical,
@@ -21,6 +20,7 @@ import {
   Mic2,
   MoreHorizontal,
   PanelLeftClose,
+  PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
   Plus,
@@ -136,7 +136,6 @@ import {
 import { TrackMarqueeSelector } from './components/TrackMarqueeSelector.tsx';
 import {
   DetailViewPanel,
-  ExploreScreen,
   HomeScreen,
   LibraryScreen,
   SearchScreen,
@@ -1327,7 +1326,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
 
   const [visitedTabs, setVisitedTabs] = useState<Record<MainNavTab, boolean>>(() => ({
     Inicio: true,
-    Explorar: activeTab === 'Explorar',
+    Explorar: false,
     Buscar: activeTab === 'Buscar',
     Biblioteca: activeTab === 'Biblioteca',
     Social: activeTab === 'Social',
@@ -1782,18 +1781,17 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
 
   const navTabs: Array<{ id: MainNavTab; label: string; icon: React.ReactNode }> = [
     { id: 'Inicio', label: 'Inicio', icon: <Home className="h-[18px] w-[18px]" /> },
-    { id: 'Explorar', label: 'Explorar', icon: <Compass className="h-[18px] w-[18px]" /> },
     { id: 'Buscar', label: 'Buscar', icon: <Search className="h-[18px] w-[18px]" /> },
     { id: 'Biblioteca', label: 'Biblioteca', icon: <Library className="h-[18px] w-[18px]" /> },
     { id: 'Social', label: 'Social', icon: <Users className="h-[18px] w-[18px]" /> },
   ];
-  const mobileNavTabs = navTabs.filter((item) => item.id !== 'Explorar');
+  const mobileNavTabs = navTabs;
 
   useEffect(() => {
-    if (isMobileViewport && activeTab === 'Explorar') {
-      setActiveTab('Buscar');
+    if (activeTab === 'Explorar') {
+      setActiveTab('Inicio');
     }
-  }, [isMobileViewport, activeTab, setActiveTab]);
+  }, [activeTab, setActiveTab]);
 
   const clearDockHover = () => {
     dockHoverLastPctRef.current = null;
@@ -2324,7 +2322,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             }`}
           >
             <div className={`flex w-full min-h-0 flex-1 flex-col overflow-y-auto pm-no-scrollbar ${sidebarCollapsed ? 'gap-2' : 'gap-3'}`}>
-              {/* Top Brand + Collapse/Expand Toggle Header */}
+              {/* Top Collapse/Expand Toggle Header (No redundant logo — logo is in top bar) */}
               <div
                 className={`flex shrink-0 items-center ${
                   sidebarCollapsed ? 'justify-center py-0.5' : 'justify-between px-1.5 pt-0.5'
@@ -2333,7 +2331,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 {sidebarCollapsed ? (
                   <button
                     type="button"
-                    data-testid="sidebar-brand-toggle"
+                    data-testid="sidebar-toggle-btn"
                     title="Expandir barra lateral"
                     aria-label="Expandir barra lateral"
                     onClick={() => {
@@ -2344,28 +2342,18 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         setSidebarCollapsed(false);
                       }
                     }}
-                    className="pm-pressable inline-flex h-9 w-9 items-center justify-center rounded-[12px] transition-transform duration-200 hover:scale-105"
-                    style={{ color: 'var(--pm-liner-heading-accent)' }}
+                    className="pm-icon-btn pm-pressable inline-flex h-9 w-9 items-center justify-center rounded-[12px]"
                   >
-                    <PMusicLogo variant="mark" size={22} />
+                    <PanelLeftOpen className="h-[18px] w-[18px] transition-transform duration-200" />
                   </button>
                 ) : (
                   <>
+                    <span className="px-1 text-[10.5px] font-bold uppercase tracking-[0.14em] pm-text-tertiary">
+                      Menú
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setActiveTab('Inicio')}
-                      aria-label="Ir al inicio"
-                      className="pm-pressable inline-flex items-center gap-2 bg-transparent px-1 py-0.5 text-left"
-                    >
-                      <span style={{ color: 'var(--pm-liner-heading-accent)' }}>
-                        <PMusicLogo variant="mark" size={21} />
-                      </span>
-                      <span className="pm-liner-mix-brand text-[16.5px] tracking-[-0.02em] pm-text-primary">
-                        pMusic
-                      </span>
-                    </button>
-                    <button
-                      type="button"
+                      data-testid="sidebar-toggle-btn"
                       title="Colapsar barra lateral"
                       aria-label="Colapsar barra lateral"
                       onClick={() => {
@@ -2378,7 +2366,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       }}
                       className="pm-icon-btn pm-pressable inline-flex h-7 w-7 shrink-0 items-center justify-center"
                     >
-                      <PanelLeftClose className="h-4 w-4 transition-transform duration-200" />
+                      <PanelLeftClose className="h-[17px] w-[17px] transition-transform duration-200" />
                     </button>
                   </>
                 )}
@@ -3084,11 +3072,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
               <HomeScreen />
             </div>
-            {visitedTabs.Explorar && (
-              <div className={!activeDetailView && activeTab === 'Explorar' ? 'pm-view-transition' : 'hidden'}>
-                <ExploreScreen />
-              </div>
-            )}
             {visitedTabs.Buscar && (
               <div className={!activeDetailView && activeTab === 'Buscar' ? 'pm-view-transition' : 'hidden'}>
                 <SearchScreen />
@@ -3120,15 +3103,15 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         ) : (
           <div
             data-testid="main-content-frame"
-            className="pm-canvas relative h-full min-w-0 flex-1 overflow-hidden rounded-[14px] sm:rounded-[20px]"
+            className="pm-stage-surface relative h-full min-w-0 flex-1 overflow-hidden rounded-[14px] sm:rounded-[20px]"
           >
             <main
               ref={mainScrollRef}
               data-surface="content"
               className={
                 isDesktopChatView
-                  ? 'pm-canvas flex h-full w-full flex-col overflow-hidden px-2.5 sm:px-4 md:px-5 xl:px-7 pt-3 sm:pt-4 pb-3'
-                  : `pm-canvas pm-no-scrollbar h-full w-full overflow-y-auto overflow-x-hidden px-2.5 sm:px-4 md:px-5 xl:px-7 ${
+                  ? 'flex h-full w-full flex-col overflow-hidden bg-transparent px-2.5 sm:px-4 md:px-5 xl:px-7 pt-3 sm:pt-4 pb-3'
+                  : `pm-no-scrollbar h-full w-full overflow-y-auto overflow-x-hidden bg-transparent px-2.5 sm:px-4 md:px-5 xl:px-7 ${
                       isFullBleedHeroView ? 'pt-0' : 'pt-3 sm:pt-5'
                     } ${playerBarStyle === 'floating-island' ? 'pb-24 sm:pb-28' : 'pb-6 sm:pb-8'}`
               }
@@ -3136,11 +3119,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
                 <HomeScreen />
               </div>
-              {visitedTabs.Explorar && (
-                <div className={!activeDetailView && activeTab === 'Explorar' ? 'pm-view-transition' : 'hidden'}>
-                  <ExploreScreen />
-                </div>
-              )}
               {visitedTabs.Buscar && (
                 <div className={!activeDetailView && activeTab === 'Buscar' ? 'pm-view-transition' : 'hidden'}>
                   <SearchScreen />

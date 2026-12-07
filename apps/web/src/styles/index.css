@@ -62,6 +62,7 @@
   --pm-font-recap-display: "Fredoka Variable", "Fredoka", "Baloo 2 Variable", var(--pm-font-display);
 
   --pm-bg-canvas: #000000;
+  --pm-bg-stage: #111115;
   --pm-bg-surface: #111116;
   --pm-bg-elevated: #17171E;
   --pm-bg-input: #13131A;
@@ -112,6 +113,7 @@
   color-scheme: light;
   --pm-font-display: "Instrument Serif", Georgia, serif;
   --pm-bg-canvas: #F5F2EB;
+  --pm-bg-stage: #FFFFFF;
   --pm-bg-surface: #FFFFFF;
   --pm-bg-elevated: #ECE7DC;
   --pm-bg-input: #FFFFFF;
@@ -151,6 +153,7 @@
   color-scheme: dark;
   --pm-font-display: "Instrument Serif", Georgia, serif;
   --pm-bg-canvas: #120C08;
+  --pm-bg-stage: #1A120D;
   --pm-bg-surface: #1D140E;
   --pm-bg-elevated: #271C14;
   --pm-bg-input: #221710;
@@ -183,6 +186,7 @@
 [data-theme="cyber-indigo"] {
   color-scheme: dark;
   --pm-bg-canvas: #070919;
+  --pm-bg-stage: #0D1024;
   --pm-bg-surface: #0F1430;
   --pm-bg-elevated: #161D42;
   --pm-bg-input: #111738;
@@ -214,6 +218,7 @@
 [data-theme="emerald-forest"] {
   color-scheme: dark;
   --pm-bg-canvas: #05100B;
+  --pm-bg-stage: #0A1811;
   --pm-bg-surface: #0B1B14;
   --pm-bg-elevated: #11261C;
   --pm-bg-input: #0E2118;
@@ -245,6 +250,7 @@
 [data-theme="crimson-rose"] {
   color-scheme: dark;
   --pm-bg-canvas: #13070B;
+  --pm-bg-stage: #1B0C11;
   --pm-bg-surface: #200D13;
   --pm-bg-elevated: #2A121A;
   --pm-bg-input: #250F16;
@@ -560,11 +566,11 @@ html[data-theme="nordic-light"] .pm-sidebar-shell[data-collapsed="true"] .pm-sid
 }
 
 .pm-sidebar-liner[data-collapsed="false"] {
-  background:
-    radial-gradient(125% 65% at 12% 0%, color-mix(in srgb, var(--pm-ambient-1) 16%, transparent) 0%, transparent 72%),
-    var(--pm-glass-regular-bg);
-  border: 1px solid var(--pm-glass-border);
-  box-shadow: var(--pm-glass-shadow);
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
 
 .pm-sidebar-squircle-tile {
@@ -743,6 +749,39 @@ html[data-theme="nordic-light"] .pm-home-thematic-aurora {
 .pm-liner-heading-accent {
   font-weight: 800;
   color: var(--pm-liner-heading-accent);
+}
+
+/* Elevated Desktop Main Stage & Tracklist Card Containers (Liner × pMusic) */
+.pm-stage-surface {
+  background-color: var(--pm-bg-stage);
+  border: 1px solid color-mix(in srgb, var(--pm-border-subtle) 85%, transparent);
+  transition: background-color 280ms var(--ease-out), border-color 240ms var(--ease-out);
+}
+
+.pm-tracklist-card {
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--pm-bg-elevated) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--pm-border-subtle) 80%, transparent);
+  padding: 8px;
+}
+
+html[data-theme="nordic-light"] .pm-tracklist-card {
+  background: rgba(17, 17, 22, 0.035);
+}
+
+.pm-accent-pill {
+  background: var(--pm-liner-heading-accent);
+  color: #0B0B0E;
+  font-weight: 700;
+  transition: transform 150ms var(--ease-out), filter 150ms var(--ease-out), background-color 240ms var(--ease-out);
+}
+
+.pm-accent-pill:hover {
+  filter: brightness(1.06);
+}
+
+html[data-theme="nordic-light"] .pm-accent-pill {
+  color: #FFFFFF;
 }
 
 .pm-liner-halftone-img {
