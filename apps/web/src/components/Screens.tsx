@@ -14,7 +14,6 @@ import {
   Copy,
   Disc3,
   Download,
-  GripVertical,
   Headphones,
   Heart,
   LayoutGrid,
@@ -360,26 +359,6 @@ function formatMixArtistsSubtitle(tracks: readonly Track[], fallback?: string): 
   return names.length > 0 ? names.join(', ') : fallback ?? 'pMusic Mixes';
 }
 
-const PlayingEqBars: React.FC = () => (
-  <span
-    aria-hidden="true"
-    className="inline-flex h-3.5 w-3.5 items-end justify-center gap-[2px]"
-  >
-    <span
-      className="pm-eq-bar-1 h-full w-[2.5px] rounded-full"
-      style={{ backgroundColor: 'var(--pm-accent-primary)' }}
-    />
-    <span
-      className="pm-eq-bar-2 h-full w-[2.5px] rounded-full"
-      style={{ backgroundColor: 'var(--pm-accent-primary)' }}
-    />
-    <span
-      className="pm-eq-bar-3 h-full w-[2.5px] rounded-full"
-      style={{ backgroundColor: 'var(--pm-accent-primary)' }}
-    />
-  </span>
-);
-
 const HeroIconAction: React.FC<{
   label: string;
   tooltip?: string;
@@ -648,9 +627,9 @@ export const TrackListRow: React.FC<{
           suppressTouchClickRef.current = false;
         }
       }}
-      className={`group flex h-16 select-none items-center justify-between gap-3 overflow-hidden rounded-[10px] px-2.5 transition-colors ${
+      className={`group flex h-16 cursor-grab active:cursor-grabbing select-none items-center justify-between gap-3 overflow-hidden rounded-[10px] px-2.5 transition-colors ${
         isSelected
-          ? 'bg-white/[0.14] hover:bg-white/[0.21] ring-1 ring-inset ring-white/25'
+          ? 'bg-white/[0.14] hover:bg-white/[0.20]'
           : isCurrent
             ? 'pm-hover pm-active-row'
             : 'pm-hover'
@@ -677,25 +656,6 @@ export const TrackListRow: React.FC<{
           handleRowPlay();
         }}
       >
-        <span
-          aria-hidden="true"
-          className="hidden cursor-grab pm-text-tertiary opacity-0 transition-opacity group-hover:opacity-100 active:cursor-grabbing md:inline-flex"
-        >
-          <GripVertical className="h-3.5 w-3.5" />
-        </span>
-
-        {typeof index === 'number' && (
-          <span className="tabular-nums hidden w-5 shrink-0 text-center text-xs font-medium pm-text-tertiary sm:inline-flex sm:items-center sm:justify-center">
-            {isCurrent && isPlaying ? (
-              <PlayingEqBars />
-            ) : isCurrent ? (
-              '▶'
-            ) : (
-              index + 1
-            )}
-          </span>
-        )}
-
         <button
           type="button"
           aria-label={`Reproducir ${track.title}`}
@@ -8237,7 +8197,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
         className="pm-pressable group relative cursor-pointer"
       >
         <div
-          className="relative aspect-square w-full overflow-hidden rounded-[16px] ring-1 ring-white/[0.09] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]"
+          className="relative aspect-square w-full overflow-hidden rounded-[16px] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]"
           style={{ background: fallbackGradient }}
         >
           {coverUrl && (
@@ -8249,10 +8209,8 @@ export const LibraryScreen: React.FC = React.memo(() => {
             />
           )}
           <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/15" />
-          <div className="relative z-10 flex h-full w-full items-center justify-center text-white/95 drop-shadow-[0_4px_16px_rgba(0,0,0,0.55)]">
-            <div className="flex h-14 w-14 items-center justify-center rounded-[18px] bg-white/[0.12] backdrop-blur-md ring-1 ring-white/20">
-              {icon}
-            </div>
+          <div className="relative z-10 flex h-full w-full items-center justify-center text-white/95 drop-shadow-[0_6px_22px_rgba(0,0,0,0.5)]">
+            {icon}
           </div>
           {onPlay && (
             <button
@@ -8278,6 +8236,276 @@ export const LibraryScreen: React.FC = React.memo(() => {
     );
   };
 
+  if (isSubView) {
+    const filteredHistory = playHistory.filter(
+      (h) =>
+        !filterNorm ||
+        h.track.title.toLowerCase().includes(filterNorm) ||
+        h.track.artists.some((a) => a.name.toLowerCase().includes(filterNorm))
+    );
+    const historyQueue = filteredHistory.map((h) => h.track);
+    const isLikes = libraryCategory === 'Me gusta';
+    const isOffline = libraryCategory === 'Descargas';
+    const smartTitle = isLikes
+      ? 'Canciones que te gustan'
+      : isOffline
+        ? 'En este dispositivo'
+        : 'Escuchadas recientemente';
+    const smartBadge = isOffline ? 'PLAYLIST OFFLINE' : 'PLAYLIST · TU BIBLIOTECA';
+    const smartCover = isLikes
+      ? likedHeroCover
+      : isOffline
+        ? offlineHeroCover
+        : recentHeroCover;
+    const smartGradient = isLikes
+      ? 'linear-gradient(135deg, #4f1d6b 0%, #831843 52%, #1f122b 100%)'
+      : isOffline
+        ? 'linear-gradient(135deg, #065f46 0%, #0f766e 50%, #062822 100%)'
+        : 'linear-gradient(135deg, #7c2d12 0%, #9a3412 48%, #1c1917 100%)';
+    const smartTint = isLikes
+      ? '158, 36, 98'
+      : isOffline
+        ? '16, 135, 108'
+        : '175, 78, 32';
+    const smartIcon = isLikes ? (
+      <Heart className="h-14 w-14 fill-current sm:h-16 sm:w-16" />
+    ) : isOffline ? (
+      <Download className="h-14 w-14 sm:h-16 sm:w-16" />
+    ) : (
+      <Clock className="h-14 w-14 sm:h-16 sm:w-16" />
+    );
+    const activeSmartTracks: Track[] = isLikes
+      ? likedQueueContext
+      : isOffline
+        ? playableOfflineTracks
+        : historyQueue;
+    const totalDur = formatPlaylistDuration(
+      activeSmartTracks.reduce((acc, t) => acc + (t.durationSec || 0), 0)
+    );
+    const countLabel = isOffline
+      ? `${visibleOfflineItems.length} ${visibleOfflineItems.length === 1 ? 'descargada' : 'descargadas'}${
+          totalOfflineSizeLabel ? ` · ${totalOfflineSizeLabel}` : ''
+        }`
+      : `${activeSmartTracks.length} ${activeSmartTracks.length === 1 ? 'pista' : 'pistas'}${
+          totalDur ? ` · ${totalDur}` : ''
+        }`;
+
+    return (
+      <div
+        data-testid="library-smart-playlist-view"
+        className="pm-page-enter space-y-6 pb-8"
+      >
+        <section
+          data-surface="content"
+          className="relative -mx-2.5 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[320px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
+        >
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0"
+            style={{
+              backgroundImage: `radial-gradient(108% 92% at 16% 10%, rgba(${smartTint}, 0.85) 0%, rgba(${smartTint}, 0.36) 52%, transparent 88%), radial-gradient(82% 76% at 88% 14%, rgba(${smartTint}, 0.44) 0%, transparent 72%), linear-gradient(180deg, rgba(${smartTint}, 0.62) 0%, color-mix(in srgb, var(--pm-bg-stage) 52%, transparent) 62%, var(--pm-bg-stage) 100%)`,
+            }}
+          />
+
+          <div className="relative z-10 space-y-4">
+            <button
+              type="button"
+              onClick={() => setLibraryCategory('Todo')}
+              className="pm-compact-btn pm-pressable inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold pm-text-secondary hover:bg-white/[0.1] hover:text-white"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>Biblioteca</span>
+            </button>
+
+            <div className="flex flex-col gap-5 md:flex-row md:items-end md:justify-between">
+              <div className="flex min-w-0 flex-1 flex-row items-center gap-3.5 sm:items-end sm:gap-6">
+                <div
+                  className="relative flex h-[104px] w-[104px] shrink-0 items-center justify-center overflow-hidden rounded-[16px] shadow-[0_22px_50px_rgba(0,0,0,0.62)] sm:h-40 sm:w-40"
+                  style={{ background: smartGradient }}
+                >
+                  {smartCover && (
+                    <img
+                      src={optimizeArtworkUrl(smartCover, 'card')}
+                      alt=""
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-[16px] brightness-[0.6] saturate-150"
+                    />
+                  )}
+                  <span className="relative z-10 text-white/95 drop-shadow-[0_6px_20px_rgba(0,0,0,0.5)]">
+                    {smartIcon}
+                  </span>
+                </div>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="text-[10.5px] font-bold uppercase tracking-[0.18em] pm-text-tertiary">
+                    {smartBadge}
+                  </div>
+                  <h1 className="truncate text-[24px] font-black leading-[1.08] tracking-tight pm-text-primary sm:text-[34px] md:text-[40px]">
+                    {smartTitle}
+                  </h1>
+                  <p className="tabular-nums text-xs pm-text-secondary sm:text-[13px]">
+                    {countLabel}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            {activeSmartTracks.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void playCollection(activeSmartTracks, { isPlaylist: true })}
+                  className="pm-accent-pill pm-compact-btn pm-pressable inline-flex h-10 items-center gap-2 rounded-full px-5 text-xs"
+                >
+                  <Play className="h-4 w-4 translate-x-[1px] fill-current" />
+                  <span>Reproducir</span>
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reproducir en aleatorio"
+                  onClick={() => {
+                    const shuffled = [...activeSmartTracks].sort(() => Math.random() - 0.5);
+                    if (shuffled.length > 0) void playCollection(shuffled, { isPlaylist: true });
+                  }}
+                  className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-10 items-center gap-1.5 px-3 text-xs font-semibold"
+                >
+                  <Shuffle className="h-4 w-4" />
+                  <span>Aleatorio</span>
+                </button>
+              </>
+            )}
+            {isOffline && visibleOfflineItems.length > 0 && (
+              <button
+                type="button"
+                data-testid="clear-all-offline-btn"
+                onClick={() => {
+                  if (!confirmClearAllOffline) {
+                    setConfirmClearAllOffline(true);
+                    setTimeout(() => setConfirmClearAllOffline(false), 3500);
+                    return;
+                  }
+                  setConfirmClearAllOffline(false);
+                  void clearAllOfflineTracks();
+                }}
+                className={`pm-compact-btn pm-pressable inline-flex h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition-colors ${
+                  confirmClearAllOffline
+                    ? 'bg-rose-500 text-white'
+                    : 'bg-rose-500/15 text-rose-300 hover:bg-rose-500/25'
+                }`}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{confirmClearAllOffline ? '¿Confirmar borrar todas?' : 'Borrar todas'}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="pm-input flex h-9 w-full items-center gap-2 rounded-full px-3.5 sm:w-56">
+            <Search className="h-3.5 w-3.5 shrink-0 pm-text-tertiary" />
+            <input
+              type="search"
+              aria-label="Buscar en la playlist"
+              placeholder="Buscar en la playlist..."
+              value={libraryFilterQuery}
+              onChange={(e) => setLibraryFilterQuery(e.target.value)}
+              className="pm-text-btn w-full bg-transparent text-xs pm-text-primary placeholder:pm-text-tertiary focus:outline-none"
+            />
+            {libraryFilterQuery && (
+              <button
+                type="button"
+                aria-label="Limpiar filtro"
+                onClick={() => setLibraryFilterQuery('')}
+                className="pm-compact-btn flex h-5 w-5 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)]"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div
+          data-testid={isOffline ? 'library-downloads-section' : undefined}
+          className="space-y-2"
+        >
+          <div data-testid="detail-tracklist-card" className="pm-tracklist-card">
+            {isLikes ? (
+              filteredLikes.length > 0 ? (
+                <VirtualizedTrackList
+                  listKey="liked-tracks"
+                  items={filteredLikes}
+                  rowHeight={66}
+                  initialChunk={16}
+                  overscan={6}
+                  getKey={(item) => item.trackId}
+                  renderRow={(item, idx) => (
+                    <TrackListRow
+                      key={item.trackId}
+                      track={item.track}
+                      index={idx}
+                      queueContext={likedQueueContext}
+                    />
+                  )}
+                  className="space-y-0.5"
+                />
+              ) : (
+                <p className="p-6 text-center text-xs pm-text-tertiary">
+                  Pulsa el icono del corazón en cualquier canción para guardarla aquí.
+                </p>
+              )
+            ) : isOffline ? (
+              visibleOfflineItems.length > 0 ? (
+                visibleOfflineItems.length > 24 ? (
+                  <VirtualizedTrackList
+                    listKey="offline-downloads"
+                    items={visibleOfflineItems}
+                    rowHeight={68}
+                    initialChunk={16}
+                    overscan={6}
+                    getKey={(item) => item.entry.trackId}
+                    className="space-y-0.5"
+                    renderRow={(item) => renderOfflineRow(item)}
+                  />
+                ) : (
+                  <div className="space-y-0.5">
+                    {visibleOfflineItems.map((item) => renderOfflineRow(item))}
+                  </div>
+                )
+              ) : (
+                <p className="p-6 text-center text-xs pm-text-tertiary">
+                  Descarga canciones con el icono de flecha para escucharlas sin conexión.
+                </p>
+              )
+            ) : filteredHistory.length > 0 ? (
+              <VirtualizedTrackList
+                listKey="recent-history"
+                items={filteredHistory}
+                rowHeight={66}
+                initialChunk={16}
+                overscan={6}
+                getKey={(item) => item.id}
+                renderRow={(item, idx) => (
+                  <TrackListRow
+                    key={item.id}
+                    track={item.track}
+                    index={idx}
+                    queueContext={historyQueue}
+                  />
+                )}
+                className="space-y-0.5"
+              />
+            ) : (
+              <p className="p-6 text-center text-xs pm-text-tertiary">
+                Tu historial alimenta automáticamente las recomendaciones.
+              </p>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="pm-page-enter relative isolate space-y-5 sm:space-y-6">
       <div
@@ -8291,34 +8519,8 @@ export const LibraryScreen: React.FC = React.memo(() => {
       {/* Liner × pMusic Editorial Library Header */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="min-w-0">
-          {isSubView ? (
-            <button
-              type="button"
-              onClick={() => setLibraryCategory('Todo')}
-              className="pm-compact-btn pm-pressable mb-1.5 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold pm-text-secondary hover:bg-white/[0.08] hover:text-[var(--pm-text-primary)]"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-              <span>Volver a biblioteca</span>
-            </button>
-          ) : null}
           <h1 className="pm-liner-heading truncate text-[26px] sm:text-[32px]">
-            {libraryCategory === 'Me gusta' ? (
-              <>
-                Canciones que <span className="pm-liner-heading-accent">te gustan</span>
-              </>
-            ) : libraryCategory === 'Descargas' ? (
-              <>
-                En este <span className="pm-liner-heading-accent">dispositivo</span>
-              </>
-            ) : libraryCategory === 'Historial' ? (
-              <>
-                Escuchadas <span className="pm-liner-heading-accent">recientemente</span>
-              </>
-            ) : (
-              <>
-                Tu <span className="pm-liner-heading-accent">biblioteca</span>
-              </>
-            )}
+            Tu <span className="pm-liner-heading-accent">biblioteca</span>
           </h1>
           <p className="hidden text-[13px] pm-text-tertiary sm:block">
             Listas, álbumes, descargas y colección sincronizada en tiempo real
@@ -8493,7 +8695,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     subtitle: `${likedTracks.length} ${likedTracks.length === 1 ? 'pista' : 'pistas'}`,
                     coverUrl: likedHeroCover,
                     fallbackGradient: 'linear-gradient(135deg, #4f1d6b 0%, #831843 52%, #1f122b 100%)',
-                    icon: <Heart className="h-7 w-7 fill-current" />,
+                    icon: <Heart className="h-14 w-14 fill-current sm:h-16 sm:w-16" />,
                     onOpen: () => setLibraryCategory('Me gusta'),
                     onPlay:
                       likedTracks.length > 0
@@ -8507,7 +8709,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     subtitle: `${playHistory.length} ${playHistory.length === 1 ? 'pista' : 'pistas'}`,
                     coverUrl: recentHeroCover,
                     fallbackGradient: 'linear-gradient(135deg, #7c2d12 0%, #9a3412 48%, #1c1917 100%)',
-                    icon: <Clock className="h-7 w-7" />,
+                    icon: <Clock className="h-14 w-14 sm:h-16 sm:w-16" />,
                     onOpen: () => setLibraryCategory('Historial'),
                     onPlay:
                       playHistory.length > 0
@@ -8521,7 +8723,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     subtitle: `${offlineEntries.length} ${offlineEntries.length === 1 ? 'descargada' : 'descargadas'}`,
                     coverUrl: offlineHeroCover,
                     fallbackGradient: 'linear-gradient(135deg, #065f46 0%, #0f766e 50%, #062822 100%)',
-                    icon: <Download className="h-7 w-7" />,
+                    icon: <Download className="h-14 w-14 sm:h-16 sm:w-16" />,
                     onOpen: () => setLibraryCategory('Descargas'),
                     onPlay:
                       playableOfflineTracks.length > 0
@@ -8550,7 +8752,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       }}
                       className="pm-pressable group relative cursor-pointer"
                     >
-                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] ring-1 ring-white/[0.08] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
                         <PlaylistCoverArt
                           coverInfo={coverInfo}
                           title={sp.name}
@@ -8700,10 +8902,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       }}
                       onClick={() => openLocalPlaylistDetail(pl.id)}
                       className={`pm-pressable group relative cursor-pointer ${
-                        isDropTarget ? 'rounded-[16px] ring-1 ring-inset ring-white/35 bg-white/[0.06]' : ''
+                        isDropTarget ? 'rounded-[16px] bg-white/[0.08]' : ''
                       }`}
                     >
-                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] ring-1 ring-white/[0.08] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
                         <PlaylistCoverArt
                           coverInfo={coverInfo}
                           title={pl.name}
@@ -8780,7 +8982,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     onClick={() => openLocalPlaylistDetail(pl.id)}
                     className={`pm-hover sm:pm-surface-card relative flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5 ${
                       isDropTarget
-                        ? 'bg-white/[0.09] ring-1 ring-inset ring-white/35'
+                        ? 'bg-white/[0.11]'
                         : ''
                     }`}
                   >
@@ -8906,7 +9108,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     }
                     className="pm-pressable group cursor-pointer"
                   >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-[16px] bg-white/[0.04] ring-1 ring-white/[0.08] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-[16px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
                       <TrackArtwork
                         src={al.thumbnailUrl}
                         alt={al.title}
@@ -9104,164 +9306,55 @@ export const LibraryScreen: React.FC = React.memo(() => {
         </section>
       )}
 
-      {/* Liked Tracks Sub-view (or filter matches) */}
-      {(libraryCategory === 'Me gusta' ||
-        (libraryCategory === 'Todo' && filterNorm.length > 0 && filteredLikes.length > 0)) && (
+      {/* Filter matches for Likes, Offline Downloads & History in Todo (no default inline downloads section) */}
+      {libraryCategory === 'Todo' && filterNorm.length > 0 && filteredLikes.length > 0 && (
         <section className="space-y-2.5">
           <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
             Canciones que te gustan ({filteredLikes.length})
           </h2>
-          {filteredLikes.length > 0 ? (
-            <div className="pm-tracklist-card">
-              <VirtualizedTrackList
-                listKey="liked-tracks"
-                items={filteredLikes}
-                rowHeight={66}
-                initialChunk={12}
-                overscan={6}
-                getKey={(item) => item.trackId}
-                renderRow={(item, idx) => (
-                  <TrackListRow
-                    key={item.trackId}
-                    track={item.track}
-                    index={idx}
-                    queueContext={likedQueueContext}
-                  />
-                )}
-                className="space-y-0.5"
-              />
-            </div>
-          ) : (
-            <p className="text-xs pm-text-tertiary">
-              Pulsa el icono del corazón en cualquier canción para guardarla aquí.
-            </p>
-          )}
-        </section>
-      )}
-
-      {/* Interactive Offline Downloads Section */}
-      {(libraryCategory === 'Descargas' ||
-        (libraryCategory === 'Todo' && offlineEntries.length > 0)) && (
-        <section data-testid="library-downloads-section" className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
-                En este dispositivo · Offline ({resolvedOfflineItems.length})
-              </h2>
-              {totalOfflineSizeLabel && (
-                <p className="tabular-nums text-[11.5px] text-emerald-400">
-                  Listas para sonar sin conexión · {totalOfflineSizeLabel}
-                </p>
-              )}
-            </div>
-
-            {(playableOfflineTracks.length > 0 || resolvedOfflineItems.length > 0) && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {playableOfflineTracks.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      aria-label="Reproducir canciones descargadas"
-                      onClick={() => void playCollection(playableOfflineTracks, { isPlaylist: true })}
-                      className="pm-accent-pill pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3.5 text-xs"
-                    >
-                      <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
-                      <span>Reproducir</span>
-                    </button>
-                    <button
-                      type="button"
-                      aria-label="Reproducir descargas en aleatorio"
-                      onClick={() => {
-                        const shuffled = [...playableOfflineTracks].sort(() => Math.random() - 0.5);
-                        if (shuffled.length > 0) void playCollection(shuffled, { isPlaylist: true });
-                      }}
-                      className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 items-center justify-center gap-1.5 px-2 text-xs font-semibold"
-                    >
-                      <Shuffle className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline text-xs font-semibold">Aleatorio</span>
-                    </button>
-                  </>
-                )}
-                {resolvedOfflineItems.length > 0 && (
-                  <button
-                    type="button"
-                    data-testid="clear-all-offline-btn"
-                    onClick={() => {
-                      if (!confirmClearAllOffline) {
-                        setConfirmClearAllOffline(true);
-                        setTimeout(() => setConfirmClearAllOffline(false), 3500);
-                        return;
-                      }
-                      setConfirmClearAllOffline(false);
-                      void clearAllOfflineTracks();
-                    }}
-                    className={`pm-compact-btn pm-pressable inline-flex h-8 items-center gap-1.5 rounded-full px-3 text-xs font-bold transition-colors ${
-                      confirmClearAllOffline
-                        ? 'bg-rose-500 text-white'
-                        : 'border border-rose-500/35 bg-rose-500/12 text-rose-300 hover:bg-rose-500/20'
-                    }`}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>{confirmClearAllOffline ? '¿Confirmar borrar todas?' : 'Borrar todas'}</span>
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-
-          {visibleOfflineItems.length > 0 ? (
-            <div className="pm-tracklist-card space-y-1">
-              {libraryCategory === 'Descargas' && visibleOfflineItems.length > 24 ? (
-                <VirtualizedTrackList
-                  listKey="offline-downloads"
-                  items={visibleOfflineItems}
-                  rowHeight={68}
-                  initialChunk={16}
-                  overscan={6}
-                  getKey={(item) => item.entry.trackId}
-                  className="space-y-1"
-                  renderRow={(item) => renderOfflineRow(item)}
+          <div className="pm-tracklist-card">
+            <VirtualizedTrackList
+              listKey="liked-tracks"
+              items={filteredLikes}
+              rowHeight={66}
+              initialChunk={12}
+              overscan={6}
+              getKey={(item) => item.trackId}
+              renderRow={(item, idx) => (
+                <TrackListRow
+                  key={item.trackId}
+                  track={item.track}
+                  index={idx}
+                  queueContext={likedQueueContext}
                 />
-              ) : (
-                visibleOfflineItems.map((item) => renderOfflineRow(item))
               )}
-
-              {libraryCategory === 'Todo' && resolvedOfflineItems.length > 6 && (
-                <button
-                  type="button"
-                  onClick={() => setLibraryCategory('Descargas')}
-                  className="pm-btn-secondary pm-compact-btn pm-pressable h-9 w-full rounded-full text-xs font-bold"
-                >
-                  Ver todas las descargas ({resolvedOfflineItems.length})
-                </button>
-              )}
-            </div>
-          ) : (
-            <p className="text-xs pm-text-tertiary">
-              Descarga canciones con el icono de flecha para escucharlas sin conexión.
-            </p>
-          )}
+              className="space-y-0.5"
+            />
+          </div>
         </section>
       )}
 
-      {/* Listening History Sub-view (or filter matches) */}
-      {(libraryCategory === 'Historial' ||
-        (libraryCategory === 'Todo' && filterNorm.length > 0 && playHistory.length > 0)) && (
+      {libraryCategory === 'Todo' && filterNorm.length > 0 && resolvedOfflineItems.length > 0 && (
+        <section data-testid="library-downloads-section" className="space-y-2.5">
+          <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
+            En este dispositivo ({resolvedOfflineItems.length})
+          </h2>
+          <div className="pm-tracklist-card space-y-0.5">
+            {resolvedOfflineItems.map((item) => renderOfflineRow(item))}
+          </div>
+        </section>
+      )}
+
+      {libraryCategory === 'Todo' && filterNorm.length > 0 && playHistory.length > 0 && (
         <section className="space-y-2.5">
           <h2 className="text-[17px] font-bold pm-text-primary sm:text-[18px]">
             Historial reciente ({playHistory.length})
           </h2>
-          {playHistory.length > 0 ? (
-            <div className="pm-tracklist-card space-y-0.5">
-              {playHistory.slice(0, 20).map((h, idx) => (
-                <TrackListRow key={h.id} track={h.track} index={idx} />
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs pm-text-tertiary">
-              Tu historial alimenta automáticamente las recomendaciones.
-            </p>
-          )}
+          <div className="pm-tracklist-card space-y-0.5">
+            {playHistory.slice(0, 20).map((h, idx) => (
+              <TrackListRow key={h.id} track={h.track} index={idx} />
+            ))}
+          </div>
         </section>
       )}
     </div>

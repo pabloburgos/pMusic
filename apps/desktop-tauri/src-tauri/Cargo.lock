@@ -2583,7 +2583,7 @@ dependencies = [
 
 [[package]]
 name = "pmusic-desktop-tauri"
-version = "0.36.12"
+version = "0.36.13"
 dependencies = [
  "serde",
  "serde_json",

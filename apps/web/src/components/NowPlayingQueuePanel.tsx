@@ -2,7 +2,6 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import {
   Check,
   Copy,
-  GripVertical,
   Loader2,
   MoreHorizontal,
   Plus,
@@ -109,7 +108,12 @@ interface QueueTrackRowProps {
   onDragOverIdx: (e: React.DragEvent<HTMLDivElement>, realIdx: number) => void;
   onDragLeaveIdx: (realIdx: number) => void;
   onDropIdx: (e: React.DragEvent<HTMLDivElement>, realIdx: number, rowKey: string) => void;
-  onPointerDragHandleDown?: (e: React.PointerEvent<HTMLSpanElement>, realIdx: number, rowKey: string) => void;
+  onPointerDragHandleDown?: (
+    e: React.PointerEvent<HTMLElement>,
+    realIdx: number,
+    rowKey: string,
+    onDragActivated?: () => void
+  ) => void;
 }
 
 const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
@@ -137,45 +141,52 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
     onDragLeaveIdx,
     onDropIdx,
     onPointerDragHandleDown,
-  }) => (
-    <div
-      data-queue-row-key={rowKey}
-      data-queue-real-idx={realIdx}
-      role="listitem"
-      style={{
-        ...ROW_PERF_STYLE,
-        ...(isPointerDragging
-          ? {
-              transform: `translate3d(0, ${pointerDeltaY.toFixed(1)}px, 0) scale(1.02)`,
-              zIndex: 40,
-              boxShadow: '0 14px 32px rgba(0, 0, 0, 0.55)',
-              backgroundColor: 'rgba(255, 255, 255, 0.16)',
-            }
-          : {}),
-      }}
-      onDragOver={(e) => onDragOverIdx(e, realIdx)}
-      onDragLeave={() => onDragLeaveIdx(realIdx)}
-      onDrop={(e) => onDropIdx(e, realIdx, rowKey)}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        onOpenMenu(track, e.clientX, e.clientY);
-      }}
-      className={`group flex h-15 items-center justify-between gap-2.5 overflow-hidden rounded-[12px] px-2.5 transition-colors duration-75 hover:bg-white/[0.09] ${
-        isMoved && !isPointerDragging ? 'pm-queue-leap-over' : isDisplaced ? 'pm-queue-duck-under' : ''
-      } ${isDragOver && !isPointerDragging ? 'border-t-2 border-white bg-white/[0.18]' : ''}`}
-    >
-      <div className="flex min-w-0 flex-1 items-center gap-2.5">
-        <span
-          role="button"
-          tabIndex={0}
-          aria-label={`Arrastrar ${track.title} en la cola`}
-          onPointerDown={(e) => onPointerDragHandleDown?.(e, realIdx, rowKey)}
-          className="inline-flex touch-none select-none cursor-grab items-center justify-center rounded-md px-1.5 py-2.5 -ml-1 text-[#D4D4E0]/80 opacity-80 transition-opacity duration-75 hover:text-white active:cursor-grabbing sm:opacity-65 sm:group-hover:opacity-100"
-        >
-          <GripVertical className="h-4 w-4" />
-        </span>
+  }) => {
+    const suppressRowClickRef = useRef(false);
 
-        <button
+    return (
+      <div
+        data-queue-row-key={rowKey}
+        data-queue-real-idx={realIdx}
+        role="listitem"
+        style={{
+          ...ROW_PERF_STYLE,
+          ...(isPointerDragging
+            ? {
+                transform: `translate3d(0, ${pointerDeltaY.toFixed(1)}px, 0) scale(1.02)`,
+                zIndex: 40,
+                boxShadow: '0 14px 32px rgba(0, 0, 0, 0.55)',
+                backgroundColor: 'rgba(255, 255, 255, 0.16)',
+              }
+            : {}),
+        }}
+        onPointerDown={(e) => {
+          const el = e.target as HTMLElement | null;
+          if (el?.closest('.pm-queue-row-actions')) return;
+          onPointerDragHandleDown?.(e, realIdx, rowKey, () => {
+            suppressRowClickRef.current = true;
+          });
+        }}
+        onClickCapture={(e) => {
+          if (suppressRowClickRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            suppressRowClickRef.current = false;
+          }
+        }}
+        onDragOver={(e) => onDragOverIdx(e, realIdx)}
+        onDragLeave={() => onDragLeaveIdx(realIdx)}
+        onDrop={(e) => onDropIdx(e, realIdx, rowKey)}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          onOpenMenu(track, e.clientX, e.clientY);
+        }}
+        className={`group flex h-15 cursor-grab active:cursor-grabbing items-center justify-between gap-2.5 overflow-hidden rounded-[12px] px-2.5 transition-colors duration-75 hover:bg-white/[0.09] ${
+          isMoved && !isPointerDragging ? 'pm-queue-leap-over' : isDisplaced ? 'pm-queue-duck-under' : ''
+        } ${isDragOver && !isPointerDragging ? 'border-t-2 border-white bg-white/[0.18]' : ''}`}
+      >
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <button
           type="button"
           aria-label={`Reproducir ${track.title}`}
           onClick={() => onPlayAt(realIdx)}
@@ -223,7 +234,7 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="pm-queue-row-actions flex shrink-0 items-center gap-1">
         {_djEnabled && (
           <span className="tabular-nums hidden rounded-full bg-white/[0.10] px-2 py-0.5 text-[11px] font-semibold text-[#E9D5FF] sm:inline">
             {_bpm} BPM
@@ -282,7 +293,8 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
         </button>
       </div>
     </div>
-  )
+    );
+  }
 );
 
 interface RecommendedQueueRowProps {
@@ -347,7 +359,7 @@ const RecommendedQueueRow: React.FC<RecommendedQueueRowProps> = React.memo(
         </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
+      <div className="pm-queue-row-actions flex shrink-0 items-center gap-1">
         <span className="tabular-nums hidden px-1.5 text-xs font-medium text-[#D4D4E0] sm:inline">
           {formatDurationSec(rec.durationSec)}
         </span>
@@ -681,26 +693,45 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   };
 
   const handlePointerDragHandleDown = (
-    e: React.PointerEvent<HTMLSpanElement>,
+    e: React.PointerEvent<HTMLElement>,
     realIdx: number,
-    rowKey: string
+    rowKey: string,
+    onDragActivated?: () => void
   ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    e.preventDefault();
-    e.stopPropagation();
 
-    const startY = e.clientY;
-    pointerDragSessionRef.current = {
-      currentIdx: realIdx,
-      rowKey,
-      startY,
-      lastSwapAt: 0,
+    let startY = e.clientY;
+    let activated = false;
+    let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      holdTimer = null;
+      beginDrag(startY);
+    }, 180);
+
+    const beginDrag = (curY: number) => {
+      if (activated) return;
+      activated = true;
+      onDragActivated?.();
+      startY = curY;
+      pointerDragSessionRef.current = {
+        currentIdx: realIdx,
+        rowKey,
+        startY,
+        lastSwapAt: 0,
+      };
+      setPointerDragKey(rowKey);
+      setPointerDragDeltaY(0);
+      document.body.style.cursor = 'grabbing';
     };
-    setPointerDragKey(rowKey);
-    setPointerDragDeltaY(0);
-    document.body.style.cursor = 'grabbing';
 
     const handleMove = (ev: PointerEvent) => {
+      if (!activated) {
+        if (Math.abs(ev.clientY - startY) < 6) return;
+        if (holdTimer) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        beginDrag(ev.clientY);
+      }
       const sess = pointerDragSessionRef.current;
       if (!sess) return;
       ev.preventDefault();
@@ -761,14 +792,20 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
     };
 
     const cleanup = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
       window.removeEventListener('pointermove', handleMove);
       window.removeEventListener('pointerup', cleanup);
       window.removeEventListener('pointercancel', cleanup);
-      document.body.style.cursor = '';
-      pointerDragSessionRef.current = null;
-      setPointerDragKey(null);
-      setPointerDragDeltaY(0);
-      setDragOverQueueIdx(null);
+      if (activated) {
+        document.body.style.cursor = '';
+        pointerDragSessionRef.current = null;
+        setPointerDragKey(null);
+        setPointerDragDeltaY(0);
+        setDragOverQueueIdx(null);
+      }
     };
 
     window.addEventListener('pointermove', handleMove, { passive: false });
@@ -1078,7 +1115,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
                     </div>
                   </div>
                 </div>
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="pm-queue-row-actions flex shrink-0 items-center gap-1">
                   {(!isGuestInJam || activeJamSession?.allowGuestDirectAdd) && (
                     <button
                       type="button"
@@ -1137,7 +1174,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
                   </div>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="pm-queue-row-actions flex shrink-0 items-center gap-1">
                 <button
                   type="button"
                   aria-label={`Aprobar ${req.track?.title}`}
@@ -1241,7 +1278,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
               </div>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="pm-queue-row-actions flex shrink-0 items-center gap-1">
               <span className="tabular-nums hidden px-1.5 text-xs font-medium text-[#D4D4E0] sm:inline">
                 {formatDurationSec(activeQueueTrack.durationSec)}
               </span>

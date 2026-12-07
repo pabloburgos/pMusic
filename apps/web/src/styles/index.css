@@ -62,12 +62,12 @@
   --pm-font-recap-display: "Fredoka Variable", "Fredoka", "Baloo 2 Variable", var(--pm-font-display);
 
   --pm-bg-canvas: #000000;
-  --pm-bg-stage: #111115;
-  --pm-bg-surface: #111116;
-  --pm-bg-elevated: #17171E;
-  --pm-bg-input: #13131A;
-  --pm-bg-hover: #1E1E27;
-  --pm-hover-tint: rgba(255, 255, 255, 0.075);
+  --pm-bg-stage: #0A0A0A;
+  --pm-bg-surface: #141414;
+  --pm-bg-elevated: #141414;
+  --pm-bg-input: #1A1A1A;
+  --pm-bg-hover: #262626;
+  --pm-hover-tint: rgba(255, 255, 255, 0.085);
 
   --pm-glass-regular-bg: rgba(14, 14, 19, 0.78);
   --pm-glass-regular-blur: 28px;
@@ -520,36 +520,16 @@ code {
 .pm-sidebar-nav-item[aria-selected="true"] {
   color: var(--pm-text-primary);
   font-weight: 700;
-  background: color-mix(in srgb, var(--pm-ambient-1) 16%, rgba(255, 255, 255, 0.06)) !important;
+  background: rgba(255, 255, 255, 0.09) !important;
 }
 html[data-theme="nordic-light"] .pm-sidebar-nav-item[aria-selected="true"] {
-  background: color-mix(in srgb, var(--pm-ambient-1) 14%, rgba(20, 20, 26, 0.06)) !important;
+  background: rgba(20, 20, 26, 0.09) !important;
 }
 .pm-sidebar-shell[data-collapsed="true"] .pm-sidebar-nav-item[aria-selected="true"] {
   background: rgba(255, 255, 255, 0.09) !important;
 }
 html[data-theme="nordic-light"] .pm-sidebar-shell[data-collapsed="true"] .pm-sidebar-nav-item[aria-selected="true"] {
   background: rgba(20, 20, 26, 0.09) !important;
-}
-.pm-sidebar-nav-item[aria-selected="true"]::before {
-  content: '';
-  position: absolute;
-  left: 3px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 2.5px;
-  height: 18px;
-  border-radius: 9999px;
-  background: var(--pm-liner-heading-accent);
-  box-shadow: 0 0 10px color-mix(in srgb, var(--pm-ambient-1) 60%, transparent);
-  transition:
-    height 220ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 200ms var(--ease-out),
-    background-color 240ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.pm-sidebar-shell[data-collapsed="true"] .pm-sidebar-nav-item[aria-selected="true"]::before {
-  opacity: 0;
-  width: 0;
 }
 .pm-sidebar-nav-item:focus-visible {
   outline: 1.5px solid var(--pm-border-strong);
@@ -754,19 +734,24 @@ html[data-theme="nordic-light"] .pm-home-thematic-aurora {
 /* Elevated Desktop Main Stage & Tracklist Card Containers (Liner × pMusic) */
 .pm-stage-surface {
   background-color: var(--pm-bg-stage);
-  border: 1px solid color-mix(in srgb, var(--pm-border-subtle) 85%, transparent);
-  transition: background-color 280ms var(--ease-out), border-color 240ms var(--ease-out);
+  border: none !important;
+  transition: background-color 280ms var(--ease-out);
 }
 
 .pm-tracklist-card {
   border-radius: 16px;
-  background: color-mix(in srgb, var(--pm-bg-elevated) 82%, transparent);
-  border: 1px solid color-mix(in srgb, var(--pm-border-subtle) 80%, transparent);
+  background: var(--pm-bg-surface);
+  border: none !important;
   padding: 8px;
 }
 
+.pm-tracklist-card .pm-hover:hover,
+.pm-tracklist-card .pm-active-row {
+  background-color: var(--pm-bg-hover);
+}
+
 html[data-theme="nordic-light"] .pm-tracklist-card {
-  background: rgba(17, 17, 22, 0.035);
+  background: rgba(17, 17, 22, 0.04);
 }
 
 .pm-accent-pill {

@@ -296,7 +296,7 @@ export const SocialScreen: React.FC = React.memo(() => {
         <div
           role="tablist"
           aria-label="Secciones de Social"
-          className="pm-no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:inline-flex sm:w-auto sm:gap-1 sm:rounded-full sm:border sm:pm-border sm:bg-white/[0.04] sm:p-1"
+          className="pm-no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:inline-flex sm:w-auto sm:gap-1 sm:rounded-full sm:bg-white/[0.04] sm:p-1"
         >
           {[
             {

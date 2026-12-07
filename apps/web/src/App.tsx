@@ -8,7 +8,6 @@ import {
   ChevronRight,
   Disc3,
   Download,
-  GripVertical,
   Heart,
   Home,
   Library,
@@ -307,6 +306,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     appReady,
     homeFeedReady,
     activeTab,
+    libraryCategory,
     sidebarCollapsed: storedSidebarCollapsed,
     rightPanelOpen,
     socialSubTab,
@@ -427,6 +427,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       appReady: s.appReady,
       homeFeedReady: s.homeFeedReady,
       activeTab: s.activeTab,
+      libraryCategory: s.libraryCategory,
       sidebarCollapsed: s.sidebarCollapsed,
       rightPanelOpen: s.rightPanelOpen,
       socialSubTab: s.socialSubTab,
@@ -1723,18 +1724,23 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         : 'Activar repetición de playlist';
 
   const isFullBleedHeroView = Boolean(
-    activeDetailView &&
-      (activeDetailView.kind === 'artist' ||
-        activeDetailView.kind === 'album' ||
-        activeDetailView.kind === 'playlist' ||
-        activeDetailView.kind === 'friend_profile' ||
-        activeDetailView.kind === 'friend_playlist' ||
-        (activeDetailView.kind === 'local_playlist' &&
-          (playlistAppearances[activeDetailView.playlistId]?.bannerEnabled ??
-            playlists.find((p) => p.id === activeDetailView.playlistId)?.bannerEnabled ??
-            true)) ||
-        (activeDetailView.kind === 'shared_playlist' &&
-          (playlistAppearances[activeDetailView.sharedId]?.bannerEnabled ?? true)))
+    (!activeDetailView &&
+      activeTab === 'Biblioteca' &&
+      (libraryCategory === 'Me gusta' ||
+        libraryCategory === 'Descargas' ||
+        libraryCategory === 'Historial')) ||
+      (activeDetailView &&
+        (activeDetailView.kind === 'artist' ||
+          activeDetailView.kind === 'album' ||
+          activeDetailView.kind === 'playlist' ||
+          activeDetailView.kind === 'friend_profile' ||
+          activeDetailView.kind === 'friend_playlist' ||
+          (activeDetailView.kind === 'local_playlist' &&
+            (playlistAppearances[activeDetailView.playlistId]?.bannerEnabled ??
+              playlists.find((p) => p.id === activeDetailView.playlistId)?.bannerEnabled ??
+              true)) ||
+          (activeDetailView.kind === 'shared_playlist' &&
+            (playlistAppearances[activeDetailView.sharedId]?.bannerEnabled ?? true))))
   );
 
   useEffect(() => {
@@ -3600,7 +3606,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   : upNextQueue
                 ).map((track, offset, arr) => {
                   const realIdx = queueIndex + 1 + offset;
-                  const rowKey = `${track.id}-${offset}`;
                   const isDropTarget = false;
                   const isSidebarPtrDragging = sidebarPointerDragKey === `${track.id}#${realIdx}` || sidebarPointerDragKey === track.id;
                   const extDropEdge =
@@ -3671,33 +3676,41 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           clearTrackSelection();
                         }
                       }}
-                      className={`pm-hover group/q flex w-full items-center gap-2 rounded-[8px] p-1.5 transition-colors ${
-                        extDropEdge === 'top'
-                          ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
-                          : extDropEdge === 'bottom'
-                            ? 'shadow-[inset_0_-2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
-                            : isDropTarget
-                              ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.8)] bg-white/[0.06]'
-                              : ''
-                      }`}
-                    >
-                      <span
-                        role="button"
-                        tabIndex={0}
-                        aria-label={`Reordenar ${track.title} en la cola`}
                         onPointerDown={(e) => {
                           if (e.pointerType === 'mouse' && e.button !== 0) return;
-                          e.preventDefault();
-                          e.stopPropagation();
+                          const el = e.target as HTMLElement | null;
+                          if (el?.closest('[data-queue-remove-btn="true"]')) return;
+                          const rowHost = e.currentTarget;
                           const activeKey = track.id;
                           let curIdx = realIdx;
                           let startY = e.clientY;
                           let lastSwapAt = 0;
-                          setSidebarPointerDragKey(activeKey);
-                          setSidebarPointerDeltaY(0);
-                          document.body.style.cursor = 'grabbing';
+                          let activated = false;
+
+                          const beginDrag = (curY: number) => {
+                            if (activated) return;
+                            activated = true;
+                            rowHost.dataset.dragActivated = '1';
+                            startY = curY;
+                            setSidebarPointerDragKey(activeKey);
+                            setSidebarPointerDeltaY(0);
+                            document.body.style.cursor = 'grabbing';
+                          };
+
+                          let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+                            holdTimer = null;
+                            beginDrag(startY);
+                          }, 180);
 
                           const onMove = (ev: PointerEvent) => {
+                            if (!activated) {
+                              if (Math.abs(ev.clientY - startY) < 6) return;
+                              if (holdTimer) {
+                                clearTimeout(holdTimer);
+                                holdTimer = null;
+                              }
+                              beginDrag(ev.clientY);
+                            }
                             ev.preventDefault();
                             const listEl = sidebarQueueRef.current;
                             if (listEl) {
@@ -3753,22 +3766,40 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             setSidebarPointerDeltaY(ev.clientY - startY);
                           };
                           const onEnd = () => {
+                            if (holdTimer) {
+                              clearTimeout(holdTimer);
+                              holdTimer = null;
+                            }
                             window.removeEventListener('pointermove', onMove);
                             window.removeEventListener('pointerup', onEnd);
                             window.removeEventListener('pointercancel', onEnd);
-                            document.body.style.cursor = '';
-                            setSidebarPointerDragKey(null);
-                            setSidebarPointerDeltaY(0);
+                            if (activated) {
+                              document.body.style.cursor = '';
+                              setSidebarPointerDragKey(null);
+                              setSidebarPointerDeltaY(0);
+                            }
                           };
                           window.addEventListener('pointermove', onMove, { passive: false });
                           window.addEventListener('pointerup', onEnd, { once: true });
                           window.addEventListener('pointercancel', onEnd, { once: true });
                         }}
-                        data-row-k={rowKey}
-                        className="inline-flex touch-none select-none cursor-grab items-center justify-center rounded p-1 -ml-0.5 text-[var(--pm-text-tertiary)] opacity-55 transition-opacity hover:text-white group-hover/q:opacity-100 active:cursor-grabbing"
-                      >
-                        <GripVertical aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                      </span>
+                        onClickCapture={(e) => {
+                          if (e.currentTarget.dataset.dragActivated === '1') {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            delete e.currentTarget.dataset.dragActivated;
+                          }
+                        }}
+                      className={`pm-hover group/q flex w-full cursor-grab active:cursor-grabbing items-center gap-2 rounded-[8px] p-1.5 transition-colors ${
+                        extDropEdge === 'top'
+                          ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
+                          : extDropEdge === 'bottom'
+                            ? 'shadow-[inset_0_-2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
+                            : isDropTarget
+                              ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.8)] bg-white/[0.06]'
+                              : ''
+                      }`}
+                    >
                       <button
                         type="button"
                         aria-label={`Reproducir ${track.title}`}
@@ -3830,6 +3861,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       </div>
                       <button
                         type="button"
+                        data-queue-remove-btn="true"
                         aria-label={`Quitar ${track.title} de la cola`}
                         onClick={(e) => {
                           e.stopPropagation();

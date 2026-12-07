@@ -42,7 +42,7 @@ describe('v0.36.12: Elevated Stage, Borderless Navbar Without Logo, Liner Librar
 
   it('defines elevated stage tokens (--pm-bg-stage), borderless expanded navbar, tracklist cards & accent pills in CSS', () => {
     const cssSrc = readFileSync(resolve(__dirname, '../styles/index.css'), 'utf-8');
-    expect(cssSrc).toContain('--pm-bg-stage: #111115;');
+    expect(cssSrc).toContain('--pm-bg-stage: #0A0A0A;');
     expect(cssSrc).toContain('--pm-bg-stage: #FFFFFF;');
     expect(cssSrc).toContain('.pm-stage-surface');
     expect(cssSrc).toContain('.pm-tracklist-card');
