@@ -162,8 +162,9 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
           ...ROW_PERF_STYLE,
           ...(isPointerDragging
             ? {
-                opacity: 0.2,
-                transition: 'opacity 140ms ease',
+                opacity: 0,
+                pointerEvents: 'none' as const,
+                transition: 'opacity 90ms ease',
               }
             : hasActivePointerDrag
               ? {
@@ -733,6 +734,11 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
       if (activated) return;
       activated = true;
       onDragActivated?.();
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // ignore
+      }
       const container = listContainerRef.current;
       scrollTopAtStart = container?.scrollTop ?? 0;
       if (container) {
@@ -755,7 +761,13 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
       };
       setPointerDragKey(rowKey);
       setPointerDragShift({ fromIdx: realIdx, targetIdx: realIdx, rowHeight, insideList: true });
-      startFreeTrackDrag({ tracks: [draggedTrack], x: curX, y: curY });
+      startFreeTrackDrag({
+        tracks: [draggedTrack],
+        x: curX,
+        y: curY,
+        sourceIsQueue: true,
+        presentation: 'compact',
+      });
       document.body.style.cursor = 'grabbing';
     };
 

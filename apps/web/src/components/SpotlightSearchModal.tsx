@@ -615,7 +615,7 @@ const SpotlightSearchModalInner: React.FC = () => {
                           });
                         }
                       }}
-                      className="group relative flex min-h-[124px] cursor-pointer flex-col justify-between overflow-hidden rounded-[16px] border border-white/[0.14] bg-[#0B0B0E] p-4 shadow-2xl"
+                      className="group relative flex min-h-[124px] cursor-pointer flex-col justify-between overflow-hidden rounded-[14px] bg-[#141414] p-4 transition-colors duration-150 hover:bg-[#1B1B1B]"
                     >
                       {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
                         <img
@@ -626,19 +626,19 @@ const SpotlightSearchModalInner: React.FC = () => {
                           )}
                           alt=""
                           aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 h-full w-full scale-[1.03] object-cover object-[50%_20%] transition-transform duration-500 ease-out group-hover:scale-[1.06]"
+                          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
                         />
                       )}
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/50 to-black/15"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#141414]/95 via-[#141414]/45 to-black/10"
                       />
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#141414]/80 via-[#141414]/25 to-transparent"
                       />
                       <div className="relative z-10 flex items-center justify-between">
-                        <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white backdrop-blur-md">
+                        <span className="inline-flex items-center rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/90">
                           Artista
                         </span>
                       </div>
@@ -696,7 +696,7 @@ const SpotlightSearchModalInner: React.FC = () => {
                         data-surface="content"
                         onMouseEnter={() => prefetchTrackStream(bestResult.item)}
                         onMouseLeave={() => cancelPrefetchTrackStream(bestResult.item.id)}
-                        className="pm-elevated pm-border flex items-center justify-between gap-3 rounded-[12px] border px-3 py-2.5"
+                        className="flex items-center justify-between gap-3 rounded-[12px] bg-[#181818] px-3 py-2.5 transition-colors hover:bg-[#222222]"
                       >
                         <div className="flex min-w-0 flex-1 items-center gap-3">
                           <button

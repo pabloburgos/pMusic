@@ -73,7 +73,8 @@ describe('v0.36.13: Literal Liner Palette, Zero Borders, Clean Track Rows & Smar
       row = container.querySelector('[data-track-row-id="tr-row-1"]') as HTMLElement | null;
       expect(row).not.toBeNull();
     });
-    expect(row!.getAttribute('draggable')).toBe('true');
+    expect(row!.className).toContain('cursor-grab');
+    expect(row!.getAttribute('data-track-row-id')).toBe('tr-row-1');
     // No GripVertical svg or track index number "1"
     expect(row!.querySelector('svg.lucide-grip-vertical')).toBeNull();
     expect(row!.textContent?.startsWith('1')).toBe(false);

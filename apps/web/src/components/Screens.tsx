@@ -77,6 +77,8 @@ import {
   setDraggedTracks,
 } from '../utils/track-dnd.ts';
 import {
+  beginCollectionFreePointerDrag,
+  beginTracksFreePointerDrag,
   endFreeTrackDrag,
   hitTestTrackDropTarget,
   startFreeTrackDrag,
@@ -478,14 +480,17 @@ export const TrackListRow: React.FC<{
     cancelPrefetchTrackStream,
     togglePlayPause,
     toggleLike,
+    likeTrackIfNeeded,
     downloadTrackOffline,
     addToQueue,
+    addTracksToPlaylistBatch,
     removeTrackFromPlaylist,
     openTrackMenu,
     setAddToPlaylistModalTrack,
     recordPlaylistPlay,
     selectTrackExplorer,
     clearTrackSelection,
+    showToast,
   } = usePMusicStore(
     useShallow((s) => {
       const cur = s.currentTrack?.id === track.id;
@@ -502,14 +507,17 @@ export const TrackListRow: React.FC<{
         cancelPrefetchTrackStream: s.cancelPrefetchTrackStream,
         togglePlayPause: s.togglePlayPause,
         toggleLike: s.toggleLike,
+        likeTrackIfNeeded: s.likeTrackIfNeeded,
         downloadTrackOffline: s.downloadTrackOffline,
         addToQueue: s.addToQueue,
+        addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
         removeTrackFromPlaylist: s.removeTrackFromPlaylist,
         openTrackMenu: s.openTrackMenu,
         setAddToPlaylistModalTrack: s.setAddToPlaylistModalTrack,
         recordPlaylistPlay: s.recordPlaylistPlay,
         selectTrackExplorer: s.selectTrackExplorer,
         clearTrackSelection: s.clearTrackSelection,
+        showToast: s.showToast,
       };
     })
   );
@@ -553,12 +561,13 @@ export const TrackListRow: React.FC<{
       data-track-row-id={track.id}
       data-pl-row-idx={typeof index === 'number' ? index : undefined}
       data-track-selected={isSelected ? 'true' : undefined}
-      draggable={!onRowPointerDragDown}
+      draggable={false}
       style={
         isPointerDragging
           ? {
-              opacity: 0.2,
-              transition: 'opacity 140ms ease',
+              opacity: 0,
+              pointerEvents: 'none',
+              transition: 'opacity 90ms ease',
             }
           : hasActivePointerDrag
             ? {
@@ -570,13 +579,51 @@ export const TrackListRow: React.FC<{
       onMouseEnter={() => prefetchTrackStream(track)}
       onPointerDown={(e) => {
         prefetchTrackStream(track, true);
+        if (
+          e.pointerType === 'touch' ||
+          (e.pointerType && e.pointerType !== 'mouse') ||
+          e.button !== 0
+        ) {
+          return;
+        }
+        const el = e.target as HTMLElement | null;
+        if (el?.closest('.pm-row-actions, a, [role="link"]')) return;
         if (onRowPointerDragDown && typeof index === 'number') {
-          const el = e.target as HTMLElement | null;
-          if (el?.closest('button, a, [role="link"]')) return;
           onRowPointerDragDown(e, index, track, () => {
             suppressPointerClickRef.current = true;
           });
+          return;
         }
+        const stNow = usePMusicStore.getState();
+        const draggedTracks =
+          stNow.selectedTrackIds.includes(track.id) && stNow.selectedTrackItems.length > 1
+            ? stNow.selectedTrackItems
+            : [track];
+        beginTracksFreePointerDrag({
+          pointerType: e.pointerType,
+          button: e.button,
+          clientX: e.clientX,
+          clientY: e.clientY,
+          tracks: draggedTracks,
+          sourcePlaylistId: playlistId,
+          onDragActivated: () => {
+            suppressPointerClickRef.current = true;
+          },
+          onDropPlaylist: (plId, trs) => {
+            void addTracksToPlaylistBatch(plId, trs);
+          },
+          onDropLiked: (trs) => {
+            for (const tr of trs) void likeTrackIfNeeded(tr);
+          },
+          onDropQueue: (trs) => {
+            for (const tr of trs) addToQueue(tr);
+            showToast(
+              trs.length === 1
+                ? `«${trs[0]!.title}» añadida a la cola`
+                : `${trs.length} canciones añadidas a la cola`
+            );
+          },
+        });
       }}
       onMouseLeave={() => cancelPrefetchTrackStream(track.id)}
       onFocus={() => prefetchTrackStream(track)}
@@ -787,7 +834,7 @@ export const TrackListRow: React.FC<{
         </div>
       </div>
 
-      <div className="flex items-center gap-0.5 sm:gap-1">
+      <div className="pm-row-actions flex items-center gap-0.5 sm:gap-1">
         <button
           type="button"
           aria-label={`Añadir ${track.title} a la cola`}
@@ -898,13 +945,30 @@ const CoverCard: React.FC<{
   onPlay,
   onPrefetch,
 }) => {
-  const { openTrackMenu, prefetchTrackStream, cancelPrefetchTrackStream } = usePMusicStore(
+  const {
+    openTrackMenu,
+    openCollectionMenu,
+    resolveCollectionTracks,
+    addTracksToPlaylistBatch,
+    likeTrackIfNeeded,
+    addToQueue,
+    showToast,
+    prefetchTrackStream,
+    cancelPrefetchTrackStream,
+  } = usePMusicStore(
     useShallow((s) => ({
       openTrackMenu: s.openTrackMenu,
+      openCollectionMenu: s.openCollectionMenu,
+      resolveCollectionTracks: s.resolveCollectionTracks,
+      addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
+      likeTrackIfNeeded: s.likeTrackIfNeeded,
+      addToQueue: s.addToQueue,
+      showToast: s.showToast,
       prefetchTrackStream: s.prefetchTrackStream,
       cancelPrefetchTrackStream: s.cancelPrefetchTrackStream,
     }))
   );
+  const suppressCardClickRef = useRef(false);
   if (dragTrack) registerVisibleTrack(dragTrack);
   if (selectableCollection) registerVisibleCollection(selectableCollection);
   const isCardSelected = usePMusicStore(
@@ -920,7 +984,7 @@ const CoverCard: React.FC<{
       data-surface="content"
       data-track-row-id={dragTrack?.id}
       data-collection-select-key={selectableCollection?.key}
-      draggable={Boolean(dragTrack)}
+      draggable={false}
       onMouseEnter={() => {
         if (onPrefetch) onPrefetch();
         if (dragTrack) prefetchTrackStream(dragTrack);
@@ -932,18 +996,77 @@ const CoverCard: React.FC<{
         if (onPrefetch) onPrefetch();
         if (dragTrack) prefetchTrackStream(dragTrack);
       }}
-      onDragStart={(e) => {
-        if (dragTrack) setDraggedTrack(e, dragTrack);
+      onPointerDown={(e) => {
+        const el = e.target as HTMLElement | null;
+        if (el?.closest('a, [role="link"]')) return;
+        if (selectableCollection) {
+          beginCollectionFreePointerDrag({
+            pointerType: e.pointerType,
+            button: e.button,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            collection: selectableCollection,
+            subtitle: selectableCollection.artist ?? subtitle,
+            thumbnailUrl: selectableCollection.thumbnailUrl ?? image,
+            onDragActivated: () => {
+              suppressCardClickRef.current = true;
+            },
+            resolveTracks: resolveCollectionTracks,
+            onDropPlaylist: (plId, trs) => {
+              void addTracksToPlaylistBatch(plId, trs);
+            },
+            onDropLiked: (trs) => {
+              for (const tr of trs) void likeTrackIfNeeded(tr);
+            },
+            onDropQueue: (trs) => {
+              for (const tr of trs) addToQueue(tr);
+              showToast(`${trs.length} canciones de «${title}» añadidas a la cola`);
+            },
+          });
+          return;
+        }
+        if (dragTrack) {
+          beginTracksFreePointerDrag({
+            pointerType: e.pointerType,
+            button: e.button,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            tracks: [dragTrack],
+            onDragActivated: () => {
+              suppressCardClickRef.current = true;
+            },
+            onDropPlaylist: (plId, trs) => {
+              void addTracksToPlaylistBatch(plId, trs);
+            },
+            onDropLiked: (trs) => {
+              for (const tr of trs) void likeTrackIfNeeded(tr);
+            },
+            onDropQueue: (trs) => {
+              for (const tr of trs) addToQueue(tr);
+              showToast(`«${dragTrack.title}» añadida a la cola`);
+            },
+          });
+        }
       }}
-      onDragEnd={() => {
-        if (dragTrack) clearDraggedTrack();
+      onClickCapture={(e) => {
+        if (suppressCardClickRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressCardClickRef.current = false;
+        }
       }}
       onContextMenu={(e) => {
-        if (!dragTrack) return;
-        e.preventDefault();
-        openTrackMenu(dragTrack, e.clientX, e.clientY);
+        if (selectableCollection) {
+          e.preventDefault();
+          openCollectionMenu(selectableCollection, e.clientX, e.clientY);
+          return;
+        }
+        if (dragTrack) {
+          e.preventDefault();
+          openTrackMenu(dragTrack, e.clientX, e.clientY);
+        }
       }}
-      className={`pm-cover-card pm-card-lift group ${
+      className={`pm-cover-card pm-card-lift group select-none ${
         frameless
           ? 'bg-transparent p-0'
           : 'pm-surface-card rounded-[14px] p-2 sm:rounded-[12px] sm:p-2.5'
@@ -1411,6 +1534,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
+    const rowHost = e.currentTarget as HTMLElement;
     const startX = e.clientX;
     const startY = e.clientY;
     let activated = false;
@@ -1426,12 +1550,18 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       if (activated) return;
       activated = true;
       onDragActivated();
+      try {
+        window.getSelection()?.removeAllRanges();
+      } catch {
+        // ignore
+      }
 
       const stNow = usePMusicStore.getState();
       if (stNow.selectedTrackIds.includes(dragLeadTrack.id) && stNow.selectedTrackItems.length > 1) {
         draggedTracks = stNow.selectedTrackItems;
       }
 
+      const rowRect = rowHost.getBoundingClientRect();
       const listHost = localPlaylistListRef.current;
       scrollContainer = listHost?.closest('main') ?? null;
       scrollTopAtStart = scrollContainer?.scrollTop ?? 0;
@@ -1446,7 +1576,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
           })
           .filter((item) => Number.isFinite(item.idx))
           .sort((a, b) => a.idx - b.idx);
-        rowHeight = rowMidpoints.find((r) => r.idx === originalIndex)?.height ?? 64;
+        rowHeight = rowMidpoints.find((r) => r.idx === originalIndex)?.height ?? (rowRect.height || 64);
       }
 
       setPlDragState({ fromIdx: originalIndex, targetIdx: originalIndex, rowHeight, insideList: true });
@@ -1455,6 +1585,11 @@ export const DetailViewPanel: React.FC = React.memo(() => {
         x: curX,
         y: curY,
         sourcePlaylistId: playlistId,
+        presentation: 'full-row',
+        fullRowWidth: rowRect.width > 0 ? rowRect.width : 560,
+        fullRowHeight: rowRect.height > 0 ? rowRect.height : 64,
+        anchorOffsetX: rowRect.width > 0 ? curX - rowRect.left : 28,
+        anchorOffsetY: rowRect.height > 0 ? curY - rowRect.top : 28,
       });
       document.body.style.cursor = 'grabbing';
     };
@@ -1474,20 +1609,28 @@ export const DetailViewPanel: React.FC = React.memo(() => {
         beginDrag(ev.clientX, ev.clientY);
       }
       ev.preventDefault();
-      const hit = updateFreeTrackDrag(ev.clientX, ev.clientY, playlistId);
 
       const listHost = localPlaylistListRef.current;
       const listRect = listHost?.getBoundingClientRect();
+      const provisionalHit = hitTestTrackDropTarget(ev.clientX, ev.clientY);
+      const validExternalPl =
+        provisionalHit.playlistId && provisionalHit.playlistId !== playlistId;
+
       const nextInside =
-        !hit.playlistId &&
-        !hit.liked &&
+        !validExternalPl &&
+        !provisionalHit.liked &&
+        !provisionalHit.queue &&
         Boolean(
           listRect &&
-            ev.clientX >= listRect.left - 80 &&
-            ev.clientX <= listRect.right + 80 &&
-            ev.clientY >= listRect.top - 48 &&
-            ev.clientY <= listRect.bottom + 48
+            ev.clientX >= listRect.left - 28 &&
+            ev.clientX <= listRect.right + 28 &&
+            ev.clientY >= listRect.top - 36 &&
+            ev.clientY <= listRect.bottom + 36
         );
+
+      updateFreeTrackDrag(ev.clientX, ev.clientY, playlistId, {
+        presentation: nextInside ? 'full-row' : 'compact',
+      });
 
       let nextTarget = originalIndex;
       if (nextInside && rowMidpoints.length > 0) {
@@ -1528,9 +1671,9 @@ export const DetailViewPanel: React.FC = React.memo(() => {
         setPlDragState(null);
         endFreeTrackDrag();
         const dropHit =
-          ev instanceof PointerEvent
+          ev && 'clientX' in ev && typeof ev.clientX === 'number' && typeof ev.clientY === 'number'
             ? hitTestTrackDropTarget(ev.clientX, ev.clientY)
-            : { playlistId: null, playlistName: null, liked: false };
+            : { playlistId: null, playlistName: null, liked: false, queue: false };
         if (dropHit.playlistId && dropHit.playlistId !== playlistId) {
           void addTracksToPlaylistBatch(dropHit.playlistId, draggedTracks);
         } else if (dropHit.liked) {
@@ -1538,6 +1681,16 @@ export const DetailViewPanel: React.FC = React.memo(() => {
           for (const tr of draggedTracks) {
             void likeFn(tr);
           }
+        } else if (dropHit.queue) {
+          const addQ = usePMusicStore.getState().addToQueue;
+          for (const tr of draggedTracks) {
+            addQ(tr);
+          }
+          usePMusicStore.getState().showToast(
+            draggedTracks.length === 1
+              ? `«${draggedTracks[0]!.title}» añadida a la cola`
+              : `${draggedTracks.length} canciones añadidas a la cola`
+          );
         } else if (insideList && targetIdx !== originalIndex) {
           void reorderPlaylistTrack(playlistId, originalIndex, targetIdx);
         }
@@ -5750,12 +5903,61 @@ export const HomeScreen: React.FC = React.memo(() => {
               {mostListenedData.entries.map((entry) => {
                 if (entry.kind === 'playlist') {
                   const pl = entry.playlist;
+                  const plCollection: SelectableCollectionItem = {
+                    key: `local_playlist:${pl.id}`,
+                    kind: 'local_playlist',
+                    id: pl.id,
+                    title: pl.name,
+                    thumbnailUrl: entry.thumb ?? undefined,
+                    tracks: pl.tracks,
+                  };
                   return (
                     <div
                       key={entry.key}
                       data-testid={`quick-playlist-tile-${pl.id}`}
+                      data-collection-select-key={plCollection.key}
                       role="button"
                       tabIndex={0}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        usePMusicStore.getState().openCollectionMenu(plCollection, e.clientX, e.clientY);
+                      }}
+                      onPointerDown={(e) => {
+                        const tileEl = e.currentTarget;
+                        const el = e.target as HTMLElement | null;
+                        if (el?.closest('button, a, [role="link"]')) return;
+                        const st = usePMusicStore.getState();
+                        beginCollectionFreePointerDrag({
+                          pointerType: e.pointerType,
+                          button: e.button,
+                          clientX: e.clientX,
+                          clientY: e.clientY,
+                          collection: plCollection,
+                          subtitle: `Playlist · ${pl.tracks.length} temas`,
+                          thumbnailUrl: entry.thumb ?? undefined,
+                          onDragActivated: () => {
+                            tileEl.dataset.dragActivated = '1';
+                          },
+                          resolveTracks: st.resolveCollectionTracks,
+                          onDropPlaylist: (plId, trs) => {
+                            void st.addTracksToPlaylistBatch(plId, trs);
+                          },
+                          onDropLiked: (trs) => {
+                            for (const tr of trs) void st.likeTrackIfNeeded(tr);
+                          },
+                          onDropQueue: (trs) => {
+                            for (const tr of trs) st.addToQueue(tr);
+                            st.showToast(`${trs.length} temas de «${pl.name}» añadidos a la cola`);
+                          },
+                        });
+                      }}
+                      onClickCapture={(e) => {
+                        if (e.currentTarget.dataset.dragActivated === '1') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          delete e.currentTarget.dataset.dragActivated;
+                        }
+                      }}
                       onClick={() => openLocalPlaylistDetail(pl.id)}
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' || e.key === ' ') {
@@ -5763,7 +5965,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                           openLocalPlaylistDetail(pl.id);
                         }
                       }}
-                      className="pm-surface-card pm-pressable group flex cursor-pointer items-center gap-3 overflow-hidden rounded-[12px] pr-3 transition-all hover:bg-white/[0.08]"
+                      className="pm-surface-card pm-pressable group flex cursor-pointer select-none items-center gap-3 overflow-hidden rounded-[12px] pr-3 transition-all hover:bg-white/[0.08]"
                     >
                       <div className="relative h-[60px] w-[60px] shrink-0 overflow-hidden bg-white/[0.04]">
                         {entry.thumb ? (
@@ -5808,22 +6010,59 @@ export const HomeScreen: React.FC = React.memo(() => {
                 const t = entry.track;
                 const active = currentTrack?.id === t.id;
                 return (
-                  <div
-                    key={entry.key}
-                    role="button"
-                    tabIndex={0}
-                    onPointerDown={() => prefetchTrackStream(t, true)}
-                    onClick={() => void playTrack(t, mostListenedData.tracksQueue)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                    <div
+                      key={entry.key}
+                      role="button"
+                      tabIndex={0}
+                      onContextMenu={(e) => {
                         e.preventDefault();
-                        void playTrack(t, mostListenedData.tracksQueue);
-                      }
-                    }}
-                    className={`pm-surface-card pm-pressable group flex cursor-pointer items-center gap-3 overflow-hidden rounded-[12px] pr-3 transition-all hover:bg-white/[0.08] ${
-                      active ? 'ring-1 ring-white/25' : ''
-                    }`}
-                  >
+                        usePMusicStore.getState().openTrackMenu(t, e.clientX, e.clientY);
+                      }}
+                      onPointerDown={(e) => {
+                        prefetchTrackStream(t, true);
+                        const tileEl = e.currentTarget;
+                        const el = e.target as HTMLElement | null;
+                        if (el?.closest('button, a, [role="link"]')) return;
+                        const st = usePMusicStore.getState();
+                        beginTracksFreePointerDrag({
+                          pointerType: e.pointerType,
+                          button: e.button,
+                          clientX: e.clientX,
+                          clientY: e.clientY,
+                          tracks: [t],
+                          onDragActivated: () => {
+                            tileEl.dataset.dragActivated = '1';
+                          },
+                          onDropPlaylist: (plId, trs) => {
+                            void st.addTracksToPlaylistBatch(plId, trs);
+                          },
+                          onDropLiked: (trs) => {
+                            for (const tr of trs) void st.likeTrackIfNeeded(tr);
+                          },
+                          onDropQueue: (trs) => {
+                            for (const tr of trs) st.addToQueue(tr);
+                            st.showToast(`«${t.title}» añadida a la cola`);
+                          },
+                        });
+                      }}
+                      onClickCapture={(e) => {
+                        if (e.currentTarget.dataset.dragActivated === '1') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          delete e.currentTarget.dataset.dragActivated;
+                        }
+                      }}
+                      onClick={() => void playTrack(t, mostListenedData.tracksQueue)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          void playTrack(t, mostListenedData.tracksQueue);
+                        }
+                      }}
+                      className={`pm-surface-card pm-pressable group flex cursor-pointer select-none items-center gap-3 overflow-hidden rounded-[12px] pr-3 transition-all hover:bg-white/[0.08] ${
+                        active ? 'ring-1 ring-white/25' : ''
+                      }`}
+                    >
                     <div className="relative h-[60px] w-[60px] shrink-0 overflow-hidden bg-white/[0.04]">
                       <TrackArtwork
                         trackId={t.id}

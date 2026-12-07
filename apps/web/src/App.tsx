@@ -75,6 +75,7 @@ import { TrackArtwork } from './components/TrackArtwork.tsx';
 import { runSplashAutoUpdateCheck } from './utils/app-updater.ts';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal.tsx';
 import { AppToast, TrackContextMenu } from './components/TrackMenu.tsx';
+import { CollectionContextMenu } from './components/CollectionContextMenu.tsx';
 import { PlaylistOptionsMenu } from './components/PlaylistOptionsMenu.tsx';
 import { LiquidHeartIcon } from './components/LiquidHeartIcon.tsx';
 import { PlaylistCoverArt } from './components/PlaylistCoverArt.tsx';
@@ -600,19 +601,18 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   const [freeDragHoverTarget, setFreeDragHoverTarget] = useState<{
     playlistId: string | null;
     liked: boolean;
-  }>({ playlistId: null, liked: false });
+    queue: boolean;
+  }>({ playlistId: null, liked: false, queue: false });
   useEffect(() => {
     return subscribeFreeTrackDrag((snap) => {
       setFreeDragHoverTarget({
         playlistId: snap?.dropPlaylistId ?? null,
         liked: Boolean(snap?.dropLiked),
+        queue: Boolean(snap?.dropQueue),
       });
     });
   }, []);
   const [dockHoverVisible, setDockHoverVisible] = useState<boolean>(false);
-  const [heartBurst, setHeartBurst] = useState(false);
-  const [dockHeartBurstKey, setDockHeartBurstKey] = useState(0);
-  const [dockHeartPhase, setDockHeartPhase] = useState<'idle' | 'fading-in'>('idle');
   const [sidebarDragOverIdx, setSidebarDragOverIdx] = useState<number | null>(null);
   const [sidebarPointerDragShift, setSidebarPointerDragShift] = useState<{
     key: string;
@@ -729,7 +729,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
 
   const swipeStartXRef = useRef<number | null>(null);
   const mainScrollRef = useRef<HTMLElement | null>(null);
-  const heartTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockBarRef = useRef<HTMLElement | null>(null);
   const ambientFillRef = useRef<HTMLDivElement | null>(null);
   const islandFillRef = useRef<HTMLDivElement | null>(null);
@@ -766,8 +765,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   );
   const dockColorWaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockRecedePrevTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastDockCrossfadeIdRef = useRef<string | null>(null);
-  const dockHeartPhaseTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockAnimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockClockRef = useRef({
     posSec: initialDockPosSec,
@@ -824,39 +821,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     return () => {
       if (dockColorWaveTimerRef.current) clearTimeout(dockColorWaveTimerRef.current);
       if (dockRecedePrevTimerRef.current) clearTimeout(dockRecedePrevTimerRef.current);
-      if (dockHeartPhaseTimerRef.current) clearTimeout(dockHeartPhaseTimerRef.current);
     };
   }, []);
-
-  useEffect(() => {
-    if (isAppHidden) {
-      if (dockHeartPhaseTimerRef.current) clearTimeout(dockHeartPhaseTimerRef.current);
-      setDockHeartPhase('idle');
-      return;
-    }
-    const cfNow = Boolean(
-      isTransitioning &&
-        outgoingTransitionTrack &&
-        incomingTransitionTrack &&
-        outgoingTransitionTrack.id !== incomingTransitionTrack.id
-    );
-    if (cfNow && incomingTransitionTrack) {
-      lastDockCrossfadeIdRef.current = incomingTransitionTrack.id;
-      if (dockHeartPhaseTimerRef.current) clearTimeout(dockHeartPhaseTimerRef.current);
-      setDockHeartPhase('idle');
-      return;
-    }
-    if (lastDockCrossfadeIdRef.current === currentTrack.id && !reducedMotionPref) {
-      lastDockCrossfadeIdRef.current = null;
-      setDockHeartPhase('fading-in');
-      if (dockHeartPhaseTimerRef.current) clearTimeout(dockHeartPhaseTimerRef.current);
-      dockHeartPhaseTimerRef.current = setTimeout(() => {
-        setDockHeartPhase('idle');
-      }, 820);
-    } else if (lastDockCrossfadeIdRef.current && lastDockCrossfadeIdRef.current !== currentTrack.id) {
-      lastDockCrossfadeIdRef.current = null;
-    }
-  }, [isTransitioning, outgoingTransitionTrack, incomingTransitionTrack, currentTrack.id, reducedMotionPref, isAppHidden]);
 
   useEffect(() => {
     const q = sidebarSearchQuery.trim();
@@ -1034,23 +1000,17 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     prevAppHiddenRef.current = isAppHidden;
     if (isAppHidden) {
       if (dockColorWaveTimerRef.current) clearTimeout(dockColorWaveTimerRef.current);
-      if (dockHeartPhaseTimerRef.current) clearTimeout(dockHeartPhaseTimerRef.current);
       dockRecedeRef.current = null;
       setIsDockReceding(false);
       setDockColorWave(null);
-      setDockHeartPhase('idle');
-      lastDockCrossfadeIdRef.current = null;
       return;
     }
     if (wasHidden && !isAppHidden) {
       const now = typeof performance !== 'undefined' ? performance.now() : 0;
       if (dockColorWaveTimerRef.current) clearTimeout(dockColorWaveTimerRef.current);
-      if (dockHeartPhaseTimerRef.current) clearTimeout(dockHeartPhaseTimerRef.current);
       dockRecedeRef.current = null;
       setIsDockReceding(false);
       setDockColorWave(null);
-      setDockHeartPhase('idle');
-      lastDockCrossfadeIdRef.current = null;
 
       const live = getLivePlaybackPosition();
       const stNow = usePMusicStore.getState();
@@ -1290,22 +1250,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     } else {
       setDockTransportAnim(kind);
       dockAnimTimerRef.current = setTimeout(() => setDockTransportAnim(null), 660);
-    }
-  };
-
-  const triggerHeartBurst = () => {
-    setHeartBurst(false);
-    if (heartTimerRef.current) clearTimeout(heartTimerRef.current);
-    if (typeof requestAnimationFrame === 'function') {
-      requestAnimationFrame(() => {
-        setHeartBurst(true);
-        if (!reducedMotionPref) setDockHeartBurstKey((k) => k + 1);
-        heartTimerRef.current = setTimeout(() => setHeartBurst(false), 520);
-      });
-    } else {
-      setHeartBurst(true);
-      if (!reducedMotionPref) setDockHeartBurstKey((k) => k + 1);
-      heartTimerRef.current = setTimeout(() => setHeartBurst(false), 520);
     }
   };
 
@@ -3386,7 +3330,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             )}
 
             {/* Next in Queue Preview with Live Jam Queue + Free Liner Drag Reorder & Playlist Drop */}
-            <div className="space-y-2.5 pt-2">
+            <div
+              data-track-drop-queue="true"
+              className={`space-y-2.5 rounded-[12px] pt-2 transition-colors ${
+                freeDragHoverTarget.queue ? 'bg-white/[0.06] ring-1 ring-inset ring-white/25' : ''
+              }`}
+            >
               <div
                 onDragOver={(e) => {
                   const hasExtTrack =
@@ -3600,7 +3549,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       data-sidebar-q-idx={realIdx}
                       style={
                         isSidebarPtrDragging
-                          ? { opacity: 0.2, transition: 'opacity 140ms ease' }
+                          ? {
+                              opacity: 0,
+                              pointerEvents: 'none',
+                              transition: 'opacity 90ms ease',
+                            }
                           : sidebarPointerDragShift
                             ? {
                                 transform: `translate3d(0, ${sidebarShiftY}px, 0)`,
@@ -3677,6 +3630,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             if (activated) return;
                             activated = true;
                             rowHost.dataset.dragActivated = '1';
+                            try {
+                              window.getSelection()?.removeAllRanges();
+                            } catch {
+                              // ignore
+                            }
                             const listEl = sidebarQueueRef.current;
                             scrollHost = listEl?.closest('aside') ?? null;
                             scrollTopAtStart = scrollHost?.scrollTop ?? 0;
@@ -3699,7 +3657,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                               rowHeight,
                               insideList: true,
                             });
-                            startFreeTrackDrag({ tracks: [track], x: curX, y: curY });
+                            startFreeTrackDrag({
+                              tracks: [track],
+                              x: curX,
+                              y: curY,
+                              sourceIsQueue: true,
+                              presentation: 'compact',
+                            });
                             document.body.style.cursor = 'grabbing';
                           };
 
@@ -4420,45 +4384,15 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
 
               <button
                 type="button"
+                data-testid="dock-like-btn"
                 aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
                 aria-pressed={isLiked}
-                onClick={() => {
-                  if (!isLiked) triggerHeartBurst();
-                  void toggleLike(currentTrack);
-                }}
-                className={`pm-icon-btn pm-pressable relative inline-flex h-8 w-8 shrink-0 items-center justify-center overflow-visible ${
-                  heartBurst && !reducedMotionPref ? 'pm-heart-burst-epic' : ''
-                } ${
-                  dockHeartPhase === 'fading-in' && !reducedMotionPref ? 'pm-dock-heart-in' : ''
-                } ${
+                onClick={() => void toggleLike(currentTrack)}
+                className={`pm-icon-btn pm-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center ${
                   isLiked ? '!text-rose-500' : ''
                 }`}
               >
                 <LiquidHeartIcon liked={isLiked} className="h-4 w-4" />
-                {isLiked &&
-                  dockHeartBurstKey > 0 &&
-                  !reducedMotionPref &&
-                  [
-                    { sx: '0px', sy: '-17px', c: '#FB7185' },
-                    { sx: '15px', sy: '-9px', c: '#F9A8D4' },
-                    { sx: '15px', sy: '9px', c: '#FDE047' },
-                    { sx: '0px', sy: '17px', c: '#FB7185' },
-                    { sx: '-15px', sy: '9px', c: '#F9A8D4' },
-                    { sx: '-15px', sy: '-9px', c: '#FDE047' },
-                  ].map((sp, spIdx) => (
-                    <span
-                      key={`dock-sp-${dockHeartBurstKey}-${spIdx}`}
-                      aria-hidden="true"
-                      className="pm-sparkle-dot pointer-events-none absolute left-1/2 top-1/2 h-1.5 w-1.5 rounded-full"
-                      style={
-                        {
-                          backgroundColor: sp.c,
-                          '--sx': sp.sx,
-                          '--sy': sp.sy,
-                        } as React.CSSProperties
-                      }
-                    />
-                  ))}
               </button>
             </div>
             )}
@@ -5150,8 +5084,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
                     onClick={() => void toggleLike(currentTrack)}
                     className={`pm-icon-btn pm-pressable flex h-10 w-10 shrink-0 items-center justify-center ${
-                      dockHeartPhase === 'fading-in' && !reducedMotionPref ? 'pm-dock-heart-in' : ''
-                    } ${
                       isLiked ? '!text-rose-500' : ''
                     }`}
                   >
@@ -5317,6 +5249,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       <TrackInfoModal />
       <AddToPlaylistModal />
       <TrackContextMenu />
+      <CollectionContextMenu />
       <PlaylistOptionsMenu />
       {Boolean(playlistAppearanceModal) && (
         <Suspense fallback={null}>

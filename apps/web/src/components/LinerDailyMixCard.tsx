@@ -1,7 +1,9 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Play } from 'lucide-react';
 import { PMusicLogo } from './PMusicLogo.tsx';
 import { optimizeArtworkUrl } from '../utils/image-opt.ts';
+import { usePMusicStore } from '../store/usePMusicStore.ts';
+import { beginCollectionFreePointerDrag } from '../utils/free-track-drag.ts';
 import {
   registerVisibleCollection,
   type SelectableCollectionItem,
@@ -45,6 +47,7 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
     selectableKey,
     selectableCollection,
   }) => {
+    const suppressClickRef = useRef(false);
     if (selectableCollection) {
       registerVisibleCollection(selectableCollection);
     }
@@ -63,11 +66,56 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
         data-mix-id={id}
         data-mix-variant={variant}
         data-collection-select-key={selectableKey ?? selectableCollection?.key}
-        className="pm-card-lift group relative w-[156px] shrink-0 snap-start sm:w-[176px] md:w-[190px]"
+        draggable={false}
+        onContextMenu={(e) => {
+          if (!selectableCollection) return;
+          e.preventDefault();
+          usePMusicStore
+            .getState()
+            .openCollectionMenu(selectableCollection, e.clientX, e.clientY);
+        }}
+        onPointerDown={(e) => {
+          if (!selectableCollection) return;
+          const el = e.target as HTMLElement | null;
+          if (el?.closest('a, [role="link"]')) return;
+          const st = usePMusicStore.getState();
+          beginCollectionFreePointerDrag({
+            pointerType: e.pointerType,
+            button: e.button,
+            clientX: e.clientX,
+            clientY: e.clientY,
+            collection: selectableCollection,
+            subtitle,
+            thumbnailUrl: coverUrl,
+            onDragActivated: () => {
+              suppressClickRef.current = true;
+            },
+            resolveTracks: st.resolveCollectionTracks,
+            onDropPlaylist: (plId, trs) => {
+              void st.addTracksToPlaylistBatch(plId, trs);
+            },
+            onDropLiked: (trs) => {
+              for (const tr of trs) void st.likeTrackIfNeeded(tr);
+            },
+            onDropQueue: (trs) => {
+              for (const tr of trs) st.addToQueue(tr);
+              st.showToast(`${trs.length} canciones de «${title}» añadidas a la cola`);
+            },
+          });
+        }}
+        onClickCapture={(e) => {
+          if (suppressClickRef.current) {
+            e.preventDefault();
+            e.stopPropagation();
+            suppressClickRef.current = false;
+          }
+        }}
+        className="pm-card-lift group relative w-[156px] shrink-0 cursor-pointer snap-start select-none sm:w-[176px] md:w-[190px]"
       >
         <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-[#141414] shadow-[0_12px_30px_rgba(0,0,0,0.48)]">
           <button
             type="button"
+            draggable={false}
             aria-label={`Abrir ${title}`}
             onClick={onOpen}
             className="relative block h-full w-full overflow-hidden text-left"

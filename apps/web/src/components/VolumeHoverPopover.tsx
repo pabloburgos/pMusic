@@ -93,11 +93,11 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
 
     const VolumeGlyph =
       volumePct === 0 ? (
-        <VolumeX className="h-3.5 w-3.5" />
+        <VolumeX className="h-[18px] w-[18px]" />
       ) : volumePct < 50 ? (
-        <Volume1 className="h-3.5 w-3.5" />
+        <Volume1 className="h-[18px] w-[18px]" />
       ) : (
-        <Volume2 className="h-3.5 w-3.5" />
+        <Volume2 className="h-[18px] w-[18px]" />
       );
 
     return (

@@ -2134,6 +2134,7 @@ export interface PMusicStoreState {
   dismissedPlaylistRecs: Record<string, string[]>;
   playlistAppearances: Record<string, PlaylistAppearanceEntry>;
   playlistContextMenu: { kind: 'local' | 'shared'; playlistId: string; x: number; y: number } | null;
+  collectionMenu: { collection: SelectableCollectionItem; x: number; y: number } | null;
   playlistAppearanceModal: { kind: 'local' | 'shared'; playlistId: string } | null;
   playlistDownloadProgress: { playlistId: string; completed: number; total: number } | null;
   likedTracks: LikedTrackRecord[];
@@ -2285,6 +2286,7 @@ export interface PMusicStoreState {
     playlistId?: string | null,
     collections?: SelectableCollectionItem[]
   ) => void;
+  resolveCollectionTracks: (collection: SelectableCollectionItem) => Promise<Track[]>;
   resolveSelectedTracks: () => Promise<Track[]>;
   clearTrackSelection: () => void;
   addTracksToPlaylistBatch: (playlistId: string, tracks: Track[]) => Promise<number>;
@@ -2292,6 +2294,8 @@ export interface PMusicStoreState {
   showToast: (message: string) => void;
   openTrackMenu: (track: Track, x: number, y: number, playlistId?: string) => void;
   closeTrackMenu: () => void;
+  openCollectionMenu: (collection: SelectableCollectionItem, x: number, y: number) => void;
+  closeCollectionMenu: () => void;
 
   // Playback Actions
   playTrack: (
@@ -5785,6 +5789,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   dismissedPlaylistRecs: {},
   playlistAppearances: {},
   playlistContextMenu: null,
+  collectionMenu: null,
   playlistAppearanceModal: null,
   playlistDownloadProgress: null,
   likedTracks: [],
@@ -8364,6 +8369,37 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         playlistId !== undefined ? playlistId : get().selectedPlaylistId ?? null,
     });
   },
+  resolveCollectionTracks: async (col) => {
+    const st = get();
+    if (col.tracks && col.tracks.length > 0) return col.tracks;
+    if (col.kind === 'local_playlist') {
+      const found = st.playlists.find((pl) => pl.id === col.id);
+      return found?.tracks ?? [];
+    }
+    if (col.kind === 'album') {
+      const normKey = `album:${col.id.trim().toLowerCase()}`;
+      const cached =
+        readClientCache(albumClientCache, normKey) ?? readPersistedAlbumCache(normKey)?.data;
+      if (cached?.tracks?.length) return cached.tracks;
+      const detail = await musicProvider.getAlbum(col.id, undefined, {
+        title: col.title,
+        artist: col.artist,
+      });
+      writeClientCache(albumClientCache, normKey, detail);
+      writePersistedAlbumCache(normKey, detail);
+      return detail.tracks ?? [];
+    }
+    if (col.kind === 'playlist') {
+      const cleanId = col.id.trim();
+      const normKey = `playlist:${cleanId.toLowerCase()}`;
+      const cached = readClientCache(playlistClientCache, normKey);
+      if (cached?.tracks?.length) return cached.tracks;
+      const detail = await musicProvider.getPlaylist(cleanId);
+      writeClientCache(playlistClientCache, normKey, detail);
+      return detail.tracks ?? [];
+    }
+    return [];
+  },
   resolveSelectedTracks: async () => {
     const st = get();
     const resolved: Track[] = [];
@@ -8382,36 +8418,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (cols.length === 0) return resolved;
 
     const fetched = await Promise.allSettled(
-      cols.map(async (col): Promise<Track[]> => {
-        if (col.tracks && col.tracks.length > 0) return col.tracks;
-        if (col.kind === 'local_playlist') {
-          const found = st.playlists.find((pl) => pl.id === col.id);
-          return found?.tracks ?? [];
-        }
-        if (col.kind === 'album') {
-          const normKey = `album:${col.id.trim().toLowerCase()}`;
-          const cached =
-            readClientCache(albumClientCache, normKey) ?? readPersistedAlbumCache(normKey)?.data;
-          if (cached?.tracks?.length) return cached.tracks;
-          const detail = await musicProvider.getAlbum(col.id, undefined, {
-            title: col.title,
-            artist: col.artist,
-          });
-          writeClientCache(albumClientCache, normKey, detail);
-          writePersistedAlbumCache(normKey, detail);
-          return detail.tracks ?? [];
-        }
-        if (col.kind === 'playlist') {
-          const cleanId = col.id.trim();
-          const normKey = `playlist:${cleanId.toLowerCase()}`;
-          const cached = readClientCache(playlistClientCache, normKey);
-          if (cached?.tracks?.length) return cached.tracks;
-          const detail = await musicProvider.getPlaylist(cleanId);
-          writeClientCache(playlistClientCache, normKey, detail);
-          return detail.tracks ?? [];
-        }
-        return [];
-      })
+      cols.map((col) => st.resolveCollectionTracks(col))
     );
 
     for (const res of fetched) {
@@ -8447,10 +8454,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   openTrackMenu: (track, x, y, playlistId) => {
-    set({ trackMenu: { track, x, y, playlistId } });
+    set({ trackMenu: { track, x, y, playlistId }, collectionMenu: null, playlistContextMenu: null });
   },
 
   closeTrackMenu: () => set({ trackMenu: null }),
+
+  openCollectionMenu: (collection, x, y) => {
+    set({ collectionMenu: { collection, x, y }, trackMenu: null, playlistContextMenu: null });
+  },
+
+  closeCollectionMenu: () => set({ collectionMenu: null }),
 
   playTrack: async (rawTrack, newQueue, startSec, direction = 'next') => {
     recapNeedsTrackReloadOnPlay = false;
@@ -12052,7 +12065,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   openPlaylistContextMenu: (kind, playlistId, x, y) => {
-    set({ playlistContextMenu: { kind, playlistId, x, y }, trackMenu: null });
+    set({ playlistContextMenu: { kind, playlistId, x, y }, trackMenu: null, collectionMenu: null });
   },
 
   closePlaylistContextMenu: () => set({ playlistContextMenu: null }),

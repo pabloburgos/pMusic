@@ -151,7 +151,7 @@ describe('v0.36.15: Liner Library Icons, Free Drag, Docked Right Panel & Unified
       act(() => {
         updateFreeTrackDrag(310, 410);
       });
-      expect(ghost.style.transform).toContain('translate3d(286px, 382px, 0)');
+      expect(ghost.style.transform).toContain('translate3d(310px, 410px, 0)');
     } finally {
       (document as any).elementsFromPoint = origElementsFromPoint;
       dropNode.remove();
