@@ -1387,6 +1387,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const [heroCandidateIdx, setHeroCandidateIdx] = useState(0);
   const [heroLoadedUrl, setHeroLoadedUrl] = useState<string | null>(null);
   const [heroBarIsLight, setHeroBarIsLight] = useState<boolean>(false);
+  const [heroTintRgb, setHeroTintRgb] = useState<RgbTriple | null>(null);
   const recTrackIdsRef = useRef<{ plId: string; ids: Set<string> }>({
     plId: '',
     ids: new Set(),
@@ -1452,16 +1453,28 @@ export const DetailViewPanel: React.FC = React.memo(() => {
         null
       );
     }
+    if (activeDetailView.kind === 'friend_playlist') {
+      const fp = activeDetailView.playlist;
+      const fpCoverInfo = resolvePlaylistCoverInfo({
+        id: fp.id,
+        name: fp.name,
+        coverUrl: fp.coverUrl,
+        tracks: fp.tracks ?? [],
+      });
+      return fpCoverInfo.url || fpCoverInfo.collageUrls?.[0] || fp.tracks?.[0]?.thumbnailUrl || null;
+    }
     return null;
   })();
 
   useEffect(() => {
     setHeroBarIsLight(false);
+    setHeroTintRgb(null);
     if (!activeDetailView || nowPlayingOpen) return;
     const isHeroKind =
       activeDetailView.kind === 'artist' ||
       activeDetailView.kind === 'album' ||
       activeDetailView.kind === 'playlist' ||
+      activeDetailView.kind === 'friend_playlist' ||
       activeDetailView.kind === 'local_playlist' ||
       activeDetailView.kind === 'shared_playlist';
     if (!isHeroKind) return;
@@ -1478,31 +1491,42 @@ export const DetailViewPanel: React.FC = React.memo(() => {
 
     if (!activeHeroImageForBars) return;
     let cancelled = false;
-    const colorTimer = setTimeout(() => {
-      if (cancelled) return;
-      void extractCharacteristicImageColor([optimizeArtworkUrl(activeHeroImageForBars, 'row')]).then(
-        (rgb) => {
-          if (cancelled || !rgb) return;
-          const luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
-          const isLightHero = luma >= 0.54;
-          setHeroBarIsLight(isLightHero);
-          if (!nowPlayingOpen) {
-            syncNativeSystemBars({
-              nowPlayingOpen: false,
-              isLightBackdrop: false,
-              transparentStatusBar: true,
-              isLightStatusBar: isLightHero,
-              themeId,
-            });
-          }
+    void extractCharacteristicImageColor([optimizeArtworkUrl(activeHeroImageForBars, 'thumb')]).then(
+      (rgb) => {
+        if (cancelled || !rgb) return;
+        setHeroTintRgb(rgb);
+        const luma = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
+        const isLightHero = luma >= 0.54;
+        setHeroBarIsLight(isLightHero);
+        if (!nowPlayingOpen) {
+          syncNativeSystemBars({
+            nowPlayingOpen: false,
+            isLightBackdrop: false,
+            transparentStatusBar: true,
+            isLightStatusBar: isLightHero,
+            themeId,
+          });
         }
-      );
-    }, 60);
+      }
+    );
     return () => {
       cancelled = true;
-      clearTimeout(colorTimer);
     };
   }, [activeDetailView?.kind, activeHeroImageForBars, nowPlayingOpen, themeId]);
+
+  const renderCharacteristicHeroBackdrop = (rgb: RgbTriple | null) => {
+    const [r, g, b] = rgb ?? [44, 44, 52];
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="hero-characteristic-backdrop"
+        className="pointer-events-none absolute inset-0 transition-opacity duration-300"
+        style={{
+          backgroundImage: `radial-gradient(108% 92% at 16% 10%, rgba(${r}, ${g}, ${b}, 0.94) 0%, rgba(${r}, ${g}, ${b}, 0.44) 52%, transparent 88%), radial-gradient(82% 76% at 88% 14%, rgba(${r}, ${g}, ${b}, 0.52) 0%, transparent 72%), linear-gradient(180deg, rgba(${r}, ${g}, ${b}, 0.72) 0%, color-mix(in srgb, var(--pm-bg-canvas) 48%, rgba(${r}, ${g}, ${b}, 0.46)) 58%, var(--pm-bg-canvas) 100%)`,
+        }}
+      />
+    );
+  };
 
   useEffect(() => {
     setArtistDiscoTab('all');
@@ -2561,16 +2585,9 @@ const activeArtistLatestAppearanceCandidate = (() => {
         <section
           data-surface="content"
           data-testid="album-hero-banner"
-          className="relative -mx-4 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-7 sm:min-h-[330px] sm:px-7 sm:pt-10 sm:pb-7"
+          className="relative -mx-2.5 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[330px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
         >
-          {albumHeroCover && (
-            <img
-              src={albumHeroCover}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl brightness-75 saturate-125"
-            />
-          )}
+          {albumHeroCover && renderCharacteristicHeroBackdrop(heroTintRgb)}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
@@ -2813,14 +2830,9 @@ const activeArtistLatestAppearanceCandidate = (() => {
         <section
           data-surface="content"
           data-testid="playlist-hero-banner"
-          className="relative -mx-4 flex min-h-[290px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-5 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-7 sm:min-h-[330px] sm:px-7 sm:pt-10 sm:pb-7"
+          className="relative -mx-2.5 flex min-h-[290px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[330px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
         >
-          <img
-            src={edCover}
-            alt=""
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover blur-2xl brightness-75 saturate-125"
-          />
+          {renderCharacteristicHeroBackdrop(heroTintRgb)}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
@@ -3052,16 +3064,9 @@ const activeArtistLatestAppearanceCandidate = (() => {
         <section
           data-surface="content"
           data-testid="friend-playlist-hero-banner"
-          className="relative -mx-4 flex min-h-[270px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-7 sm:min-h-[340px] sm:px-7 sm:pt-10 sm:pb-7"
+          className="relative -mx-2.5 flex min-h-[270px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[340px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
         >
-          {fpBackdropUrl && (
-            <img
-              src={fpBackdropUrl}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover object-center blur-2xl brightness-75 saturate-125"
-            />
-          )}
+          {fpBackdropUrl && renderCharacteristicHeroBackdrop(heroTintRgb)}
           <div
             aria-hidden="true"
             className="pointer-events-none absolute inset-0"
@@ -3517,22 +3522,19 @@ const activeArtistLatestAppearanceCandidate = (() => {
       <section
         data-surface="content"
         data-testid="playlist-hero-banner"
-        className="@container relative -mx-4 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-7 sm:min-h-[340px] sm:px-7 sm:pt-10 sm:pb-7"
+        className="@container relative -mx-2.5 flex min-h-[260px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-canvas)] px-4 pt-[calc(5rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-5 sm:-mx-4 sm:min-h-[340px] sm:px-5 sm:pt-10 sm:pb-7 md:-mx-5 xl:-mx-7 xl:px-7"
       >
-        {resolvedBanner && (
-          <img
-            src={resolvedBanner}
-            alt=""
-            aria-hidden="true"
-            className={`pointer-events-none absolute inset-0 h-full w-full object-cover ${
-              isBannerAutoFromCover
-                ? heroBarIsLight
-                  ? 'scale-110 object-center blur-2xl brightness-100 saturate-110'
-                  : 'scale-110 object-center blur-2xl brightness-75 saturate-125'
-                : 'scale-[1.02] object-[50%_25%] opacity-90'
-            }`}
-          />
-        )}
+        {resolvedBanner &&
+          (isBannerAutoFromCover ? (
+            renderCharacteristicHeroBackdrop(heroTintRgb)
+          ) : (
+            <img
+              src={resolvedBanner}
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 h-full w-full scale-[1.02] object-cover object-[50%_25%] opacity-90"
+            />
+          ))}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
@@ -5302,7 +5304,6 @@ export const HomeScreen: React.FC = React.memo(() => {
         className="pm-home-thematic-backdrop pointer-events-none"
       >
         <div className="pm-home-thematic-aurora" />
-        <div className="pm-home-thematic-mesh" />
       </div>
       <div className="flex items-center justify-between gap-3">
         <h1 className="pm-liner-heading text-[26px] sm:text-[30px] md:text-[34px]">
@@ -5843,8 +5844,6 @@ export const HomeScreen: React.FC = React.memo(() => {
               coverUrl={mix.coverUrl}
               accentColor={mix.accentColor}
               variant={mix.variant}
-              kicker={mix.kicker}
-              badgeText={mix.badgeText}
               labelLeft={mix.labelLeft}
               labelRight={mix.labelRight}
               selectableKey={`mix:${mix.id}`}

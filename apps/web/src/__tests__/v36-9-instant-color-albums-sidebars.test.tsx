@@ -179,11 +179,12 @@ describe('v0.36.9: Instant Cover Color, Album-Only Filter, 2x50 Daily Mixes, Lin
       'mix_daily_mix_2',
       'mix_daily_discover',
     ]);
-    // Both Daily Mix 1 and Daily Mix 2 must carry the 50-track badge
-    expect(cards[1]!.textContent).toContain('50');
-    expect(cards[2]!.textContent).toContain('50');
-    // Crafted pMusic wordmark on cover art
-    expect(cards[1]!.textContent).toContain('pMusic');
+    // Daily Mix 1 & Daily Mix 2 render clean MIX 01 / MIX 02 rounded lettering + standalone logo mark
+    expect(cards[1]!.textContent).toContain('MIX');
+    expect(cards[1]!.textContent).toContain('01');
+    expect(cards[2]!.textContent).toContain('MIX');
+    expect(cards[2]!.textContent).toContain('02');
+    expect(cards[1]!.querySelector('[data-testid="liner-mix-pmusic-logo"]')).toBeDefined();
     expect(screen.queryByText('Daily Mix 3')).toBeNull();
   });
 

@@ -823,9 +823,147 @@ function srgbChannelToLinear(c: number): number {
   return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
 }
 
+export function extractVividBackgroundOrBlendColor(
+  data: Uint8ClampedArray,
+  width = 32,
+  height = 32
+): { heroRgb: RgbTriple; ambientRgb: RgbTriple; isVividBackground: boolean } {
+  const safeW = Math.max(1, width);
+  const safeH = Math.max(1, height);
+  const borderX = Math.max(2, Math.floor(safeW * 0.2));
+  const borderY = Math.max(2, Math.floor(safeH * 0.2));
+
+  type HueSector = { weight: number; count: number; cosSum: number; sinSum: number; sSum: number; lSum: number };
+  const makeSectors = (): HueSector[] =>
+    Array.from({ length: 12 }, () => ({ weight: 0, count: 0, cosSum: 0, sinSum: 0, sSum: 0, lSum: 0 }));
+
+  const bgSectors = makeSectors();
+  const allSectors = makeSectors();
+  let bgTotalCount = 0;
+  let allTotalCount = 0;
+  let blendR = 0;
+  let blendG = 0;
+  let blendB = 0;
+  let blendWeight = 0;
+
+  const pixelCount = Math.floor(data.length / 4);
+  for (let p = 0; p < pixelCount; p++) {
+    const off = p * 4;
+    const r = data[off] ?? 0;
+    const g = data[off + 1] ?? 0;
+    const b = data[off + 2] ?? 0;
+    const a = data[off + 3] ?? 255;
+    if (a < 180) continue;
+
+    const x = p % safeW;
+    const y = Math.floor(p / safeW);
+    const isPerimeter =
+      x < borderX || x >= safeW - borderX || y < borderY || y >= safeH - borderY;
+
+    allTotalCount++;
+    if (isPerimeter) bgTotalCount++;
+
+    const [h, s, l] = rgbToHsl(r, g, b);
+    const isExtremeNeutral = s < 0.08 && (l < 0.06 || l > 0.94);
+    const pw = isExtremeNeutral ? 0.25 : 1 + s * 0.9;
+    blendR += r * pw;
+    blendG += g * pw;
+    blendB += b * pw;
+    blendWeight += pw;
+
+    if (s >= 0.30 && l >= 0.12 && l <= 0.86) {
+      const idx = Math.floor((((h % 360) + 360) % 360) / 30) % 12;
+      const lumFactor = l >= 0.22 && l <= 0.72 ? 1.15 : 0.78;
+      const w = Math.pow(s, 1.35) * lumFactor;
+      const rad = (h * Math.PI) / 180;
+      const cosH = Math.cos(rad);
+      const sinH = Math.sin(rad);
+
+      const allSec = allSectors[idx]!;
+      allSec.weight += w;
+      allSec.count += 1;
+      allSec.cosSum += cosH * w;
+      allSec.sinSum += sinH * w;
+      allSec.sSum += s * w;
+      allSec.lSum += l * w;
+
+      if (isPerimeter) {
+        const bgSec = bgSectors[idx]!;
+        bgSec.weight += w;
+        bgSec.count += 1;
+        bgSec.cosSum += cosH * w;
+        bgSec.sinSum += sinH * w;
+        bgSec.sSum += s * w;
+        bgSec.lSum += l * w;
+      }
+    }
+  }
+
+  if (allTotalCount === 0 || blendWeight <= 0) {
+    return {
+      heroRgb: [48, 48, 56],
+      ambientRgb: [86, 92, 108],
+      isVividBackground: false,
+    };
+  }
+
+  const sectorHueDeg = (sec: HueSector): number => {
+    const deg = (Math.atan2(sec.sinSum, sec.cosSum) * 180) / Math.PI;
+    return (deg + 360) % 360;
+  };
+
+  const bestBg = bgSectors.reduce((best, cur) => (cur.weight > best.weight ? cur : best), bgSectors[0]!);
+  const bgCov = bgTotalCount > 0 ? bestBg.count / bgTotalCount : 0;
+  const bgAvgSat = bestBg.weight > 0 ? bestBg.sSum / bestBg.weight : 0;
+
+  if (bgCov >= 0.14 && bgAvgSat >= 0.36 && bestBg.weight > 0) {
+    const hue = sectorHueDeg(bestBg);
+    const avgLuma = bestBg.lSum / bestBg.weight;
+    const heroSatPct = Math.min(78, Math.max(54, Math.round(bgAvgSat * 92)));
+    const heroLumaPct = Math.min(42, Math.max(28, Math.round(avgLuma * 68)));
+    const ambSatPct = Math.min(82, Math.max(52, Math.round(bgAvgSat * 96)));
+    const ambLumaPct = Math.min(62, Math.max(44, Math.round(avgLuma * 100)));
+    return {
+      heroRgb: hslToRgb(hue, heroSatPct, heroLumaPct),
+      ambientRgb: hslToRgb(hue, ambSatPct, ambLumaPct),
+      isVividBackground: true,
+    };
+  }
+
+  const bestAll = allSectors.reduce((best, cur) => (cur.weight > best.weight ? cur : best), allSectors[0]!);
+  const allCov = allTotalCount > 0 ? bestAll.count / allTotalCount : 0;
+  const allAvgSat = bestAll.weight > 0 ? bestAll.sSum / bestAll.weight : 0;
+
+  if (allCov >= 0.14 && allAvgSat >= 0.40 && bestAll.weight > 0) {
+    const hue = sectorHueDeg(bestAll);
+    const avgLuma = bestAll.lSum / bestAll.weight;
+    const heroSatPct = Math.min(76, Math.max(50, Math.round(allAvgSat * 90)));
+    const heroLumaPct = Math.min(40, Math.max(26, Math.round(avgLuma * 68)));
+    const ambSatPct = Math.min(80, Math.max(48, Math.round(allAvgSat * 95)));
+    const ambLumaPct = Math.min(60, Math.max(42, Math.round(avgLuma * 100)));
+    return {
+      heroRgb: hslToRgb(hue, heroSatPct, heroLumaPct),
+      ambientRgb: hslToRgb(hue, ambSatPct, ambLumaPct),
+      isVividBackground: true,
+    };
+  }
+
+  // Fallback: cohesive perceptual blend of all colors on the artwork
+  const [mixH, mixS, mixL] = rgbToHsl(blendR / blendWeight, blendG / blendWeight, blendB / blendWeight);
+  const heroSat = mixS >= 0.08 ? Math.min(60, Math.max(22, Math.round(mixS * 110))) : Math.min(16, Math.round(mixS * 100));
+  const heroLum = Math.min(36, Math.max(24, Math.round(mixL * 62)));
+  const ambSat = mixS >= 0.08 ? Math.min(64, Math.max(28, Math.round(mixS * 115))) : Math.min(20, Math.round(mixS * 100));
+  const ambLum = Math.min(58, Math.max(40, Math.round(mixL * 98)));
+  return {
+    heroRgb: hslToRgb(mixH, heroSat, heroLum),
+    ambientRgb: hslToRgb(mixH, ambSat, ambLum),
+    isVividBackground: false,
+  };
+}
+
 /**
  * Quantizes the cover into a 5x5x5 color space to extract up to 4 real tones
- * prioritizing the true dominant chromatic hue & visual presence of the artwork.
+ * while anchoring quad[0] to vivid cover backgrounds or the blended full-artwork color.
  */
 export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   quad: PaletteQuad;
@@ -833,6 +971,8 @@ export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   perceptualLuma: number;
   brightFraction: number;
 } {
+  const side = Math.max(1, Math.round(Math.sqrt(Math.floor(data.length / 4))));
+  const vividOrBlend = extractVividBackgroundOrBlendColor(data, side, side);
   const buckets = new Map<
     number,
     { sumR: number; sumG: number; sumB: number; count: number }
@@ -958,7 +1098,6 @@ export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
     });
   }
 
-  // Pick the highest-prominence non-deepest color as primary ambient-1 with vivid tonal tuning
   let deepestIdx = 0;
   for (let i = 1; i < chosen.length; i++) {
     if (chosen[i]!.luma < chosen[deepestIdx]!.luma) {
@@ -966,11 +1105,9 @@ export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
     }
   }
   const deepest = chosen[deepestIdx]!.rgb;
-  const nonDeepest = chosen.filter((_, i) => i !== deepestIdx);
-  const primaryHero = nonDeepest[0] ? toneDownExtremeNeon(nonDeepest[0].rawRgb, true) : toneDownExtremeNeon(avgRgb, true);
-  const others = nonDeepest.map((c) => c.rgb);
+  const others = chosen.filter((_, i) => i !== deepestIdx).map((c) => c.rgb);
   const quad: PaletteQuad = [
-    primaryHero,
+    vividOrBlend.ambientRgb,
     others[1] ?? others[0] ?? baseTone,
     others[2] ?? others[1] ?? others[0] ?? baseTone,
     deepest,
@@ -1131,89 +1268,47 @@ export function prefetchAmbientPaletteFromCover(imgUrl?: string | null): void {
 const characteristicColorCache = new Map<string, RgbTriple>();
 
 function sampleImageCharacteristicColor(url: string): Promise<RgbTriple | null> {
-  if (!url) return Promise.resolve(null);
-  const hit = characteristicColorCache.get(url);
+  const cleanUrl = url?.trim();
+  if (!cleanUrl) return Promise.resolve(null);
+  const canon = canonicalCoverColorKey(cleanUrl);
+  const hit = characteristicColorCache.get(cleanUrl) ?? (canon ? characteristicColorCache.get(canon) : undefined);
   if (hit) return Promise.resolve(hit);
   if (typeof document === 'undefined' || typeof Image === 'undefined') {
     return Promise.resolve(null);
   }
+  const sampleUrl = optimizeArtworkUrl(cleanUrl, 'thumb', false) || cleanUrl;
   return new Promise((resolve) => {
-    try {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
+    loadSharedCorsCoverImage(
+      sampleUrl,
+      (img) => {
         try {
           const canvas = document.createElement('canvas');
           canvas.width = 32;
           canvas.height = 32;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
           if (!ctx) {
             resolve(null);
             return;
           }
           ctx.drawImage(img, 0, 0, 32, 32);
           const { data } = ctx.getImageData(0, 0, 32, 32);
+          const { heroRgb } = extractVividBackgroundOrBlendColor(data, 32, 32);
 
-          // 12-bucket hue histogram weighted by saturation so we find the artist photo's dominant color
-          const buckets = Array.from({ length: 12 }, () => ({ weight: 0, hSum: 0, sSum: 0 }));
-          let sumR = 0;
-          let sumG = 0;
-          let sumB = 0;
-          let count = 0;
-
-          for (let i = 0; i < data.length; i += 4) {
-            const r = data[i] ?? 0;
-            const g = data[i + 1] ?? 0;
-            const b = data[i + 2] ?? 0;
-            const a = data[i + 3] ?? 255;
-            if (a < 180) continue;
-            sumR += r;
-            sumG += g;
-            sumB += b;
-            count++;
-
-            const [h, s, l] = rgbToHsl(r, g, b);
-            if (s < 0.16 || l < 0.08 || l > 0.88) continue;
-            const bIdx = Math.floor((((h % 360) + 360) % 360) / 30) % 12;
-            const w = s * (1 - Math.abs(l - 0.45) * 1.1);
-            if (w <= 0) continue;
-            const bkt = buckets[bIdx]!;
-            bkt.weight += w;
-            bkt.hSum += h * w;
-            bkt.sSum += s * w;
-          }
-
-          let chosen: RgbTriple;
-          const bestBucket = buckets.reduce((a, b) => (b.weight > a.weight ? b : a), buckets[0]!);
-          if (bestBucket.weight > 0.6) {
-            const avgHue = bestBucket.hSum / bestBucket.weight;
-            const avgSat = bestBucket.sSum / bestBucket.weight;
-            const satPct = Math.min(72, Math.max(32, Math.round(avgSat * 100)));
-            chosen = hslToRgb(avgHue, satPct, 28);
-          } else if (count > 0) {
-            const [avgH, avgS] = rgbToHsl(sumR / count, sumG / count, sumB / count);
-            const satPct = avgS > 0.12 ? Math.min(54, Math.max(24, Math.round(avgS * 100))) : 16;
-            chosen = hslToRgb(avgH, satPct, 22);
-          } else {
-            resolve(null);
-            return;
-          }
-
-          characteristicColorCache.set(url, chosen);
-          if (characteristicColorCache.size > 64) {
+          characteristicColorCache.set(cleanUrl, heroRgb);
+          if (canon) characteristicColorCache.set(canon, heroRgb);
+          characteristicColorCache.set(sampleUrl, heroRgb);
+          while (characteristicColorCache.size > 96) {
             const oldest = characteristicColorCache.keys().next().value;
-            if (oldest) characteristicColorCache.delete(oldest);
+            if (!oldest) break;
+            characteristicColorCache.delete(oldest);
           }
-          resolve(chosen);
+          resolve(heroRgb);
         } catch {
           resolve(null);
         }
-      };
-      img.onerror = () => resolve(null);
-      img.src = url;
-    } catch {
-      resolve(null);
-    }
+      },
+      () => resolve(null)
+    );
   });
 }
 
