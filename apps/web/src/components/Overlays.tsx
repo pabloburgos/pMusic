@@ -1307,6 +1307,319 @@ const NowPlayingSheetInner: React.FC = () => {
   const cleanBottomBarActive =
     musicOnlyActive || nowPlayingCleanPrefs.autoHideBottomBar;
 
+  // Immediately hydrate progress bar refs when switching into/out of Solo música or tabs
+  useEffect(() => {
+    const stNow = usePMusicStore.getState();
+    const live = getLivePlaybackPosition();
+    const effDur = Math.max(1, sheetDisplayDurSecRef.current || stNow.durationSec || 200);
+    const cur = Math.max(
+      0,
+      Math.min(
+        effDur,
+        live.isTransitioning && typeof live.incomingPositionSec === 'number'
+          ? live.incomingPositionSec
+          : live.positionSec || syncClockRef.current.renderedPosSec
+      )
+    );
+    const pct = Math.min(100, Math.max(0, (cur / effDur) * 100));
+    lastSheetBarPctRef.current = pct;
+    if (sheetFillRef.current) {
+      sheetFillRef.current.style.transform = `translate3d(${(pct - 100).toFixed(4)}%, 0, 0)`;
+    }
+    if (progressInputRef.current) {
+      progressInputRef.current.max = String(Math.max(1, Math.round(effDur)));
+      progressInputRef.current.value = String(Number(cur.toFixed(1)));
+    }
+    if (progressTimeRef.current) {
+      progressTimeRef.current.textContent = formatDurationSec(cur);
+    }
+    if (progressRemainRef.current) {
+      progressRemainRef.current.textContent = showRemainingTimeRef.current
+        ? `-${formatDurationSec(Math.max(0, effDur - cur))}`
+        : formatDurationSec(effDur);
+    }
+  }, [cleanPlaybackActive, nowPlayingTab, currentTrack.id]);
+
+  const renderLiveProgressSection = (inCoverHover: boolean) => (
+    <div
+      data-testid={inCoverHover ? 'np-cover-progress-section' : 'np-bottom-progress-section'}
+      className={inCoverHover ? 'w-full space-y-1 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]' : 'w-full space-y-1'}
+    >
+      <div className="group relative flex h-[18px] w-full items-center">
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none relative w-full overflow-hidden rounded-full transition-[height] duration-150 ${
+            inCoverHover
+              ? 'h-[5px] bg-white/25 group-hover:h-[7px]'
+              : 'h-[6px] bg-white/18 group-hover:h-[8px]'
+          }`}
+        >
+          <div
+            ref={sheetFillRef}
+            data-testid="nowplaying-progress-fill"
+            className={`relative h-full w-full rounded-full will-change-transform ${
+              inCoverHover ? 'bg-white' : 'bg-white/92'
+            }`}
+            style={{
+              transform: `translate3d(${(activeSheetFillPct - 100).toFixed(4)}%, 0, 0)`,
+            }}
+          >
+            <span
+              ref={sheetRewindGlowRef}
+              aria-hidden="true"
+              className="pm-sheet-recede-glow pointer-events-none absolute inset-y-0 right-0 w-10 rounded-full opacity-0 transition-opacity duration-200"
+            />
+          </div>
+          {unplayedCueStartPct !== null && unplayedCueWidthPct > 0 && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 rounded-full bg-[#C084FC]/80"
+              style={{
+                left: `${unplayedCueStartPct}%`,
+                width: `${unplayedCueWidthPct}%`,
+              }}
+            />
+          )}
+          {(() => {
+            const trim = trackTrimById[currentTrack.id];
+            const trimStartPct =
+              trim?.startSec !== undefined && trim.startSec > 0
+                ? Math.max(0, Math.min(100, (trim.startSec / activeSheetDurSec) * 100))
+                : null;
+            const trimEndPct =
+              trim?.endSec !== undefined && trim.endSec < activeSheetDurSec
+                ? Math.max(0, Math.min(100, (trim.endSec / activeSheetDurSec) * 100))
+                : null;
+            const activeLoop = abLoop && abLoop.trackId === currentTrack.id ? abLoop : null;
+            const loopStartPct = activeLoop
+              ? Math.max(0, Math.min(100, (activeLoop.startSec / activeSheetDurSec) * 100))
+              : null;
+            const loopEndPct =
+              activeLoop && activeLoop.endSec !== null
+                ? Math.max(0, Math.min(100, (activeLoop.endSec / activeSheetDurSec) * 100))
+                : null;
+            return (
+              <>
+                {trimStartPct !== null && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
+                      style={{ width: `${trimStartPct}%` }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 w-[2px] bg-amber-300/90"
+                      style={{ left: `${trimStartPct}%` }}
+                    />
+                  </>
+                )}
+                {trimEndPct !== null && (
+                  <>
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
+                      style={{ left: `${trimEndPct}%` }}
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 w-[2px] bg-amber-300/90"
+                      style={{ left: `${trimEndPct}%` }}
+                    />
+                  </>
+                )}
+                {loopStartPct !== null && loopEndPct !== null && loopEndPct > loopStartPct && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 rounded-full bg-sky-300/80 shadow-[0_0_8px_rgba(125,211,252,0.75)]"
+                    style={{
+                      left: `${loopStartPct}%`,
+                      width: `${loopEndPct - loopStartPct}%`,
+                    }}
+                  />
+                )}
+                {loopStartPct !== null && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 w-[2px] bg-sky-200"
+                    style={{ left: `${loopStartPct}%` }}
+                  />
+                )}
+                {loopEndPct !== null && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-y-0 w-[2px] bg-sky-200"
+                    style={{ left: `${loopEndPct}%` }}
+                  />
+                )}
+              </>
+            );
+          })()}
+        </div>
+        {(trackBookmarksById[currentTrack.id] ?? []).map((bm) => {
+          const pct = Math.max(0.5, Math.min(99.5, (bm.timeSec / activeSheetDurSec) * 100));
+          return (
+            <button
+              key={bm.id}
+              type="button"
+              aria-label={`Saltar a ${bm.label || 'marcador'} (${formatDurationSec(bm.timeSec)})`}
+              title={
+                bm.label
+                  ? `${bm.label} · ${formatDurationSec(bm.timeSec)}`
+                  : formatDurationSec(bm.timeSec)
+              }
+              disabled={lockGuestPlayback}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!lockGuestPlayback) seekTo(bm.timeSec);
+              }}
+              style={{ left: `${pct}%` }}
+              className="absolute -top-[1px] z-20 h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-black/50 bg-white shadow-sm transition-transform hover:scale-125 disabled:pointer-events-none"
+            />
+          );
+        })}
+        <input
+          ref={progressInputRef}
+          type="range"
+          role="slider"
+          aria-label="Progreso de la canción"
+          disabled={lockGuestPlayback}
+          min={0}
+          max={Math.max(1, Math.round(activeSheetDurSec))}
+          step={0.1}
+          value={Number(
+            Math.min(
+              activeSheetDurSec,
+              Math.round(((activeSheetFillPct / 100) * activeSheetDurSec) * 10) / 10
+            ).toFixed(1)
+          )}
+          onPointerDown={() => {
+            if (!lockGuestPlayback) sheetScrubbingRef.current = true;
+          }}
+          onTouchStart={() => {
+            if (!lockGuestPlayback) sheetScrubbingRef.current = true;
+          }}
+          onChange={(e) => {
+            if (lockGuestPlayback) return;
+            const effDur = activeSheetDurSec;
+            const next = Math.max(0, Math.min(effDur, Number(e.target.value)));
+            const pct = Math.min(100, Math.max(0, (next / effDur) * 100));
+            sheetBarRewindRef.current = null;
+            lastSheetBarPctRef.current = pct;
+            if (sheetFillRef.current) {
+              sheetFillRef.current.style.transform = `translate3d(${(pct - 100).toFixed(4)}%, 0, 0)`;
+            }
+            if (sheetRewindGlowRef.current) {
+              sheetRewindGlowRef.current.style.opacity = '0';
+            }
+            if (progressInputRef.current) {
+              progressInputRef.current.value = String(Number(next.toFixed(1)));
+            }
+            if (progressTimeRef.current) {
+              progressTimeRef.current.textContent = formatDurationSec(next);
+            }
+            if (progressRemainRef.current) {
+              progressRemainRef.current.textContent = showRemainingTimeRef.current
+                ? `-${formatDurationSec(Math.max(0, effDur - next))}`
+                : formatDurationSec(effDur);
+            }
+            sheetPreviewSecRef.current = next;
+            if (!sheetScrubbingRef.current) {
+              sheetManualSeekAtMsRef.current =
+                typeof performance !== 'undefined' ? performance.now() : Date.now();
+              lastWholeSecRef.current = Math.floor(next);
+              syncClockRef.current.renderedPosSec = next;
+              syncClockRef.current.posSec = next;
+              lyricClockRef.current = {
+                lastRawPos: next,
+                lastWallMs: typeof performance !== 'undefined' ? performance.now() : 0,
+                smoothedPos: next,
+                trackId: currentTrack.id,
+              };
+              setSmoothPosSec(next);
+              seekTo(next);
+            }
+          }}
+          onPointerUp={() => {
+            if (sheetScrubbingRef.current) {
+              sheetScrubbingRef.current = false;
+              const pending = sheetPreviewSecRef.current;
+              sheetPreviewSecRef.current = null;
+              if (pending !== null) {
+                sheetManualSeekAtMsRef.current =
+                  typeof performance !== 'undefined' ? performance.now() : Date.now();
+                lastWholeSecRef.current = Math.floor(pending);
+                syncClockRef.current.renderedPosSec = pending;
+                syncClockRef.current.posSec = pending;
+                lyricClockRef.current = {
+                  lastRawPos: pending,
+                  lastWallMs: typeof performance !== 'undefined' ? performance.now() : 0,
+                  smoothedPos: pending,
+                  trackId: currentTrack.id,
+                };
+                setSmoothPosSec(pending);
+                seekTo(pending);
+              }
+            }
+          }}
+          onTouchEnd={() => {
+            if (sheetScrubbingRef.current) {
+              sheetScrubbingRef.current = false;
+              const pending = sheetPreviewSecRef.current;
+              sheetPreviewSecRef.current = null;
+              if (pending !== null) {
+                sheetManualSeekAtMsRef.current =
+                  typeof performance !== 'undefined' ? performance.now() : Date.now();
+                lastWholeSecRef.current = Math.floor(pending);
+                syncClockRef.current.renderedPosSec = pending;
+                syncClockRef.current.posSec = pending;
+                setSmoothPosSec(pending);
+                seekTo(pending);
+              }
+            }
+          }}
+          onBlur={() => {
+            if (sheetScrubbingRef.current) {
+              sheetScrubbingRef.current = false;
+              const pending = sheetPreviewSecRef.current;
+              sheetPreviewSecRef.current = null;
+              if (pending !== null) {
+                sheetManualSeekAtMsRef.current =
+                  typeof performance !== 'undefined' ? performance.now() : Date.now();
+                setSmoothPosSec(pending);
+                seekTo(pending);
+              }
+            }
+          }}
+          className={`pm-range-gpu-overlay absolute inset-0 z-10 h-full w-full ${
+            lockGuestPlayback ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
+          }`}
+        />
+      </div>
+      <div
+        className={`tabular-nums flex items-center justify-between text-[11px] font-medium ${
+          inCoverHover ? 'text-white/85' : 'text-white/60'
+        }`}
+      >
+        <span ref={progressTimeRef}>{formatDurationSec(liveRenderPosSec)}</span>
+        <button
+          type="button"
+          aria-label="Alternar tiempo restante y duración total"
+          onClick={() => setShowRemainingTime(!showRemainingTime)}
+          className={`tabular-nums text-right text-[11px] font-medium transition-colors hover:text-white ${
+            inCoverHover ? 'bg-transparent text-white/85' : 'text-white/60'
+          }`}
+        >
+          <span ref={progressRemainRef}>
+            {showRemainingTime
+              ? `-${formatDurationSec(remainingSec)}`
+              : formatDurationSec(activeSheetDurSec)}
+          </span>
+        </button>
+      </div>
+    </div>
+  );
+
   const PlayerDeckColumn = (compact = false) => {
     const useShowcaseCleanLayout = cleanPlaybackActive;
     const openAudioOptions = () => {
@@ -1411,7 +1724,7 @@ const NowPlayingSheetInner: React.FC = () => {
             className={`pm-hud-dark absolute inset-0 z-20 flex flex-col justify-between bg-gradient-to-t from-black/75 via-black/15 to-black/55 p-4 transition-opacity duration-300 sm:p-5 ${
               coverControlsPinned
                 ? 'opacity-100'
-                : 'opacity-0 group-hover/npcover:opacity-100 focus-within:opacity-100'
+                : 'opacity-0 group-hover/npcover:opacity-100 has-[:focus-visible]:opacity-100'
             }`}
           >
             {/* Borderless Top Actions & View Icons inside Cover (zero boxes, zero pills, zero blur) */}
@@ -1510,7 +1823,10 @@ const NowPlayingSheetInner: React.FC = () => {
                 <button
                   type="button"
                   aria-label="Salir de modo solo música"
-                  onClick={() => setNowPlayingMusicOnlyMode(false)}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    setNowPlayingMusicOnlyMode(false);
+                  }}
                   className="pm-pressable flex h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
                 >
                   <EyeOff className="h-4.5 w-4.5" />
@@ -1579,42 +1895,16 @@ const NowPlayingSheetInner: React.FC = () => {
               </button>
             </div>
 
-            {/* Borderless pMusic Now Playing Seek Bar & Mode Icons (zero container box) */}
+            {/* Borderless Live 60fps Seek Bar & Interactive Volume + Modes (zero container box) */}
             <div className="space-y-2 px-1">
-              <div className="flex items-center gap-2.5 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
-                <span className="tabular-nums text-[11px] font-semibold text-white/85">
-                  {formatDurationSec(liveRenderPosSec)}
-                </span>
-                <input
-                  type="range"
-                  role="slider"
-                  aria-label="Progreso de la canción"
-                  disabled={lockGuestPlayback}
-                  min={0}
-                  max={Math.max(1, Math.round(activeSheetDurSec))}
-                  step={0.5}
-                  value={Math.min(activeSheetDurSec, Math.max(0, liveRenderPosSec))}
-                  onChange={(e) => {
-                    if (!lockGuestPlayback) {
-                      seekTo(Number(e.target.value));
-                    }
-                  }}
-                  style={{ '--pm-fill': `${activeSheetFillPct}%` } as React.CSSProperties}
-                  className="pm-range-pill flex-1 cursor-pointer"
-                />
-                <span className="tabular-nums text-[11px] font-semibold text-white/85">
-                  {showRemainingTime
-                    ? `-${formatDurationSec(remainingSec)}`
-                    : formatDurationSec(activeSheetDurSec)}
-                </span>
-              </div>
-              <div className="flex items-center justify-between pt-0.5 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
+              {renderLiveProgressSection(true)}
+              <div className="flex items-center justify-between gap-2 pt-0.5 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
                 <button
                   type="button"
                   disabled={isGuestInJam}
                   aria-label={shuffleEnabled ? 'Desactivar aleatorio' : 'Activar aleatorio'}
                   onClick={() => toggleShuffle()}
-                  className={`relative flex h-7 w-7 items-center justify-center bg-transparent transition-transform hover:scale-110 ${
+                  className={`relative flex h-7 w-7 shrink-0 items-center justify-center bg-transparent transition-transform hover:scale-110 ${
                     shuffleEnabled ? 'text-white' : 'text-white/65 hover:text-white'
                   }`}
                 >
@@ -1626,21 +1916,40 @@ const NowPlayingSheetInner: React.FC = () => {
                     />
                   )}
                 </button>
-                <button
-                  type="button"
-                  aria-label={volume === 0 ? 'Activar sonido' : 'Silenciar'}
-                  onClick={() => toggleMute()}
-                  className="flex items-center gap-1.5 bg-transparent px-2 py-1 text-[11px] font-semibold text-white/85 transition-colors hover:text-white"
+                <div
+                  data-testid="np-cover-volume-control"
+                  className="flex items-center gap-1.5 bg-transparent px-1 py-0.5 text-[11px] font-semibold text-white/90"
                 >
-                  {volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-                  <span className="tabular-nums">{volumePct}%</span>
-                </button>
+                  <button
+                    type="button"
+                    aria-label={volume === 0 ? 'Activar sonido' : 'Silenciar'}
+                    onClick={() => toggleMute()}
+                    className="flex h-6 w-6 shrink-0 items-center justify-center bg-transparent text-white/85 transition-transform hover:scale-110 hover:text-white"
+                  >
+                    {volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                  </button>
+                  <input
+                    type="range"
+                    data-testid="np-cover-volume-slider"
+                    aria-label="Volumen"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={volume}
+                    onChange={(e) => setVolume(Number(e.target.value))}
+                    style={{ '--pm-fill': `${volumePct}%` } as React.CSSProperties}
+                    className="pm-range-pill w-20 cursor-pointer sm:w-24"
+                  />
+                  <span className="tabular-nums min-w-[2.4ch] text-right text-[10.5px] text-white/80">
+                    {volumePct}%
+                  </span>
+                </div>
                 <button
                   type="button"
                   disabled={isGuestInJam}
                   aria-label={repeatLabel}
                   onClick={() => cycleRepeatMode()}
-                  className={`relative flex h-7 w-7 items-center justify-center bg-transparent transition-transform hover:scale-110 ${
+                  className={`relative flex h-7 w-7 shrink-0 items-center justify-center bg-transparent transition-transform hover:scale-110 ${
                     repeatMode !== 'off' ? 'text-white' : 'text-white/65 hover:text-white'
                   }`}
                 >
@@ -1665,27 +1974,67 @@ const NowPlayingSheetInner: React.FC = () => {
       {/* Minimalist Title, Full Multi-Artist Line & Borderless Actions (Permanent Stage Key: Zero Cut at t=0) */}
       <div
         key="np-meta-stage"
-        className={`${reducedMotionPref || cfActive || isPostCrossfadeSameTrack ? '' : 'pm-track-meta-in'} flex w-full flex-col ${
+        className={`${
+          useShowcaseCleanLayout
+            ? ''
+            : reducedMotionPref || cfActive || isPostCrossfadeSameTrack
+              ? ''
+              : 'pm-track-meta-in'
+        } flex w-full flex-col ${
           useShowcaseCleanLayout ? 'items-center gap-1 text-center' : 'gap-0'
         }`}
       >
         {useShowcaseCleanLayout ? (
-          <>
-            <h1
-              data-testid="np-showcase-title"
-              className="w-full break-words px-2 text-center text-[24px] font-extrabold leading-[1.14] tracking-tight text-white md:text-[30px]"
-            >
-              {currentTrack.title}
-            </h1>
-            <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[15px] font-medium leading-[1.3] text-white/75 md:text-[17px]">
-              <ArtistLinks
-                artists={currentTrack.artists}
-                className="inline-flex flex-wrap justify-center !py-0"
-                onBeforeNavigate={handleCloseNowPlaying}
-                linkClassName="hover:text-white hover:underline"
-              />
-            </div>
-          </>
+          cfActive && outgoingTransitionTrack && incomingTransitionTrack && !reducedMotionPref ? (
+            <>
+              <div className="relative flex min-h-[34px] w-full items-center justify-center overflow-hidden px-2">
+                <h1
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-2 text-center text-[24px] font-extrabold leading-[1.14] tracking-tight text-white md:text-[30px]"
+                  style={{
+                    animation: `pmMetaBlurOut ${cfAnimDurationSec}s ease-in-out forwards`,
+                  }}
+                >
+                  {outgoingTransitionTrack.title}
+                </h1>
+                <h1
+                  data-testid="np-showcase-title"
+                  className="w-full break-words text-center text-[24px] font-extrabold leading-[1.14] tracking-tight text-white md:text-[30px]"
+                  style={{
+                    animation: `pmMetaBlurIn ${cfAnimDurationSec}s ease-in-out forwards`,
+                  }}
+                >
+                  {incomingTransitionTrack.title}
+                </h1>
+              </div>
+              <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[15px] font-medium leading-[1.3] text-white/75 md:text-[17px]">
+                <ArtistLinks
+                  artists={incomingTransitionTrack.artists}
+                  className="inline-flex flex-wrap justify-center !py-0"
+                  onBeforeNavigate={handleCloseNowPlaying}
+                  linkClassName="hover:text-white hover:underline"
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <h1
+                key={`np-showcase-title-${currentTrack.id}`}
+                data-testid="np-showcase-title"
+                className="w-full break-words px-2 text-center text-[24px] font-extrabold leading-[1.14] tracking-tight text-white opacity-100 md:text-[30px]"
+              >
+                {currentTrack.title}
+              </h1>
+              <div className="mt-0.5 flex flex-wrap items-center justify-center gap-x-1.5 text-center text-[15px] font-medium leading-[1.3] text-white/75 md:text-[17px]">
+                <ArtistLinks
+                  artists={currentTrack.artists}
+                  className="inline-flex flex-wrap justify-center !py-0"
+                  onBeforeNavigate={handleCloseNowPlaying}
+                  linkClassName="hover:text-white hover:underline"
+                />
+              </div>
+            </>
+          )
         ) : cfActive && outgoingTransitionTrack && incomingTransitionTrack && !reducedMotionPref ? (
           <>
             <div className="flex h-[30px] w-full items-center justify-between gap-2">
@@ -1950,268 +2299,7 @@ const NowPlayingSheetInner: React.FC = () => {
       {!useShowcaseCleanLayout && (
       <>
       {/* Thin Apple Music GPU-Composited Pill Progress Bar + Clickable Remaining Time */}
-      <div data-testid="np-bottom-progress-section" className="w-full space-y-1">
-        <div className="group relative flex h-[18px] w-full items-center">
-          <div
-            aria-hidden="true"
-            className="pointer-events-none relative h-[6px] w-full overflow-hidden rounded-full bg-white/18 transition-[height] duration-150 group-hover:h-[8px]"
-          >
-            <div
-              ref={sheetFillRef}
-              data-testid="nowplaying-progress-fill"
-              className="relative h-full w-full rounded-full bg-white/92 will-change-transform"
-              style={{
-                transform: `translate3d(${(activeSheetFillPct - 100).toFixed(4)}%, 0, 0)`,
-              }}
-            >
-              <span
-                ref={sheetRewindGlowRef}
-                aria-hidden="true"
-                className="pm-sheet-recede-glow pointer-events-none absolute inset-y-0 right-0 w-10 rounded-full opacity-0 transition-opacity duration-200"
-              />
-            </div>
-            {unplayedCueStartPct !== null && unplayedCueWidthPct > 0 && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-y-0 rounded-full bg-[#C084FC]/80"
-                style={{
-                  left: `${unplayedCueStartPct}%`,
-                  width: `${unplayedCueWidthPct}%`,
-                }}
-              />
-            )}
-            {(() => {
-              const trim = trackTrimById[currentTrack.id];
-              const trimStartPct =
-                trim?.startSec !== undefined && trim.startSec > 0
-                  ? Math.max(0, Math.min(100, (trim.startSec / activeSheetDurSec) * 100))
-                  : null;
-              const trimEndPct =
-                trim?.endSec !== undefined && trim.endSec < activeSheetDurSec
-                  ? Math.max(0, Math.min(100, (trim.endSec / activeSheetDurSec) * 100))
-                  : null;
-              const activeLoop = abLoop && abLoop.trackId === currentTrack.id ? abLoop : null;
-              const loopStartPct = activeLoop
-                ? Math.max(0, Math.min(100, (activeLoop.startSec / activeSheetDurSec) * 100))
-                : null;
-              const loopEndPct =
-                activeLoop && activeLoop.endSec !== null
-                  ? Math.max(0, Math.min(100, (activeLoop.endSec / activeSheetDurSec) * 100))
-                  : null;
-              return (
-                <>
-                  {trimStartPct !== null && (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-0 bg-black/55"
-                        style={{ width: `${trimStartPct}%` }}
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 w-[2px] bg-amber-300/90"
-                        style={{ left: `${trimStartPct}%` }}
-                      />
-                    </>
-                  )}
-                  {trimEndPct !== null && (
-                    <>
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 right-0 bg-black/55"
-                        style={{ left: `${trimEndPct}%` }}
-                      />
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 w-[2px] bg-amber-300/90"
-                        style={{ left: `${trimEndPct}%` }}
-                      />
-                    </>
-                  )}
-                  {loopStartPct !== null && loopEndPct !== null && loopEndPct > loopStartPct && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 rounded-full bg-sky-300/80 shadow-[0_0_8px_rgba(125,211,252,0.75)]"
-                      style={{
-                        left: `${loopStartPct}%`,
-                        width: `${loopEndPct - loopStartPct}%`,
-                      }}
-                    />
-                  )}
-                  {loopStartPct !== null && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 w-[2px] bg-sky-200"
-                      style={{ left: `${loopStartPct}%` }}
-                    />
-                  )}
-                  {loopEndPct !== null && (
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-y-0 w-[2px] bg-sky-200"
-                      style={{ left: `${loopEndPct}%` }}
-                    />
-                  )}
-                </>
-              );
-            })()}
-          </div>
-          {(trackBookmarksById[currentTrack.id] ?? []).map((bm) => {
-            const pct = Math.max(0.5, Math.min(99.5, (bm.timeSec / activeSheetDurSec) * 100));
-            return (
-              <button
-                key={bm.id}
-                type="button"
-                aria-label={`Saltar a ${bm.label || 'marcador'} (${formatDurationSec(bm.timeSec)})`}
-                title={
-                  bm.label
-                    ? `${bm.label} · ${formatDurationSec(bm.timeSec)}`
-                    : formatDurationSec(bm.timeSec)
-                }
-                disabled={lockGuestPlayback}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  if (!lockGuestPlayback) seekTo(bm.timeSec);
-                }}
-                style={{ left: `${pct}%` }}
-                className="absolute -top-[1px] z-20 h-2.5 w-2.5 -translate-x-1/2 rounded-full border border-black/50 bg-white shadow-sm transition-transform hover:scale-125 disabled:pointer-events-none"
-              />
-            );
-          })}
-          <input
-            ref={progressInputRef}
-            type="range"
-            role="slider"
-            aria-label="Progreso de la canción"
-            disabled={lockGuestPlayback}
-            min={0}
-            max={Math.max(1, Math.round(activeSheetDurSec))}
-            step={0.1}
-            value={Number(
-              Math.min(
-                activeSheetDurSec,
-                Math.round(((activeSheetFillPct / 100) * activeSheetDurSec) * 10) / 10
-              ).toFixed(1)
-            )}
-            onPointerDown={() => {
-              if (!lockGuestPlayback) sheetScrubbingRef.current = true;
-            }}
-            onTouchStart={() => {
-              if (!lockGuestPlayback) sheetScrubbingRef.current = true;
-            }}
-            onChange={(e) => {
-              if (lockGuestPlayback) return;
-              const effDur = activeSheetDurSec;
-              const next = Math.max(0, Math.min(effDur, Number(e.target.value)));
-              const pct = Math.min(100, Math.max(0, (next / effDur) * 100));
-              sheetBarRewindRef.current = null;
-              lastSheetBarPctRef.current = pct;
-              if (sheetFillRef.current) {
-                sheetFillRef.current.style.transform = `translate3d(${(pct - 100).toFixed(4)}%, 0, 0)`;
-              }
-              if (sheetRewindGlowRef.current) {
-                sheetRewindGlowRef.current.style.opacity = '0';
-              }
-              if (progressInputRef.current) {
-                progressInputRef.current.value = String(Number(next.toFixed(1)));
-              }
-              if (progressTimeRef.current) {
-                progressTimeRef.current.textContent = formatDurationSec(next);
-              }
-              if (progressRemainRef.current) {
-                progressRemainRef.current.textContent = showRemainingTimeRef.current
-                  ? `-${formatDurationSec(Math.max(0, effDur - next))}`
-                  : formatDurationSec(effDur);
-              }
-              sheetPreviewSecRef.current = next;
-              if (!sheetScrubbingRef.current) {
-                sheetManualSeekAtMsRef.current =
-                  typeof performance !== 'undefined' ? performance.now() : Date.now();
-                lastWholeSecRef.current = Math.floor(next);
-                syncClockRef.current.renderedPosSec = next;
-                syncClockRef.current.posSec = next;
-                lyricClockRef.current = {
-                  lastRawPos: next,
-                  lastWallMs: typeof performance !== 'undefined' ? performance.now() : 0,
-                  smoothedPos: next,
-                  trackId: currentTrack.id,
-                };
-                setSmoothPosSec(next);
-                seekTo(next);
-              }
-            }}
-            onPointerUp={() => {
-              if (sheetScrubbingRef.current) {
-                sheetScrubbingRef.current = false;
-                const pending = sheetPreviewSecRef.current;
-                sheetPreviewSecRef.current = null;
-                if (pending !== null) {
-                  sheetManualSeekAtMsRef.current =
-                    typeof performance !== 'undefined' ? performance.now() : Date.now();
-                  lastWholeSecRef.current = Math.floor(pending);
-                  syncClockRef.current.renderedPosSec = pending;
-                  syncClockRef.current.posSec = pending;
-                  lyricClockRef.current = {
-                    lastRawPos: pending,
-                    lastWallMs: typeof performance !== 'undefined' ? performance.now() : 0,
-                    smoothedPos: pending,
-                    trackId: currentTrack.id,
-                  };
-                  setSmoothPosSec(pending);
-                  seekTo(pending);
-                }
-              }
-            }}
-            onTouchEnd={() => {
-              if (sheetScrubbingRef.current) {
-                sheetScrubbingRef.current = false;
-                const pending = sheetPreviewSecRef.current;
-                sheetPreviewSecRef.current = null;
-                if (pending !== null) {
-                  sheetManualSeekAtMsRef.current =
-                    typeof performance !== 'undefined' ? performance.now() : Date.now();
-                  lastWholeSecRef.current = Math.floor(pending);
-                  syncClockRef.current.renderedPosSec = pending;
-                  syncClockRef.current.posSec = pending;
-                  setSmoothPosSec(pending);
-                  seekTo(pending);
-                }
-              }
-            }}
-            onBlur={() => {
-              if (sheetScrubbingRef.current) {
-                sheetScrubbingRef.current = false;
-                const pending = sheetPreviewSecRef.current;
-                sheetPreviewSecRef.current = null;
-                if (pending !== null) {
-                  sheetManualSeekAtMsRef.current =
-                    typeof performance !== 'undefined' ? performance.now() : Date.now();
-                  setSmoothPosSec(pending);
-                  seekTo(pending);
-                }
-              }
-            }}
-            className={`pm-range-gpu-overlay absolute inset-0 z-10 h-full w-full ${
-              lockGuestPlayback ? 'cursor-not-allowed opacity-70' : 'cursor-pointer'
-            }`}
-          />
-        </div>
-        <div className="tabular-nums flex items-center justify-between text-[11px] font-medium text-white/60">
-          <span ref={progressTimeRef}>{formatDurationSec(liveRenderPosSec)}</span>
-          <button
-            type="button"
-            aria-label="Alternar tiempo restante y duración total"
-            onClick={() => setShowRemainingTime(!showRemainingTime)}
-            className="tabular-nums text-right text-[11px] font-medium text-white/60 transition-colors hover:text-white"
-          >
-            <span ref={progressRemainRef}>
-              {showRemainingTime
-                ? `-${formatDurationSec(remainingSec)}`
-                : formatDurationSec(activeSheetDurSec)}
-            </span>
-          </button>
-        </div>
-      </div>
+      {renderLiveProgressSection(false)}
 
       {/* Pure Minimalist Centered Borderless Transport Row (Exact 5 icons matching desktop) */}
       <div className="mx-auto grid w-full max-w-[340px] grid-cols-5 place-items-center py-0">
@@ -2422,7 +2510,7 @@ const NowPlayingSheetInner: React.FC = () => {
       data-light-backdrop={isLightBackdrop ? 'true' : 'false'}
       style={
         {
-          '--pm-ink-transition-ms': `${cfActiveBackdrop ? Math.round(cfDurBackdropSec * 1000) : 650}ms`,
+          '--pm-ink-transition-ms': `${cfActiveBackdrop ? Math.min(900, Math.round(cfDurBackdropSec * 350)) : 450}ms`,
         } as React.CSSProperties
       }
       onScroll={(e) => {
@@ -2543,7 +2631,7 @@ const NowPlayingSheetInner: React.FC = () => {
         <div
           className={`flex w-full items-center justify-between gap-2 transition-all duration-300 ${
             cleanTopBarActive
-              ? 'opacity-0 group-hover/nptop:opacity-100 focus-within:opacity-100'
+              ? 'opacity-0 group-hover/nptop:opacity-100 has-[:focus-visible]:opacity-100'
               : 'opacity-100'
           }`}
         >
@@ -2564,7 +2652,10 @@ const NowPlayingSheetInner: React.FC = () => {
                 data-testid="np-clean-mode-btn-mobile"
                 aria-label={musicOnlyActive ? 'Salir de modo solo música' : 'Modo solo música'}
                 aria-pressed={musicOnlyActive}
-                onClick={() => setNowPlayingMusicOnlyMode(!musicOnlyActive)}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  setNowPlayingMusicOnlyMode(!musicOnlyActive);
+                }}
                 className={`relative flex h-8 w-8 items-center justify-center bg-transparent transition-transform active:scale-90 ${
                   musicOnlyActive ? 'opacity-100' : 'opacity-80 hover:opacity-100'
                 }`}
@@ -2629,7 +2720,10 @@ const NowPlayingSheetInner: React.FC = () => {
               data-testid="np-clean-mode-btn-mobile"
               aria-label={musicOnlyActive ? 'Salir de modo solo música' : 'Modo solo música'}
               aria-pressed={musicOnlyActive}
-              onClick={() => setNowPlayingMusicOnlyMode(!musicOnlyActive)}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                setNowPlayingMusicOnlyMode(!musicOnlyActive);
+              }}
               className="relative flex h-8 w-8 shrink-0 items-center justify-center bg-transparent opacity-85 hover:opacity-100"
             >
               {musicOnlyActive ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
@@ -2676,7 +2770,10 @@ const NowPlayingSheetInner: React.FC = () => {
             data-testid="np-clean-mode-btn"
             aria-label={musicOnlyActive ? 'Salir de modo solo música' : 'Activar modo solo música'}
             aria-pressed={musicOnlyActive}
-            onClick={() => setNowPlayingMusicOnlyMode(!musicOnlyActive)}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              setNowPlayingMusicOnlyMode(!musicOnlyActive);
+            }}
             className={`pm-pressable relative inline-flex items-center gap-1.5 bg-transparent px-1 py-1 text-xs font-semibold transition-all ${
               musicOnlyActive ? 'opacity-100' : 'opacity-75 hover:opacity-100'
             }`}
@@ -2700,7 +2797,10 @@ const NowPlayingSheetInner: React.FC = () => {
             data-testid="toggle-real-fullscreen-btn"
             aria-label={isRealFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
             title={isRealFullscreen ? 'Salir de pantalla completa (F11 / Esc)' : 'Pantalla completa (F11)'}
-            onClick={() => void toggleRealFullscreen().then(setIsRealFullscreen)}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              void toggleRealFullscreen().then(setIsRealFullscreen);
+            }}
             className="pm-pressable inline-flex h-8 w-8 items-center justify-center bg-transparent opacity-80 transition-all hover:scale-110 hover:opacity-100 active:scale-90"
           >
             {isRealFullscreen ? (
@@ -3414,7 +3514,7 @@ const NowPlayingSheetInner: React.FC = () => {
         <div
           className={`flex w-full max-w-[300px] items-center justify-around transition-all duration-300 md:w-auto md:max-w-none md:justify-center md:gap-5 ${
             cleanBottomBarActive && !(djPopoverOpen || eqSheetOpen)
-              ? 'translate-y-2 opacity-0 group-hover/npbottom:translate-y-0 group-hover/npbottom:opacity-100 focus-within:translate-y-0 focus-within:opacity-100'
+              ? 'translate-y-2 opacity-0 group-hover/npbottom:translate-y-0 group-hover/npbottom:opacity-100 has-[:focus-visible]:translate-y-0 has-[:focus-visible]:opacity-100'
               : 'translate-y-0 opacity-100'
           }`}
         >

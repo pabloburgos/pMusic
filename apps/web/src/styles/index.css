@@ -3884,7 +3884,7 @@ html.pm-reduced-motion .pm-heart-liquid-pop {
   background-color: #000000 !important;
 }
 
-.pm-np-light-surface input[type="range"].pm-range-pill::-webkit-slider-runnable-track {
+.pm-np-light-surface input[type="range"].pm-range-pill:not(.pm-hud-dark *)::-webkit-slider-runnable-track {
   background: linear-gradient(
     to right,
     rgba(0, 0, 0, 0.92) var(--pm-fill, 0%),
@@ -3892,11 +3892,11 @@ html.pm-reduced-motion .pm-heart-liquid-pop {
   ) !important;
 }
 
-.pm-np-light-surface input[type="range"].pm-range-pill::-moz-range-track {
+.pm-np-light-surface input[type="range"].pm-range-pill:not(.pm-hud-dark *)::-moz-range-track {
   background: rgba(0, 0, 0, 0.18) !important;
 }
 
-.pm-np-light-surface input[type="range"].pm-range-pill::-moz-range-progress {
+.pm-np-light-surface input[type="range"].pm-range-pill:not(.pm-hud-dark *)::-moz-range-progress {
   background: rgba(0, 0, 0, 0.92) !important;
 }
 

@@ -200,17 +200,42 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
     expect(within(winCtrls).getByTestId('np-win-maximize')).toBeTruthy();
     expect(within(winCtrls).getByTestId('np-win-close')).toBeTruthy();
 
-    // 1 click on Solo música hides everything & uses borderless cover hover controls
-    fireEvent.click(screen.getByTestId('np-clean-mode-btn'));
+    // 1 click on Solo música hides everything, blurs the toggle button & uses borderless cover hover controls
+    const cleanBtn = screen.getByTestId('np-clean-mode-btn');
+    cleanBtn.focus();
+    fireEvent.click(cleanBtn);
+    expect(document.activeElement).not.toBe(cleanBtn);
     expect(screen.queryByTestId('nowplaying-clean-mode-popover')).toBeNull();
     expect(usePMusicStore.getState().nowPlayingCleanPrefs.musicOnlyMode).toBe(true);
     rerender(<NowPlayingSheet />);
+
+    // Top bar uses has-[:focus-visible] rather than focus-within so click doesn't pin it open
+    const topInner = screen.getByTestId('nowplaying-top-header').firstElementChild as HTMLElement;
+    expect(topInner.className).toContain('has-[:focus-visible]:opacity-100');
+    expect(topInner.className).not.toContain('focus-within:opacity-100');
+
+    // Ink transition stays crisp (<= 900ms) and title stays opaque white after crossfade
+    const sheetEl = screen.getByTestId('now-playing-sheet');
+    const inkMs = Number.parseInt(
+      sheetEl.style.getPropertyValue('--pm-ink-transition-ms') || '0',
+      10
+    );
+    expect(inkMs).toBeGreaterThan(0);
+    expect(inkMs).toBeLessThanOrEqual(900);
+    expect(screen.getByTestId('np-showcase-title').className).toContain('opacity-100');
 
     const hoverOverlay = screen.getByTestId('np-cover-hover-controls');
     expect(hoverOverlay.className).toContain('pm-hud-dark');
     expect(hoverOverlay.className).not.toContain('backdrop-blur');
     expect(hoverOverlay.innerHTML).not.toContain('bg-black/45');
     expect(hoverOverlay.innerHTML).not.toContain('bg-black/50');
+
+    // Live 60fps progress fill & interactive volume slider inside Solo música hover overlay
+    expect(within(hoverOverlay).getByTestId('np-cover-progress-section')).toBeTruthy();
+    expect(within(hoverOverlay).getByTestId('nowplaying-progress-fill')).toBeTruthy();
+    const volSlider = within(hoverOverlay).getByTestId('np-cover-volume-slider') as HTMLInputElement;
+    fireEvent.change(volSlider, { target: { value: '0.62' } });
+    expect(usePMusicStore.getState().volume).toBeCloseTo(0.62, 2);
 
     // Switching to Letras preserves Solo música + Letras stage
     usePMusicStore.setState({ nowPlayingTab: 'Letras' });
@@ -263,9 +288,9 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
       'utf-8'
     );
 
-    expect(buildApkSrc).toContain('android:versionCode="108"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.5"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.5"');
+    expect(buildApkSrc).toContain('android:versionCode="109"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.6"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.6"');
     expect(buildApkSrc).toContain('"/api/stream/prefetch/"');
     expect(buildApkSrc).toContain('"/api/drive-prefetch/"');
     expect(buildApkSrc).toContain('videoIdByMetaCache');
