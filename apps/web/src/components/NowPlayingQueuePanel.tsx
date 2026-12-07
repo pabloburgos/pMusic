@@ -153,10 +153,11 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
           ...ROW_PERF_STYLE,
           ...(isPointerDragging
             ? {
-                transform: `translate3d(0, ${pointerDeltaY.toFixed(1)}px, 0) scale(1.02)`,
+                transform: `translate3d(0, ${pointerDeltaY.toFixed(1)}px, 0) scale(1.015)`,
                 zIndex: 40,
-                boxShadow: '0 14px 32px rgba(0, 0, 0, 0.55)',
-                backgroundColor: 'rgba(255, 255, 255, 0.16)',
+                borderRadius: '10px',
+                backgroundColor: '#262626',
+                boxShadow: '0 18px 42px rgba(0, 0, 0, 0.72)',
               }
             : {}),
         }}

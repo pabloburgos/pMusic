@@ -12386,8 +12386,36 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   reorderPlaylistTrack: async (playlistId, fromIndex, toIndex) => {
+    const current = get().playlists;
+    const plIdx = current.findIndex((p) => p.id === playlistId);
+    if (plIdx >= 0) {
+      const target = current[plIdx]!;
+      if (
+        fromIndex >= 0 &&
+        fromIndex < target.tracks.length &&
+        toIndex >= 0 &&
+        toIndex < target.tracks.length &&
+        fromIndex !== toIndex
+      ) {
+        const nextTracks = target.tracks.slice();
+        const [moved] = nextTracks.splice(fromIndex, 1);
+        if (moved) {
+          nextTracks.splice(toIndex, 0, moved);
+          const nextPlaylists = current.slice();
+          nextPlaylists[plIdx] = {
+            ...target,
+            tracks: nextTracks,
+            updatedAt: new Date().toISOString(),
+          };
+          set({ playlists: nextPlaylists });
+        }
+      }
+    }
     await libraryStore.reorderPlaylistTrack(playlistId, fromIndex, toIndex);
-    set({ playlists: sortPlaylistsWithSavedOrder(libraryStore.getPlaylists()) });
+    const syncedPlaylists = libraryStore.getPlaylists();
+    if (syncedPlaylists.some((p) => p.id === playlistId)) {
+      set({ playlists: sortPlaylistsWithSavedOrder(syncedPlaylists) });
+    }
     scheduleLibraryCloudSync();
   },
 

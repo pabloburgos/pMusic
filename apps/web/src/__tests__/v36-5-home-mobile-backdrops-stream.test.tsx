@@ -150,7 +150,7 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
     fireEvent(window, new Event('resize'));
     rerender(<HomeScreen />);
     expect(screen.getByTestId('home-most-listened-section').getAttribute('data-layout')).toBe('large-covers');
-    expect(screen.getByTestId('home-mobile-quick-resume')).toBeTruthy();
+    expect(screen.queryByTestId('home-mobile-quick-resume')).toBeNull();
   });
 
   it('upgrades Now Playing artwork resolution and makes Solo música 1-click pure mode with borderless controls, window buttons & Letras support', () => {
@@ -288,9 +288,9 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
       'utf-8'
     );
 
-    expect(buildApkSrc).toContain('android:versionCode="116"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.13"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.13"');
+    expect(buildApkSrc).toContain('android:versionCode="117"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.14"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.14"');
     expect(buildApkSrc).toContain('"/api/stream/prefetch/"');
     expect(buildApkSrc).toContain('"/api/drive-prefetch/"');
     expect(buildApkSrc).toContain('videoIdByMetaCache');

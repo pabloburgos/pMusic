@@ -260,7 +260,7 @@ const TrackContextMenuInner: React.FC = () => {
         className={
           isMobileSheet
             ? 'pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[26px] border-t border-white/15 bg-[#0e0e13]/96 px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl pm-no-scrollbar'
-            : 'pm-glass-frosted-neutral pm-menu-pop fixed z-[9999] w-66 max-h-[82vh] overflow-y-auto rounded-[18px] p-1.5 pm-no-scrollbar'
+            : 'pm-liner-menu pm-menu-pop fixed z-[9999] w-[240px] max-h-[82vh] overflow-y-auto p-1.5 pm-no-scrollbar'
         }
       >
         {isMobileSheet && (
@@ -409,22 +409,23 @@ const TrackContextMenuInner: React.FC = () => {
           </>
         ) : (
         <>
-        {/* Mini Track Header */}
-        <div className="mb-1.5 flex items-center gap-3 border-b border-white/10 px-2.5 py-2.5">
-          <img
-            src={track.thumbnailUrl}
-            alt=""
-            className="h-11 w-11 shrink-0 rounded-[9px] object-cover sm:h-9 sm:w-9 sm:rounded-[7px]"
-          />
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-[14px] font-bold sm:text-[13px]">
-              {track.title}
-            </div>
-            <div className="truncate text-xs opacity-70 sm:text-[11px]">
-              {artistName}
+        {isMobileSheet && (
+          <div className="mb-1.5 flex items-center gap-3 border-b border-white/10 px-2.5 py-2.5">
+            <img
+              src={track.thumbnailUrl}
+              alt=""
+              className="h-11 w-11 shrink-0 rounded-[9px] object-cover"
+            />
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[14px] font-bold">
+                {track.title}
+              </div>
+              <div className="truncate text-xs opacity-70">
+                {artistName}
+              </div>
             </div>
           </div>
-        </div>
+        )}
 
         {/* 1. Primary Quick Actions (Most likely used) */}
         <button
@@ -434,9 +435,9 @@ const TrackContextMenuInner: React.FC = () => {
             playNextInQueue(track);
             closeTrackMenu();
           }}
-          className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+          className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
         >
-          <ListStart className="h-4 w-4 pm-text-secondary" />
+          <ListStart className="h-4 w-4 shrink-0 opacity-75" />
           <span>Reproducir a continuación</span>
         </button>
 
@@ -447,9 +448,9 @@ const TrackContextMenuInner: React.FC = () => {
             addToQueue(track);
             closeTrackMenu();
           }}
-          className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+          className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
         >
-          <ListPlus className="h-4 w-4 pm-text-secondary" />
+          <ListPlus className="h-4 w-4 shrink-0 opacity-75" />
           <span>Añadir a la cola</span>
         </button>
 
@@ -460,11 +461,11 @@ const TrackContextMenuInner: React.FC = () => {
             await toggleLike(track);
             closeTrackMenu();
           }}
-          className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+          className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
         >
           <Heart
-            className={`h-4 w-4 ${
-              isLiked ? 'fill-current text-[#F43F5E]' : 'pm-text-secondary'
+            className={`h-4 w-4 shrink-0 ${
+              isLiked ? 'fill-current text-[#F43F5E]' : 'opacity-75'
             }`}
           />
           <span>{isLiked ? 'Quitar de Me gusta' : 'Guardar en Me gusta'}</span>
@@ -482,16 +483,16 @@ const TrackContextMenuInner: React.FC = () => {
             if (isMobileSheet) setShowPlaylistPicker((v) => !v);
             else openDesktopFlyout();
           }}
-          className={`pm-text-primary flex w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-2 text-left text-xs font-semibold transition-colors ${
-            showPlaylistPicker ? 'bg-white/12' : 'pm-hover'
+          className={`pm-liner-menu-item flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-[13px] font-medium ${
+            showPlaylistPicker ? 'bg-white/10' : ''
           }`}
         >
           <span className="flex items-center gap-2.5">
-            <FolderPlus className="h-4 w-4 pm-text-secondary" />
+            <FolderPlus className="h-4 w-4 shrink-0 opacity-75" />
             <span>Añadir a playlist</span>
           </span>
           <ChevronRight
-            className={`h-3.5 w-3.5 pm-text-tertiary transition-transform ${
+            className={`h-3.5 w-3.5 opacity-60 transition-transform ${
               isMobileSheet && showPlaylistPicker ? 'rotate-90' : ''
             }`}
           />
@@ -503,7 +504,7 @@ const TrackContextMenuInner: React.FC = () => {
           </div>
         )}
 
-        <div className="my-1 border-t pm-border" />
+        <div className="my-1 border-t border-white/[0.06]" />
 
         {/* 2. Navigation & Radio */}
         {trackArtists.map((ar, idx) => (
@@ -515,9 +516,9 @@ const TrackContextMenuInner: React.FC = () => {
               closeTrackMenu();
               await openArtistDetail(ar.id ?? ar.name);
             }}
-            className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+            className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
           >
-            <User className="h-4 w-4 shrink-0 pm-text-secondary" />
+            <User className="h-4 w-4 shrink-0 opacity-75" />
             <span className="truncate">Ir a {ar.name}</span>
           </button>
         ))}
@@ -533,9 +534,9 @@ const TrackContextMenuInner: React.FC = () => {
                 artist: track.artists[0]?.name,
               });
             }}
-            className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+            className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
           >
-            <Disc className="h-4 w-4 pm-text-secondary" />
+            <Disc className="h-4 w-4 shrink-0 opacity-75" />
             <span>Ir al álbum</span>
           </button>
         )}
@@ -547,13 +548,13 @@ const TrackContextMenuInner: React.FC = () => {
             closeTrackMenu();
             await startTrackRadio(track, false);
           }}
-          className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+          className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
         >
-          <Radio className="h-4 w-4 pm-text-secondary" />
+          <Radio className="h-4 w-4 shrink-0 opacity-75" />
           <span>Ir a la radio de la canción</span>
         </button>
 
-        <div className="my-1 border-t pm-border" />
+        <div className="my-1 border-t border-white/[0.06]" />
 
         {/* 3. Offline, Copy, Credits */}
         <button
@@ -569,16 +570,16 @@ const TrackContextMenuInner: React.FC = () => {
               showToast('Guardada para escuchar offline');
             }
           }}
-          className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+          className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
         >
           {isDownloaded ? (
             <>
-              <Download className="h-4 w-4 text-emerald-400" />
+              <Download className="h-4 w-4 shrink-0 text-emerald-400" />
               <span>Eliminar descarga offline</span>
             </>
           ) : (
             <>
-              <Download className="h-4 w-4 pm-text-secondary" />
+              <Download className="h-4 w-4 shrink-0 opacity-75" />
               <span>Descargar offline</span>
             </>
           )}
@@ -592,9 +593,9 @@ const TrackContextMenuInner: React.FC = () => {
             showToast('Copiado al portapapeles');
             closeTrackMenu();
           }}
-          className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+          className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
         >
-          <Copy className="h-4 w-4 pm-text-secondary" />
+          <Copy className="h-4 w-4 shrink-0 opacity-75" />
           <span>Copiar título y artista</span>
         </button>
 
@@ -606,16 +607,16 @@ const TrackContextMenuInner: React.FC = () => {
             setTrackInfoModalTrack(track);
             closeTrackMenu();
           }}
-          className="pm-hover pm-text-primary flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-medium"
+          className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium"
         >
-          <Info className="h-4 w-4 pm-text-secondary" />
+          <Info className="h-4 w-4 shrink-0 opacity-75" />
           <span>Ver créditos</span>
         </button>
 
         {/* 4. Destructive Action Always At Very Bottom */}
         {playlistId && (
           <>
-            <div className="my-1 border-t pm-border" />
+            <div className="my-1 border-t border-white/[0.06]" />
             <button
               type="button"
               role="menuitem"
@@ -623,9 +624,9 @@ const TrackContextMenuInner: React.FC = () => {
                 await removeTrackFromPlaylist(playlistId, track.id);
                 closeTrackMenu();
               }}
-              className="flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-xs font-semibold text-[#F87171] hover:bg-rose-500/15"
+              className="pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-semibold !text-[#F87171]"
             >
-              <Trash2 className="h-4 w-4" />
+              <Trash2 className="h-4 w-4 shrink-0" />
               <span>Quitar de esta playlist</span>
             </button>
           </>
@@ -647,7 +648,7 @@ const TrackContextMenuInner: React.FC = () => {
             onMouseEnter={cancelCloseFlyout}
             onMouseLeave={scheduleCloseFlyout}
             style={{ left: flyoutRect.left, top: flyoutRect.top, width: 240 }}
-            className="pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[10000] rounded-[16px] border border-white/15 p-1.5 shadow-[0_20px_54px_rgba(0,0,0,0.78)]"
+            className="pm-liner-menu pm-menu-pop fixed z-[10000] p-1.5"
           >
             {playlistPickerContent}
           </div>,

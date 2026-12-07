@@ -58,6 +58,7 @@ import { ExoticBackdropCanvas } from './ExoticBackdropCanvas.tsx';
 import { MarqueeText } from './MarqueeText.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { NowPlayingQueuePanel } from './NowPlayingQueuePanel.tsx';
+import { PlaylistImportFlow } from './PlaylistImportFlow.tsx';
 import { TelegramIcon, WhatsAppIcon } from './SocialBrandIcons.tsx';
 import { syncNativeSystemBars } from '../utils/system-bars.ts';
 import { getAutoQualityStatusLabel } from '../utils/network-quality.ts';
@@ -79,7 +80,6 @@ import {
   type LyricLine,
   type Track,
 } from '@pmusic/core';
-import { parsePlaylistCsvOrText } from '@pmusic/providers';
 import {
   getLivePlaybackPosition,
   usePMusicStore,
@@ -5593,44 +5593,12 @@ export const ImportPlaylistModal: React.FC = React.memo(() => {
 ImportPlaylistModal.displayName = 'ImportPlaylistModal';
 
 const ImportPlaylistModalInner: React.FC = () => {
-  const {
-    importModalOpen,
-    setImportModalOpen,
-    importUrlInput,
-    setImportUrlInput,
-    importProgress,
-    importResult,
-    importError,
-    startPlaylistImport,
-    startRawTracksPlaylistImport,
-    cancelPlaylistImport,
-    saveImportedPlaylistToLibrary,
-  } = usePMusicStore(
+  const { importModalOpen, setImportModalOpen } = usePMusicStore(
     useShallow((s) => ({
       importModalOpen: s.importModalOpen,
       setImportModalOpen: s.setImportModalOpen,
-      importUrlInput: s.importUrlInput,
-      setImportUrlInput: s.setImportUrlInput,
-      importProgress: s.importProgress,
-      importResult: s.importResult,
-      importError: s.importError,
-      startPlaylistImport: s.startPlaylistImport,
-      startRawTracksPlaylistImport: s.startRawTracksPlaylistImport,
-      cancelPlaylistImport: s.cancelPlaylistImport,
-      saveImportedPlaylistToLibrary: s.saveImportedPlaylistToLibrary,
     }))
   );
-  const [importMode, setImportMode] = useState<'url' | 'csv'>('url');
-  const [csvPlaylistName, setCsvPlaylistName] = useState('Playlist importada');
-  const [csvRawText, setCsvRawText] = useState('');
-  const [matchFilter, setMatchFilter] = useState<'all' | 'low50' | 'unmatched'>('all');
-  const [excludedIndices, setExcludedIndices] = useState<number[]>([]);
-  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    setMatchFilter('all');
-    setExcludedIndices([]);
-  }, [importResult]);
 
   if (!importModalOpen) return null;
 
@@ -5639,376 +5607,35 @@ const ImportPlaylistModalInner: React.FC = () => {
       <div
         aria-hidden="true"
         onClick={() => setImportModalOpen(false)}
-        className="pm-spotlight-backdrop absolute inset-0 bg-black/65"
+        className="pm-spotlight-backdrop absolute inset-0 bg-black/75 backdrop-blur-md"
       />
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Importar playlist de Spotify o YouTube"
         data-testid="import-modal"
-        className="pm-glass-regular pm-modal-pop relative z-10 flex max-h-[86dvh] w-full max-w-xl flex-col overflow-y-auto rounded-[22px] p-6 pm-text-primary"
+        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[88dvh] w-full max-w-[540px] flex-col overflow-y-auto rounded-[20px] bg-[#141414] p-5 pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar"
       >
-        <div className="flex items-center justify-between border-b pm-border pb-4">
-          <div className="flex items-center gap-2">
-            <ListMusic className="h-5 w-5 pm-text-primary" />
-            <h2 className="text-lg font-bold pm-text-primary">
-              Importar playlist (Spotify / YouTube)
+        <div className="mb-4 flex items-start justify-between gap-3">
+          <div>
+            <h2 className="text-[18px] font-black leading-tight text-white">
+              Importar playlist
             </h2>
+            <p className="mt-0.5 text-xs text-[#9E9E9E]">
+              Importa desde Spotify, YouTube Music o archivo CSV
+            </p>
           </div>
           <button
             type="button"
             aria-label="Cerrar importador"
             onClick={() => setImportModalOpen(false)}
-            className="pm-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-semibold"
+            className="pm-compact-btn flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8C8C8C] transition hover:bg-white/[0.08] hover:text-white"
           >
-            Cerrar
+            <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="mt-4 space-y-4">
-          <div className="inline-flex rounded-full border pm-border bg-white/[0.04] p-1">
-            <button
-              type="button"
-              onClick={() => setImportMode('url')}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
-                importMode === 'url' ? 'pm-btn-primary' : 'pm-text-secondary hover:text-white'
-              }`}
-            >
-              Por enlace público (+500 temas)
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportMode('csv')}
-              className={`rounded-full px-3.5 py-1.5 text-xs font-bold transition ${
-                importMode === 'csv' ? 'pm-btn-primary' : 'pm-text-secondary hover:text-white'
-              }`}
-            >
-              Archivo CSV (Exportify / Chosic)
-            </button>
-          </div>
-
-          {importMode === 'url' ? (
-            <>
-              <p className="text-xs font-medium pm-text-secondary">
-                Pega el enlace público de cualquier playlist o álbum de Spotify o YouTube Music (compatible con listas de más de 100 canciones):
-              </p>
-
-              <div className="flex flex-col gap-2 sm:flex-row">
-                <input
-                  type="text"
-                  aria-label="URL de playlist de Spotify o YouTube"
-                  placeholder="https://open.spotify.com/playlist/... o https://music.youtube.com/playlist?list=..."
-                  value={importUrlInput}
-                  onChange={(e) => setImportUrlInput(e.target.value)}
-                  className="pm-input flex-1 rounded-full px-4 py-2.5 text-sm"
-                />
-                <button
-                  type="button"
-                  onClick={() => void startPlaylistImport()}
-                  className="pm-btn-primary rounded-full px-5 py-2.5 text-sm font-bold"
-                >
-                  Importar
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void startPlaylistImport(
-                      'https://open.spotify.com/playlist/37i9dQZF1DX123456'
-                    )
-                  }
-                  className="pm-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-medium"
-                >
-                  Probar ejemplo Spotify Urbano ES
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void startPlaylistImport(
-                      'https://music.youtube.com/playlist?list=PL_URBANO_ES_2026'
-                    )
-                  }
-                  className="pm-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-medium"
-                >
-                  Probar ejemplo YouTube Music
-                </button>
-              </div>
-            </>
-          ) : (
-            <div className="space-y-3">
-              <p className="text-xs font-medium pm-text-secondary">
-                Sube un archivo <code className="text-white">.csv</code> exportado desde Exportify/Chosic o pega tus canciones (<code className="text-white">Artista - Título</code>, sin límite):
-              </p>
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <input
-                  type="text"
-                  aria-label="Nombre de la playlist importada"
-                  value={csvPlaylistName}
-                  onChange={(e) => setCsvPlaylistName(e.target.value)}
-                  placeholder="Nombre de la playlist..."
-                  className="pm-input flex-1 rounded-full px-4 py-2 text-xs font-semibold"
-                />
-                <input
-                  ref={csvFileInputRef}
-                  type="file"
-                  accept=".csv,.txt,text/csv,text/plain"
-                  className="hidden"
-                  onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (!file) return;
-                    const baseName = file.name.replace(/\.(csv|txt)$/i, '').replace(/[_-]+/g, ' ').trim();
-                    if (baseName) setCsvPlaylistName(baseName);
-                    void file.text().then((txt) => setCsvRawText(txt));
-                  }}
-                />
-                <button
-                  type="button"
-                  onClick={() => csvFileInputRef.current?.click()}
-                  className="pm-btn-secondary rounded-full px-4 py-2 text-xs font-bold"
-                >
-                  Elegir archivo CSV/TXT
-                </button>
-              </div>
-              <textarea
-                rows={4}
-                value={csvRawText}
-                onChange={(e) => setCsvRawText(e.target.value)}
-                placeholder={'Track Name,Artist Name(s)\nPERRO NEGRO,"Bad Bunny, Feid"\nó\nLa Pantera, Quevedo - DOGGY'}
-                className="pm-input w-full rounded-2xl p-3 text-xs"
-              />
-              <button
-                type="button"
-                disabled={!csvRawText.trim()}
-                onClick={() => {
-                  const parsed = parsePlaylistCsvOrText(csvRawText);
-                  if (parsed.length > 0) {
-                    void startRawTracksPlaylistImport(csvPlaylistName, parsed);
-                  }
-                }}
-                className="pm-btn-primary rounded-full px-5 py-2 text-xs font-bold disabled:opacity-45"
-              >
-                Importar lista completa
-              </button>
-            </div>
-          )}
-
-          {importProgress && importProgress.phase !== 'done' && (() => {
-            const phaseLabel =
-              importProgress.phase === 'resolving_url'
-                ? 'Conectando con la playlist…'
-                : importProgress.phase === 'extracting_source'
-                  ? 'Obteniendo lista completa de canciones…'
-                  : 'Buscando coincidencias en pMusic';
-            const totalItems = Math.max(1, importProgress.total);
-            const pct =
-              importProgress.phase === 'resolving_url'
-                ? 8
-                : importProgress.phase === 'extracting_source'
-                  ? 18
-                  : Math.max(18, Math.min(99, Math.round(18 + (importProgress.completed / totalItems) * 81)));
-            return (
-              <div
-                data-surface="content"
-                className="pm-surface-card space-y-3 rounded-[16px] p-4"
-              >
-                <div className="flex items-center justify-between gap-2 text-xs font-semibold pm-text-primary">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-white/80" />
-                    <span className="truncate">{phaseLabel}</span>
-                  </div>
-                  <span className="tabular-nums shrink-0 font-bold text-white">
-                    {pct}% · {importProgress.completed}/{importProgress.total > 1 ? importProgress.total : '…'}
-                  </span>
-                </div>
-
-                <div
-                  data-testid="import-progress-bar"
-                  role="progressbar"
-                  aria-valuenow={pct}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  className="h-2 w-full overflow-hidden rounded-full bg-white/[0.10]"
-                >
-                  <div
-                    className="h-full rounded-full bg-white transition-[width] duration-200 ease-out"
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-
-                <div className="flex items-center justify-between gap-2 text-[11px] pm-text-secondary">
-                  <span className="truncate">
-                    {importProgress.currentTrackTitle
-                      ? `Procesando: ${importProgress.currentTrackTitle}`
-                      : 'Preparando canciones en paralelo…'}
-                  </span>
-                  <span className="tabular-nums shrink-0 text-emerald-400 font-semibold">
-                    {importProgress.matchedCount} encontradas
-                  </span>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => cancelPlaylistImport()}
-                  className="pm-btn-secondary rounded-full px-3.5 py-1.5 text-xs font-semibold text-rose-400 hover:text-rose-300"
-                >
-                  Cancelar importación
-                </button>
-              </div>
-            );
-          })()}
-
-          {importError && (
-            <div
-              role="status"
-              className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-xs font-semibold pm-text-primary"
-            >
-              {importError}
-            </div>
-          )}
-
-          {importResult && (() => {
-            const indexedItems = importResult.items.map((item, idx) => ({ item, idx }));
-            const low50Items = indexedItems.filter(
-              ({ item }) => !item.match || item.confidence <= 0.5 || item.status === 'unmatched'
-            );
-            const unmatchedItems = indexedItems.filter(
-              ({ item }) => !item.match || item.status === 'unmatched'
-            );
-            const visibleItems =
-              matchFilter === 'low50'
-                ? low50Items
-                : matchFilter === 'unmatched'
-                  ? unmatchedItems
-                  : indexedItems;
-            const excludedSet = new Set(excludedIndices);
-            const selectedIndicesToSave = indexedItems
-              .filter(({ item, idx }) => Boolean(item.match) && !excludedSet.has(idx))
-              .map(({ idx }) => idx);
-
-            return (
-              <div
-                data-surface="content"
-                className="pm-surface-card space-y-3 rounded-[16px] p-4"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <h3 className="truncate text-base font-bold pm-text-primary">
-                      {importResult.name}
-                    </h3>
-                    <p className="text-xs pm-text-secondary">
-                      {selectedIndicesToSave.length} de {importResult.items.length} canciones listas para guardar
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={selectedIndicesToSave.length === 0}
-                    onClick={() => void saveImportedPlaylistToLibrary(selectedIndicesToSave)}
-                    className="pm-btn-primary rounded-full px-4 py-2 text-xs font-bold disabled:opacity-45"
-                  >
-                    Guardar en Biblioteca ({selectedIndicesToSave.length})
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => setMatchFilter('all')}
-                    className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
-                      matchFilter === 'all' ? 'pm-btn-primary' : 'pm-btn-secondary'
-                    }`}
-                  >
-                    Todas ({indexedItems.length})
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="import-filter-low-confidence"
-                    onClick={() => setMatchFilter('low50')}
-                    className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
-                      matchFilter === 'low50'
-                        ? 'bg-rose-500 text-white'
-                        : 'border border-rose-500/35 bg-rose-500/12 text-rose-200 hover:bg-rose-500/20'
-                    }`}
-                  >
-                    Revisar ≤ 50% ({low50Items.length})
-                  </button>
-                  {unmatchedItems.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setMatchFilter('unmatched')}
-                      className={`rounded-full px-3 py-1 text-[11px] font-bold transition ${
-                        matchFilter === 'unmatched' ? 'pm-btn-primary' : 'pm-btn-secondary'
-                      }`}
-                    >
-                      Sin coincidencia ({unmatchedItems.length})
-                    </button>
-                  )}
-                </div>
-
-                {importResult.truncated && importResult.warning && (
-                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs font-medium pm-text-primary">
-                    {importResult.warning}
-                  </div>
-                )}
-
-                <div className="max-h-60 space-y-1.5 overflow-y-auto pr-0.5">
-                  {visibleItems.length === 0 ? (
-                    <div className="rounded-xl border pm-border bg-white/[0.03] px-3 py-4 text-center text-xs pm-text-secondary">
-                      No hay canciones en este filtro.
-                    </div>
-                  ) : (
-                    visibleItems.map(({ item, idx }) => {
-                      const pct = Math.round(item.confidence * 100);
-                      const hasMatch = Boolean(item.match);
-                      const isKept = hasMatch && !excludedSet.has(idx);
-                      const badgeCls =
-                        !hasMatch || pct <= 50
-                          ? 'bg-rose-500/15 text-rose-400'
-                          : pct < 75
-                            ? 'bg-amber-500/15 text-amber-300'
-                            : 'bg-emerald-500/15 text-emerald-400';
-                      return (
-                        <div
-                          key={`${item.source.title}-${idx}`}
-                          className="flex items-center justify-between gap-2 rounded-lg border pm-border pm-elevated px-3 py-2 text-xs"
-                        >
-                          <label className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5">
-                            <input
-                              type="checkbox"
-                              disabled={!hasMatch}
-                              checked={isKept}
-                              onChange={(e) => {
-                                const keep = e.target.checked;
-                                setExcludedIndices((prev) =>
-                                  keep ? prev.filter((x) => x !== idx) : [...prev, idx]
-                                );
-                              }}
-                              className="h-4 w-4 shrink-0 accent-emerald-400 disabled:opacity-35"
-                            />
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate font-semibold pm-text-primary">
-                                {item.source.title} — {item.source.artists.join(', ')}
-                              </div>
-                              {item.match && pct <= 74 && (
-                                <div className="truncate text-[11px] pm-text-secondary">
-                                  Coincidencia: {item.match.title} — {item.match.artists.map((a) => a.name).join(', ')}
-                                </div>
-                              )}
-                            </div>
-                          </label>
-                          <span className={`tabular-nums ml-2 shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${badgeCls}`}>
-                            {hasMatch ? `${pct}%` : 'Sin resultado'}
-                          </span>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-        </div>
+        <PlaylistImportFlow onClose={() => setImportModalOpen(false)} />
       </div>
     </div>
   );

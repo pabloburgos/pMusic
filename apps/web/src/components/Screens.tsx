@@ -438,7 +438,24 @@ export const TrackListRow: React.FC<{
   queueContext?: Track[];
   playlistId?: string;
   onDropReorder?: (fromIndex: number, toIndex: number) => void;
-}> = React.memo(({ track, index, queueContext, playlistId, onDropReorder }) => {
+  isPointerDragging?: boolean;
+  pointerDeltaY?: number;
+  onRowPointerDragDown?: (
+    e: React.PointerEvent<HTMLElement>,
+    index: number,
+    onDragActivated: () => void
+  ) => void;
+}> = React.memo(
+  ({
+    track,
+    index,
+    queueContext,
+    playlistId,
+    onDropReorder,
+    isPointerDragging = false,
+    pointerDeltaY = 0,
+    onRowPointerDragDown,
+  }) => {
   const {
     isCurrent,
     isPlaying,
@@ -493,6 +510,7 @@ export const TrackListRow: React.FC<{
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
   const suppressTouchClickRef = useRef(false);
+  const suppressPointerClickRef = useRef(false);
 
   useEffect(() => {
     return () => {
@@ -524,10 +542,31 @@ export const TrackListRow: React.FC<{
       aria-selected={isSelected}
       data-surface="content"
       data-track-row-id={track.id}
+      data-pl-row-idx={typeof index === 'number' ? index : undefined}
       data-track-selected={isSelected ? 'true' : undefined}
-      draggable
+      draggable={!onRowPointerDragDown}
+      style={
+        isPointerDragging
+          ? {
+              transform: `translate3d(0, ${pointerDeltaY.toFixed(1)}px, 0) scale(1.015)`,
+              zIndex: 40,
+              position: 'relative',
+              backgroundColor: '#262626',
+              boxShadow: '0 18px 42px rgba(0, 0, 0, 0.72)',
+            }
+          : undefined
+      }
       onMouseEnter={() => prefetchTrackStream(track)}
-      onPointerDown={() => prefetchTrackStream(track, true)}
+      onPointerDown={(e) => {
+        prefetchTrackStream(track, true);
+        if (onRowPointerDragDown && typeof index === 'number') {
+          const el = e.target as HTMLElement | null;
+          if (el?.closest('button, a, [role="link"]')) return;
+          onRowPointerDragDown(e, index, () => {
+            suppressPointerClickRef.current = true;
+          });
+        }
+      }}
       onMouseLeave={() => cancelPrefetchTrackStream(track.id)}
       onFocus={() => prefetchTrackStream(track)}
       onDragStart={(e) => {
@@ -621,9 +660,10 @@ export const TrackListRow: React.FC<{
         suppressTouchClickRef.current = false;
       }}
       onClickCapture={(e) => {
-        if (suppressTouchClickRef.current) {
+        if (suppressPointerClickRef.current || suppressTouchClickRef.current) {
           e.preventDefault();
           e.stopPropagation();
+          suppressPointerClickRef.current = false;
           suppressTouchClickRef.current = false;
         }
       }}
@@ -1352,6 +1392,126 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     plId: '',
     ids: new Set(),
   });
+  const localPlaylistListRef = useRef<HTMLDivElement | null>(null);
+  const plPointerDragRef = useRef<{
+    currentIdx: number;
+    startY: number;
+    lastSwapAt: number;
+  } | null>(null);
+  const [plDragRowIndex, setPlDragRowIndex] = useState<number | null>(null);
+  const [plDragDeltaY, setPlDragDeltaY] = useState(0);
+
+  const handlePlaylistRowPointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    playlistId: string,
+    originalIndex: number,
+    onDragActivated: () => void
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+    let startY = e.clientY;
+    let activated = false;
+
+    const beginDrag = (curY: number) => {
+      if (activated) return;
+      activated = true;
+      onDragActivated();
+      startY = curY;
+      plPointerDragRef.current = {
+        currentIdx: originalIndex,
+        startY,
+        lastSwapAt: 0,
+      };
+      setPlDragRowIndex(originalIndex);
+      setPlDragDeltaY(0);
+      document.body.style.cursor = 'grabbing';
+    };
+
+    let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      holdTimer = null;
+      beginDrag(startY);
+    }, 180);
+
+    const onMove = (ev: PointerEvent) => {
+      if (!activated) {
+        if (Math.abs(ev.clientY - startY) < 6) return;
+        if (holdTimer) {
+          clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        beginDrag(ev.clientY);
+      }
+      const sess = plPointerDragRef.current;
+      if (!sess) return;
+      ev.preventDefault();
+      const listHost = localPlaylistListRef.current;
+      if (listHost) {
+        const nowMs = performance.now();
+        if (nowMs - sess.lastSwapAt >= 42) {
+          const rows = Array.from(
+            listHost.querySelectorAll<HTMLElement>('[data-pl-row-idx]')
+          );
+          let targetIdx: number | null = null;
+          let targetRect: DOMRect | null = null;
+          let curRect: DOMRect | null = null;
+
+          for (const node of rows) {
+            const idxVal = Number(node.dataset.plRowIdx);
+            if (!Number.isFinite(idxVal)) continue;
+            const r = node.getBoundingClientRect();
+            if (idxVal === sess.currentIdx) {
+              curRect = r;
+              continue;
+            }
+            const midY = r.top + r.height * 0.5;
+            if (idxVal < sess.currentIdx && ev.clientY < midY) {
+              targetIdx = idxVal;
+              targetRect = r;
+              break;
+            }
+            if (idxVal > sess.currentIdx && ev.clientY > midY) {
+              targetIdx = idxVal;
+              targetRect = r;
+            }
+          }
+
+          if (targetIdx !== null && targetIdx !== sess.currentIdx) {
+            const stepEstimate =
+              targetRect && curRect
+                ? targetRect.top - (curRect.top - (ev.clientY - sess.startY))
+                : (targetIdx - sess.currentIdx) * 66;
+            const fromIdx = sess.currentIdx;
+            sess.currentIdx = targetIdx;
+            sess.startY += stepEstimate;
+            sess.lastSwapAt = nowMs;
+            setPlDragRowIndex(targetIdx);
+            void reorderPlaylistTrack(playlistId, fromIdx, targetIdx);
+          }
+        }
+      }
+      setPlDragDeltaY(ev.clientY - sess.startY);
+    };
+
+    const cleanup = () => {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        holdTimer = null;
+      }
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', cleanup);
+      window.removeEventListener('pointercancel', cleanup);
+      if (activated) {
+        document.body.style.cursor = '';
+        plPointerDragRef.current = null;
+        setPlDragRowIndex(null);
+        setPlDragDeltaY(0);
+      }
+    };
+
+    window.addEventListener('pointermove', onMove, { passive: false });
+    window.addEventListener('pointerup', cleanup, { once: true });
+    window.addEventListener('pointercancel', cleanup, { once: true });
+  };
 
   const activeArtistDetailId =
     activeDetailView?.kind === 'artist' ? activeDetailView.data.artist.id : null;
@@ -4466,7 +4626,11 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   Ninguna canción coincide con «{playlistFilterQuery}»
                 </div>
               ) : (
-                <div data-testid="detail-tracklist-card" className="pm-tracklist-card">
+                <div
+                  ref={localPlaylistListRef}
+                  data-testid="detail-tracklist-card"
+                  className="pm-tracklist-card"
+                >
                   <VirtualizedTrackList
                     listKey={`local-${localPl.id}`}
                     items={localViewRows}
@@ -4478,6 +4642,14 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         index={originalIndex}
                         queueContext={localQueue}
                         playlistId={localPl.id}
+                        isPointerDragging={allowManualReorder && plDragRowIndex === originalIndex}
+                        pointerDeltaY={plDragDeltaY}
+                        onRowPointerDragDown={
+                          allowManualReorder
+                            ? (ev, idx, onAct) =>
+                                handlePlaylistRowPointerDown(ev, localPl.id, idx, onAct)
+                            : undefined
+                        }
                         onDropReorder={
                           allowManualReorder
                             ? (from, to) => void reorderPlaylistTrack(localPl.id, from, to)
@@ -5067,6 +5239,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       title: string;
       subtitle: string;
       coverUrl: string;
+      coverUrls: string[];
       accentColor: string;
       variant: 'descubre' | 'mix' | 'discover';
       kicker: string;
@@ -5117,6 +5290,30 @@ export const HomeScreen: React.FC = React.memo(() => {
       return fb;
     };
 
+    const pickFourCovers = (tracks: readonly Track[], leadCover: string): string[] => {
+      const seen = new Set<string>();
+      const out: string[] = [];
+      if (leadCover.trim()) {
+        seen.add(leadCover.trim());
+        out.push(leadCover.trim());
+      }
+      for (const t of tracks) {
+        const u = (t.thumbnailHighUrl ?? t.thumbnailUrl ?? '').trim();
+        if (!u || seen.has(u)) continue;
+        seen.add(u);
+        out.push(u);
+        if (out.length >= 4) return out;
+      }
+      for (const t of combinedPool) {
+        const u = (t.thumbnailHighUrl ?? t.thumbnailUrl ?? '').trim();
+        if (!u || seen.has(u)) continue;
+        seen.add(u);
+        out.push(u);
+        if (out.length >= 4) return out;
+      }
+      return out;
+    };
+
     const fillToFifty = (primary: readonly Track[], excludeIds?: Set<string>): Track[] => {
       const result: Track[] = [];
       const seen = new Set<string>();
@@ -5148,11 +5345,13 @@ export const HomeScreen: React.FC = React.memo(() => {
 
     // 1. Descubre lo Nuevo FIRST
     if (descubreMix) {
+      const descCover = pickDistinctCover(descubreMix.tracks, descubreMix.coverUrl);
       cards.push({
         id: descubreMix.id,
         title: descubreMix.title,
         subtitle: formatMixArtistsSubtitle(descubreMix.tracks, descubreMix.subtitle),
-        coverUrl: pickDistinctCover(descubreMix.tracks, descubreMix.coverUrl),
+        coverUrl: descCover,
+        coverUrls: pickFourCovers(descubreMix.tracks, descCover),
         accentColor: LINER_MIX_PALETTES[0],
         variant: 'descubre',
         kicker: 'DESCUBRE',
@@ -5172,6 +5371,7 @@ export const HomeScreen: React.FC = React.memo(() => {
         title: 'Daily Mix 1',
         subtitle: formatMixArtistsSubtitle(dm1Tracks, dailyMix.subtitle),
         coverUrl: dm1Cover,
+        coverUrls: pickFourCovers(dm1Tracks, dm1Cover),
         accentColor: LINER_MIX_PALETTES[1],
         variant: 'mix',
         kicker: 'DAILY',
@@ -5202,11 +5402,13 @@ export const HomeScreen: React.FC = React.memo(() => {
         const orderedDm2 = freshCoverTrack
           ? [freshCoverTrack, ...dm2Tracks.filter((t) => t.id !== freshCoverTrack.id)]
           : dm2Tracks;
+        const dm2Cover = pickDistinctCover(orderedDm2);
         cards.push({
           id: 'mix_daily_mix_2',
           title: 'Daily Mix 2',
           subtitle: formatMixArtistsSubtitle(orderedDm2, 'Tu segundo mix diario'),
-          coverUrl: pickDistinctCover(orderedDm2),
+          coverUrl: dm2Cover,
+          coverUrls: pickFourCovers(orderedDm2, dm2Cover),
           accentColor: LINER_MIX_PALETTES[2],
           variant: 'mix',
           kicker: 'DAILY',
@@ -5223,11 +5425,13 @@ export const HomeScreen: React.FC = React.memo(() => {
         .forEach((m, i) => {
           const mixNum = i + 1;
           const sliced = fillToFifty(m.tracks);
+          const mCover = pickDistinctCover(sliced, m.coverUrl);
           cards.push({
             id: m.id,
             title: `Daily Mix ${mixNum}`,
             subtitle: formatMixArtistsSubtitle(sliced, m.subtitle),
-            coverUrl: pickDistinctCover(sliced, m.coverUrl),
+            coverUrl: mCover,
+            coverUrls: pickFourCovers(sliced, mCover),
             accentColor: LINER_MIX_PALETTES[mixNum] ?? LINER_MIX_PALETTES[1],
             variant: 'mix',
             kicker: 'DAILY',
@@ -5241,11 +5445,13 @@ export const HomeScreen: React.FC = React.memo(() => {
 
     // 4. Daily Discover LAST
     if (discoverMix) {
+      const discCover = pickDistinctCover(discoverMix.tracks, discoverMix.coverUrl);
       cards.push({
         id: discoverMix.id,
         title: discoverMix.title,
         subtitle: formatMixArtistsSubtitle(discoverMix.tracks, discoverMix.subtitle),
-        coverUrl: pickDistinctCover(discoverMix.tracks, discoverMix.coverUrl),
+        coverUrl: discCover,
+        coverUrls: pickFourCovers(discoverMix.tracks, discCover),
         accentColor: LINER_MIX_PALETTES[3],
         variant: 'discover',
         kicker: 'DAILY',
@@ -5470,62 +5676,6 @@ export const HomeScreen: React.FC = React.memo(() => {
               ))}
             </div>
           </section>
-        </div>
-      )}
-
-      {/* Interactive Mobile Quick-Resume Pill */}
-      {currentTrack && !isOfflineNetwork && (
-        <div
-          data-testid="home-mobile-quick-resume"
-          role="button"
-          tabIndex={0}
-          onClick={() => setNowPlayingOpen(true)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') {
-              e.preventDefault();
-              setNowPlayingOpen(true);
-            }
-          }}
-          className="pm-surface-card pm-pressable flex items-center gap-3 rounded-[16px] p-2.5 pr-3 transition-colors hover:bg-white/[0.08] md:hidden"
-        >
-          <div className="h-11 w-11 shrink-0 overflow-hidden rounded-[10px]">
-            <TrackArtwork
-              trackId={currentTrack.id}
-              src={currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl}
-              title={currentTrack.title}
-              artistName={currentTrack.artists[0]?.name}
-              artistId={currentTrack.artists[0]?.id}
-              alt={currentTrack.title}
-              variant="list"
-              imgClassName="h-full w-full object-cover"
-            />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="text-[10px] font-bold uppercase tracking-[0.08em] pm-text-tertiary">
-              {isPlaying ? 'Sonando ahora' : 'Seguir escuchando'}
-            </div>
-            <div className="truncate text-[13.5px] font-bold pm-text-primary">
-              {currentTrack.title}
-            </div>
-            <div className="truncate text-[11.5px] pm-text-secondary">
-              {currentTrack.artists.map((a) => a.name).join(', ')}
-            </div>
-          </div>
-          <button
-            type="button"
-            aria-label={isPlaying ? 'Pausar' : 'Reproducir'}
-            onClick={(e) => {
-              e.stopPropagation();
-              void togglePlayPause();
-            }}
-            className="pm-btn-primary pm-pressable flex h-9 w-9 shrink-0 items-center justify-center rounded-full shadow-md"
-          >
-            {isPlaying ? (
-              <RoundedPauseIcon className="h-4 w-4" />
-            ) : (
-              <RoundedPlayIcon className="h-4 w-4 translate-x-[0.5px]" />
-            )}
-          </button>
         </div>
       )}
 
@@ -5812,6 +5962,7 @@ export const HomeScreen: React.FC = React.memo(() => {
               title={mix.title}
               subtitle={mix.subtitle}
               coverUrl={mix.coverUrl}
+              coverUrls={mix.coverUrls}
               accentColor={mix.accentColor}
               variant={mix.variant}
               labelLeft={mix.labelLeft}
@@ -6057,7 +6208,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                     void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img });
                   }
                 }}
-                className="group pm-pressable relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] border border-white/[0.12] bg-[#0B0B0E] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
+                className="group pm-pressable relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] bg-[#141414] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
               >
                 {bannerImg && (
                   <img
@@ -6076,7 +6227,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                   className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
                 />
                 <div className="relative z-10 flex items-center justify-between">
-                  <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white backdrop-blur-md">
+                  <span className="inline-flex items-center rounded-full bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white backdrop-blur-md">
                     Artista
                   </span>
                 </div>
@@ -9201,7 +9352,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     }
                     className="pm-pressable group relative flex cursor-pointer flex-col items-center text-center"
                   >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-full bg-white/[0.05] ring-1 ring-white/[0.12] shadow-[0_12px_28px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.03]">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-full bg-white/[0.05] shadow-[0_12px_28px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.03]">
                       {fa.thumbnailUrl ? (
                         <img
                           src={optimizeArtworkUrl(fa.thumbnailUrl, 'avatar')}

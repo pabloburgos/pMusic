@@ -141,7 +141,7 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
             value={volumePct}
             onChange={(e) => onChangeVolume(Number(e.target.value) / 100)}
             style={{ '--pm-fill': `${volumePct}%` } as React.CSSProperties}
-            className="pm-range-subtle mx-1 w-14 xl:w-20"
+            className="pm-range-liner-volume mx-1 w-20 xl:w-24"
           />
         ) : (
           popoverOpen && (

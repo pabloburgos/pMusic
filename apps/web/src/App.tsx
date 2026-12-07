@@ -30,6 +30,7 @@ import {
   Search,
   Settings,
   Sliders,
+  SlidersHorizontal,
   Timer,
   Users,
   Volume2,
@@ -2211,8 +2212,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           data-testid="mobile-top-header"
           className={`${nowPlayingOpen ? 'pm-behind-nowplaying ' : ''}${
             isFullBleedHeroView
-              ? 'fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-3 bg-transparent px-4 pt-[calc(var(--pm-safe-top,env(safe-area-inset-top,0px))+0.6rem)] pb-3'
-              : 'pm-mobile-glass-header sticky top-0 z-40 flex shrink-0 items-center justify-between gap-3 px-4 pt-[max(0.8rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-3'
+              ? 'fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-3 bg-transparent px-4 pt-[calc(var(--pm-safe-top,env(safe-area-inset-top,0px))+0.65rem)] pb-3'
+              : 'pm-mobile-glass-header sticky top-0 z-40 flex shrink-0 items-center justify-between gap-3 px-4 pt-[calc(var(--pm-safe-top,env(safe-area-inset-top,0px))+0.65rem)] pb-3'
           }`}
         >
           <div className="flex items-center gap-2.5">
@@ -2258,7 +2259,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               {unreadReleaseCount > 0 && (
                 <span
                   data-testid="mobile-notifications-badge"
-                  className="absolute -right-0.5 -top-0.5 inline-flex min-w-[15px] items-center justify-center rounded-full bg-white px-1 text-[9px] font-black leading-[15px] text-[#070709] shadow"
+                  className="absolute right-0.5 top-0.5 inline-flex min-w-[15px] items-center justify-center rounded-full bg-white px-1 text-[9px] font-black leading-[15px] text-[#070709] shadow"
                 >
                   {unreadReleaseCount > 9 ? '9+' : unreadReleaseCount}
                 </span>
@@ -3620,10 +3621,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       style={
                         isSidebarPtrDragging
                           ? {
-                              transform: `translate3d(0, ${sidebarPointerDeltaY.toFixed(1)}px, 0) scale(1.02)`,
+                              transform: `translate3d(0, ${sidebarPointerDeltaY.toFixed(1)}px, 0) scale(1.015)`,
                               zIndex: 30,
-                              backgroundColor: 'rgba(255,255,255,0.14)',
-                              boxShadow: '0 10px 24px rgba(0,0,0,0.45)',
+                              borderRadius: '10px',
+                              backgroundColor: '#262626',
+                              boxShadow: '0 18px 42px rgba(0, 0, 0, 0.72)',
                             }
                           : undefined
                       }
@@ -4328,13 +4330,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               draggable
               onDragStart={(e) => setDraggedTrack(e, currentTrack)}
               onDragEnd={() => clearDraggedTrack()}
-              className="pm-dock-interactive pointer-events-auto inline-flex h-[52px] min-w-0 max-w-full cursor-grab items-center gap-3 active:cursor-grabbing"
+              className="pm-dock-interactive pointer-events-auto inline-flex h-[48px] min-w-0 max-w-full cursor-grab items-center gap-2.5 active:cursor-grabbing"
             >
               <button
                 type="button"
                 aria-label="Abrir reproductor a pantalla completa"
                 onClick={() => setNowPlayingOpen(true)}
-                className="group relative h-11 w-11 shrink-0 overflow-hidden rounded-[10px] shadow-md"
+                className="group relative h-[46px] w-[46px] shrink-0 overflow-hidden rounded-[8px] shadow-md"
               >
                 <TrackArtwork
                   trackId={currentTrack.id}
@@ -4368,8 +4370,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 )}
               </button>
 
-              <div className="min-w-0 max-w-[200px] xl:max-w-[240px]">
-                <div className="flex h-[17px] items-center">
+              <div className="min-w-0 max-w-[205px] xl:max-w-[245px]">
+                <div className="flex h-[16px] items-center">
                   <MarqueeText
                     disabled={!marqueeTextEnabled || reducedMotionPref || crossfadePairActive}
                     testId="dock-title-marquee"
@@ -4378,17 +4380,17 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     <button
                       type="button"
                       onClick={() => setNowPlayingOpen(true)}
-                      className="pm-text-btn block text-left text-[14px] font-semibold leading-[1.15] pm-text-primary hover:underline"
+                      className="pm-text-btn block text-left text-[13.5px] font-bold leading-[1.15] pm-text-primary hover:underline"
                     >
                       {currentTrack.title}
                     </button>
                   </MarqueeText>
                 </div>
-                <div className="mt-[2px] flex h-[15px] items-center gap-1.5">
+                <div className="mt-[1px] flex h-[15px] items-center gap-1.5">
                   {currentTrack.isExplicit && (
                     <span
                       aria-label="Explícita"
-                      className="inline-flex h-[14px] w-[14px] shrink-0 items-center justify-center rounded-[3px] bg-[var(--pm-text-secondary)]/20 text-[9px] font-extrabold leading-none pm-text-secondary"
+                      className="inline-flex h-[13px] w-[13px] shrink-0 items-center justify-center rounded-[3px] bg-[var(--pm-text-secondary)]/20 text-[8.5px] font-extrabold leading-none pm-text-secondary"
                     >
                       E
                     </span>
@@ -4396,7 +4398,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   <MarqueeText
                     disabled={!marqueeTextEnabled || reducedMotionPref || crossfadePairActive}
                     testId="dock-artist-marquee"
-                    className="min-w-0 flex-1 text-[12px] leading-[1.2] pm-text-secondary"
+                    className="min-w-0 flex-1 text-[11.5px] leading-[1.2] pm-text-secondary"
                   >
                     <ArtistLinks
                       artists={currentTrack.artists}
@@ -4876,7 +4878,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 )}
               </div>
             ) : (
-            <div className="pm-dock-interactive pm-dock-cluster pointer-events-auto flex shrink-0 items-center gap-0.5 lg:gap-1 rounded-full px-1 lg:px-2 py-1">
+            <div className="pm-dock-interactive pm-dock-cluster pointer-events-auto flex shrink-0 items-center gap-1 lg:gap-1.5 rounded-full px-1 lg:px-2 py-1">
               <span className="hidden min-[980px]:inline-flex">
                 <AudioQualityBadge quality={currentAudioQuality} compact align="right" />
               </span>
@@ -4887,18 +4889,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 aria-label="Estudio de audio y ecualizador"
                 aria-pressed={eqSheetOpen || djPopoverOpen}
                 onClick={() => setEqSheetOpen(!(eqSheetOpen || djPopoverOpen))}
-                className={`pm-icon-btn pm-pressable relative inline-flex h-8 w-8 items-center justify-center ${
-                  eqSheetOpen || djPopoverOpen ? '!text-[var(--pm-text-primary)]' : ''
+                className={`pm-icon-btn pm-pressable relative inline-flex h-8 w-8 items-center justify-center rounded-[10px] ${
+                  eqSheetOpen || djPopoverOpen ? '!bg-white/[0.14] !text-[var(--pm-text-primary)]' : ''
                 }`}
               >
-                <Sliders className="h-3.5 w-3.5" />
-                {(eqSheetOpen || djPopoverOpen) && (
-                  <span
-                    aria-hidden="true"
-                    className="absolute bottom-0.5 h-[3px] w-[3px] rounded-full"
-                    style={{ backgroundColor: 'var(--pm-accent-primary)' }}
-                  />
-                )}
+                <SlidersHorizontal className="h-[16px] w-[16px]" />
               </button>
 
               <button
@@ -4907,13 +4902,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 aria-label="Dispositivos conectados (pMusic Connect)"
                 aria-pressed={devicesSheetOpen || Boolean(remoteControlledDeviceId)}
                 onClick={() => setDevicesSheetOpen(!devicesSheetOpen)}
-                className={`pm-icon-btn pm-pressable relative hidden h-8 w-8 items-center justify-center gap-1.5 text-[11px] font-bold min-[980px]:inline-flex xl:w-auto xl:px-1.5 ${
+                className={`pm-icon-btn pm-pressable relative hidden h-8 w-8 items-center justify-center gap-1.5 rounded-[10px] text-[11px] font-bold min-[980px]:inline-flex xl:w-auto xl:px-1.5 ${
                   remoteControlledDeviceId || onlineDevices.length > 1
                     ? '!text-emerald-400'
                     : ''
                 }`}
               >
-                <Wifi className="h-3.5 w-3.5" />
+                <Wifi className="h-[16px] w-[16px]" />
                 {remoteControlledDeviceId && (
                   <span className="hidden max-w-[110px] truncate xl:inline">
                     {remoteDeviceSnapshot?.deviceName ?? 'Conectado'}
@@ -4934,9 +4929,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   setNowPlayingOpen(true);
                   setNowPlayingTab('Letras');
                 }}
-                className="pm-icon-btn pm-pressable hidden h-8 w-8 items-center justify-center min-[980px]:inline-flex"
+                className="pm-icon-btn pm-pressable hidden h-8 w-8 items-center justify-center rounded-[10px] min-[980px]:inline-flex"
               >
-                <Mic2 className="h-3.5 w-3.5" />
+                <Mic2 className="h-[16px] w-[16px]" />
               </button>
 
               <VolumeHoverPopover
@@ -4946,15 +4941,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 inlineBreakpoint="lg"
               />
 
-              <span aria-hidden="true" className="mx-0.5 hidden h-3.5 w-px bg-white/10 lg:block" />
-
               <button
                 type="button"
                 aria-label="Expandir reproductor"
                 onClick={() => setNowPlayingOpen(true)}
-                className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center"
+                className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
               >
-                <Maximize2 className="h-3.5 w-3.5" />
+                <Maximize2 className="h-[15px] w-[15px]" />
               </button>
 
               <button
@@ -4963,12 +4956,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   rightPanelOpen ? 'Ocultar panel de cola' : 'Mostrar panel de cola'
                 }
                 onClick={() => setRightPanelOpen(!rightPanelOpen)}
-                className="pm-icon-btn pm-pressable hidden h-8 w-8 items-center justify-center min-[1140px]:inline-flex"
+                className={`pm-icon-btn pm-pressable hidden h-8 w-8 items-center justify-center rounded-[10px] min-[1140px]:inline-flex ${
+                  rightPanelOpen ? '!text-[var(--pm-text-primary)]' : ''
+                }`}
               >
                 {rightPanelOpen ? (
-                  <PanelRightClose className="h-3.5 w-3.5" />
+                  <PanelRightClose className="h-[16px] w-[16px]" />
                 ) : (
-                  <PanelRightOpen className="h-3.5 w-3.5" />
+                  <PanelRightOpen className="h-[16px] w-[16px]" />
                 )}
               </button>
             </div>
