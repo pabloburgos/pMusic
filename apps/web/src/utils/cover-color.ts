@@ -1,5 +1,6 @@
 import type { Track } from '@pmusic/core';
 import { getCachedOfflineCoverUrl } from './offline-covers.ts';
+import { optimizeArtworkUrl } from './image-opt.ts';
 import { getCachedTauriApiBaseUrl, isTauriDesktopRuntime } from '../platform/web-bridge.ts';
 
 export type RgbTriple = [number, number, number];
@@ -202,19 +203,106 @@ export function toCoverProxyUrl(srcUrl: string): string {
   return `${apiBase.replace(/\/+$/, '')}/api/cover-proxy?url=${encodeURIComponent(srcUrl)}`;
 }
 
-const MAX_SHARED_CORS_COVER_CACHE = 20;
+const MAX_SHARED_CORS_COVER_CACHE = 24;
 const sharedCorsCoverCache = new Map<string, HTMLImageElement>();
+const corsBlockedHosts = new Set<string>();
 const sharedCorsCoverWaiters = new Map<
   string,
   Set<{ onLoaded: (img: HTMLImageElement) => void; onFailed: () => void }>
 >();
 
+/**
+ * Produces a size-agnostic cache key so 120px/250px/500px/1000px variants of the same cover artwork
+ * hit the extracted palette cache in 0ms without re-downloading or re-sampling.
+ */
+export function canonicalCoverColorKey(url?: string | null): string {
+  const clean = (url ?? '').trim();
+  if (!clean) return '';
+  const dzHash = clean.match(/\/cover\/([a-f0-9]{16,})/i);
+  if (dzHash?.[1]) return `dz:${dzHash[1].toLowerCase()}`;
+  const spHash = clean.match(/\/image\/(ab67616d[a-f0-9]+)/i);
+  if (spHash?.[1]) return `sp:${spHash[1].slice(-24).toLowerCase()}`;
+  return clean
+    .replace(/\?.*$/, '')
+    .replace(/\/\d+x\d+(?:-\d+-\d+-\d+-\d+)?(?=\.[a-z]+$)/i, '/_')
+    .replace(/=[a-z0-9-]+$/i, '');
+}
+
+/**
+ * Picks the fastest-decoding artwork URL for color sampling, reusing any image already loaded
+ * in the shared CORS cache or requesting a lightweight `thumb` size instead of a 1000x1000 asset.
+ */
+export function resolveFastCoverSampleUrl(track: Track | null | undefined): string {
+  if (!track) return '';
+  const rawThumb = track.thumbnailUrl?.trim() || '';
+  const rawHigh = track.thumbnailHighUrl?.trim() || '';
+  if (rawThumb && getCachedCorsCoverImage(rawThumb)) return rawThumb;
+  if (rawHigh && getCachedCorsCoverImage(rawHigh)) return rawHigh;
+  const preferred = rawThumb || rawHigh;
+  if (!preferred) return '';
+  const fastThumb = optimizeArtworkUrl(preferred, 'thumb', false);
+  if (fastThumb && getCachedCorsCoverImage(fastThumb)) return fastThumb;
+  return fastThumb || preferred;
+}
+
+function getPaletteCacheEntry(
+  ...urls: Array<string | null | undefined>
+) {
+  for (const raw of urls) {
+    const clean = raw?.trim();
+    if (!clean) continue;
+    const direct = paletteCache.get(clean);
+    if (direct) return direct;
+    const canon = canonicalCoverColorKey(clean);
+    if (canon) {
+      const byCanon = paletteCache.get(canon);
+      if (byCanon) return byCanon;
+    }
+  }
+  return undefined;
+}
+
+function setPaletteCacheEntry(
+  urls: Array<string | null | undefined>,
+  entry: {
+    triplet: PaletteTriplet;
+    quad: PaletteQuad;
+    luma: number;
+    perceptualLuma: number;
+    brightFraction: number;
+  }
+): void {
+  const keys = new Set<string>();
+  for (const raw of urls) {
+    const clean = raw?.trim();
+    if (!clean) continue;
+    keys.add(clean);
+    const canon = canonicalCoverColorKey(clean);
+    if (canon) keys.add(canon);
+  }
+  for (const k of keys) {
+    paletteCache.delete(k);
+    paletteCache.set(k, entry);
+  }
+  while (paletteCache.size > 64) {
+    const oldest = paletteCache.keys().next().value;
+    if (!oldest) break;
+    paletteCache.delete(oldest);
+  }
+}
+
 function rememberSharedCorsCover(cleanUrl: string, img: HTMLImageElement): void {
   sharedCorsCoverCache.delete(cleanUrl);
   sharedCorsCoverCache.set(cleanUrl, img);
-  if (sharedCorsCoverCache.size > MAX_SHARED_CORS_COVER_CACHE) {
+  const canon = canonicalCoverColorKey(cleanUrl);
+  if (canon && canon !== cleanUrl) {
+    sharedCorsCoverCache.delete(canon);
+    sharedCorsCoverCache.set(canon, img);
+  }
+  while (sharedCorsCoverCache.size > MAX_SHARED_CORS_COVER_CACHE * 2) {
     const oldest = sharedCorsCoverCache.keys().next().value;
-    if (oldest) sharedCorsCoverCache.delete(oldest);
+    if (!oldest) break;
+    sharedCorsCoverCache.delete(oldest);
   }
 }
 
@@ -226,13 +314,20 @@ export function getCachedCorsCoverImage(url?: string | null): HTMLImageElement |
     rememberSharedCorsCover(cleanUrl, cached);
     return cached;
   }
+  const canon = canonicalCoverColorKey(cleanUrl);
+  if (canon) {
+    const canonCached = sharedCorsCoverCache.get(canon);
+    if (canonCached && canonCached.complete && canonCached.naturalWidth > 0) {
+      return canonCached;
+    }
+  }
   return null;
 }
 
 /**
  * Deduplicated CORS-clean cover image loader shared across InkBleedCoverTransition,
  * MobileFluidBackdropCanvas, ExoticBackdropCanvas, and ambient palette extraction.
- * One network fetch + decode feeds all 4 consumers with automatic offline-cache and /api/cover-proxy retry.
+ * One network fetch + decode feeds all consumers with automatic offline-cache and /api/cover-proxy fast-path.
  */
 export function loadSharedCorsCoverImage(
   url: string,
@@ -272,10 +367,26 @@ export function loadSharedCorsCoverImage(
   waiters = new Set([waiter]);
   sharedCorsCoverWaiters.set(cleanUrl, waiters);
 
+  let hostKey = '';
+  try {
+    hostKey = new URL(cleanUrl).hostname.toLowerCase();
+  } catch {
+    hostKey = '';
+  }
+
   let settled = false;
+  let proxyFallbackTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearFallbackTimer = () => {
+    if (proxyFallbackTimer !== null) {
+      clearTimeout(proxyFallbackTimer);
+      proxyFallbackTimer = null;
+    }
+  };
+
   const finishOk = (img: HTMLImageElement) => {
     if (settled) return;
     settled = true;
+    clearFallbackTimer();
     rememberSharedCorsCover(cleanUrl, img);
     const list = sharedCorsCoverWaiters.get(cleanUrl);
     sharedCorsCoverWaiters.delete(cleanUrl);
@@ -286,6 +397,7 @@ export function loadSharedCorsCoverImage(
   const finishFail = () => {
     if (settled) return;
     settled = true;
+    clearFallbackTimer();
     const list = sharedCorsCoverWaiters.get(cleanUrl);
     sharedCorsCoverWaiters.delete(cleanUrl);
     if (list) {
@@ -294,8 +406,20 @@ export function loadSharedCorsCoverImage(
   };
 
   const offlineUrl = getCachedOfflineCoverUrl(undefined, cleanUrl);
+  const startProxy = () => {
+    if (settled) return;
+    if (hostKey) corsBlockedHosts.add(hostKey);
+    attempt(toCoverProxyUrl(cleanUrl), false);
+  };
+
   const attempt = (srcUrl: string, allowProxyRetry: boolean) => {
     if (settled) return;
+    clearFallbackTimer();
+    if (allowProxyRetry && canUseCoverProxyUrl(cleanUrl)) {
+      proxyFallbackTimer = setTimeout(() => {
+        if (!settled) startProxy();
+      }, 650);
+    }
     const img = new Image();
     if (!srcUrl.startsWith('data:') && !srcUrl.startsWith('blob:')) {
       img.crossOrigin = 'anonymous';
@@ -306,7 +430,7 @@ export function loadSharedCorsCoverImage(
       if (img.naturalWidth > 0) {
         finishOk(img);
       } else if (allowProxyRetry && canUseCoverProxyUrl(cleanUrl)) {
-        attempt(toCoverProxyUrl(cleanUrl), false);
+        startProxy();
       } else {
         finishFail();
       }
@@ -314,7 +438,7 @@ export function loadSharedCorsCoverImage(
     img.onerror = () => {
       if (settled) return;
       if (allowProxyRetry && canUseCoverProxyUrl(cleanUrl)) {
-        attempt(toCoverProxyUrl(cleanUrl), false);
+        startProxy();
       } else {
         finishFail();
       }
@@ -325,7 +449,11 @@ export function loadSharedCorsCoverImage(
     }
   };
 
-  attempt(offlineUrl ?? cleanUrl, !offlineUrl);
+  if (!offlineUrl && hostKey && corsBlockedHosts.has(hostKey) && canUseCoverProxyUrl(cleanUrl)) {
+    attempt(toCoverProxyUrl(cleanUrl), false);
+  } else {
+    attempt(offlineUrl ?? cleanUrl, !offlineUrl);
+  }
   return () => {
     cancelled = true;
     waiters?.delete(waiter);
@@ -351,7 +479,7 @@ function applyCssPaletteToRoot(p: PaletteTriplet, transitionMs?: number): void {
   if (typeof document === 'undefined') return;
   const root = document.documentElement;
   if (typeof transitionMs === 'number' && Number.isFinite(transitionMs)) {
-    const clampedMs = transitionMs <= 0 ? 0 : Math.max(250, Math.round(transitionMs));
+    const clampedMs = transitionMs <= 0 ? 0 : Math.max(120, Math.round(transitionMs));
     root.style.setProperty('--pm-ambient-transition-ms', `${clampedMs}ms`);
   }
   const nextCss: [string, string, string] = [rgbCss(p[0]), rgbCss(p[1]), rgbCss(p[2])];
@@ -642,7 +770,7 @@ export function prebakeMobileBackdrop(url?: string | null, loadedImg?: HTMLImage
 }
 
 export function getCachedPaletteCss(coverUrl?: string | null): [string, string, string] {
-  const cached = coverUrl ? paletteCache.get(coverUrl) : undefined;
+  const cached = coverUrl ? getPaletteCacheEntry(coverUrl) : undefined;
   const p = cached?.triplet ?? liveRgb;
   return [rgbCss(p[0]), rgbCss(p[1]), rgbCss(p[2])];
 }
@@ -672,11 +800,15 @@ export function trimBackdropMemoryCaches(): void {
   }
 }
 
-function toneDownExtremeNeon(rgb: RgbTriple): RgbTriple {
+function toneDownExtremeNeon(rgb: RgbTriple, isPrimary = false): RgbTriple {
   const [h, s, l] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-  const naturalSatPct = Math.min(68, Math.round(s * 100));
-  const boundedLumaPct = Math.max(12, Math.min(76, Math.round(l * 100)));
-  return hslToRgb(h, naturalSatPct, boundedLumaPct);
+  const maxSatPct = isPrimary ? 82 : 70;
+  const boostedSat = isPrimary && s >= 0.16 ? Math.min(82, Math.max(36, Math.round(s * 112))) : Math.min(maxSatPct, Math.round(s * 100));
+  const boundedLumaPct =
+    isPrimary && s >= 0.16
+      ? Math.max(36, Math.min(68, Math.round(l * 100)))
+      : Math.max(14, Math.min(76, Math.round(l * 100)));
+  return hslToRgb(h, boostedSat, boundedLumaPct);
 }
 
 function rgbDist(a: RgbTriple, b: RgbTriple): number {
@@ -693,9 +825,9 @@ function srgbChannelToLinear(c: number): number {
 
 /**
  * Quantizes the cover into a 5x5x5 color space to extract up to 4 real tones
- * proportional to cover area + visual identity, never inflating pastel/neutral covers into neon.
+ * prioritizing the true dominant chromatic hue & visual presence of the artwork.
  */
-function extractCoverEssenceQuad(data: Uint8ClampedArray): {
+export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   quad: PaletteQuad;
   avgL: number;
   perceptualLuma: number;
@@ -710,6 +842,7 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   let totalB = 0;
   let totalPerceptualLuma = 0;
   let brightPixels = 0;
+  let chromaticPixels = 0;
   let totalCount = 0;
 
   for (let i = 0; i < data.length; i += 4) {
@@ -727,6 +860,10 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
       0.0722 * srgbChannelToLinear(b);
     totalPerceptualLuma += relLuma;
     if (relLuma >= 0.55) brightPixels++;
+    const [, pxSat, pxL] = rgbToHsl(r, g, b);
+    if (pxSat >= 0.14 && pxL >= 0.06 && pxL <= 0.94) {
+      chromaticPixels++;
+    }
     totalCount++;
 
     const qr = Math.min(4, Math.floor(r / 51));
@@ -762,6 +899,7 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   const [, , avgL] = rgbToHsl(avgRgb[0], avgRgb[1], avgRgb[2]);
   const perceptualLuma = totalPerceptualLuma / totalCount;
   const brightFraction = brightPixels / totalCount;
+  const hasRichColor = chromaticPixels / totalCount >= 0.08;
 
   const ranked = Array.from(buckets.values())
     .map((b) => {
@@ -771,17 +909,22 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
         Math.round(b.sumB / b.count),
       ];
       const [, sat, luma] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-      const prominence = b.count * (0.72 + sat * 0.45);
+      const isExtremeDarkOrWhite = sat < 0.12 && (luma < 0.14 || luma > 0.88);
+      const lumWeight = luma >= 0.18 && luma <= 0.78 ? 1.22 : 0.76;
+      const chromaticGate = hasRichColor && isExtremeDarkOrWhite ? 0.18 : 1;
+      const prominence = b.count * (0.48 + sat * 1.45) * lumWeight * chromaticGate;
       return {
-        rgb: toneDownExtremeNeon(rgb),
+        rawRgb: rgb,
+        rgb: toneDownExtremeNeon(rgb, false),
+        sat,
         luma,
         prominence,
       };
     })
     .sort((a, b) => b.prominence - a.prominence);
 
-  const chosen: Array<{ rgb: RgbTriple; luma: number; prominence: number }> = [];
-  for (const minDist of [38, 20, 0]) {
+  const chosen: Array<{ rawRgb: RgbTriple; rgb: RgbTriple; sat: number; luma: number; prominence: number }> = [];
+  for (const minDist of [40, 22, 0]) {
     for (const item of ranked) {
       if (chosen.length >= 4) break;
       if (chosen.some((c) => rgbDist(c.rgb, item.rgb) < minDist && minDist > 0)) continue;
@@ -792,7 +935,7 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   }
 
   // Minimalist / monochrome covers: fill remaining slots with authentic tonal steps from cover average
-  const baseTone = toneDownExtremeNeon(avgRgb);
+  const baseTone = toneDownExtremeNeon(avgRgb, false);
   const [baseH, baseS, baseL] = rgbToHsl(baseTone[0], baseTone[1], baseTone[2]);
   const mutedSatPct = Math.min(40, Math.round(baseS * 100));
   const tonalFallbackLumas = [
@@ -805,14 +948,17 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   while (chosen.length < 4) {
     const stepL = tonalFallbackLumas[fallbackIdx % tonalFallbackLumas.length]!;
     fallbackIdx++;
+    const stepRgb = hslToRgb(baseH, mutedSatPct, stepL);
     chosen.push({
-      rgb: hslToRgb(baseH, mutedSatPct, stepL),
+      rawRgb: stepRgb,
+      rgb: stepRgb,
+      sat: mutedSatPct / 100,
       luma: stepL / 100,
       prominence: 0,
     });
   }
 
-  // Deepest tone goes in slot 4 for organic edge grounding; remaining 3 ordered by cover prominence
+  // Pick the highest-prominence non-deepest color as primary ambient-1 with vivid tonal tuning
   let deepestIdx = 0;
   for (let i = 1; i < chosen.length; i++) {
     if (chosen[i]!.luma < chosen[deepestIdx]!.luma) {
@@ -820,9 +966,11 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
     }
   }
   const deepest = chosen[deepestIdx]!.rgb;
-  const others = chosen.filter((_, i) => i !== deepestIdx).map((c) => c.rgb);
+  const nonDeepest = chosen.filter((_, i) => i !== deepestIdx);
+  const primaryHero = nonDeepest[0] ? toneDownExtremeNeon(nonDeepest[0].rawRgb, true) : toneDownExtremeNeon(avgRgb, true);
+  const others = nonDeepest.map((c) => c.rgb);
   const quad: PaletteQuad = [
-    others[0] ?? baseTone,
+    primaryHero,
     others[1] ?? others[0] ?? baseTone,
     others[2] ?? others[1] ?? others[0] ?? baseTone,
     deepest,
@@ -830,32 +978,50 @@ function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   return { quad, avgL, perceptualLuma, brightFraction };
 }
 
+function sampleImageIntoQuad(img: HTMLImageElement) {
+  if (!paletteSampleCanvas) {
+    paletteSampleCanvas = document.createElement('canvas');
+    paletteSampleCanvas.width = 32;
+    paletteSampleCanvas.height = 32;
+  }
+  const ctx = paletteSampleCanvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, 32, 32);
+  ctx.drawImage(img, 0, 0, 32, 32);
+  const { data } = ctx.getImageData(0, 0, 32, 32);
+  return extractCoverEssenceQuad(data);
+}
+
 /**
  * Extracts faithful harmonious cover colors (4 real cover tones + luminance) and interpolates
- * `--pm-ambient-1/2/3` cleanly over `durationMs` so backdrop shifts match the artwork essence.
+ * `--pm-ambient-1/2/3` instantaneously (fast thumbnail + canonical multi-size cache + snappy transition).
  */
-export function animateAmbientPaletteFromCover(track: Track | null, durationMs = 1100): void {
+export function animateAmbientPaletteFromCover(track: Track | null, durationMs = 260): void {
   if (typeof document === 'undefined') return;
   const fallback = fallbackPaletteForTrack(track);
-  const imgUrl = track?.thumbnailHighUrl ?? track?.thumbnailUrl ?? '';
-  activePaletteTrackKey = track ? `${track.id}::${imgUrl}` : '';
+  const rawHigh = track?.thumbnailHighUrl?.trim() || '';
+  const rawThumb = track?.thumbnailUrl?.trim() || '';
+  const imgUrl = resolveFastCoverSampleUrl(track);
+  const isLongCrossfade = durationMs > 600;
+  const fastDuration = durationMs <= 0 ? 0 : isLongCrossfade ? durationMs : Math.min(durationMs, 260);
+  activePaletteTrackKey = track ? `${track.id}::${rawHigh || rawThumb || imgUrl}` : '';
 
   if (!imgUrl) {
     updateLiveCoverBrightness(0.22, 0.1);
-    transitionToPalette(fallback, durationMs);
+    transitionToPalette(fallback, fastDuration);
     return;
   }
 
-  const cached = paletteCache.get(imgUrl);
+  const cached = getPaletteCacheEntry(imgUrl, rawHigh, rawThumb);
   if (cached) {
     updateLiveCoverBrightness(cached.perceptualLuma, cached.brightFraction);
-    transitionToPalette(cached.triplet, durationMs, cached.luma, cached.quad);
+    transitionToPalette(cached.triplet, fastDuration, cached.luma, cached.quad);
     return;
   }
 
   if (typeof Image === 'undefined') {
     updateLiveCoverBrightness(0.22, 0.1);
-    transitionToPalette(fallback, durationMs);
+    transitionToPalette(fallback, fastDuration);
     return;
   }
 
@@ -867,32 +1033,24 @@ export function animateAmbientPaletteFromCover(track: Track | null, durationMs =
       if (token !== activeExtractToken) return;
       const elapsed =
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAtMs;
-      const remainingMs = durationMs <= 0 ? 0 : Math.max(280, durationMs - elapsed);
+      const remainingMs =
+        durationMs <= 0
+          ? 0
+          : isLongCrossfade
+            ? Math.max(280, durationMs - elapsed)
+            : Math.max(140, Math.min(260, durationMs - Math.round(elapsed * 0.2)));
       try {
-        if (!paletteSampleCanvas) {
-          paletteSampleCanvas = document.createElement('canvas');
-          paletteSampleCanvas.width = 24;
-          paletteSampleCanvas.height = 24;
-        }
-        const ctx = paletteSampleCanvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return;
-        ctx.clearRect(0, 0, 24, 24);
-        ctx.drawImage(img, 0, 0, 24, 24);
-        const { data } = ctx.getImageData(0, 0, 24, 24);
-
-        const { quad, avgL, perceptualLuma, brightFraction } = extractCoverEssenceQuad(data);
+        const sampled = sampleImageIntoQuad(img);
+        if (!sampled) return;
+        const { quad, avgL, perceptualLuma, brightFraction } = sampled;
         const extracted: PaletteTriplet = [quad[0], quad[1], quad[3]];
-        paletteCache.set(imgUrl, {
+        setPaletteCacheEntry([imgUrl, rawHigh, rawThumb], {
           triplet: extracted,
           quad,
           luma: avgL,
           perceptualLuma,
           brightFraction,
         });
-        if (paletteCache.size > 32) {
-          const oldest = paletteCache.keys().next().value;
-          if (oldest) paletteCache.delete(oldest);
-        }
         updateLiveCoverBrightness(perceptualLuma, brightFraction);
         transitionToPalette(extracted, remainingMs, avgL, quad);
       } catch {
@@ -904,14 +1062,19 @@ export function animateAmbientPaletteFromCover(track: Track | null, durationMs =
       if (token !== activeExtractToken) return;
       const elapsed =
         (typeof performance !== 'undefined' ? performance.now() : Date.now()) - startedAtMs;
-      const remainingMs = durationMs <= 0 ? 0 : Math.max(280, durationMs - elapsed);
+      const remainingMs =
+        durationMs <= 0
+          ? 0
+          : isLongCrossfade
+            ? Math.max(280, durationMs - elapsed)
+            : Math.max(140, Math.min(260, durationMs));
       updateLiveCoverBrightness(0.22, 0.1);
       transitionToPalette(fallback, remainingMs);
     }
   );
 }
 
-export function applyAmbientPaletteFromCover(track: Track | null, durationMs = 1100): void {
+export function applyAmbientPaletteFromCover(track: Track | null, durationMs = 260): void {
   animateAmbientPaletteFromCover(track, durationMs);
 }
 
@@ -920,55 +1083,47 @@ let paletteSampleCanvas: HTMLCanvasElement | null = null;
 
 /**
  * Quietly pre-extracts cover palette into `paletteCache` ahead of time (e.g. for next queued track)
- * so crossfade start at t=0 hits cache in 0.00ms without `getImageData` or image decode stalls.
+ * so track skip or crossfade start hits cache in 0.00ms without decode or network stalls.
  */
 export function prefetchAmbientPaletteFromCover(imgUrl?: string | null): void {
-  const cleanUrl = imgUrl?.trim();
+  const rawUrl = imgUrl?.trim();
+  if (!rawUrl || typeof document === 'undefined' || typeof Image === 'undefined') {
+    return;
+  }
+  const alreadyCachedCors = getCachedCorsCoverImage(rawUrl);
+  const optimized = alreadyCachedCors ? rawUrl : optimizeArtworkUrl(rawUrl, 'thumb', false) || rawUrl;
+  const sampleUrl = getCachedCorsCoverImage(optimized) ? optimized : alreadyCachedCors ? rawUrl : optimized;
   if (
-    !cleanUrl ||
-    typeof document === 'undefined' ||
-    typeof Image === 'undefined' ||
-    paletteCache.has(cleanUrl) ||
-    palettePrefetchInFlight.has(cleanUrl)
+    getPaletteCacheEntry(sampleUrl, rawUrl) ||
+    palettePrefetchInFlight.has(sampleUrl) ||
+    palettePrefetchInFlight.has(rawUrl)
   ) {
     return;
   }
-  palettePrefetchInFlight.add(cleanUrl);
+  palettePrefetchInFlight.add(sampleUrl);
   loadSharedCorsCoverImage(
-    cleanUrl,
+    sampleUrl,
     (img) => {
-      palettePrefetchInFlight.delete(cleanUrl);
-      if (paletteCache.has(cleanUrl)) return;
+      palettePrefetchInFlight.delete(sampleUrl);
+      if (getPaletteCacheEntry(sampleUrl, rawUrl)) return;
       try {
-        if (!paletteSampleCanvas) {
-          paletteSampleCanvas = document.createElement('canvas');
-          paletteSampleCanvas.width = 24;
-          paletteSampleCanvas.height = 24;
-        }
-        const ctx = paletteSampleCanvas.getContext('2d', { willReadFrequently: true });
-        if (!ctx) return;
-        ctx.clearRect(0, 0, 24, 24);
-        ctx.drawImage(img, 0, 0, 24, 24);
-        const { data } = ctx.getImageData(0, 0, 24, 24);
-        const { quad, avgL, perceptualLuma, brightFraction } = extractCoverEssenceQuad(data);
+        const sampled = sampleImageIntoQuad(img);
+        if (!sampled) return;
+        const { quad, avgL, perceptualLuma, brightFraction } = sampled;
         const extracted: PaletteTriplet = [quad[0], quad[1], quad[3]];
-        paletteCache.set(cleanUrl, {
+        setPaletteCacheEntry([sampleUrl, rawUrl], {
           triplet: extracted,
           quad,
           luma: avgL,
           perceptualLuma,
           brightFraction,
         });
-        if (paletteCache.size > 32) {
-          const oldest = paletteCache.keys().next().value;
-          if (oldest) paletteCache.delete(oldest);
-        }
       } catch {
         // ignore tainted prefetch
       }
     },
     () => {
-      palettePrefetchInFlight.delete(cleanUrl);
+      palettePrefetchInFlight.delete(sampleUrl);
     }
   );
 }

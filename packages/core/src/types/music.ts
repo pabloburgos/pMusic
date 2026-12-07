@@ -57,6 +57,8 @@ export interface AlbumSummary {
   year?: number;
   releaseDate?: string;
   thumbnailUrl: string;
+  recordType?: 'album' | 'ep' | 'single' | 'compile';
+  trackCount?: number;
 }
 
 /** Exact match to PostgreSQL `public.playlists.source` CHECK constraint */

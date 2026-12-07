@@ -413,6 +413,7 @@ import {
   applyAmbientPaletteFromCover,
   getActiveAmbientTrackKey,
   prebakeMobileBackdrop,
+  prefetchAmbientPaletteFromCover,
   prefetchSharedCorsCoverImage,
   trimBackdropMemoryCaches,
 } from '../utils/cover-color.ts';
@@ -1893,7 +1894,7 @@ function scheduleLibraryCloudSync(immediate = false): void {
   cloudLibrarySyncTimer = setTimeout(runSync, 350);
 }
 
-function applyAmbientPaletteForTrack(track: Track | null, durationMs = 1100): void {
+function applyAmbientPaletteForTrack(track: Track | null, durationMs = 260): void {
   applyAmbientPaletteFromCover(track, durationMs);
 }
 
@@ -8632,6 +8633,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       });
       persistPrefsFromStore();
       applyAmbientPaletteForTrack(track);
+      const upcomingTrack = queue[idx + 1];
+      if (upcomingTrack && upcomingTrack.id !== track.id) {
+        prefetchAmbientPaletteFromCover(upcomingTrack.thumbnailUrl || upcomingTrack.thumbnailHighUrl);
+      }
       void get().loadLyricsForTrack(track);
       audioEngine.setPlaybackRate(get().playbackRate, get().preservesPitch);
       const loadPlayPromise = audioEngine.loadAndPlay(track, effectiveStartSec);

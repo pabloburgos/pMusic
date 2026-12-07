@@ -131,20 +131,22 @@ describe('v0.36.8 Liner-inspired Home redesign & halftone Daily Mixes with pMusi
     expect(headings.some((h) => /Mixes\s+diarios/i.test(h.textContent ?? ''))).toBe(true);
     expect(headings.some((h) => /Álbumes\s+destacados/i.test(h.textContent ?? ''))).toBe(true);
 
-    // Daily Mix 1..5 + Descubre lo Nuevo + Daily Discover rendered with halftone art + pMusic logo
+    // Exactly 4 ordered Liner mix cards: Descubre lo Nuevo -> Daily Mix 1 -> Daily Mix 2 -> Daily Discover
     const mixCards = screen.getAllByTestId('liner-daily-mix-card');
-    expect(mixCards.length).toBe(7);
+    expect(mixCards.length).toBe(4);
 
-    const mix1 = mixCards[0]!;
+    const mixTitles = mixCards.map((c) => {
+      const btn = c.querySelector('button[aria-label^="Abrir "]');
+      return btn?.getAttribute('aria-label')?.replace(/^Abrir\s+/, '') ?? '';
+    });
+    expect(mixTitles).toEqual(['Descubre lo Nuevo', 'Daily Mix 1', 'Daily Mix 2', 'Daily Discover']);
+
+    const mix1 = mixCards[1]!;
     expect(within(mix1).getByTestId('liner-mix-pmusic-logo')).toBeDefined();
     expect(within(mix1).getByTestId('liner-mix-halftone-art')).toBeDefined();
     expect(mix1.textContent).toContain('MIX');
+    expect(mix1.textContent).toContain('01');
     expect(mix1.textContent).toContain('Daily Mix 1');
-
-    for (let n = 1; n <= 5; n++) {
-      expect(screen.getByText(`Daily Mix ${n}`)).toBeDefined();
-    }
-    expect(screen.getByText('Descubre lo Nuevo')).toBeDefined();
-    expect(screen.getByText('Daily Discover')).toBeDefined();
+    expect(screen.queryByText('Daily Mix 3')).toBeNull();
   });
 });

@@ -7,12 +7,17 @@ import {
   type SelectableCollectionItem,
 } from './TrackMarqueeSelector.tsx';
 
+export type LinerDailyMixVariant = 'descubre' | 'mix' | 'discover';
+
 export interface LinerDailyMixCardProps {
   id: string;
   title: string;
   subtitle: string;
   coverUrl: string;
   accentColor?: string;
+  variant?: LinerDailyMixVariant;
+  kicker?: string;
+  badgeText?: string;
   labelLeft: string;
   labelRight: string;
   onOpen: () => void;
@@ -22,8 +27,8 @@ export interface LinerDailyMixCardProps {
 }
 
 /**
- * Liner-inspired editorial Daily Mix card with halftone dot-matrix cover art,
- * embedded pMusic logo mark at top-left and wide extended typography along the bottom edge.
+ * Editorial pMusic × Liner Daily Mix card with halftone dot-matrix cover art,
+ * geometric motif overlay, pMusic brand lockup at top-left, and balloon-weight pMusic typography.
  */
 export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
   ({
@@ -31,7 +36,10 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
     title,
     subtitle,
     coverUrl,
-    accentColor,
+    accentColor = '#2563EB',
+    variant = 'mix',
+    kicker,
+    badgeText,
     labelLeft,
     labelRight,
     onOpen,
@@ -43,14 +51,23 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
       registerVisibleCollection(selectableCollection);
     }
 
+    const resolvedKicker =
+      kicker ?? (variant === 'descubre' ? 'DESCUBRE' : 'DAILY');
+
     return (
       <article
         data-testid="liner-daily-mix-card"
         data-mix-id={id}
+        data-mix-variant={variant}
         data-collection-select-key={selectableKey ?? selectableCollection?.key}
         className="pm-card-lift group relative w-[156px] shrink-0 snap-start sm:w-[176px] md:w-[190px]"
       >
-        <div className="relative aspect-square w-full overflow-hidden rounded-[12px] bg-[#08080C] shadow-[0_12px_30px_rgba(0,0,0,0.48)] ring-1 ring-white/[0.08]">
+        <div
+          className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-[#07070B] shadow-[0_14px_34px_rgba(0,0,0,0.56)] ring-1 ring-inset ring-white/[0.12]"
+          style={{
+            backgroundImage: `radial-gradient(125% 110% at 86% 12%, color-mix(in srgb, ${accentColor} 46%, transparent) 0%, transparent 66%), radial-gradient(95% 90% at 15% 95%, color-mix(in srgb, ${accentColor} 32%, transparent) 0%, transparent 62%)`,
+          }}
+        >
           <button
             type="button"
             aria-label={`Abrir ${title}`}
@@ -62,17 +79,15 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
                 src={optimizeArtworkUrl(coverUrl, 'thumb')}
                 alt=""
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-35 blur-xl"
+                className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-38 blur-xl saturate-125"
               />
             ) : null}
 
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-30"
+              className="pointer-events-none absolute inset-0 opacity-55 mix-blend-screen"
               style={{
-                background: `radial-gradient(circle at 75% 25%, ${
-                  accentColor || 'var(--pm-ambient-1)'
-                }, transparent 68%)`,
+                background: `radial-gradient(circle at 78% 22%, ${accentColor}, transparent 66%)`,
               }}
             />
 
@@ -93,30 +108,112 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
               />
             )}
 
+            {/* Variant-specific geometric pMusic artwork motif */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 200 200"
+              className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.26] mix-blend-screen"
+            >
+              {variant === 'descubre' && (
+                <>
+                  <circle cx="152" cy="48" r="36" fill="none" stroke={accentColor} strokeWidth="1.4" />
+                  <circle cx="152" cy="48" r="58" fill="none" stroke="#FFFFFF" strokeOpacity="0.45" strokeWidth="1" strokeDasharray="4 6" />
+                  <path d="M12 134 Q100 94 188 128" fill="none" stroke="#FFFFFF" strokeOpacity="0.35" strokeWidth="1.2" />
+                </>
+              )}
+              {variant === 'mix' && (
+                <>
+                  <circle cx="144" cy="64" r="52" fill="none" stroke="#FFFFFF" strokeOpacity="0.32" strokeWidth="1.1" />
+                  <circle cx="144" cy="64" r="34" fill="none" stroke={accentColor} strokeWidth="1.6" />
+                  <circle cx="144" cy="64" r="14" fill={accentColor} fillOpacity="0.45" />
+                </>
+              )}
+              {variant === 'discover' && (
+                <>
+                  <ellipse
+                    cx="118"
+                    cy="78"
+                    rx="74"
+                    ry="30"
+                    transform="rotate(-24 118 78)"
+                    fill="none"
+                    stroke={accentColor}
+                    strokeWidth="1.5"
+                  />
+                  <ellipse
+                    cx="118"
+                    cy="78"
+                    rx="54"
+                    ry="20"
+                    transform="rotate(18 118 78)"
+                    fill="none"
+                    stroke="#FFFFFF"
+                    strokeOpacity="0.4"
+                    strokeWidth="1"
+                    strokeDasharray="3 5"
+                  />
+                  <circle cx="162" cy="44" r="3.5" fill="#FFFFFF" />
+                </>
+              )}
+            </svg>
+
             <div
               aria-hidden="true"
               className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  'linear-gradient(180deg, rgba(0,0,0,0.34) 0%, transparent 32%, transparent 56%, rgba(0,0,0,0.74) 100%)',
+                  'linear-gradient(180deg, rgba(6,6,10,0.48) 0%, rgba(6,6,10,0.06) 36%, rgba(6,6,10,0.22) 56%, rgba(6,6,10,0.88) 100%)',
               }}
             />
 
-            <span
+            {/* Top-left pMusic signature brand lockup */}
+            <div
               data-testid="liner-mix-pmusic-logo"
-              className="pointer-events-none absolute top-3 left-3 z-10 drop-shadow-[0_2px_8px_rgba(0,0,0,0.7)]"
+              className="pointer-events-none absolute top-2.5 left-3 z-10 flex items-center gap-1.5 drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]"
             >
-              <PMusicLogo variant="mark" size={20} color="#FFFFFF" />
-            </span>
-
-            <div className="pm-liner-mix-type pointer-events-none absolute inset-x-3 bottom-2.5 z-10 flex items-end justify-between gap-2">
-              <span className="pm-liner-mix-word text-[23px] sm:text-[26px] md:text-[28px]">
-                {labelLeft}
-              </span>
-              <span className="pm-liner-mix-num text-[23px] sm:text-[26px] md:text-[28px]">
-                {labelRight}
+              <PMusicLogo variant="mark" size={17} color="#FFFFFF" />
+              <span className="pm-liner-mix-brand text-[12px] tracking-[-0.02em] text-white/95">
+                pMusic
               </span>
             </div>
+
+            {badgeText ? (
+              <span className="pointer-events-none absolute top-3 right-3 z-10 font-mono text-[10px] font-bold tracking-[0.12em] text-white/80 transition-opacity duration-200 group-hover:opacity-0">
+                {badgeText}
+              </span>
+            ) : null}
+
+            {/* Signature pMusic balloon display lockup along bottom */}
+            <div className="pointer-events-none absolute inset-x-3 bottom-2.5 z-10 space-y-0.5">
+              <div
+                className="font-mono text-[9.5px] font-bold uppercase tracking-[0.2em]"
+                style={{
+                  color: `color-mix(in srgb, ${accentColor} 58%, #FFFFFF)`,
+                  textShadow: '0 2px 8px rgba(0,0,0,0.8)',
+                }}
+              >
+                {resolvedKicker}
+              </div>
+              <div className="pm-liner-mix-type flex items-end justify-between gap-2">
+                <span className="pm-liner-mix-word text-[21px] sm:text-[23px] md:text-[25px]">
+                  {labelLeft}
+                </span>
+                {labelRight ? (
+                  <span className="pm-liner-mix-num text-[24px] sm:text-[26px] md:text-[28px]">
+                    {labelRight}
+                  </span>
+                ) : null}
+              </div>
+            </div>
+
+            {/* Subtle luminous bottom bar matching the mix palette */}
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-[2.5px] opacity-85"
+              style={{
+                background: `linear-gradient(90deg, ${accentColor} 0%, color-mix(in srgb, ${accentColor} 40%, #FFFFFF) 55%, transparent 100%)`,
+              }}
+            />
           </button>
 
           {onPlay && (

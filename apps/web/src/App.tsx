@@ -20,7 +20,6 @@ import {
   Maximize2,
   Mic2,
   MoreHorizontal,
-  PictureInPicture2,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
@@ -56,23 +55,18 @@ import {
 import {
   closeDesktopWindow,
   exitRealFullscreen,
-  getDesktopMiniPlayerState,
   getRealFullscreen,
   isDesktopRuntime,
   isDesktopWindowMaximized,
   isElectronDesktopRuntime,
   isTauriDesktopRuntime,
   minimizeDesktopWindow,
-  onDesktopMiniPlayerOpenChanged,
   onDesktopWindowMaximizedChanged,
   onRealFullscreenChange,
   onTauriWindowRestored,
   supportsCustomDesktopWindowControls,
-  supportsDesktopMiniPlayer,
-  toggleDesktopMiniPlayer,
   toggleMaximizeDesktopWindow,
   toggleRealFullscreen,
-  updateDesktopMiniPlayer,
 } from './platform/web-bridge.ts';
 import { PMusicLogo } from './components/PMusicLogo.tsx';
 import { MarqueeText } from './components/MarqueeText.tsx';
@@ -576,80 +570,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       unsub();
     };
   }, [hasCustomWindowControls]);
-  const miniPlayerSupported = supportsDesktopMiniPlayer();
-  const [miniPlayerOpen, setMiniPlayerOpen] = useState(false);
-
-  useEffect(() => {
-    if (!miniPlayerSupported) return;
-    let active = true;
-    void getDesktopMiniPlayerState().then((st) => {
-      if (active && st) setMiniPlayerOpen(Boolean(st.open));
-    });
-    const unsub = onDesktopMiniPlayerOpenChanged((open) => {
-      setMiniPlayerOpen(open);
-    });
-    return () => {
-      active = false;
-      unsub();
-    };
-  }, [miniPlayerSupported]);
-
-  useEffect(() => {
-    if (!miniPlayerSupported || !miniPlayerOpen) return;
-    const pushMiniPlayerSnapshot = () => {
-      const st = usePMusicStore.getState();
-      const live = getLivePlaybackPosition();
-      const positionSec = Math.max(0, live.positionSec || st.positionSec || 0);
-      const durationSec = Math.max(
-        1,
-        live.durationSec || st.durationSec || st.currentTrack.durationSec || 1
-      );
-      let lyricLine = '';
-      if (
-        st.currentLyrics &&
-        st.currentLyrics.status === 'synced' &&
-        st.currentLyrics.lines.length > 0
-      ) {
-        const thresholdMs = positionSec * 1000 + 120;
-        for (let i = st.currentLyrics.lines.length - 1; i >= 0; i--) {
-          const ln = st.currentLyrics.lines[i];
-          if (ln && ln.timeMs <= thresholdMs) {
-            lyricLine = ln.text.trim();
-            break;
-          }
-        }
-      }
-      void updateDesktopMiniPlayer({
-        trackId: st.currentTrack.id,
-        title: st.currentTrack.title,
-        artist: st.currentTrack.artists.map((a) => a.name).join(', '),
-        coverUrl: st.currentTrack.thumbnailHighUrl || st.currentTrack.thumbnailUrl || '',
-        isPlaying: st.isPlaying,
-        positionSec,
-        durationSec,
-        lyricLine,
-        surfaceStyle: st.surfaceStyle,
-      });
-    };
-
-    pushMiniPlayerSnapshot();
-    const unsub = usePMusicStore.subscribe((state, prev) => {
-      if (
-        state.currentTrack.id !== prev.currentTrack.id ||
-        state.isPlaying !== prev.isPlaying ||
-        state.currentLyrics !== prev.currentLyrics ||
-        state.activeLyricIndex !== prev.activeLyricIndex ||
-        state.surfaceStyle !== prev.surfaceStyle
-      ) {
-        pushMiniPlayerSnapshot();
-      }
-    });
-    const timer = window.setInterval(pushMiniPlayerSnapshot, 280);
-    return () => {
-      unsub();
-      window.clearInterval(timer);
-    };
-  }, [miniPlayerSupported, miniPlayerOpen]);
   const [viewportSize, setViewportSize] = useState<{ width: number; height: number }>(() =>
     typeof window !== 'undefined'
       ? { width: window.innerWidth, height: window.innerHeight }
@@ -2370,29 +2290,36 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             : ''
         }`}
       >
-        {/* Desktop Floating Collapsible Liquid Glass Sidebar */}
+        {/* Desktop Floating Collapsible Liner × pMusic Sidebar */}
         {!isMobileViewport && (
           <aside
             aria-label="Navegación principal"
             data-testid="desktop-sidebar"
-            className={`pm-glass-regular z-30 flex h-full shrink-0 flex-col justify-between overflow-hidden rounded-[14px] sm:rounded-[20px] transition-[width] duration-200 ${
+            data-collapsed={sidebarCollapsed ? 'true' : 'false'}
+            className={`pm-glass-regular pm-sidebar-shell z-30 flex h-full shrink-0 flex-col justify-between overflow-hidden rounded-[14px] sm:rounded-[20px] ${
               sidebarCollapsed
-                ? 'w-[54px] items-center px-1 py-2 sm:w-[68px] sm:px-2 sm:py-2.5'
+                ? 'w-[54px] items-center px-1.5 py-2.5 sm:w-[68px] sm:px-2 sm:py-3'
                 : 'w-[208px] p-3 lg:w-[236px] xl:w-[244px]'
             }`}
           >
-            <div className={`flex w-full min-h-0 flex-1 flex-col overflow-y-auto pm-no-scrollbar ${sidebarCollapsed ? 'gap-2' : 'gap-3'}`}>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-44 opacity-[0.16] transition-opacity duration-300"
+              style={{
+                background:
+                  'radial-gradient(125% 80% at 15% 0%, var(--pm-ambient-1), transparent 76%)',
+              }}
+            />
+            <div className={`relative z-10 flex w-full min-h-0 flex-1 flex-col overflow-y-auto pm-no-scrollbar ${sidebarCollapsed ? 'gap-2.5' : 'gap-3.5'}`}>
               {/* Unified Sidebar Panel Toggle Header */}
               <div
                 className={`flex shrink-0 items-center ${
                   sidebarCollapsed ? 'justify-center' : 'justify-between px-2'
                 }`}
               >
-                {!sidebarCollapsed && (
-                  <span className="text-[11px] font-semibold tracking-wider pm-text-tertiary">
-                    EXPLORAR
-                  </span>
-                )}
+                <span className="pm-sidebar-label font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] pm-text-tertiary">
+                  EXPLORAR
+                </span>
                 <button
                   type="button"
                   title={sidebarCollapsed ? 'Expandir barra lateral' : 'Colapsar barra lateral'}
@@ -2406,12 +2333,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setSidebarCollapsed(!storedSidebarCollapsed);
                     }
                   }}
-                  className="pm-icon-btn pm-pressable inline-flex h-7 w-7 items-center justify-center"
+                  className="pm-icon-btn pm-pressable inline-flex h-7 w-7 shrink-0 items-center justify-center"
                 >
                   {sidebarCollapsed ? (
-                    <PanelLeftOpen className="h-4 w-4" />
+                    <PanelLeftOpen className="h-4 w-4 transition-transform duration-200" />
                   ) : (
-                    <PanelLeftClose className="h-4 w-4" />
+                    <PanelLeftClose className="h-4 w-4 transition-transform duration-200" />
                   )}
                 </button>
               </div>
@@ -2420,7 +2347,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               <nav
                 role="tablist"
                 aria-label="Secciones principales"
-                className={`flex shrink-0 flex-col ${sidebarCollapsed ? 'items-center gap-1' : 'gap-1'}`}
+                className={`flex shrink-0 flex-col ${sidebarCollapsed ? 'items-center gap-1' : 'gap-0.5'}`}
               >
                 {navTabs.map((item) => {
                   const active =
@@ -2444,14 +2371,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       }}
                       className={
                         sidebarCollapsed
-                          ? 'pm-sidebar-nav-item pm-pressable relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center'
+                          ? 'pm-sidebar-nav-item pm-pressable relative mx-auto flex h-9 w-9 shrink-0 items-center justify-center gap-0'
                           : 'pm-sidebar-nav-item pm-pressable flex w-full shrink-0 items-center gap-3 px-3 py-2 text-[13.5px] font-semibold'
                       }
                     >
-                      {item.icon}
-                      {!sidebarCollapsed && (
-                        <span className="flex-1 truncate whitespace-nowrap text-left">{item.label}</span>
-                      )}
+                      <span className="shrink-0">{item.icon}</span>
+                      <span className="pm-sidebar-label flex-1 truncate text-left">{item.label}</span>
                       {item.id === 'Social' && Object.keys(friendActivities).length > 0 && (
                         <span
                           data-testid="social-live-friends-dot"
@@ -2488,7 +2413,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               {sidebarCollapsed && (
                 <div
                   data-testid="sidebar-collapsed-collection"
-                  className="flex w-full shrink-0 flex-col items-center gap-1.5 border-t pm-border pt-2"
+                  className="pm-sidebar-section-enter flex w-full shrink-0 flex-col items-center gap-1.5 border-t pm-border pt-2.5"
                 >
                   {playlists.map((pl) => {
                     const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
@@ -2667,10 +2592,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               {!sidebarCollapsed && (
                 <div
                   data-testid="sidebar-expanded-collection"
-                  className="space-y-1.5 border-t pm-border pt-3"
+                  className="pm-sidebar-section-enter space-y-1.5 border-t pm-border pt-3"
                 >
                   <div className="flex items-center justify-between px-2">
-                    <span className="text-[11px] font-semibold tracking-wider pm-text-tertiary">
+                    <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] pm-text-tertiary">
                       TU COLECCIÓN
                     </span>
                     <div className="flex items-center gap-0.5">
@@ -2910,8 +2835,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
 
             {/* Bottom Sidebar Utilities */}
             <div
-              className={`flex w-full shrink-0 flex-col border-t pm-border pt-2 ${
-                sidebarCollapsed ? 'items-center gap-1' : 'space-y-1'
+              className={`relative z-10 flex w-full shrink-0 flex-col border-t pm-border pt-2.5 ${
+                sidebarCollapsed ? 'items-center gap-1' : 'space-y-0.5'
               }`}
             >
               <button
@@ -2921,12 +2846,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 onClick={() => setImportModalOpen(true)}
                 className={
                   sidebarCollapsed
-                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center'
+                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center gap-0'
                     : 'pm-pressable flex w-full items-center gap-3 bg-transparent px-3 py-2 text-xs font-medium pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]'
                 }
               >
                 <ListMusic className="h-4 w-4 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate whitespace-nowrap">Importar playlist</span>}
+                <span className="pm-sidebar-label truncate">Importar playlist</span>
               </button>
 
               <button
@@ -2937,12 +2862,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 onClick={() => setDevicesSheetOpen(true)}
                 className={
                   sidebarCollapsed
-                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center !text-emerald-500'
+                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center gap-0 !text-emerald-500'
                     : 'pm-pressable flex w-full items-center gap-3 bg-transparent px-3 py-2 text-xs font-medium pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]'
                 }
               >
                 <Wifi className="h-4 w-4 shrink-0 text-emerald-500" />
-                {!sidebarCollapsed && <span className="truncate whitespace-nowrap">Dispositivos</span>}
+                <span className="pm-sidebar-label truncate">Dispositivos</span>
               </button>
 
               <button
@@ -2952,12 +2877,12 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                 onClick={() => setSettingsOpen(true)}
                 className={
                   sidebarCollapsed
-                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center'
+                    ? 'pm-icon-btn mx-auto flex h-9 w-9 items-center justify-center gap-0'
                     : 'pm-pressable flex w-full items-center gap-3 bg-transparent px-3 py-2 text-xs font-medium pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]'
                 }
               >
                 <Settings className="h-4 w-4 shrink-0" />
-                {!sidebarCollapsed && <span className="truncate whitespace-nowrap">Ajustes</span>}
+                <span className="pm-sidebar-label truncate">Ajustes</span>
               </button>
             </div>
           </aside>
@@ -3082,38 +3007,62 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           </div>
         )}
 
-        {/* Desktop Collapsible Right "En Reproducción" Panel (>= 1140px) */}
-        {!isMobileViewport && rightPanelOpen && (
+        {/* Desktop Collapsible Liner × pMusic Right "En Reproducción" Panel (>= 920px) */}
+        {!isMobileViewport && (
           <aside
             data-testid="desktop-right-panel"
+            data-panel-open={rightPanelOpen ? 'true' : 'false'}
+            aria-hidden={!rightPanelOpen}
             aria-label="En reproducción y siguiente"
-            className={`pm-glass-surface hidden h-full w-[264px] shrink-0 flex-col gap-4 overflow-y-auto rounded-[20px] p-3.5 pm-no-scrollbar min-[1140px]:flex lg:p-4 xl:w-[304px] ${
-              playerBarStyle === 'floating-island' ? 'pb-24' : ''
+            className={`pm-glass-surface pm-right-panel-shell hidden h-full shrink-0 flex-col rounded-[20px] pm-no-scrollbar min-[920px]:flex ${
+              rightPanelOpen
+                ? `w-[264px] xl:w-[304px] opacity-100 translate-x-0 p-3.5 lg:p-4 overflow-y-auto ${
+                    playerBarStyle === 'floating-island' ? 'pb-24' : ''
+                  }`
+                : 'w-0 min-w-0 opacity-0 translate-x-4 p-0 !border-transparent !shadow-none pointer-events-none overflow-hidden -ml-1.5 sm:-ml-3'
             }`}
           >
-            <div className="flex shrink-0 items-center justify-between">
-              <span className="text-xs font-bold tracking-wide pm-text-secondary">
-                EN REPRODUCCIÓN
-              </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  aria-label="Expandir reproductor"
-                  onClick={() => setNowPlayingOpen(true)}
-                  className="pm-icon-btn pm-pressable inline-flex h-7 w-7 items-center justify-center"
-                >
-                  <Maximize2 className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  aria-label="Ocultar panel derecho"
-                  onClick={() => setRightPanelOpen(false)}
-                  className="pm-icon-btn pm-pressable inline-flex h-7 w-7 items-center justify-center"
-                >
-                  <PanelRightClose className="h-3.5 w-3.5" />
-                </button>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 h-52 opacity-[0.18] transition-opacity duration-300"
+              style={{
+                background:
+                  'radial-gradient(120% 78% at 50% 0%, var(--pm-ambient-1), transparent 76%)',
+              }}
+            />
+            <div className="pm-right-panel-inner relative z-10 flex w-full flex-col gap-4">
+              <div className="flex shrink-0 items-center justify-between">
+                <span className="inline-flex items-center gap-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] pm-text-tertiary">
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full transition-opacity ${
+                      isPlaying ? 'opacity-100 animate-pulse' : 'opacity-45'
+                    }`}
+                    style={{ backgroundColor: 'var(--pm-liner-heading-accent)' }}
+                  />
+                  EN REPRODUCCIÓN
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    aria-label="Expandir reproductor"
+                    onClick={() => setNowPlayingOpen(true)}
+                    tabIndex={rightPanelOpen ? undefined : -1}
+                    className="pm-icon-btn pm-pressable inline-flex h-7 w-7 items-center justify-center"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Ocultar panel derecho"
+                    onClick={() => setRightPanelOpen(false)}
+                    tabIndex={rightPanelOpen ? undefined : -1}
+                    className="pm-icon-btn pm-pressable inline-flex h-7 w-7 items-center justify-center"
+                  >
+                    <PanelRightClose className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
-            </div>
 
             {isShortViewport ? (
               <div
@@ -3180,27 +3129,28 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               </div>
             ) : (
               <>
-                {/* Song card with subtle localized cover halo ONLY for the active track artwork */}
-                <div data-surface="content" className="shrink-0 space-y-3">
+                {/* Borderless Liner × pMusic Showcase Cover with Localized Ambient Halo */}
+                <div data-surface="content" className="shrink-0 space-y-3.5">
                   <div
                     draggable
                     onDragStart={(e) => setDraggedTrack(e, currentTrack)}
                     onDragEnd={() => clearDraggedTrack()}
-                    className="pm-elevated relative cursor-grab overflow-hidden rounded-[14px] p-1 active:cursor-grabbing"
+                    className="group relative cursor-grab overflow-visible active:cursor-grabbing"
                   >
                     <div
                       aria-hidden="true"
-                      className="pointer-events-none absolute -inset-4 opacity-45 blur-xl"
+                      className="pointer-events-none absolute -inset-3 rounded-[22px] opacity-42 blur-2xl transition-opacity duration-500 group-hover:opacity-60"
                       style={{
                         background:
-                          'radial-gradient(circle at 50% 45%, var(--pm-ambient-1), transparent 70%)',
+                          'radial-gradient(circle at 50% 45%, var(--pm-ambient-1), transparent 72%)',
                       }}
                     />
                     <button
                       type="button"
                       aria-label="Abrir vista de canción"
                       onClick={() => setNowPlayingOpen(true)}
-                      className="relative block aspect-square w-full overflow-hidden rounded-[12px] shadow-2xl"
+                      tabIndex={rightPanelOpen ? undefined : -1}
+                      className="relative block aspect-square w-full overflow-hidden rounded-[15px] shadow-[0_18px_40px_rgba(0,0,0,0.52)]"
                     >
                       <TrackArtwork
                         trackId={currentTrack.id}
@@ -3212,7 +3162,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         variant="card"
                         loading="eager"
                         draggable={false}
-                        imgClassName="pointer-events-none h-full w-full select-none object-cover"
+                        imgClassName="pointer-events-none h-full w-full select-none object-cover transition-transform duration-500 ease-out group-hover:scale-[1.025]"
                       />
                     </button>
                   </div>
@@ -3232,7 +3182,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         <button
                           type="button"
                           onClick={() => setNowPlayingOpen(true)}
-                          className="block text-left text-[17px] font-bold pm-text-primary hover:underline"
+                          tabIndex={rightPanelOpen ? undefined : -1}
+                          className="block text-left text-[17.5px] font-extrabold tracking-tight pm-text-primary hover:underline"
                         >
                           {currentTrack.title}
                         </button>
@@ -3255,6 +3206,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         type="button"
                         aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
                         onClick={() => void toggleLike(currentTrack)}
+                        tabIndex={rightPanelOpen ? undefined : -1}
                         className={`pm-icon-btn inline-flex h-8 w-8 items-center justify-center ${
                           isLiked ? '!text-rose-500' : ''
                         }`}
@@ -3265,6 +3217,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         type="button"
                         aria-label="Descargar canción offline"
                         onClick={() => void downloadTrackOffline(currentTrack)}
+                        tabIndex={rightPanelOpen ? undefined : -1}
                         className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
                       >
                         {dlStatus === 'downloading' ? (
@@ -3282,6 +3235,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           const r = e.currentTarget.getBoundingClientRect();
                           openTrackMenu(currentTrack, r.left - 220, r.bottom + 6);
                         }}
+                        tabIndex={rightPanelOpen ? undefined : -1}
                         className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
                       >
                         <MoreHorizontal className="h-4 w-4" />
@@ -3295,13 +3249,17 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setNowPlayingOpen(true);
                       setNowPlayingTab('Letras');
                     }}
-                    className="pm-pressable flex w-full items-center justify-between border-y border-[var(--pm-border-subtle)]/70 bg-transparent px-0.5 py-2.5 text-xs font-semibold pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]"
+                    tabIndex={rightPanelOpen ? undefined : -1}
+                    className="group/lyr pm-pressable flex w-full items-center justify-between border-y border-[var(--pm-border-subtle)]/65 bg-transparent px-0.5 py-2.5 text-xs font-semibold pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]"
                   >
                     <span className="inline-flex items-center gap-2">
-                      <Mic2 className="h-3.5 w-3.5" />
+                      <Mic2
+                        className="h-3.5 w-3.5 transition-colors"
+                        style={{ color: 'var(--pm-liner-heading-accent)' }}
+                      />
                       <span>Ver letras sincronizadas</span>
                     </span>
-                    <ChevronRight className="h-3.5 w-3.5 opacity-60" />
+                    <ChevronRight className="h-3.5 w-3.5 opacity-60 transition-transform duration-200 group-hover/lyr:translate-x-0.5" />
                   </button>
                 </div>
               </>
@@ -3783,6 +3741,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   {sidebarQueueEndDrop ? '+ Soltar al final de la cola' : ''}
                 </div>
               </div>
+            </div>
             </div>
           </aside>
         )}
@@ -4626,29 +4585,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   )}
                 </button>
 
-                {miniPlayerSupported && (
-                  <button
-                    type="button"
-                    data-testid="dock-mini-player-btn"
-                    aria-label="Mini-reproductor flotante (Ctrl+Shift+M)"
-                    title="Mini-reproductor flotante (Ctrl+Shift+M)"
-                    aria-pressed={miniPlayerOpen}
-                    onClick={() => void toggleDesktopMiniPlayer()}
-                    className={`pm-icon-btn pm-pressable relative inline-flex h-8 w-8 items-center justify-center ${
-                      miniPlayerOpen ? '!text-[var(--pm-text-primary)]' : ''
-                    }`}
-                  >
-                    <PictureInPicture2 className="h-3.5 w-3.5" />
-                    {miniPlayerOpen && (
-                      <span
-                        aria-hidden="true"
-                        className="absolute bottom-0.5 h-[3px] w-[3px] rounded-full"
-                        style={{ backgroundColor: 'var(--pm-accent-primary)' }}
-                      />
-                    )}
-                  </button>
-                )}
-
                 <button
                   type="button"
                   aria-label="Expandir reproductor"
@@ -4836,29 +4772,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               />
 
               <span aria-hidden="true" className="mx-0.5 hidden h-3.5 w-px bg-white/10 lg:block" />
-
-              {miniPlayerSupported && (
-                <button
-                  type="button"
-                  data-testid="dock-mini-player-btn"
-                  aria-label="Mini-reproductor flotante (Ctrl+Shift+M)"
-                  title="Mini-reproductor flotante (Ctrl+Shift+M)"
-                  aria-pressed={miniPlayerOpen}
-                  onClick={() => void toggleDesktopMiniPlayer()}
-                  className={`pm-icon-btn pm-pressable relative hidden h-8 w-8 items-center justify-center min-[980px]:inline-flex ${
-                    miniPlayerOpen ? '!text-[var(--pm-text-primary)]' : ''
-                  }`}
-                >
-                  <PictureInPicture2 className="h-3.5 w-3.5" />
-                  {miniPlayerOpen && (
-                    <span
-                      aria-hidden="true"
-                      className="absolute bottom-0.5 h-[3px] w-[3px] rounded-full"
-                      style={{ backgroundColor: 'var(--pm-accent-primary)' }}
-                    />
-                  )}
-                </button>
-              )}
 
               <button
                 type="button"

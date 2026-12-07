@@ -1062,6 +1062,17 @@ export class DeezerCatalog {
       typeof a?.release_date === 'string' && /^\d{4}-\d{2}-\d{2}/.test(a.release_date.trim())
         ? a.release_date.trim().slice(0, 10)
         : undefined;
+    const rawRecType = String(a?.record_type ?? '').trim().toLowerCase();
+    const recordType =
+      rawRecType === 'album' ||
+      rawRecType === 'ep' ||
+      rawRecType === 'single' ||
+      rawRecType === 'compile'
+        ? rawRecType
+        : undefined;
+    const nbTracksRaw = Number(a?.nb_tracks);
+    const trackCount =
+      Number.isFinite(nbTracksRaw) && nbTracksRaw > 0 ? Math.round(nbTracksRaw) : undefined;
     return {
       id: String(a.id),
       title: String(a.title),
@@ -1072,6 +1083,8 @@ export class DeezerCatalog {
           ? Number(String(a.release_date).slice(0, 4))
           : undefined,
       ...(rawReleaseDate ? { releaseDate: rawReleaseDate } : {}),
+      ...(recordType ? { recordType } : {}),
+      ...(trackCount ? { trackCount } : {}),
       thumbnailUrl: a.cover_big ?? a.cover_medium ?? a.cover ?? '',
     };
   }

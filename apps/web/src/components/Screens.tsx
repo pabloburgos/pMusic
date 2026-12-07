@@ -43,7 +43,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { formatDurationSec, type ArtistSummary, type Track, type UserProfile } from '@pmusic/core';
+import { formatDurationSec, type AlbumSummary, type ArtistSummary, type Track, type UserProfile } from '@pmusic/core';
 import {
   filterAndSortPlaylistTracks,
   findPlaylistDuplicates,
@@ -281,14 +281,67 @@ function splitSpanishGreeting(): { lead: string; accent: string } {
 }
 
 const LINER_MIX_PALETTES = [
-  '#1D4ED8',
-  '#52525B',
-  '#A1A1AA',
-  '#B45309',
-  '#64748B',
-  '#7C3AED',
-  '#0EA5E9',
+  '#10B981',
+  '#2563EB',
+  '#E11D48',
+  '#8B5CF6',
 ] as const;
+
+export function filterFeaturedAlbums(albums: readonly AlbumSummary[] | undefined | null): AlbumSummary[] {
+  if (!albums || albums.length === 0) return [];
+  const out: AlbumSummary[] = [];
+  const seenIds = new Set<string>();
+  const seenTitleArtist = new Set<string>();
+  const seenArtistCover = new Set<string>();
+
+  const normText = (s: string) =>
+    s
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, ' ')
+      .trim();
+
+  const coverSig = (url?: string) => {
+    const clean = (url ?? '').trim();
+    if (!clean) return '';
+    const dz = clean.match(/\/cover\/([a-f0-9]{16,})/i);
+    if (dz?.[1]) return `dz:${dz[1].toLowerCase()}`;
+    return clean
+      .replace(/\?.*$/, '')
+      .replace(/\/\d+x\d+(?:-\d+-\d+-\d+-\d+)?(?=\.[a-z]+$)/i, '/_')
+      .toLowerCase();
+  };
+
+  for (const al of albums) {
+    if (!al?.id || !al?.title) continue;
+    if (al.recordType === 'single') continue;
+    if (typeof al.trackCount === 'number' && al.trackCount > 0 && al.trackCount <= 1) continue;
+    const title = al.title.trim();
+    if (!title) continue;
+    if (
+      /\s*[-–—]\s*single\b/i.test(title) ||
+      /\(\s*(?:feat\.?|ft\.?|with)\s+[^)]+\)/i.test(title) ||
+      /\[\s*(?:feat\.?|ft\.?|with)\s+[^\]]+\]/i.test(title)
+    ) {
+      continue;
+    }
+
+    const artistKey = normText(al.artists?.[0]?.name ?? '');
+    const taKey = `${normText(title)}::${artistKey}`;
+    const cSig = coverSig(al.thumbnailUrl);
+    const acKey = cSig ? `${artistKey}::${cSig}` : '';
+
+    if (seenIds.has(al.id) || seenTitleArtist.has(taKey) || (acKey && seenArtistCover.has(acKey))) {
+      continue;
+    }
+    seenIds.add(al.id);
+    seenTitleArtist.add(taKey);
+    if (acKey) seenArtistCover.add(acKey);
+    out.push(al);
+  }
+  return out;
+}
 
 function formatMixArtistsSubtitle(tracks: readonly Track[], fallback?: string): string {
   const names: string[] = [];
@@ -5043,6 +5096,9 @@ export const HomeScreen: React.FC = React.memo(() => {
       subtitle: string;
       coverUrl: string;
       accentColor: string;
+      variant: 'descubre' | 'mix' | 'discover';
+      kicker: string;
+      badgeText: string;
       labelLeft: string;
       labelRight: string;
       tracks: Track[];
@@ -5089,141 +5145,165 @@ export const HomeScreen: React.FC = React.memo(() => {
       return fb;
     };
 
+    const fillToFifty = (primary: readonly Track[], excludeIds?: Set<string>): Track[] => {
+      const result: Track[] = [];
+      const seen = new Set<string>();
+      for (const t of primary) {
+        if (!t?.id || seen.has(t.id)) continue;
+        seen.add(t.id);
+        result.push(t);
+        if (result.length >= 50) return result;
+      }
+      for (const t of combinedPool) {
+        if (!t?.id || seen.has(t.id) || excludeIds?.has(t.id)) continue;
+        seen.add(t.id);
+        result.push(t);
+        if (result.length >= 50) return result;
+      }
+      for (const t of combinedPool) {
+        if (!t?.id || seen.has(t.id)) continue;
+        seen.add(t.id);
+        result.push(t);
+        if (result.length >= 50) break;
+      }
+      return result;
+    };
+
     const cards: LinerMixItem[] = [];
     const dailyMix = rawMixes.find((m) => m.id === 'mix_daily_mix');
     const descubreMix = rawMixes.find((m) => m.id === 'mix_descubre_lo_nuevo');
     const discoverMix = rawMixes.find((m) => m.id === 'mix_daily_discover');
 
+    // 1. Descubre lo Nuevo FIRST
+    if (descubreMix) {
+      cards.push({
+        id: descubreMix.id,
+        title: descubreMix.title,
+        subtitle: formatMixArtistsSubtitle(descubreMix.tracks, descubreMix.subtitle),
+        coverUrl: pickDistinctCover(descubreMix.tracks, descubreMix.coverUrl),
+        accentColor: LINER_MIX_PALETTES[0],
+        variant: 'descubre',
+        kicker: 'DESCUBRE',
+        badgeText: '15 DÍAS',
+        labelLeft: 'LO NUEVO',
+        labelRight: '',
+        tracks: descubreMix.tracks,
+      });
+    }
+
+    // 2 & 3. Strictly 2 Daily Mixes of 50 songs each
     if (dailyMix) {
-      const dmCover = pickDistinctCover(dailyMix.tracks, dailyMix.coverUrl);
+      const dm1Tracks = fillToFifty(dailyMix.tracks.slice(0, 50));
+      const dm1Cover = pickDistinctCover(dm1Tracks, dailyMix.coverUrl);
       cards.push({
         id: dailyMix.id,
         title: 'Daily Mix 1',
-        subtitle: formatMixArtistsSubtitle(dailyMix.tracks, dailyMix.subtitle),
-        coverUrl: dmCover,
-        accentColor: LINER_MIX_PALETTES[0],
+        subtitle: formatMixArtistsSubtitle(dm1Tracks, dailyMix.subtitle),
+        coverUrl: dm1Cover,
+        accentColor: LINER_MIX_PALETTES[1],
+        variant: 'mix',
+        kicker: 'DAILY',
+        badgeText: String(dm1Tracks.length),
         labelLeft: 'MIX',
-        labelRight: '1',
-        tracks: dailyMix.tracks,
+        labelRight: '01',
+        tracks: dm1Tracks,
       });
 
-      const leadArtistKey = (dailyMix.tracks[0]?.artists?.[0]?.name ?? '').trim().toLowerCase();
-      const artistCounts = new Map<string, { name: string; count: number }>();
-      for (const t of combinedPool) {
-        for (const a of t.artists ?? []) {
-          const nm = (a?.name ?? '').trim();
-          const key = nm.toLowerCase();
-          if (!nm) continue;
-          const prev = artistCounts.get(key);
-          if (prev) {
-            prev.count += 1;
-          } else {
-            artistCounts.set(key, { name: nm, count: 1 });
-          }
-        }
-      }
-      const rankedArtists = Array.from(artistCounts.entries())
-        .sort((a, b) => b[1].count - a[1].count)
-        .map(([key, info]) => ({ key, name: info.name }));
-
-      const anchorCandidates = [
-        ...rankedArtists.filter((a) => a.key !== leadArtistKey),
-        ...rankedArtists.filter((a) => a.key === leadArtistKey),
-      ].slice(0, 4);
-
-      anchorCandidates.forEach((anchor, idx) => {
-        const mixNum = idx + 2;
-        const anchorMatches = combinedPool.filter((t) =>
-          t.artists?.some((a) => a.name.trim().toLowerCase() === anchor.key)
-        );
-        const anchorIds = new Set(anchorMatches.map((t) => t.id));
-        const shift = combinedPool.length > 0 ? ((idx + 1) * 7) % combinedPool.length : 0;
-        const rotatedPool = [
-          ...combinedPool.slice(shift),
-          ...combinedPool.slice(0, shift),
-        ].filter((t) => !anchorIds.has(t.id));
-
-        const assembled = [...anchorMatches, ...rotatedPool].slice(0, 40);
-        if (assembled.length < 4) return;
-
-        // Prioritize an anchor track whose artwork hasn't already been used if available
-        const freshCoverTrack = assembled.find((t) => {
+      const dm1LeadIds = new Set(dm1Tracks.slice(0, 25).map((t) => t.id));
+      const tailTracks = dailyMix.tracks.slice(50, 100);
+      const leadArtistKey = (dm1Tracks[0]?.artists?.[0]?.name ?? '').trim().toLowerCase();
+      const altAnchorTracks = combinedPool.filter((t) => {
+        const ak = (t.artists?.[0]?.name ?? '').trim().toLowerCase();
+        return Boolean(ak && ak !== leadArtistKey && !dm1LeadIds.has(t.id));
+      });
+      const dm2Raw = [
+        ...tailTracks,
+        ...altAnchorTracks,
+        ...dailyMix.tracks.slice(25).reverse(),
+      ];
+      const dm2Tracks = fillToFifty(dm2Raw, dm1LeadIds);
+      if (dm2Tracks.length > 0) {
+        const freshCoverTrack = dm2Tracks.find((t) => {
           const u = (t.thumbnailHighUrl ?? t.thumbnailUrl ?? '').trim();
           return Boolean(u && !usedCovers.has(u));
         });
-        const ordered = freshCoverTrack
-          ? [freshCoverTrack, ...assembled.filter((t) => t.id !== freshCoverTrack.id)]
-          : assembled;
-        const cover = pickDistinctCover(ordered);
-
+        const orderedDm2 = freshCoverTrack
+          ? [freshCoverTrack, ...dm2Tracks.filter((t) => t.id !== freshCoverTrack.id)]
+          : dm2Tracks;
         cards.push({
-          id: `mix_daily_mix_${mixNum}`,
-          title: `Daily Mix ${mixNum}`,
-          subtitle: formatMixArtistsSubtitle(ordered, `${anchor.name} y afines`),
-          coverUrl: cover,
-          accentColor: LINER_MIX_PALETTES[mixNum - 1] ?? LINER_MIX_PALETTES[0],
+          id: 'mix_daily_mix_2',
+          title: 'Daily Mix 2',
+          subtitle: formatMixArtistsSubtitle(orderedDm2, 'Tu segundo mix diario'),
+          coverUrl: pickDistinctCover(orderedDm2),
+          accentColor: LINER_MIX_PALETTES[2],
+          variant: 'mix',
+          kicker: 'DAILY',
+          badgeText: String(orderedDm2.length),
           labelLeft: 'MIX',
-          labelRight: String(mixNum),
-          tracks: ordered,
-        });
-      });
-
-      if (descubreMix) {
-        cards.push({
-          id: descubreMix.id,
-          title: descubreMix.title,
-          subtitle: formatMixArtistsSubtitle(descubreMix.tracks, descubreMix.subtitle),
-          coverUrl: pickDistinctCover(descubreMix.tracks, descubreMix.coverUrl),
-          accentColor: descubreMix.accentColor || LINER_MIX_PALETTES[5],
-          labelLeft: 'NEW',
-          labelRight: '15',
-          tracks: descubreMix.tracks,
-        });
-      }
-
-      if (discoverMix) {
-        cards.push({
-          id: discoverMix.id,
-          title: discoverMix.title,
-          subtitle: formatMixArtistsSubtitle(discoverMix.tracks, discoverMix.subtitle),
-          coverUrl: pickDistinctCover(discoverMix.tracks, discoverMix.coverUrl),
-          accentColor: discoverMix.accentColor || LINER_MIX_PALETTES[6],
-          labelLeft: 'DISC',
-          labelRight: '100',
-          tracks: discoverMix.tracks,
+          labelRight: '02',
+          tracks: orderedDm2,
         });
       }
     } else {
-      rawMixes.forEach((m, i) => {
-        const mixNum = i + 1;
-        cards.push({
-          id: m.id,
-          title: `Daily Mix ${mixNum}`,
-          subtitle: formatMixArtistsSubtitle(m.tracks, m.subtitle),
-          coverUrl: pickDistinctCover(m.tracks, m.coverUrl),
-          accentColor: m.accentColor || LINER_MIX_PALETTES[i % LINER_MIX_PALETTES.length] || '#1D4ED8',
-          labelLeft: 'MIX',
-          labelRight: String(mixNum),
-          tracks: m.tracks,
+      rawMixes
+        .filter((m) => m.id !== 'mix_descubre_lo_nuevo' && m.id !== 'mix_daily_discover')
+        .slice(0, 2)
+        .forEach((m, i) => {
+          const mixNum = i + 1;
+          const sliced = fillToFifty(m.tracks);
+          cards.push({
+            id: m.id,
+            title: `Daily Mix ${mixNum}`,
+            subtitle: formatMixArtistsSubtitle(sliced, m.subtitle),
+            coverUrl: pickDistinctCover(sliced, m.coverUrl),
+            accentColor: LINER_MIX_PALETTES[mixNum] ?? LINER_MIX_PALETTES[1],
+            variant: 'mix',
+            kicker: 'DAILY',
+            badgeText: String(sliced.length),
+            labelLeft: 'MIX',
+            labelRight: String(mixNum).padStart(2, '0'),
+            tracks: sliced,
+          });
         });
+    }
+
+    // 4. Daily Discover LAST
+    if (discoverMix) {
+      cards.push({
+        id: discoverMix.id,
+        title: discoverMix.title,
+        subtitle: formatMixArtistsSubtitle(discoverMix.tracks, discoverMix.subtitle),
+        coverUrl: pickDistinctCover(discoverMix.tracks, discoverMix.coverUrl),
+        accentColor: LINER_MIX_PALETTES[3],
+        variant: 'discover',
+        kicker: 'DAILY',
+        badgeText: 'RADAR',
+        labelLeft: 'DISCOVER',
+        labelRight: '',
+        tracks: discoverMix.tracks,
       });
     }
 
     return cards;
   }, [mixes?.mixes, playlists, likedTracks, playHistory, because?.tracks, listen?.tracks]);
 
+  const featuredAlbums = useMemo(
+    () => filterFeaturedAlbums(releases?.albums),
+    [releases?.albums]
+  );
+
   const greeting = splitSpanishGreeting();
 
   return (
-    <div ref={homeRootRef} className="pm-page-enter relative space-y-6 sm:space-y-8">
+    <div ref={homeRootRef} className="pm-page-enter relative isolate space-y-6 sm:space-y-8">
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-6 inset-x-0 -z-10 h-60 opacity-[0.16]"
-        style={{
-          background:
-            'radial-gradient(ellipse 80% 55% at 50% 0%, var(--pm-ambient-1), transparent 72%)',
-        }}
-      />
+        data-testid="home-thematic-backdrop"
+        className="pm-home-thematic-backdrop pointer-events-none"
+      >
+        <div className="pm-home-thematic-aurora" />
+        <div className="pm-home-thematic-mesh" />
+      </div>
       <div className="flex items-center justify-between gap-3">
         <h1 className="pm-liner-heading text-[26px] sm:text-[30px] md:text-[34px]">
           {greeting.lead}{' '}
@@ -5762,6 +5842,9 @@ export const HomeScreen: React.FC = React.memo(() => {
               subtitle={mix.subtitle}
               coverUrl={mix.coverUrl}
               accentColor={mix.accentColor}
+              variant={mix.variant}
+              kicker={mix.kicker}
+              badgeText={mix.badgeText}
               labelLeft={mix.labelLeft}
               labelRight={mix.labelRight}
               selectableKey={`mix:${mix.id}`}
@@ -5798,13 +5881,13 @@ export const HomeScreen: React.FC = React.memo(() => {
       )}
 
       {/* Álbumes destacados */}
-      {releases?.albums && releases.albums.length > 0 && (
+      {featuredAlbums.length > 0 && (
         <CarouselSection
           title="Álbumes destacados"
           titleLead="Álbumes"
           titleAccent="destacados"
         >
-          {releases.albums.map((al) => (
+          {featuredAlbums.map((al) => (
             <CoverCard
               key={al.id}
               frameless

@@ -1426,8 +1426,32 @@ export class RecommendationEngine implements IRecommendationEngine {
     const offGenreFallbackTracks = new Map<string, Track>();
     const collectedAlbums: AlbumSummary[] = [];
     const seenAlbumKeys = new Set<string>();
+    const seenAlbumCoverKeys = new Set<string>();
+    const isSingleOrTrackLikeAlbum = (al: AlbumSummary): boolean => {
+      if (al.recordType === 'single') return true;
+      if (typeof al.trackCount === 'number' && al.trackCount > 0 && al.trackCount <= 1) {
+        return true;
+      }
+      const title = (al.title ?? '').trim();
+      if (!title) return true;
+      if (/\s*[-–—]\s*single\b/i.test(title)) return true;
+      if (/\(\s*(?:feat\.?|ft\.?|with)\s+[^)]+\)/i.test(title)) return true;
+      if (/\[\s*(?:feat\.?|ft\.?|with)\s+[^\]]+\]/i.test(title)) return true;
+      return false;
+    };
+    const extractAlbumCoverSignature = (url?: string): string => {
+      const clean = (url ?? '').trim();
+      if (!clean) return '';
+      const dzCover = clean.match(/\/cover\/([a-f0-9]{16,})/i);
+      if (dzCover?.[1]) return `dz:${dzCover[1].toLowerCase()}`;
+      return clean
+        .replace(/\?.*$/, '')
+        .replace(/\/\d+x\d+(?:-\d+-\d+-\d+-\d+)?(?=\.[a-z]+$)/i, '/_')
+        .toLowerCase();
+    };
     const pushAlbum = (al: AlbumSummary | undefined | null, forceAllow = false) => {
       if (!al || !al.id || !al.title) return;
+      if (isSingleOrTrackLikeAlbum(al)) return;
       const belongs =
         forceAllow ||
         !hasRealUserTaste ||
@@ -1439,10 +1463,20 @@ export class RecommendationEngine implements IRecommendationEngine {
           return false;
         });
       if (!belongs) return;
-      const aKey = `${normalizeSearchText(al.title)}::${normalizeArtistKey(al.artists[0]?.name ?? '')}`;
-      if (seenAlbumKeys.has(al.id) || seenAlbumKeys.has(aKey)) return;
+      const leadArtistKey = normalizeArtistKey(al.artists[0]?.name ?? '');
+      const aKey = `${normalizeSearchText(al.title)}::${leadArtistKey}`;
+      const coverSig = extractAlbumCoverSignature(al.thumbnailUrl);
+      const coverKey = coverSig ? `${leadArtistKey}::${coverSig}` : '';
+      if (
+        seenAlbumKeys.has(al.id) ||
+        seenAlbumKeys.has(aKey) ||
+        (coverKey && seenAlbumCoverKeys.has(coverKey))
+      ) {
+        return;
+      }
       seenAlbumKeys.add(al.id);
       seenAlbumKeys.add(aKey);
+      if (coverKey) seenAlbumCoverKeys.add(coverKey);
       collectedAlbums.push(al);
     };
 
@@ -1556,9 +1590,11 @@ export class RecommendationEngine implements IRecommendationEngine {
           for (const rel of val.relatedArtists ?? []) {
             queueEmergingArtist(rel.name, rel.id, seenCoreKeys.has(normalizeArtistKey(rel.name)) ? 4 : 25);
           }
+          for (const al of val.albums ?? []) {
+            pushAlbum(al, true);
+          }
           const combinedRels = [...(val.singles ?? []), ...(val.albums ?? [])];
           for (const al of combinedRels) {
-            pushAlbum(al, true);
             if (
               (al.year ?? 0) >= currentYear - 1 ||
               isReleaseDateInWindow(al.releaseDate, rolling30Win.startIso, rolling30Win.endIso)
@@ -2089,8 +2125,10 @@ export class RecommendationEngine implements IRecommendationEngine {
           if (!recentReleasesMap.has(ap.id)) recentReleasesMap.set(ap.id, ap);
           pushTrack(ap, true);
         }
-        for (const al of [...(val.singles ?? []), ...(val.albums ?? [])] as AlbumSummary[]) {
+        for (const al of (val.albums ?? []) as AlbumSummary[]) {
           pushAlbum(al, true);
+        }
+        for (const al of [...(val.singles ?? []), ...(val.albums ?? [])] as AlbumSummary[]) {
           if (
             !fetchedAlbumIds.has(al.id) &&
             isReleaseDateInWindow(al.releaseDate, rolling30Win.startIso, rolling30Win.endIso)
