@@ -102,6 +102,7 @@
   --pm-ambient-1: #5E2B97;
   --pm-ambient-2: #0F4C81;
   --pm-ambient-3: #111024;
+  --pm-liner-heading-accent: color-mix(in srgb, var(--pm-ambient-1) 46%, #FFFFFF);
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
@@ -143,6 +144,7 @@
   --pm-dock-fill-start: rgba(20, 20, 26, 0.05);
   --pm-dock-fill-end: rgba(20, 20, 26, 0.14);
   --pm-dock-edge: rgba(20, 20, 26, 0.28);
+  --pm-liner-heading-accent: color-mix(in srgb, var(--pm-ambient-1) 62%, #111116);
 }
 
 [data-theme="vinyl-amber"] {
@@ -523,6 +525,58 @@ code {
   outline: 1.5px solid var(--pm-border-strong);
   outline-offset: 2px;
   border-radius: 6px;
+}
+
+/* Liner-inspired Home Editorial Headings & Halftone Dot-Matrix Mix Covers */
+.pm-liner-heading {
+  font-family: var(--pm-font-display), var(--pm-font-body);
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--pm-text-primary);
+  font-weight: 500;
+}
+
+.pm-liner-heading-accent {
+  font-weight: 800;
+  color: var(--pm-liner-heading-accent);
+}
+
+.pm-liner-halftone-img {
+  -webkit-mask-image: radial-gradient(circle at center, #000 0%, #000 42%, transparent 60%);
+  mask-image: radial-gradient(circle at center, #000 0%, #000 42%, transparent 60%);
+  -webkit-mask-size: 5.5px 5.5px;
+  mask-size: 5.5px 5.5px;
+  -webkit-mask-repeat: repeat;
+  mask-repeat: repeat;
+  filter: contrast(1.26) saturate(1.28) brightness(1.06);
+}
+
+.pm-liner-halftone-fallback {
+  background-image: radial-gradient(circle at center, rgba(255, 255, 255, 0.22) 1.3px, transparent 1.7px);
+  background-size: 5.5px 5.5px;
+}
+
+.pm-liner-mix-type {
+  font-family: var(--pm-font-display), "Bricolage Grotesque", sans-serif;
+  font-weight: 800;
+  line-height: 0.84;
+  letter-spacing: 0.04em;
+  color: #FFFFFF;
+  text-transform: uppercase;
+  text-shadow: 0 3px 16px rgba(0, 0, 0, 0.72);
+}
+
+.pm-liner-mix-word {
+  display: inline-block;
+  transform: scaleX(1.14);
+  transform-origin: left bottom;
+}
+
+.pm-liner-mix-num {
+  display: inline-block;
+  transform: scaleX(1.12);
+  transform-origin: right bottom;
+  font-variant-numeric: tabular-nums;
 }
 .pm-text-primary {
   color: var(--pm-text-primary);

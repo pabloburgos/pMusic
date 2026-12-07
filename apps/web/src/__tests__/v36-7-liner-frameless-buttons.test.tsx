@@ -83,14 +83,7 @@ describe('v0.36.7 Liner-style frameless embedded buttons across pMusic', () => {
     expect(recapBtn.className).not.toContain('border-white/14');
     expect(recapBtn.className).not.toContain('bg-white/[0.06]');
 
-    const homeTablist = screen.getByRole('tablist', { name: /Filtros de inicio/i });
-    const homeTabs = Array.from(homeTablist.querySelectorAll('[role="tab"]'));
-    expect(homeTabs.length).toBeGreaterThan(0);
-    for (const tab of homeTabs) {
-      expect(tab.className).toContain('pm-tab-liner');
-      expect(tab.className).not.toContain('pm-btn-primary');
-      expect(tab.className).not.toContain('pm-btn-secondary');
-    }
+    expect(screen.queryByRole('tablist', { name: /Filtros de inicio/i })).toBeNull();
 
     const sidebarTablist = screen.getByRole('tablist', { name: /Secciones principales/i });
     const sidebarTabs = Array.from(sidebarTablist.querySelectorAll('[role="tab"]'));

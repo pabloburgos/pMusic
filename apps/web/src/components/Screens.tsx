@@ -78,6 +78,7 @@ import {
   setDraggedTracks,
 } from '../utils/track-dnd.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
+import { LinerDailyMixCard } from './LinerDailyMixCard.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
 import { VirtualizedTrackList } from './VirtualizedTrackList.tsx';
 import {
@@ -272,11 +273,38 @@ export const PlaylistSortControl: React.FC<{
   );
 };
 
-function getSpanishGreeting(): string {
+function splitSpanishGreeting(): { lead: string; accent: string } {
   const hour = new Date().getHours();
-  if (hour >= 6 && hour < 13) return 'Buenos días';
-  if (hour >= 13 && hour < 21) return 'Buenas tardes';
-  return 'Buenas noches';
+  if (hour >= 6 && hour < 13) return { lead: 'Buenos', accent: 'días' };
+  if (hour >= 13 && hour < 21) return { lead: 'Buenas', accent: 'tardes' };
+  return { lead: 'Buenas', accent: 'noches' };
+}
+
+const LINER_MIX_PALETTES = [
+  '#1D4ED8',
+  '#52525B',
+  '#A1A1AA',
+  '#B45309',
+  '#64748B',
+  '#7C3AED',
+  '#0EA5E9',
+] as const;
+
+function formatMixArtistsSubtitle(tracks: readonly Track[], fallback?: string): string {
+  const names: string[] = [];
+  const seen = new Set<string>();
+  for (const t of tracks) {
+    for (const a of t.artists ?? []) {
+      const name = (a?.name ?? '').trim();
+      const key = name.toLowerCase();
+      if (!name || seen.has(key)) continue;
+      seen.add(key);
+      names.push(name);
+      if (names.length >= 4) break;
+    }
+    if (names.length >= 4) break;
+  }
+  return names.length > 0 ? names.join(', ') : fallback ?? 'pMusic Mixes';
 }
 
 const PlayingEqBars: React.FC = () => (
@@ -784,6 +812,7 @@ const CoverCard: React.FC<{
   subtitleNode?: React.ReactNode;
   badge?: string;
   round?: boolean;
+  frameless?: boolean;
   dragTrack?: Track;
   selectableCollection?: SelectableCollectionItem;
   fullWidth?: boolean;
@@ -797,6 +826,7 @@ const CoverCard: React.FC<{
   subtitleNode,
   badge,
   round,
+  frameless,
   dragTrack,
   selectableCollection,
   fullWidth,
@@ -849,9 +879,17 @@ const CoverCard: React.FC<{
         e.preventDefault();
         openTrackMenu(dragTrack, e.clientX, e.clientY);
       }}
-      className={`pm-cover-card pm-card-lift pm-surface-card group rounded-[14px] p-2 sm:rounded-[12px] sm:p-2.5 ${
-        isCardSelected ? 'ring-2 ring-white/85 bg-white/[0.12]' : ''
-      } ${fullWidth ? 'w-full' : 'w-[136px] shrink-0 snap-start sm:w-[158px] md:w-[174px]'}`}
+      className={`pm-cover-card pm-card-lift group ${
+        frameless
+          ? 'bg-transparent p-0'
+          : 'pm-surface-card rounded-[14px] p-2 sm:rounded-[12px] sm:p-2.5'
+      } ${isCardSelected ? 'ring-2 ring-white/85 bg-white/[0.12]' : ''} ${
+        fullWidth
+          ? 'w-full'
+          : frameless
+            ? 'w-[148px] shrink-0 snap-start sm:w-[170px] md:w-[184px]'
+            : 'w-[136px] shrink-0 snap-start sm:w-[158px] md:w-[174px]'
+      }`}
     >
       <div className="relative">
         <button
@@ -859,7 +897,11 @@ const CoverCard: React.FC<{
           aria-label={`Abrir ${title}`}
           onClick={onOpen}
           className={`relative block aspect-square w-full overflow-hidden text-left shadow-[0_10px_24px_rgba(0,0,0,0.42)] ring-1 ring-white/[0.08] ${
-            round ? 'rounded-full' : 'rounded-[12px] sm:rounded-[8px]'
+            round
+              ? 'rounded-full'
+              : frameless
+                ? 'rounded-[12px]'
+                : 'rounded-[12px] sm:rounded-[8px]'
           }`}
         >
           {dragTrack ? (
@@ -934,9 +976,11 @@ CoverCard.displayName = 'CoverCard';
 
 const CarouselSection: React.FC<{
   title: string;
+  titleLead?: string;
+  titleAccent?: string;
   subtitle?: string;
   children: React.ReactNode;
-}> = ({ title, subtitle, children }) => {
+}> = ({ title, titleLead, titleAccent, subtitle, children }) => {
   const scrollerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -955,11 +999,20 @@ const CarouselSection: React.FC<{
     <section className="space-y-2.5 sm:space-y-3">
       <div className="flex items-end justify-between gap-2 sm:gap-3">
         <div className="min-w-0">
-          <h2 className="text-[18px] font-bold tracking-tight pm-text-primary sm:text-[20px] md:text-[22px]">
-            {title}
-          </h2>
+          {titleLead && titleAccent ? (
+            <h2 className="pm-liner-heading text-[20px] sm:text-[23px] md:text-[25px]">
+              {titleLead}{' '}
+              <span className="pm-liner-heading-accent">{titleAccent}</span>
+            </h2>
+          ) : (
+            <h2 className="text-[18px] font-bold tracking-tight pm-text-primary sm:text-[20px] md:text-[22px]">
+              {title}
+            </h2>
+          )}
           {subtitle && (
-            <p className="line-clamp-1 text-[11.5px] sm:text-[12.5px] pm-text-tertiary">{subtitle}</p>
+            <p className="mt-0.5 line-clamp-1 text-[11.5px] sm:text-[12.5px] pm-text-tertiary">
+              {subtitle}
+            </p>
           )}
         </div>
         <div className="hidden items-center gap-1 sm:flex">
@@ -4608,8 +4661,6 @@ const activeArtistLatestAppearanceCandidate = (() => {
 });
 DetailViewPanel.displayName = 'DetailViewPanel';
 
-const HOME_CHIPS = ['Todo', 'Música', 'Mixes', 'Álbumes', 'Artistas'] as const;
-
 export const HomeScreen: React.FC = React.memo(() => {
   const {
     currentTrack,
@@ -4682,7 +4733,6 @@ export const HomeScreen: React.FC = React.memo(() => {
       openRecapModal: s.openRecapModal,
     }))
   );
-  const [chip, setChip] = useState<(typeof HOME_CHIPS)[number]>('Todo');
   const [isRefreshingHome, setIsRefreshingHome] = useState(false);
   const [confirmClearHomeOffline, setConfirmClearHomeOffline] = useState(false);
   const homeRootRef = useRef<HTMLDivElement | null>(null);
@@ -4711,9 +4761,6 @@ export const HomeScreen: React.FC = React.memo(() => {
   const mixes = homeShelves.find((s) => s.kind === 'mixes_for_you');
   const because = homeShelves.find((s) => s.kind === 'because_you_listened');
   const releases = homeShelves.find((s) => s.kind === 'favorite_new_releases');
-
-  const show = (name: (typeof HOME_CHIPS)[number]) =>
-    chip === 'Todo' || chip === name;
 
   const liveCoverByTrackId = useMemo(() => {
     const map = new Map<string, string>();
@@ -4989,11 +5036,198 @@ export const HomeScreen: React.FC = React.memo(() => {
     return pages;
   }, [listen?.tracks]);
 
+  const linerDailyMixCards = useMemo(() => {
+    type LinerMixItem = {
+      id: string;
+      title: string;
+      subtitle: string;
+      coverUrl: string;
+      accentColor: string;
+      labelLeft: string;
+      labelRight: string;
+      tracks: Track[];
+    };
+
+    const rawMixes = mixes?.mixes ?? [];
+    if (rawMixes.length === 0) return [] as LinerMixItem[];
+
+    const poolMap = new Map<string, Track>();
+    const pushTrack = (t?: Track | null) => {
+      if (t?.id && !poolMap.has(t.id)) poolMap.set(t.id, t);
+    };
+    for (const m of rawMixes) {
+      for (const t of m.tracks ?? []) pushTrack(t);
+    }
+    for (const pl of playlists) {
+      for (const t of pl.tracks) pushTrack(t);
+    }
+    for (const l of likedTracks) pushTrack(l.track);
+    for (const h of playHistory) pushTrack(h.track);
+    for (const t of because?.tracks ?? []) pushTrack(t);
+    for (const t of listen?.tracks ?? []) pushTrack(t);
+    const combinedPool = Array.from(poolMap.values());
+
+    const usedCovers = new Set<string>();
+    const pickDistinctCover = (tracks: readonly Track[], preferred?: string): string => {
+      if (preferred && !usedCovers.has(preferred)) {
+        usedCovers.add(preferred);
+        return preferred;
+      }
+      for (const t of tracks) {
+        const u = (t.thumbnailHighUrl ?? t.thumbnailUrl ?? '').trim();
+        if (u && !usedCovers.has(u)) {
+          usedCovers.add(u);
+          return u;
+        }
+      }
+      const fb =
+        (preferred ?? '').trim() ||
+        tracks[0]?.thumbnailHighUrl ||
+        tracks[0]?.thumbnailUrl ||
+        '';
+      if (fb) usedCovers.add(fb);
+      return fb;
+    };
+
+    const cards: LinerMixItem[] = [];
+    const dailyMix = rawMixes.find((m) => m.id === 'mix_daily_mix');
+    const descubreMix = rawMixes.find((m) => m.id === 'mix_descubre_lo_nuevo');
+    const discoverMix = rawMixes.find((m) => m.id === 'mix_daily_discover');
+
+    if (dailyMix) {
+      const dmCover = pickDistinctCover(dailyMix.tracks, dailyMix.coverUrl);
+      cards.push({
+        id: dailyMix.id,
+        title: 'Daily Mix 1',
+        subtitle: formatMixArtistsSubtitle(dailyMix.tracks, dailyMix.subtitle),
+        coverUrl: dmCover,
+        accentColor: LINER_MIX_PALETTES[0],
+        labelLeft: 'MIX',
+        labelRight: '1',
+        tracks: dailyMix.tracks,
+      });
+
+      const leadArtistKey = (dailyMix.tracks[0]?.artists?.[0]?.name ?? '').trim().toLowerCase();
+      const artistCounts = new Map<string, { name: string; count: number }>();
+      for (const t of combinedPool) {
+        for (const a of t.artists ?? []) {
+          const nm = (a?.name ?? '').trim();
+          const key = nm.toLowerCase();
+          if (!nm) continue;
+          const prev = artistCounts.get(key);
+          if (prev) {
+            prev.count += 1;
+          } else {
+            artistCounts.set(key, { name: nm, count: 1 });
+          }
+        }
+      }
+      const rankedArtists = Array.from(artistCounts.entries())
+        .sort((a, b) => b[1].count - a[1].count)
+        .map(([key, info]) => ({ key, name: info.name }));
+
+      const anchorCandidates = [
+        ...rankedArtists.filter((a) => a.key !== leadArtistKey),
+        ...rankedArtists.filter((a) => a.key === leadArtistKey),
+      ].slice(0, 4);
+
+      anchorCandidates.forEach((anchor, idx) => {
+        const mixNum = idx + 2;
+        const anchorMatches = combinedPool.filter((t) =>
+          t.artists?.some((a) => a.name.trim().toLowerCase() === anchor.key)
+        );
+        const anchorIds = new Set(anchorMatches.map((t) => t.id));
+        const shift = combinedPool.length > 0 ? ((idx + 1) * 7) % combinedPool.length : 0;
+        const rotatedPool = [
+          ...combinedPool.slice(shift),
+          ...combinedPool.slice(0, shift),
+        ].filter((t) => !anchorIds.has(t.id));
+
+        const assembled = [...anchorMatches, ...rotatedPool].slice(0, 40);
+        if (assembled.length < 4) return;
+
+        // Prioritize an anchor track whose artwork hasn't already been used if available
+        const freshCoverTrack = assembled.find((t) => {
+          const u = (t.thumbnailHighUrl ?? t.thumbnailUrl ?? '').trim();
+          return Boolean(u && !usedCovers.has(u));
+        });
+        const ordered = freshCoverTrack
+          ? [freshCoverTrack, ...assembled.filter((t) => t.id !== freshCoverTrack.id)]
+          : assembled;
+        const cover = pickDistinctCover(ordered);
+
+        cards.push({
+          id: `mix_daily_mix_${mixNum}`,
+          title: `Daily Mix ${mixNum}`,
+          subtitle: formatMixArtistsSubtitle(ordered, `${anchor.name} y afines`),
+          coverUrl: cover,
+          accentColor: LINER_MIX_PALETTES[mixNum - 1] ?? LINER_MIX_PALETTES[0],
+          labelLeft: 'MIX',
+          labelRight: String(mixNum),
+          tracks: ordered,
+        });
+      });
+
+      if (descubreMix) {
+        cards.push({
+          id: descubreMix.id,
+          title: descubreMix.title,
+          subtitle: formatMixArtistsSubtitle(descubreMix.tracks, descubreMix.subtitle),
+          coverUrl: pickDistinctCover(descubreMix.tracks, descubreMix.coverUrl),
+          accentColor: descubreMix.accentColor || LINER_MIX_PALETTES[5],
+          labelLeft: 'NEW',
+          labelRight: '15',
+          tracks: descubreMix.tracks,
+        });
+      }
+
+      if (discoverMix) {
+        cards.push({
+          id: discoverMix.id,
+          title: discoverMix.title,
+          subtitle: formatMixArtistsSubtitle(discoverMix.tracks, discoverMix.subtitle),
+          coverUrl: pickDistinctCover(discoverMix.tracks, discoverMix.coverUrl),
+          accentColor: discoverMix.accentColor || LINER_MIX_PALETTES[6],
+          labelLeft: 'DISC',
+          labelRight: '100',
+          tracks: discoverMix.tracks,
+        });
+      }
+    } else {
+      rawMixes.forEach((m, i) => {
+        const mixNum = i + 1;
+        cards.push({
+          id: m.id,
+          title: `Daily Mix ${mixNum}`,
+          subtitle: formatMixArtistsSubtitle(m.tracks, m.subtitle),
+          coverUrl: pickDistinctCover(m.tracks, m.coverUrl),
+          accentColor: m.accentColor || LINER_MIX_PALETTES[i % LINER_MIX_PALETTES.length] || '#1D4ED8',
+          labelLeft: 'MIX',
+          labelRight: String(mixNum),
+          tracks: m.tracks,
+        });
+      });
+    }
+
+    return cards;
+  }, [mixes?.mixes, playlists, likedTracks, playHistory, because?.tracks, listen?.tracks]);
+
+  const greeting = splitSpanishGreeting();
+
   return (
-    <div ref={homeRootRef} className="pm-page-enter space-y-6 sm:space-y-8">
+    <div ref={homeRootRef} className="pm-page-enter relative space-y-6 sm:space-y-8">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -top-6 inset-x-0 -z-10 h-60 opacity-[0.16]"
+        style={{
+          background:
+            'radial-gradient(ellipse 80% 55% at 50% 0%, var(--pm-ambient-1), transparent 72%)',
+        }}
+      />
       <div className="flex items-center justify-between gap-3">
-        <h1 className="text-[24px] font-bold tracking-tight pm-text-primary sm:text-[28px] md:text-[32px]">
-          {getSpanishGreeting()}
+        <h1 className="pm-liner-heading text-[26px] sm:text-[30px] md:text-[34px]">
+          {greeting.lead}{' '}
+          <span className="pm-liner-heading-accent">{greeting.accent}</span>
         </h1>
         <div className="flex shrink-0 items-center gap-3">
           <button
@@ -5026,26 +5260,6 @@ export const HomeScreen: React.FC = React.memo(() => {
             <span className="hidden sm:inline">Reiniciar inicio</span>
           </button>
         </div>
-      </div>
-
-      {/* Filter Tabs (Liner-style underline navigation) */}
-      <div
-        role="tablist"
-        aria-label="Filtros de inicio"
-        className="pm-no-scrollbar flex flex-nowrap gap-5 overflow-x-auto pb-0.5 sm:flex-wrap"
-      >
-        {HOME_CHIPS.map((c) => (
-          <button
-            key={c}
-            type="button"
-            role="tab"
-            aria-selected={chip === c}
-            onClick={() => setChip(c)}
-            className="pm-tab-liner pm-pressable shrink-0 text-[13.5px]"
-          >
-            {c}
-          </button>
-        ))}
       </div>
 
       {isOfflineNetwork && (
@@ -5209,7 +5423,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       )}
 
       {/* Interactive Mobile Quick-Resume Pill */}
-      {chip === 'Todo' && currentTrack && !isOfflineNetwork && (
+      {currentTrack && !isOfflineNetwork && (
         <div
           data-testid="home-mobile-quick-resume"
           role="button"
@@ -5265,7 +5479,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       )}
 
       {/* Lo más escuchado: 2 columnas compactas cuando hay hueco, portadas grandes cuando es estrecho/móvil */}
-      {(chip === 'Todo' || chip === 'Música') && mostListenedData.entries.length > 0 && (
+      {mostListenedData.entries.length > 0 && (
         <section
           data-testid="home-most-listened-section"
           data-layout={hasRoomForTwoCols ? 'two-col' : 'large-covers'}
@@ -5273,10 +5487,10 @@ export const HomeScreen: React.FC = React.memo(() => {
         >
           <div className="flex items-end justify-between gap-3">
             <div>
-              <h2 className="text-[18px] font-bold tracking-tight pm-text-primary sm:text-[21px]">
-                Lo más escuchado
+              <h2 className="pm-liner-heading text-[20px] sm:text-[23px] md:text-[25px]">
+                Lo más <span className="pm-liner-heading-accent">escuchado</span>
               </h2>
-              <p className="text-[11.5px] pm-text-tertiary sm:text-[12.5px]">
+              <p className="mt-0.5 text-[11.5px] pm-text-tertiary sm:text-[12.5px]">
                 Tus playlists frecuentes y temas favoritos
               </p>
             </div>
@@ -5533,19 +5747,24 @@ export const HomeScreen: React.FC = React.memo(() => {
         </section>
       )}
 
-      {/* Mixes para ti (Novedades de lunes a lunes, Daily Mix 100 y Daily Discover 100, sin DJ) */}
-      {show('Mixes') && mixes?.mixes && (
+      {/* Mixes diarios (estilo Liner halftone dot-matrix con el logo de pMusic arriba) */}
+      {linerDailyMixCards.length > 0 && (
         <CarouselSection
-          title="Mixes para ti"
-          subtitle={mixes.subtitle ?? 'Novedades de lunes a lunes, tu Daily Mix y Daily Discover de 100 temas'}
+          title="Mixes diarios"
+          titleLead="Mixes"
+          titleAccent="diarios"
         >
-          {mixes.mixes.map((mix) => (
-            <CoverCard
+          {linerDailyMixCards.map((mix) => (
+            <LinerDailyMixCard
               key={mix.id}
-              image={mix.coverUrl}
+              id={mix.id}
               title={mix.title}
               subtitle={mix.subtitle}
-              badge={mix.badge}
+              coverUrl={mix.coverUrl}
+              accentColor={mix.accentColor}
+              labelLeft={mix.labelLeft}
+              labelRight={mix.labelRight}
+              selectableKey={`mix:${mix.id}`}
               selectableCollection={{
                 key: `mix:${mix.id}`,
                 kind: 'mix',
@@ -5578,12 +5797,66 @@ export const HomeScreen: React.FC = React.memo(() => {
         </CarouselSection>
       )}
 
-      {/* Porque escuchaste a... */}
-      {show('Música') && because?.tracks && because.tracks.length > 0 && (
-        <CarouselSection title={because.title} subtitle={because.subtitle}>
+      {/* Álbumes destacados */}
+      {releases?.albums && releases.albums.length > 0 && (
+        <CarouselSection
+          title="Álbumes destacados"
+          titleLead="Álbumes"
+          titleAccent="destacados"
+        >
+          {releases.albums.map((al) => (
+            <CoverCard
+              key={al.id}
+              frameless
+              image={al.thumbnailUrl}
+              title={al.title}
+              selectableCollection={{
+                key: `album:${al.id}`,
+                kind: 'album',
+                id: al.id,
+                title: al.title,
+                artist: al.artists?.[0]?.name,
+                thumbnailUrl: al.thumbnailUrl,
+              }}
+              subtitleNode={
+                <span>
+                  {al.year ? `${al.year} · ` : ''}
+                  <ArtistLinks
+                    artists={al.artists}
+                    linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
+                  />
+                </span>
+              }
+              onPrefetch={() =>
+                prefetchAlbumDetail(al.id, {
+                  title: al.title,
+                  artist: al.artists?.[0]?.name,
+                  thumbnailUrl: al.thumbnailUrl,
+                })
+              }
+              onOpen={() =>
+                void openAlbumDetail(al.id, {
+                  title: al.title,
+                  artist: al.artists?.[0]?.name,
+                })
+              }
+            />
+          ))}
+        </CarouselSection>
+      )}
+
+      {/* Recomendado para ti */}
+      {because?.tracks && because.tracks.length > 0 && (
+        <CarouselSection
+          title={because.title}
+          titleLead="Recomendado"
+          titleAccent="para ti"
+          subtitle={because.subtitle}
+        >
           {because.tracks.map((t) => (
             <CoverCard
               key={t.id}
+              frameless
               image={t.thumbnailHighUrl ?? t.thumbnailUrl}
               title={t.title}
               subtitleNode={
@@ -5601,10 +5874,10 @@ export const HomeScreen: React.FC = React.memo(() => {
       )}
 
       {/* Escuchar de nuevo: páginas horizontales deslizables en móvil + 2 columnas en desktop */}
-      {show('Música') && listen?.tracks && listen.tracks.length > 0 && (
+      {listen?.tracks && listen.tracks.length > 0 && (
         <section className="space-y-3">
-          <h2 className="text-[18px] font-bold tracking-tight pm-text-primary sm:text-[21px] md:text-[22px]">
-            Escuchar de nuevo
+          <h2 className="pm-liner-heading text-[20px] sm:text-[23px] md:text-[25px]">
+            Escuchar <span className="pm-liner-heading-accent">de nuevo</span>
           </h2>
           {/* Mobile interactive 4-row swipeable pages */}
           <div className="pm-no-scrollbar -mx-3 flex snap-x snap-mandatory gap-3 overflow-x-auto px-3 pb-1 md:hidden">
@@ -5684,52 +5957,13 @@ export const HomeScreen: React.FC = React.memo(() => {
         </section>
       )}
 
-      {/* Álbumes para ti */}
-      {show('Álbumes') && releases?.albums && releases.albums.length > 0 && (
-        <CarouselSection title="Álbumes para ti">
-          {releases.albums.map((al) => (
-            <CoverCard
-              key={al.id}
-              image={al.thumbnailUrl}
-              title={al.title}
-              selectableCollection={{
-                key: `album:${al.id}`,
-                kind: 'album',
-                id: al.id,
-                title: al.title,
-                artist: al.artists?.[0]?.name,
-                thumbnailUrl: al.thumbnailUrl,
-              }}
-              subtitleNode={
-                <span>
-                  {al.year ? `${al.year} · ` : ''}
-                  <ArtistLinks
-                    artists={al.artists}
-                    linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
-                  />
-                </span>
-              }
-              onPrefetch={() =>
-                prefetchAlbumDetail(al.id, {
-                  title: al.title,
-                  artist: al.artists?.[0]?.name,
-                  thumbnailUrl: al.thumbnailUrl,
-                })
-              }
-              onOpen={() =>
-                void openAlbumDetail(al.id, {
-                  title: al.title,
-                  artist: al.artists?.[0]?.name,
-                })
-              }
-            />
-          ))}
-        </CarouselSection>
-      )}
-
       {/* Artistas destacados: Banners temáticos de artista */}
-      {(chip === 'Todo' || chip === 'Artistas') && artistCards.length > 0 && (
-        <CarouselSection title="Tus artistas favoritos">
+      {artistCards.length > 0 && (
+        <CarouselSection
+          title="Tus artistas favoritos"
+          titleLead="Tus artistas"
+          titleAccent="favoritos"
+        >
           {artistCards.map(({ a, img }) => {
             const heroMeta =
               (a.id ? artistHeroMetaById[a.id] : undefined) ??

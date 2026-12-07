@@ -133,7 +133,7 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
     Object.defineProperty(window, 'innerWidth', { configurable: true, writable: true, value: 1100 });
     const { rerender } = render(<HomeScreen />);
 
-    expect(screen.getAllByText('Escuchar de nuevo')).toHaveLength(1);
+    expect(screen.getAllByRole('heading', { name: /Escuchar\s+de nuevo/i })).toHaveLength(1);
     const mostListened = screen.getByTestId('home-most-listened-section');
     expect(mostListened.getAttribute('data-layout')).toBe('two-col');
     expect(within(mostListened).getByText('Gym Fuego')).toBeTruthy();
@@ -288,9 +288,9 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
       'utf-8'
     );
 
-    expect(buildApkSrc).toContain('android:versionCode="110"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.7"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.7"');
+    expect(buildApkSrc).toContain('android:versionCode="111"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.8"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.8"');
     expect(buildApkSrc).toContain('"/api/stream/prefetch/"');
     expect(buildApkSrc).toContain('"/api/drive-prefetch/"');
     expect(buildApkSrc).toContain('videoIdByMetaCache');
