@@ -79,7 +79,7 @@ export const Recap2026Logo: React.FC<Recap2026LogoProps> = ({
           <span>cap</span>
         </span>
         {yearLabel ? (
-          <span className="rounded-full bg-white/[0.10] px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-[0.1em] text-white/75 uppercase">
+          <span className="font-mono text-[10px] font-bold tracking-[0.1em] opacity-65 uppercase">
             {yearLabel}
           </span>
         ) : null}

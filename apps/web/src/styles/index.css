@@ -355,12 +355,174 @@ code {
   filter: brightness(0.94);
 }
 .pm-btn-secondary {
-  background-color: var(--pm-bg-elevated);
-  color: var(--pm-text-primary);
-  border: 1px solid var(--pm-border-strong);
+  background: transparent !important;
+  color: var(--pm-text-secondary);
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
 }
-.pm-btn-secondary:hover {
-  background-color: var(--pm-bg-hover);
+.pm-btn-secondary:hover:not(:disabled) {
+  background: transparent !important;
+  color: var(--pm-text-primary);
+  border-color: transparent !important;
+}
+.pm-btn-secondary:focus-visible,
+.pm-glass-chip:focus-visible,
+.pm-dock-frost-btn:focus-visible {
+  outline: 1.5px solid var(--pm-border-strong);
+  outline-offset: 2px;
+}
+
+/* Liner / Linear-style frameless embedded icon buttons (zero liquid-glass box frames) */
+.pm-icon-btn {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  color: var(--pm-text-tertiary);
+  transition:
+    color 150ms var(--ease-out),
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pm-icon-btn:hover:not(:disabled) {
+    color: var(--pm-text-primary);
+    transform: scale(1.08);
+  }
+}
+.pm-icon-btn:active:not(:disabled) {
+  transform: scale(0.9);
+}
+.pm-icon-btn[aria-pressed="true"],
+.pm-icon-btn[aria-expanded="true"],
+.pm-icon-btn.pm-icon-btn-active {
+  color: var(--pm-text-primary);
+}
+.pm-icon-btn:disabled {
+  opacity: 0.25;
+  transform: none;
+}
+.pm-icon-btn:focus-visible {
+  outline: 1.5px solid var(--pm-border-strong);
+  outline-offset: 2px;
+  border-radius: 9999px;
+}
+
+.pm-icon-btn-hero {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  color: rgba(255, 255, 255, 0.8);
+  filter: drop-shadow(0 2px 10px rgba(0, 0, 0, 0.65));
+  transition:
+    color 150ms var(--ease-out),
+    opacity 150ms var(--ease-out),
+    transform 150ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pm-icon-btn-hero:hover:not(:disabled) {
+    color: #ffffff;
+    transform: scale(1.08);
+  }
+}
+.pm-icon-btn-hero:active:not(:disabled) {
+  transform: scale(0.9);
+}
+
+/* Liner / Linear-style frameless typographic tabs with crisp hairline indicator */
+.pm-tab-liner {
+  position: relative;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  padding: 6px 2px;
+  color: var(--pm-text-tertiary);
+  font-weight: 600;
+  transition:
+    color 160ms var(--ease-out),
+    opacity 160ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pm-tab-liner:hover:not(:disabled) {
+    color: var(--pm-text-primary);
+  }
+}
+.pm-tab-liner::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  border-radius: 9999px;
+  background: var(--pm-accent-primary);
+  transform: scaleX(0);
+  opacity: 0;
+  transition:
+    transform 180ms var(--ease-out),
+    opacity 180ms var(--ease-out);
+}
+.pm-tab-liner[aria-selected="true"],
+.pm-tab-liner.pm-tab-liner-active {
+  color: var(--pm-text-primary);
+  font-weight: 700;
+}
+.pm-tab-liner[aria-selected="true"]::after,
+.pm-tab-liner.pm-tab-liner-active::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+.pm-tab-liner:focus-visible {
+  outline: 1.5px solid var(--pm-border-strong);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+/* Liner / Linear-style frameless sidebar nav item with crisp left accent bar */
+.pm-sidebar-nav-item {
+  position: relative;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  color: var(--pm-text-secondary);
+  transition:
+    color 150ms var(--ease-out),
+    transform 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .pm-sidebar-nav-item:hover:not(:disabled) {
+    color: var(--pm-text-primary);
+  }
+}
+.pm-sidebar-nav-item[aria-selected="true"] {
+  color: var(--pm-text-primary);
+  font-weight: 700;
+}
+.pm-sidebar-nav-item[aria-selected="true"]::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 2.5px;
+  height: 18px;
+  border-radius: 9999px;
+  background: var(--pm-accent-primary);
+}
+.pm-sidebar-nav-item:focus-visible {
+  outline: 1.5px solid var(--pm-border-strong);
+  outline-offset: 2px;
+  border-radius: 6px;
 }
 .pm-text-primary {
   color: var(--pm-text-primary);
@@ -556,19 +718,12 @@ html.pm-surface-liquid .pm-quality-popover {
 html.pm-surface-liquid .pm-glass-chip,
 html.pm-surface-liquid .pm-dock-frost-btn,
 html.pm-surface-liquid .pm-btn-secondary {
-  background: linear-gradient(
-    175deg,
-    rgba(255, 255, 255, 0.155) 0%,
-    rgba(255, 255, 255, 0.055) 100%
-  );
-  -webkit-backdrop-filter: blur(12px) saturate(145%);
-  backdrop-filter: blur(12px) saturate(145%);
-  border: 1px solid rgba(255, 255, 255, 0.20);
-  box-shadow:
-    0 8px 22px rgba(0, 0, 0, 0.22),
-    inset 0 1px 0 rgba(255, 255, 255, 0.26),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
-  color: var(--pm-text-primary);
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  color: var(--pm-text-secondary);
 }
 
 html[data-theme="nordic-light"]:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-glass-chip,
@@ -577,17 +732,12 @@ html[data-theme="nordic-light"]:not(.pm-surface-frosted):not(.pm-surface-simple)
 html.pm-surface-liquid[data-theme="nordic-light"] .pm-glass-chip,
 html.pm-surface-liquid[data-theme="nordic-light"] .pm-dock-frost-btn,
 html.pm-surface-liquid[data-theme="nordic-light"] .pm-btn-secondary {
-  background: linear-gradient(
-    175deg,
-    rgba(255, 255, 255, 0.84) 0%,
-    rgba(255, 255, 255, 0.56) 100%
-  );
-  border: 1px solid rgba(20, 20, 26, 0.13);
-  box-shadow:
-    0 8px 20px rgba(20, 20, 26, 0.08),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96),
-    inset 0 -1px 0 rgba(20, 20, 26, 0.04);
-  color: var(--pm-text-primary);
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  color: var(--pm-text-secondary);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -597,12 +747,9 @@ html.pm-surface-liquid[data-theme="nordic-light"] .pm-btn-secondary {
   html.pm-surface-liquid .pm-glass-chip:hover,
   html.pm-surface-liquid .pm-dock-frost-btn:hover,
   html.pm-surface-liquid .pm-btn-secondary:hover {
-    background: linear-gradient(
-      175deg,
-      rgba(255, 255, 255, 0.22) 0%,
-      rgba(255, 255, 255, 0.10) 100%
-    );
-    border-color: rgba(255, 255, 255, 0.32);
+    background: transparent !important;
+    border-color: transparent !important;
+    color: var(--pm-text-primary);
   }
   html[data-theme="nordic-light"]:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-glass-chip:hover,
   html[data-theme="nordic-light"]:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-dock-frost-btn:hover,
@@ -610,37 +757,28 @@ html.pm-surface-liquid[data-theme="nordic-light"] .pm-btn-secondary {
   html.pm-surface-liquid[data-theme="nordic-light"] .pm-glass-chip:hover,
   html.pm-surface-liquid[data-theme="nordic-light"] .pm-dock-frost-btn:hover,
   html.pm-surface-liquid[data-theme="nordic-light"] .pm-btn-secondary:hover {
-    background: linear-gradient(
-      175deg,
-      rgba(255, 255, 255, 0.96) 0%,
-      rgba(255, 255, 255, 0.72) 100%
-    );
-    border-color: rgba(20, 20, 26, 0.22);
+    background: transparent !important;
+    border-color: transparent !important;
+    color: var(--pm-text-primary);
   }
 }
 
 :root:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-dock-cluster,
 html.pm-surface-liquid .pm-dock-cluster {
-  background: linear-gradient(
-    175deg,
-    rgba(255, 255, 255, 0.14) 0%,
-    rgba(255, 255, 255, 0.055) 100%
-  ) !important;
-  -webkit-backdrop-filter: blur(12px) saturate(145%);
-  backdrop-filter: blur(12px) saturate(145%);
-  border: 1px solid rgba(255, 255, 255, 0.19) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 
 html[data-theme="nordic-light"]:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-dock-cluster,
 html.pm-surface-liquid[data-theme="nordic-light"] .pm-dock-cluster {
-  background: linear-gradient(
-    175deg,
-    rgba(255, 255, 255, 0.78) 0%,
-    rgba(255, 255, 255, 0.54) 100%
-  ) !important;
-  border: 1px solid rgba(20, 20, 26, 0.12) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 
 :root:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-input,
@@ -764,28 +902,29 @@ html.pm-surface-frosted[data-theme="nordic-light"] .pm-glass-frosted-neutral:not
 html.pm-surface-frosted .pm-glass-chip,
 html.pm-surface-frosted .pm-dock-frost-btn,
 html.pm-surface-frosted .pm-btn-secondary {
-  background: color-mix(in srgb, var(--pm-bg-elevated) 64%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(125%);
-  backdrop-filter: blur(18px) saturate(125%);
-  border: 1px solid var(--pm-border-subtle);
-  box-shadow: none;
-  color: var(--pm-text-primary);
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  color: var(--pm-text-secondary);
 }
 
 @media (hover: hover) and (pointer: fine) {
   html.pm-surface-frosted .pm-glass-chip:hover,
   html.pm-surface-frosted .pm-dock-frost-btn:hover,
   html.pm-surface-frosted .pm-btn-secondary:hover {
-    background: color-mix(in srgb, var(--pm-bg-hover) 78%, transparent);
-    border-color: var(--pm-border-strong);
+    background: transparent !important;
+    border-color: transparent !important;
+    color: var(--pm-text-primary);
   }
 }
 
 html.pm-surface-frosted .pm-dock-cluster {
-  background: color-mix(in srgb, var(--pm-bg-surface) 58%, transparent) !important;
-  -webkit-backdrop-filter: blur(18px) saturate(125%);
-  backdrop-filter: blur(18px) saturate(125%);
-  border: 1px solid var(--pm-border-subtle) !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  border: none !important;
   box-shadow: none !important;
 }
 
@@ -869,12 +1008,12 @@ html.pm-surface-simple .pm-btn-secondary,
 html.pm-solid-modern .pm-glass-chip,
 html.pm-solid-modern .pm-dock-frost-btn,
 html.pm-solid-modern .pm-btn-secondary {
-  background: var(--pm-bg-elevated) !important;
+  background: transparent !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-  border: 1px solid var(--pm-border-strong) !important;
+  border: 1px solid transparent !important;
   box-shadow: none !important;
-  color: var(--pm-text-primary);
+  color: var(--pm-text-secondary);
 }
 
 @media (hover: hover) and (pointer: fine) {
@@ -884,16 +1023,18 @@ html.pm-solid-modern .pm-btn-secondary {
   html.pm-solid-modern .pm-glass-chip:hover,
   html.pm-solid-modern .pm-dock-frost-btn:hover,
   html.pm-solid-modern .pm-btn-secondary:hover {
-    background: var(--pm-bg-hover) !important;
+    background: transparent !important;
+    border-color: transparent !important;
+    color: var(--pm-text-primary);
   }
 }
 
 html.pm-surface-simple .pm-dock-cluster,
 html.pm-solid-modern .pm-dock-cluster {
-  background: var(--pm-bg-elevated) !important;
+  background: transparent !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
-  border: 1px solid var(--pm-border-subtle) !important;
+  border: none !important;
   box-shadow: none !important;
 }
 

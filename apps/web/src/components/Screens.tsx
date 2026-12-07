@@ -185,7 +185,7 @@ export const PlaylistSortControl: React.FC<{
 
   return (
     <div ref={containerRef} className="relative shrink-0">
-      {/* Desktop custom dark glass dropdown */}
+      {/* Desktop custom frameless Liner dropdown */}
       <div className="hidden sm:block">
         <button
           type="button"
@@ -194,16 +194,16 @@ export const PlaylistSortControl: React.FC<{
           aria-haspopup="listbox"
           aria-expanded={menuOpen}
           onClick={() => setMenuOpen((prev) => !prev)}
-          className={`pm-pressable inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all ${
+          className={`pm-pressable inline-flex items-center gap-1.5 bg-transparent px-1 py-1 text-xs font-semibold transition-colors ${
             menuOpen
-              ? 'border-white/25 bg-white/[0.14] text-white shadow-lg'
-              : 'border-white/12 bg-white/[0.06] text-white/90 hover:border-white/22 hover:bg-white/[0.1]'
+              ? 'pm-text-primary'
+              : 'pm-text-secondary hover:text-[var(--pm-text-primary)]'
           }`}
         >
-          <ActiveIcon className="h-3.5 w-3.5 shrink-0 text-white/80" />
+          <ActiveIcon className="h-3.5 w-3.5 shrink-0 opacity-80" />
           <span>{activeOpt.label}</span>
           <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-white/65 transition-transform duration-150 ${
+            className={`h-3.5 w-3.5 shrink-0 opacity-65 transition-transform duration-150 ${
               menuOpen ? 'rotate-180' : ''
             }`}
           />
@@ -248,20 +248,25 @@ export const PlaylistSortControl: React.FC<{
         )}
       </div>
 
-      {/* Mobile compact single circular icon button with bottom toast confirmation */}
+      {/* Mobile compact single frameless icon button with bottom toast confirmation */}
       <button
         type="button"
         data-testid="playlist-sort-mobile-btn"
         aria-label={`Ordenar vista de playlist: ${activeOpt.label}`}
         title={activeOpt.label}
         onClick={handleMobileCycle}
-        className={`pm-pressable inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors sm:hidden ${
-          mode !== 'custom'
-            ? 'border-white/30 bg-white text-black shadow-sm'
-            : 'border-white/12 bg-white/[0.06] text-white/90 hover:bg-white/[0.12]'
+        className={`pm-icon-btn pm-pressable relative inline-flex h-9 w-9 shrink-0 items-center justify-center sm:hidden ${
+          mode !== 'custom' ? '!text-[var(--pm-text-primary)]' : ''
         }`}
       >
         <ActiveIcon className="h-4 w-4 shrink-0" />
+        {mode !== 'custom' && (
+          <span
+            aria-hidden="true"
+            className="absolute bottom-1 h-[3px] w-[3px] rounded-full"
+            style={{ backgroundColor: 'var(--pm-accent-primary)' }}
+          />
+        )}
       </button>
     </div>
   );
@@ -957,22 +962,22 @@ const CarouselSection: React.FC<{
             <p className="line-clamp-1 text-[11.5px] sm:text-[12.5px] pm-text-tertiary">{subtitle}</p>
           )}
         </div>
-        <div className="hidden items-center gap-1.5 sm:flex">
+        <div className="hidden items-center gap-1 sm:flex">
           <button
             type="button"
             aria-label={`Desplazar ${title} a la izquierda`}
             onClick={() => scrollByDir(-1)}
-            className="pm-btn-secondary flex h-8 w-8 items-center justify-center rounded-full"
+            className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
           >
-            <ChevronLeft className="h-4 w-4" />
+            <ChevronLeft className="h-[18px] w-[18px]" strokeWidth={1.9} />
           </button>
           <button
             type="button"
             aria-label={`Desplazar ${title} a la derecha`}
             onClick={() => scrollByDir(1)}
-            className="pm-btn-secondary flex h-8 w-8 items-center justify-center rounded-full"
+            className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
           >
-            <ChevronRight className="h-4 w-4" />
+            <ChevronRight className="h-[18px] w-[18px]" strokeWidth={1.9} />
           </button>
         </div>
       </div>
@@ -2015,7 +2020,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   <button
                     type="button"
                     onClick={() => setShowAllPopular((v) => !v)}
-                    className="pm-pressable inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold pm-text-secondary hover:bg-white/[0.08] hover:pm-text-primary"
+                    className="pm-pressable inline-flex items-center gap-1 bg-transparent px-1 py-1 text-xs font-semibold pm-text-tertiary transition-colors hover:text-[var(--pm-text-primary)]"
                   >
                     <span>{showAllPopular ? 'Ver menos' : 'Ver más'}</span>
                     {showAllPopular ? (
@@ -2222,7 +2227,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   Discografía
                 </h2>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="flex items-center gap-1.5" role="tablist" aria-label="Filtrar discografía">
+                  <div className="flex items-center gap-4" role="tablist" aria-label="Filtrar discografía">
                     {(
                       [
                         { id: 'all', label: 'Todo', count: allReleases.length },
@@ -2238,11 +2243,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                           role="tab"
                           aria-selected={artistDiscoTab === tab.id}
                           onClick={() => setArtistDiscoTab(tab.id)}
-                          className={`pm-pressable rounded-full px-3.5 py-1.5 text-xs font-semibold transition-colors ${
-                            artistDiscoTab === tab.id
-                              ? 'pm-btn-primary'
-                              : 'pm-btn-secondary'
-                          }`}
+                          className="pm-tab-liner pm-pressable shrink-0 text-xs"
                         >
                           {tab.label}
                         </button>
@@ -2253,8 +2254,10 @@ const activeArtistLatestAppearanceCandidate = (() => {
                       type="button"
                       data-testid="artist-disco-expand-btn"
                       onClick={() => setArtistDiscoExpanded((prev) => !prev)}
-                      className={`pm-pressable rounded-full px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        artistDiscoExpanded ? 'pm-btn-primary' : 'pm-btn-secondary'
+                      className={`pm-pressable bg-transparent px-1 py-1 text-xs font-semibold transition-colors ${
+                        artistDiscoExpanded
+                          ? 'pm-text-primary'
+                          : 'pm-text-tertiary hover:text-[var(--pm-text-primary)]'
                       }`}
                     >
                       {artistDiscoExpanded ? 'Carrusel' : 'Ver todo'}
@@ -2272,9 +2275,9 @@ const activeArtistLatestAppearanceCandidate = (() => {
                           const step = Math.max(360, Math.round(el.clientWidth * 0.75));
                           el.scrollBy({ left: -step, behavior: 'smooth' });
                         }}
-                        className="pm-btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-full"
+                        className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
                       >
-                        <ChevronLeft className="h-4 w-4" />
+                        <ChevronLeft className="h-[18px] w-[18px]" strokeWidth={1.9} />
                       </button>
                       <button
                         type="button"
@@ -2286,9 +2289,9 @@ const activeArtistLatestAppearanceCandidate = (() => {
                           const step = Math.max(360, Math.round(el.clientWidth * 0.75));
                           el.scrollBy({ left: step, behavior: 'smooth' });
                         }}
-                        className="pm-btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-full"
+                        className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
                       >
-                        <ChevronRight className="h-4 w-4" />
+                        <ChevronRight className="h-[18px] w-[18px]" strokeWidth={1.9} />
                       </button>
                     </div>
                   )}
@@ -3021,9 +3024,9 @@ const activeArtistLatestAppearanceCandidate = (() => {
                     aria-label="Reproducir en aleatorio"
                     title="Reproducir en aleatorio"
                     onClick={() => void playCollection(fpTracks, { isPlaylist: true, forceShuffle: true })}
-                    className="pm-pressable inline-flex h-11 w-11 items-center justify-center rounded-full border border-white/[0.14] bg-white/[0.08] text-white hover:bg-white/[0.16]"
+                    className="pm-icon-btn-hero pm-pressable inline-flex h-11 w-11 items-center justify-center"
                   >
-                    <Shuffle className="h-4 w-4" />
+                    <Shuffle className="h-5 w-5" />
                   </button>
                   <button
                     type="button"
@@ -3037,7 +3040,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                       showToast(`«${created.name}» guardada en tu biblioteca`);
                       openLocalPlaylistDetail(created.id);
                     }}
-                    className="pm-btn-secondary pm-pressable inline-flex h-11 items-center gap-1.5 rounded-full border border-white/[0.14] bg-white/[0.08] px-4 text-xs font-semibold text-white hover:bg-white/[0.15]"
+                    className="pm-icon-btn-hero pm-pressable inline-flex h-11 items-center gap-1.5 px-1 text-xs font-semibold"
                   >
                     <Plus className="h-4 w-4" />
                     <span>Guardar en biblioteca</span>
@@ -4570,7 +4573,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   aria-label={`No recomendar ${t.title}`}
                   title="No recomendar nunca aquí"
                   onClick={() => void handleDismissRecommendedTrack(t)}
-                  className="pm-btn-secondary inline-flex h-8 w-8 items-center justify-center rounded-full pm-text-tertiary hover:text-rose-400"
+                  className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center hover:!text-rose-400"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -4992,19 +4995,19 @@ export const HomeScreen: React.FC = React.memo(() => {
         <h1 className="text-[24px] font-bold tracking-tight pm-text-primary sm:text-[28px] md:text-[32px]">
           {getSpanishGreeting()}
         </h1>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-3">
           <button
             type="button"
             data-testid="home-header-recap-btn"
             aria-label="Abrir Tu Recap"
             onClick={() => void openRecapModal({ mode: 'year', year: new Date().getFullYear() })}
-            className="pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-white/14 bg-white/[0.06] px-3 text-xs font-bold text-white transition-colors hover:border-white/28 hover:bg-white/[0.12]"
+            className="pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 bg-transparent px-1 text-xs font-bold pm-text-primary opacity-80 transition-all hover:scale-[1.03] hover:opacity-100"
           >
             <Recap2026Logo
               variant="pill"
               yearLabel={String(new Date().getFullYear())}
-              color="#FFFFFF"
-              accentColor="#D4D4D8"
+              color="currentColor"
+              accentColor="var(--pm-text-secondary)"
             />
           </button>
           <button
@@ -5017,7 +5020,7 @@ export const HomeScreen: React.FC = React.memo(() => {
               await refreshHomeRecommendations(true);
               setIsRefreshingHome(false);
             }}
-            className="pm-pressable inline-flex h-9 w-9 shrink-0 items-center justify-center gap-2 rounded-full bg-white/[0.08] px-0 text-xs font-semibold pm-text-secondary transition-colors hover:bg-white/[0.16] hover:text-[var(--pm-text-primary)] disabled:opacity-50 sm:w-auto sm:px-3.5"
+            className="pm-icon-btn pm-pressable inline-flex h-9 shrink-0 items-center justify-center gap-1.5 px-1 text-xs font-semibold disabled:opacity-35"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingHome ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Reiniciar inicio</span>
@@ -5025,11 +5028,11 @@ export const HomeScreen: React.FC = React.memo(() => {
         </div>
       </div>
 
-      {/* Filter Pills */}
+      {/* Filter Tabs (Liner-style underline navigation) */}
       <div
         role="tablist"
         aria-label="Filtros de inicio"
-        className="pm-no-scrollbar flex flex-nowrap gap-2 overflow-x-auto pb-0.5 sm:flex-wrap"
+        className="pm-no-scrollbar flex flex-nowrap gap-5 overflow-x-auto pb-0.5 sm:flex-wrap"
       >
         {HOME_CHIPS.map((c) => (
           <button
@@ -5038,9 +5041,7 @@ export const HomeScreen: React.FC = React.memo(() => {
             role="tab"
             aria-selected={chip === c}
             onClick={() => setChip(c)}
-            className={`shrink-0 rounded-full px-4 py-1.5 text-[13px] font-semibold transition-colors ${
-              chip === c ? 'pm-btn-primary' : 'pm-btn-secondary'
-            }`}
+            className="pm-tab-liner pm-pressable shrink-0 text-[13.5px]"
           >
             {c}
           </button>
@@ -5948,12 +5949,12 @@ export const ExploreScreen: React.FC = React.memo(() => {
         <button
           type="button"
           onClick={() => void refreshExploreDiscovery(true)}
-          className="pm-btn-secondary pm-pressable inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3.5 py-1.5 text-xs font-semibold text-white/90 hover:bg-white/[0.08]"
+          className="pm-icon-btn pm-pressable inline-flex items-center gap-1.5 px-1 py-1 text-xs font-semibold"
         >
           {isLoadingExplore ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-white/80" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
           ) : (
-            <RefreshCw className="h-3.5 w-3.5 text-white/75" />
+            <RefreshCw className="h-3.5 w-3.5" />
           )}
           <span>Actualizar recomendaciones</span>
         </button>
@@ -6496,13 +6497,13 @@ export const SearchScreen: React.FC = React.memo(() => {
             Canciones, artistas, álbumes y descubrimiento para tu vibra
           </p>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-3">
           {!hasSearchText && (
             <button
               type="button"
               aria-label="Actualizar recomendaciones"
               onClick={() => void refreshExploreDiscovery(true)}
-              className="pm-btn-secondary pm-compact-btn pm-pressable flex h-9 w-9 items-center justify-center rounded-full"
+              className="pm-icon-btn pm-compact-btn pm-pressable flex h-9 w-9 items-center justify-center"
             >
               <RefreshCw
                 className={`h-4 w-4 ${isLoadingExplore ? 'animate-spin' : ''}`}
@@ -6512,7 +6513,7 @@ export const SearchScreen: React.FC = React.memo(() => {
           <button
             type="button"
             onClick={() => setSpotlightOpen(true)}
-            className="pm-btn-secondary pm-compact-btn hidden h-9 items-center gap-2 rounded-full px-3.5 text-xs font-medium md:inline-flex"
+            className="pm-btn-secondary pm-compact-btn pm-pressable hidden h-9 items-center gap-2 px-1 text-xs font-medium md:inline-flex"
           >
             <Search className="h-3.5 w-3.5" />
             <span>Búsqueda rápida</span>
@@ -6537,7 +6538,7 @@ export const SearchScreen: React.FC = React.memo(() => {
               key={rec}
               type="button"
               onClick={() => void submitSearch(rec)}
-              className="pm-elevated pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center rounded-full border pm-border px-3 text-xs font-medium pm-text-secondary hover:text-[var(--pm-text-primary)]"
+              className="pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center bg-transparent px-1.5 text-xs font-medium pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]"
             >
               {rec}
             </button>
@@ -6797,7 +6798,7 @@ export const SearchScreen: React.FC = React.memo(() => {
         <div
           role="tablist"
           aria-label="Filtros de búsqueda"
-          className="flex flex-nowrap gap-1.5 overflow-x-auto pb-0.5 pm-no-scrollbar sm:flex-wrap sm:overflow-visible sm:pb-0"
+          className="flex flex-nowrap gap-4 overflow-x-auto pb-0.5 pm-no-scrollbar sm:flex-wrap sm:overflow-visible sm:pb-0"
         >
           {scopes.map((scope) => {
             const active = searchScope === scope;
@@ -6809,9 +6810,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                 role="tab"
                 aria-selected={active}
                 onClick={() => setSearchScope(scope)}
-                className={`pm-compact-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition-colors ${
-                  active ? 'pm-btn-primary' : 'pm-btn-secondary'
-                }`}
+                className="pm-tab-liner pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center gap-1.5 text-xs"
               >
                 <span>{scope}</span>
                 {count > 0 && scope !== 'Todo' && (
@@ -6951,9 +6950,10 @@ export const SearchScreen: React.FC = React.memo(() => {
                           thumbnailUrl: bestResult.item.thumbnailUrl,
                         });
                       }}
-                      className="pm-compact-btn pm-pressable inline-flex h-10 items-center rounded-full border border-white/25 bg-black/45 px-4 text-xs font-semibold text-white backdrop-blur-md transition-colors hover:bg-black/65"
+                      className="pm-compact-btn pm-pressable inline-flex h-9 items-center gap-1 bg-transparent px-0 text-xs font-bold text-white/90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)] transition-colors hover:text-white"
                     >
-                      Ver artista
+                      <span>Ver artista</span>
+                      <ChevronRight className="h-3.5 w-3.5 opacity-75" />
                     </button>
                     <button
                       type="button"
@@ -7744,7 +7744,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
           type="button"
           aria-label={`Borrar ${displayTitle} de descargas`}
           onClick={() => void removeOfflineTrack(entry.trackId)}
-          className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold text-rose-400 hover:bg-rose-500/15 sm:w-auto sm:px-3.5"
+          className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 shrink-0 items-center justify-center gap-1.5 px-1 text-xs font-semibold !text-rose-400 hover:!text-rose-300"
         >
           <Trash2 className="h-3.5 w-3.5" />
           <span className="hidden sm:inline">Borrar</span>
@@ -7766,23 +7766,30 @@ export const LibraryScreen: React.FC = React.memo(() => {
           </p>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           <button
             type="button"
             aria-label="Buscar en biblioteca"
             onClick={() => setShowMobileFilter((v) => !v)}
-            className={`pm-compact-btn pm-pressable flex h-9 w-9 items-center justify-center rounded-full sm:hidden ${
-              showMobileFilter || libraryFilterQuery ? 'pm-btn-primary' : 'pm-btn-secondary'
+            className={`pm-icon-btn pm-compact-btn pm-pressable relative flex h-9 w-9 items-center justify-center sm:hidden ${
+              showMobileFilter || libraryFilterQuery ? '!text-[var(--pm-text-primary)]' : ''
             }`}
           >
             <Search className="h-4 w-4" />
+            {(showMobileFilter || libraryFilterQuery) && (
+              <span
+                aria-hidden="true"
+                className="absolute bottom-1 h-[3px] w-[3px] rounded-full"
+                style={{ backgroundColor: 'var(--pm-accent-primary)' }}
+              />
+            )}
           </button>
           <button
             type="button"
             data-testid="library-create-playlist-btn"
             aria-label="Nueva playlist"
             onClick={() => setCreatePlaylistModalOpen(true)}
-            className="pm-btn-secondary pm-compact-btn pm-pressable inline-flex h-9 w-9 items-center justify-center gap-1.5 rounded-full text-xs font-bold sm:w-auto sm:px-3.5"
+            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center justify-center gap-1.5 px-1 text-xs font-bold"
           >
             <Plus className="h-4 w-4 shrink-0" />
             <span className="hidden sm:inline">Nueva playlist</span>
@@ -7795,7 +7802,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
               setActiveTab('Social');
               setSocialSubTab('top');
             }}
-            className="pm-btn-secondary pm-compact-btn pm-pressable inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-xs font-bold sm:px-4"
+            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 px-1 text-xs font-bold"
           >
             <BarChart3 className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden min-[380px]:inline">Mi Top</span>
@@ -7813,13 +7820,13 @@ export const LibraryScreen: React.FC = React.memo(() => {
         </div>
       </div>
 
-      {/* Category Pills & Interactive Filter / Sort / Grid Bar */}
+      {/* Category Tabs (Liner-style underline navigation) & Interactive Filter / Sort / Grid Bar */}
       <div className="space-y-2.5">
         <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
           <div
             role="tablist"
             aria-label="Categorías de biblioteca"
-            className="flex w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5 pm-no-scrollbar sm:w-auto sm:flex-wrap sm:overflow-visible sm:pb-0"
+            className="flex w-full flex-nowrap gap-4 overflow-x-auto pb-0.5 pm-no-scrollbar sm:w-auto sm:flex-wrap sm:gap-5 sm:overflow-visible sm:pb-0"
           >
             {categories.map((cat) => {
               const active = libraryCategory === cat;
@@ -7831,9 +7838,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                   role="tab"
                   aria-selected={active}
                   onClick={() => setLibraryCategory(cat)}
-                  className={`pm-compact-btn inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-bold transition-colors sm:px-4 ${
-                    active ? 'pm-btn-primary' : 'pm-btn-secondary'
-                  }`}
+                  className="pm-tab-liner pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center gap-1.5 text-xs"
                 >
                   <span>{cat}</span>
                   {badgeCount > 0 && (
@@ -8151,7 +8156,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                           type="button"
                           aria-label={`Reproducir ${sp.name}`}
                           onClick={() => void playCollection(sp.tracks, { isPlaylist: true })}
-                          className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full sm:h-9 sm:w-9"
+                          className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center sm:h-9 sm:w-9"
                         >
                           <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
                         </button>
@@ -8163,7 +8168,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                           const r = e.currentTarget.getBoundingClientRect();
                           openPlaylistContextMenu('shared', sp.id, r.right - 260, r.bottom + 8);
                         }}
-                        className="pm-hover pm-compact-btn pm-pressable flex h-8 w-8 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)] sm:h-9 sm:w-9"
+                        className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 w-8 items-center justify-center sm:h-9 sm:w-9"
                       >
                         <MoreHorizontal className="h-4 w-4" />
                       </button>
@@ -8333,7 +8338,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                               void playCollection(pl.tracks, { isPlaylist: true });
                             }
                           }}
-                          className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full sm:h-9 sm:w-9"
+                          className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 w-8 shrink-0 items-center justify-center sm:h-9 sm:w-9"
                         >
                           <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current" />
                         </button>
@@ -8345,7 +8350,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                           const r = e.currentTarget.getBoundingClientRect();
                           openPlaylistContextMenu('local', pl.id, r.right - 260, r.bottom + 8);
                         }}
-                        className="pm-hover pm-compact-btn pm-pressable flex h-8 w-8 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)] sm:h-9 sm:w-9"
+                        className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 w-8 items-center justify-center sm:h-9 sm:w-9"
                       >
                         <MoreHorizontal className="h-4 w-4" />
                       </button>
@@ -8574,7 +8579,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                         const shuffled = [...playableOfflineTracks].sort(() => Math.random() - 0.5);
                         if (shuffled.length > 0) void playCollection(shuffled, { isPlaylist: true });
                       }}
-                      className="pm-btn-secondary pm-compact-btn pm-pressable flex h-8 w-8 items-center justify-center rounded-full sm:w-auto sm:gap-1.5 sm:px-3"
+                      className="pm-icon-btn pm-compact-btn pm-pressable flex h-8 items-center justify-center gap-1.5 px-1 text-xs font-semibold"
                     >
                       <Shuffle className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline text-xs font-semibold">Aleatorio</span>

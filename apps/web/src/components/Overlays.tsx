@@ -3649,7 +3649,7 @@ const NowPlayingSheetInner: React.FC = () => {
                 type="button"
                 aria-label="Cerrar selector de letras"
                 onClick={() => setLyricsStyleModalOpen(false)}
-                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/75 transition-colors hover:bg-white/20 hover:text-white"
+                className="pm-icon-btn pm-pressable flex h-8 w-8 items-center justify-center !text-white/75 hover:!text-white"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -3945,7 +3945,7 @@ const AudioStudioSheetInner: React.FC = () => {
               type="button"
               aria-label="Cerrar estudio de audio"
               onClick={closeAudioStudio}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 hover:text-white"
+              className="pm-icon-btn pm-pressable flex h-7 w-7 items-center justify-center !text-white/75 hover:!text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -4728,7 +4728,7 @@ const DevicesConnectSheetInner: React.FC = () => {
               type="button"
               aria-label="Cerrar dispositivos"
               onClick={() => setDevicesSheetOpen(false)}
-              className="flex h-7 w-7 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 hover:text-white"
+              className="pm-icon-btn pm-pressable flex h-7 w-7 items-center justify-center !text-white/75 hover:!text-white"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -5263,7 +5263,7 @@ const JamInviteModalInner: React.FC = () => {
             type="button"
             aria-label="Cerrar invitación de Jam"
             onClick={() => setJamInviteModalOpen(false)}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 hover:text-white"
+            className="pm-icon-btn pm-pressable flex h-8 w-8 items-center justify-center !text-white/75 hover:!text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -5532,7 +5532,7 @@ const JamJoinAudioModalInner: React.FC<{ code: string }> = ({ code }) => {
             type="button"
             aria-label="Cancelar"
             onClick={() => closeJamJoinPrompt()}
-            className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white/80 hover:bg-white/20 hover:text-white"
+            className="pm-icon-btn pm-pressable flex h-8 w-8 items-center justify-center !text-white/75 hover:!text-white"
           >
             <X className="h-4 w-4" />
           </button>

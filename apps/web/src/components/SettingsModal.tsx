@@ -2568,10 +2568,10 @@ const SettingsModalInner: React.FC = () => {
                   setActiveCategory('cuenta');
                 }
               }}
-              className={`inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] transition ${
+              className={`pm-icon-btn pm-pressable inline-flex h-7 w-7 shrink-0 items-center justify-center ${
                 isLightTheme
-                  ? 'text-zinc-500 hover:bg-black/[0.06] hover:text-zinc-900'
-                  : 'text-white/50 hover:bg-white/[0.08] hover:text-white'
+                  ? '!text-zinc-500 hover:!text-zinc-900'
+                  : '!text-white/50 hover:!text-white'
               }`}
             >
               {authState.connected ? (
@@ -2608,10 +2608,10 @@ const SettingsModalInner: React.FC = () => {
               type="button"
               aria-label="Cerrar ajustes"
               onClick={() => setSettingsOpen(false)}
-              className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] transition ${
+              className={`pm-icon-btn pm-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center ${
                 isLightTheme
-                  ? 'text-zinc-500 hover:bg-black/[0.06] hover:text-zinc-900'
-                  : 'text-white/50 hover:bg-white/[0.08] hover:text-white'
+                  ? '!text-zinc-500 hover:!text-zinc-900'
+                  : '!text-white/50 hover:!text-white'
               }`}
             >
               <X className="h-4 w-4" />

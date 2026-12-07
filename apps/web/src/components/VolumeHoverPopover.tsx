@@ -123,10 +123,8 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
           onBlur={() => {
             if (!showInlineSlider) scheduleClose();
           }}
-          className={`pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
-            !showInlineSlider && popoverOpen
-              ? 'bg-white/[0.16] text-[var(--pm-text-primary)]'
-              : 'pm-text-secondary hover:bg-white/[0.10] hover:text-[var(--pm-text-primary)]'
+          className={`pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center ${
+            !showInlineSlider && popoverOpen ? '!text-[var(--pm-text-primary)]' : ''
           }`}
         >
           {VolumeGlyph}
