@@ -25,33 +25,20 @@ describe('v0.36.7 Liner-style frameless embedded buttons across pMusic', () => {
     expect(secondaryBlock).toContain('background: transparent !important;');
     expect(secondaryBlock).toContain('backdrop-filter: none !important;');
 
-    const liquidChipIdx = cssSrc.indexOf('.pm-glass-chip,\n:root:not(.pm-surface-frosted)');
+    const chipIdx = cssSrc.indexOf('.pm-glass-chip,\n.pm-dock-frost-btn,\n.pm-btn-secondary {');
     const chipStart =
-      liquidChipIdx > -1
-        ? liquidChipIdx
-        : cssSrc.indexOf(':root:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-glass-chip');
+      chipIdx > -1 ? chipIdx : cssSrc.indexOf('.pm-glass-chip,\r\n.pm-dock-frost-btn');
     expect(chipStart).toBeGreaterThan(-1);
-    const liquidChipBlock = cssSrc.slice(chipStart, chipStart + 500);
-    expect(liquidChipBlock).toContain('background: transparent !important;');
-    expect(liquidChipBlock).toContain('backdrop-filter: none !important;');
+    const chipBlock = cssSrc.slice(chipStart, chipStart + 350);
+    expect(chipBlock).toContain('background: transparent !important;');
+    expect(chipBlock).toContain('backdrop-filter: none !important;');
 
-    const frostedChipIdx = cssSrc.indexOf('html.pm-surface-frosted .pm-glass-chip');
-    expect(frostedChipIdx).toBeGreaterThan(-1);
-    const frostedChipBlock = cssSrc.slice(frostedChipIdx, frostedChipIdx + 400);
-    expect(frostedChipBlock).toContain('background: transparent !important;');
-    expect(frostedChipBlock).toContain('backdrop-filter: none !important;');
-
-    const simpleChipIdx = cssSrc.indexOf('html.pm-surface-simple .pm-glass-chip');
-    expect(simpleChipIdx).toBeGreaterThan(-1);
-    const simpleChipBlock = cssSrc.slice(simpleChipIdx, simpleChipIdx + 450);
-    expect(simpleChipBlock).toContain('background: transparent !important;');
-    expect(simpleChipBlock).toContain('backdrop-filter: none !important;');
-
-    const dockClusterIdx = cssSrc.indexOf(
-      ':root:not(.pm-surface-frosted):not(.pm-surface-simple) .pm-dock-cluster'
+    const dockClusterIdx = Math.max(
+      cssSrc.indexOf('.pm-dock-cluster {\n  background: transparent !important;'),
+      cssSrc.indexOf('.pm-dock-cluster {\r\n  background: transparent !important;')
     );
     expect(dockClusterIdx).toBeGreaterThan(-1);
-    const dockClusterBlock = cssSrc.slice(dockClusterIdx, dockClusterIdx + 350);
+    const dockClusterBlock = cssSrc.slice(dockClusterIdx, dockClusterIdx + 300);
     expect(dockClusterBlock).toContain('background: transparent !important;');
     expect(dockClusterBlock).toContain('border: none !important;');
   });

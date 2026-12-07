@@ -235,7 +235,7 @@ const SpotlightSearchModalInner: React.FC = () => {
             setSpotlightOpen(false);
             setActiveTab('Buscar');
           }}
-          className="pm-input flex items-center gap-3 rounded-[14px] px-4 py-2.5 shadow-[0_24px_64px_rgba(0,0,0,0.45)] focus-within:border-[var(--pm-border-strong)]"
+          className="flex items-center gap-3 rounded-[14px] bg-[#1C1C1C] px-4 py-2.5 shadow-[0_20px_54px_rgba(0,0,0,0.75)] focus-within:bg-[#242424]"
         >
           <Search className="h-4 w-4 shrink-0 pm-text-tertiary" />
           <input
@@ -274,7 +274,7 @@ const SpotlightSearchModalInner: React.FC = () => {
         {/* Floating Dropdown Card */}
         <div
           data-testid="spotlight-search-panel"
-          className="pm-glass-regular mt-2 max-h-[68vh] overflow-y-auto rounded-[16px] p-2 shadow-[0_32px_84px_rgba(0,0,0,0.55)] pm-no-scrollbar"
+          className="mt-2 max-h-[68vh] overflow-y-auto rounded-[16px] bg-[#141414] p-2 pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar"
         >
           {!hasQuery ? (
             <div>

@@ -113,12 +113,16 @@ describe('v0.36.14: 2x2 Mix Collages, Instant Liner Drag Reorder, Liner Menus/Im
       expect(container.querySelector('[data-pl-row-idx="0"]')).not.toBeNull();
     });
 
+    const overlaySrc = readFileSync(
+      resolve(__dirname, '../components/FreeTrackDragOverlay.tsx'),
+      'utf-8'
+    );
+    expect(overlaySrc).toContain('#262626');
     const queueSrc = readFileSync(
       resolve(__dirname, '../components/NowPlayingQueuePanel.tsx'),
       'utf-8'
     );
-    expect(queueSrc).toContain('#262626');
-    expect(queueSrc).toContain('scale(1.015)');
+    expect(queueSrc).toContain('cubic-bezier(0.22, 1, 0.36, 1)');
   });
 
   it('renders Liner-styled TrackContextMenu on desktop without song thumbnail header while keeping all options', () => {

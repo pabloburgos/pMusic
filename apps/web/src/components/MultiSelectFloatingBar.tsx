@@ -85,7 +85,7 @@ const MultiSelectFloatingBarInner: React.FC = () => {
       role="region"
       aria-label="Acciones para elementos seleccionados"
       data-testid="multi-select-action-bar"
-      className={`pm-glass-frosted-neutral pm-hud-dark pm-menu-pop hidden md:block fixed left-1/2 z-[78] -translate-x-1/2 rounded-2xl border border-white/15 px-3 py-2 shadow-[0_20px_54px_rgba(0,0,0,0.8)] ${
+      className={`pm-liner-menu pm-hud-dark pm-menu-pop hidden md:block fixed left-1/2 z-[78] -translate-x-1/2 rounded-2xl px-3 py-2 shadow-[0_20px_54px_rgba(0,0,0,0.85)] ${
         nowPlayingOpen ? 'bottom-6' : 'bottom-[152px] md:bottom-[96px]'
       }`}
     >
@@ -127,7 +127,7 @@ const MultiSelectFloatingBarInner: React.FC = () => {
           </button>
 
           {plMenuOpen && (
-            <div className="pm-glass-frosted-neutral pm-hud-dark pm-menu-pop absolute bottom-full left-0 mb-2 w-60 rounded-[14px] border border-white/15 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.85)]">
+            <div className="pm-liner-menu pm-hud-dark pm-menu-pop absolute bottom-full left-0 mb-2 w-60 p-1.5 shadow-[0_18px_48px_rgba(0,0,0,0.88)]">
               <button
                 type="button"
                 disabled={resolving}

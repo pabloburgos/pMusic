@@ -76,6 +76,12 @@ import {
   setDraggedTrack,
   setDraggedTracks,
 } from '../utils/track-dnd.ts';
+import {
+  endFreeTrackDrag,
+  hitTestTrackDropTarget,
+  startFreeTrackDrag,
+  updateFreeTrackDrag,
+} from '../utils/free-track-drag.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { LinerDailyMixCard } from './LinerDailyMixCard.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
@@ -214,7 +220,7 @@ export const PlaylistSortControl: React.FC<{
             role="listbox"
             aria-label="Ordenar vista de playlist"
             data-testid="playlist-sort-menu"
-            className="pm-glass-frosted-neutral pm-hud-dark absolute right-0 top-[calc(100%+6px)] z-40 min-w-[216px] rounded-[16px] border border-white/15 p-1.5 shadow-2xl"
+            className="pm-liner-menu pm-hud-dark absolute right-0 top-[calc(100%+6px)] z-40 min-w-[216px] p-1.5 shadow-2xl"
           >
             {PLAYLIST_SORT_OPTIONS.map((opt) => {
               const Icon = opt.icon;
@@ -439,10 +445,12 @@ export const TrackListRow: React.FC<{
   playlistId?: string;
   onDropReorder?: (fromIndex: number, toIndex: number) => void;
   isPointerDragging?: boolean;
-  pointerDeltaY?: number;
+  pointerShiftY?: number;
+  hasActivePointerDrag?: boolean;
   onRowPointerDragDown?: (
     e: React.PointerEvent<HTMLElement>,
     index: number,
+    track: Track,
     onDragActivated: () => void
   ) => void;
 }> = React.memo(
@@ -453,7 +461,8 @@ export const TrackListRow: React.FC<{
     playlistId,
     onDropReorder,
     isPointerDragging = false,
-    pointerDeltaY = 0,
+    pointerShiftY = 0,
+    hasActivePointerDrag = false,
     onRowPointerDragDown,
   }) => {
   const {
@@ -548,13 +557,15 @@ export const TrackListRow: React.FC<{
       style={
         isPointerDragging
           ? {
-              transform: `translate3d(0, ${pointerDeltaY.toFixed(1)}px, 0) scale(1.015)`,
-              zIndex: 40,
-              position: 'relative',
-              backgroundColor: '#262626',
-              boxShadow: '0 18px 42px rgba(0, 0, 0, 0.72)',
+              opacity: 0.2,
+              transition: 'opacity 140ms ease',
             }
-          : undefined
+          : hasActivePointerDrag
+            ? {
+                transform: `translate3d(0, ${pointerShiftY}px, 0)`,
+                transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+              }
+            : undefined
       }
       onMouseEnter={() => prefetchTrackStream(track)}
       onPointerDown={(e) => {
@@ -562,7 +573,7 @@ export const TrackListRow: React.FC<{
         if (onRowPointerDragDown && typeof index === 'number') {
           const el = e.target as HTMLElement | null;
           if (el?.closest('button, a, [role="link"]')) return;
-          onRowPointerDragDown(e, index, () => {
+          onRowPointerDragDown(e, index, track, () => {
             suppressPointerClickRef.current = true;
           });
         }
@@ -949,7 +960,7 @@ const CoverCard: React.FC<{
           type="button"
           aria-label={`Abrir ${title}`}
           onClick={onOpen}
-          className={`relative block aspect-square w-full overflow-hidden text-left shadow-[0_10px_24px_rgba(0,0,0,0.42)] ring-1 ring-white/[0.08] ${
+          className={`relative block aspect-square w-full overflow-hidden text-left shadow-[0_10px_24px_rgba(0,0,0,0.42)] ${
             round
               ? 'rounded-full'
               : frameless
@@ -966,7 +977,7 @@ const CoverCard: React.FC<{
               artistId={dragTrack.artists?.[0]?.id}
               alt={title}
               variant="card"
-              imgClassName={`h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04] ${
+              imgClassName={`h-full w-full object-cover ${
                 round ? 'object-[50%_20%]' : ''
               }`}
             />
@@ -977,14 +988,14 @@ const CoverCard: React.FC<{
               loading="lazy"
               decoding="async"
               fetchPriority="low"
-              className={`pm-skeleton-shimmer h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04] ${
+              className={`pm-skeleton-shimmer h-full w-full object-cover ${
                 round ? 'object-[50%_20%]' : ''
               }`}
             />
           )}
         </button>
         {badge && (
-          <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/60 backdrop-blur-md px-2 py-0.5 text-[10px] font-bold tracking-wider text-white">
+          <span className="pointer-events-none absolute top-2 left-2 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-bold tracking-wider text-white">
             {badge}
           </span>
         )}
@@ -992,16 +1003,6 @@ const CoverCard: React.FC<{
           <span className="pointer-events-none absolute top-2 right-2 inline-flex h-6 w-6 items-center justify-center rounded-full bg-white text-[#070709] shadow-lg">
             <Check className="h-3.5 w-3.5 stroke-[3]" />
           </span>
-        )}
-        {onPlay && (
-          <button
-            type="button"
-            aria-label={`Reproducir ${title}`}
-            onClick={onPlay}
-            className="pm-cover-play pm-btn-primary absolute right-2 bottom-2 hidden h-10 w-10 items-center justify-center rounded-full shadow-xl hover:scale-105 sm:flex sm:h-11 sm:w-11"
-          >
-            <Play className="h-5 w-5 translate-x-[1px] fill-current" />
-          </button>
         )}
       </div>
       <div className={`mt-2 space-y-0.5 sm:mt-2.5 ${round ? 'text-center' : ''}`}>
@@ -1339,6 +1340,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       createPlaylist: s.createPlaylist,
       addTrackToPlaylist: s.addTrackToPlaylist,
       addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
+      likeTrackIfNeeded: s.likeTrackIfNeeded,
       addToQueue: s.addToQueue,
       removePlaylistDuplicates: s.removePlaylistDuplicates,
       removePlaylistTrackIndices: s.removePlaylistTrackIndices,
@@ -1393,106 +1395,127 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     ids: new Set(),
   });
   const localPlaylistListRef = useRef<HTMLDivElement | null>(null);
-  const plPointerDragRef = useRef<{
-    currentIdx: number;
-    startY: number;
-    lastSwapAt: number;
+  const [plDragState, setPlDragState] = useState<{
+    fromIdx: number;
+    targetIdx: number;
+    rowHeight: number;
+    insideList: boolean;
   } | null>(null);
-  const [plDragRowIndex, setPlDragRowIndex] = useState<number | null>(null);
-  const [plDragDeltaY, setPlDragDeltaY] = useState(0);
 
   const handlePlaylistRowPointerDown = (
     e: React.PointerEvent<HTMLElement>,
     playlistId: string,
     originalIndex: number,
+    dragLeadTrack: Track,
     onDragActivated: () => void
   ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-    let startY = e.clientY;
+    const startX = e.clientX;
+    const startY = e.clientY;
     let activated = false;
+    let targetIdx = originalIndex;
+    let insideList = true;
+    let rowHeight = 64;
+    let scrollTopAtStart = 0;
+    let scrollContainer: HTMLElement | null = null;
+    let rowMidpoints: Array<{ idx: number; midY: number; height: number }> = [];
+    let draggedTracks: Track[] = [dragLeadTrack];
 
-    const beginDrag = (curY: number) => {
+    const beginDrag = (curX: number, curY: number) => {
       if (activated) return;
       activated = true;
       onDragActivated();
-      startY = curY;
-      plPointerDragRef.current = {
-        currentIdx: originalIndex,
-        startY,
-        lastSwapAt: 0,
-      };
-      setPlDragRowIndex(originalIndex);
-      setPlDragDeltaY(0);
+
+      const stNow = usePMusicStore.getState();
+      if (stNow.selectedTrackIds.includes(dragLeadTrack.id) && stNow.selectedTrackItems.length > 1) {
+        draggedTracks = stNow.selectedTrackItems;
+      }
+
+      const listHost = localPlaylistListRef.current;
+      scrollContainer = listHost?.closest('main') ?? null;
+      scrollTopAtStart = scrollContainer?.scrollTop ?? 0;
+
+      if (listHost) {
+        const rows = Array.from(listHost.querySelectorAll<HTMLElement>('[data-pl-row-idx]'));
+        rowMidpoints = rows
+          .map((node) => {
+            const idxVal = Number(node.dataset.plRowIdx);
+            const r = node.getBoundingClientRect();
+            return { idx: idxVal, midY: r.top + r.height * 0.5, height: r.height };
+          })
+          .filter((item) => Number.isFinite(item.idx))
+          .sort((a, b) => a.idx - b.idx);
+        rowHeight = rowMidpoints.find((r) => r.idx === originalIndex)?.height ?? 64;
+      }
+
+      setPlDragState({ fromIdx: originalIndex, targetIdx: originalIndex, rowHeight, insideList: true });
+      startFreeTrackDrag({
+        tracks: draggedTracks,
+        x: curX,
+        y: curY,
+        sourcePlaylistId: playlistId,
+      });
       document.body.style.cursor = 'grabbing';
     };
 
     let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
       holdTimer = null;
-      beginDrag(startY);
-    }, 180);
+      beginDrag(startX, startY);
+    }, 160);
 
     const onMove = (ev: PointerEvent) => {
       if (!activated) {
-        if (Math.abs(ev.clientY - startY) < 6) return;
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
         if (holdTimer) {
           clearTimeout(holdTimer);
           holdTimer = null;
         }
-        beginDrag(ev.clientY);
+        beginDrag(ev.clientX, ev.clientY);
       }
-      const sess = plPointerDragRef.current;
-      if (!sess) return;
       ev.preventDefault();
+      const hit = updateFreeTrackDrag(ev.clientX, ev.clientY, playlistId);
+
       const listHost = localPlaylistListRef.current;
-      if (listHost) {
-        const nowMs = performance.now();
-        if (nowMs - sess.lastSwapAt >= 42) {
-          const rows = Array.from(
-            listHost.querySelectorAll<HTMLElement>('[data-pl-row-idx]')
-          );
-          let targetIdx: number | null = null;
-          let targetRect: DOMRect | null = null;
-          let curRect: DOMRect | null = null;
+      const listRect = listHost?.getBoundingClientRect();
+      const nextInside =
+        !hit.playlistId &&
+        !hit.liked &&
+        Boolean(
+          listRect &&
+            ev.clientX >= listRect.left - 80 &&
+            ev.clientX <= listRect.right + 80 &&
+            ev.clientY >= listRect.top - 48 &&
+            ev.clientY <= listRect.bottom + 48
+        );
 
-          for (const node of rows) {
-            const idxVal = Number(node.dataset.plRowIdx);
-            if (!Number.isFinite(idxVal)) continue;
-            const r = node.getBoundingClientRect();
-            if (idxVal === sess.currentIdx) {
-              curRect = r;
-              continue;
-            }
-            const midY = r.top + r.height * 0.5;
-            if (idxVal < sess.currentIdx && ev.clientY < midY) {
-              targetIdx = idxVal;
-              targetRect = r;
-              break;
-            }
-            if (idxVal > sess.currentIdx && ev.clientY > midY) {
-              targetIdx = idxVal;
-              targetRect = r;
-            }
-          }
-
-          if (targetIdx !== null && targetIdx !== sess.currentIdx) {
-            const stepEstimate =
-              targetRect && curRect
-                ? targetRect.top - (curRect.top - (ev.clientY - sess.startY))
-                : (targetIdx - sess.currentIdx) * 66;
-            const fromIdx = sess.currentIdx;
-            sess.currentIdx = targetIdx;
-            sess.startY += stepEstimate;
-            sess.lastSwapAt = nowMs;
-            setPlDragRowIndex(targetIdx);
-            void reorderPlaylistTrack(playlistId, fromIdx, targetIdx);
+      let nextTarget = originalIndex;
+      if (nextInside && rowMidpoints.length > 0) {
+        const curScrollTop = scrollContainer?.scrollTop ?? 0;
+        const yAdjusted = ev.clientY + (curScrollTop - scrollTopAtStart);
+        let bestDist = Infinity;
+        for (const r of rowMidpoints) {
+          const d = Math.abs(yAdjusted - r.midY);
+          if (d < bestDist) {
+            bestDist = d;
+            nextTarget = r.idx;
           }
         }
       }
-      setPlDragDeltaY(ev.clientY - sess.startY);
+
+      if (nextInside !== insideList || nextTarget !== targetIdx) {
+        insideList = nextInside;
+        targetIdx = nextTarget;
+        setPlDragState({
+          fromIdx: originalIndex,
+          targetIdx: insideList ? targetIdx : originalIndex,
+          rowHeight,
+          insideList,
+        });
+      }
     };
 
-    const cleanup = () => {
+    const cleanup = (ev?: PointerEvent | Event) => {
       if (holdTimer) {
         clearTimeout(holdTimer);
         holdTimer = null;
@@ -1502,9 +1525,22 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       window.removeEventListener('pointercancel', cleanup);
       if (activated) {
         document.body.style.cursor = '';
-        plPointerDragRef.current = null;
-        setPlDragRowIndex(null);
-        setPlDragDeltaY(0);
+        setPlDragState(null);
+        endFreeTrackDrag();
+        const dropHit =
+          ev instanceof PointerEvent
+            ? hitTestTrackDropTarget(ev.clientX, ev.clientY)
+            : { playlistId: null, playlistName: null, liked: false };
+        if (dropHit.playlistId && dropHit.playlistId !== playlistId) {
+          void addTracksToPlaylistBatch(dropHit.playlistId, draggedTracks);
+        } else if (dropHit.liked) {
+          const likeFn = usePMusicStore.getState().likeTrackIfNeeded;
+          for (const tr of draggedTracks) {
+            void likeFn(tr);
+          }
+        } else if (insideList && targetIdx !== originalIndex) {
+          void reorderPlaylistTrack(playlistId, originalIndex, targetIdx);
+        }
       }
     };
 
@@ -4642,12 +4678,24 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         index={originalIndex}
                         queueContext={localQueue}
                         playlistId={localPl.id}
-                        isPointerDragging={allowManualReorder && plDragRowIndex === originalIndex}
-                        pointerDeltaY={plDragDeltaY}
+                        isPointerDragging={allowManualReorder && plDragState?.fromIdx === originalIndex}
+                        hasActivePointerDrag={Boolean(allowManualReorder && plDragState)}
+                        pointerShiftY={(() => {
+                          if (!allowManualReorder || !plDragState || !plDragState.insideList) return 0;
+                          const { fromIdx, targetIdx, rowHeight } = plDragState;
+                          if (originalIndex === fromIdx) return 0;
+                          if (fromIdx < targetIdx && originalIndex > fromIdx && originalIndex <= targetIdx) {
+                            return -rowHeight;
+                          }
+                          if (fromIdx > targetIdx && originalIndex >= targetIdx && originalIndex < fromIdx) {
+                            return rowHeight;
+                          }
+                          return 0;
+                        })()}
                         onRowPointerDragDown={
                           allowManualReorder
-                            ? (ev, idx, onAct) =>
-                                handlePlaylistRowPointerDown(ev, localPl.id, idx, onAct)
+                            ? (ev, idx, rowTrack, onAct) =>
+                                handlePlaylistRowPointerDown(ev, localPl.id, idx, rowTrack, onAct)
                             : undefined
                         }
                         onDropReorder={
@@ -5846,7 +5894,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                           <img
                             src={optimizeArtworkUrl(entry.thumb, 'card')}
                             alt={pl.name}
-                            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                            className="h-full w-full object-cover"
                             loading="lazy"
                           />
                         ) : (
@@ -5910,7 +5958,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                         artistId={t.artists[0]?.id}
                         alt={t.title}
                         variant="card"
-                        imgClassName="h-full w-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        imgClassName="h-full w-full object-cover"
                       />
                       <button
                         type="button"
@@ -6208,13 +6256,13 @@ export const HomeScreen: React.FC = React.memo(() => {
                     void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img });
                   }
                 }}
-                className="group pm-pressable relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] bg-[#141414] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
+                className="pm-card-lift group pm-pressable relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] bg-[#141414] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
               >
                 {bannerImg && (
                   <img
                     src={optimizeArtworkUrl(bannerImg, 'banner')}
                     alt={a.name}
-                    className="pointer-events-none absolute inset-0 h-full w-full scale-[1.03] object-cover object-[50%_20%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
                     loading="lazy"
                   />
                 )}
@@ -6227,7 +6275,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                   className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
                 />
                 <div className="relative z-10 flex items-center justify-between">
-                  <span className="inline-flex items-center rounded-full bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white backdrop-blur-md">
+                  <span className="inline-flex items-center rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white">
                     Artista
                   </span>
                 </div>
@@ -6247,21 +6295,6 @@ export const HomeScreen: React.FC = React.memo(() => {
                       </div>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Reproducir ${a.name}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (fallbackTopSong) {
-                        void playTrack(fallbackTopSong);
-                      } else {
-                        void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img });
-                      }
-                    }}
-                    className="pm-btn-primary pm-pressable flex h-10 w-10 shrink-0 items-center justify-center rounded-full shadow-2xl"
-                  >
-                    <RoundedPlayIcon className="h-4.5 w-4.5 translate-x-[0.5px]" />
-                  </button>
                 </div>
               </div>
             );
@@ -6706,7 +6739,7 @@ const SearchInputBar: React.FC = React.memo(() => {
         }
         void submitSearch(inputValue);
       }}
-      className="pm-glass-search flex h-11 items-center gap-2.5 rounded-full px-4 ring-1 ring-white/10 transition-all focus-within:ring-2 focus-within:ring-white/30"
+      className="pm-glass-search flex h-11 items-center gap-2.5 rounded-full px-4 transition-colors"
     >
       <Search className="h-4 w-4 shrink-0 pm-text-secondary" />
       <input
@@ -7128,7 +7161,7 @@ export const SearchScreen: React.FC = React.memo(() => {
             <section
               data-surface="content"
               data-testid="search-vibe-spotlight"
-              className="flex items-center gap-3.5 rounded-[16px] border border-white/[0.08] bg-white/[0.04] p-3.5"
+              className="flex items-center gap-3.5 rounded-[16px] bg-[#141414] p-3.5"
             >
               <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[10px] shadow-md sm:h-16 sm:w-16">
                 <TrackArtwork
@@ -7328,7 +7361,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                     });
                   }
                 }}
-                className="group relative flex min-h-[250px] flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.12] bg-[#0B0B0E] p-5 shadow-2xl sm:p-6 lg:min-h-[296px]"
+                className="group relative flex min-h-[250px] flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] bg-[#141414] p-5 shadow-2xl sm:p-6 lg:min-h-[296px]"
               >
                 {/* Full-bleed thematic Artist Banner matching ArtistDetail hero aesthetic */}
                 {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
@@ -7340,7 +7373,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                     )}
                     alt=""
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 h-full w-full scale-[1.03] object-cover object-[50%_20%] transition-transform duration-700 ease-out group-hover:scale-[1.07]"
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
                   />
                 )}
                 <div
@@ -7352,7 +7385,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                   className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
                 />
                 <div className="relative z-10 flex items-center justify-between">
-                  <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white backdrop-blur-md">
+                  <span className="inline-flex items-center rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white">
                     Artista
                   </span>
                 </div>
@@ -7444,7 +7477,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       void playTrack(bestResult.item, [bestResult.item]);
                     }
                   }}
-                  className="pm-hover group relative flex flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] border border-white/[0.11] bg-gradient-to-br from-white/[0.08] via-white/[0.04] to-black/30 p-5 shadow-2xl sm:p-6"
+                  className="pm-hover group relative flex flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] bg-[#141414] p-5 shadow-2xl sm:p-6"
                 >
                   {(bestResult.item.thumbnailHighUrl || bestResult.item.thumbnailUrl) && (
                     <img
@@ -7455,7 +7488,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                     />
                   )}
                   <div className="relative z-10 flex items-center gap-4">
-                    <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-[14px] shadow-2xl ring-1 ring-white/15 sm:h-24 sm:w-24">
+                    <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-[14px] shadow-2xl sm:h-24 sm:w-24">
                       <TrackArtwork
                         trackId={bestResult.item.id}
                         src={
@@ -7471,7 +7504,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <span className="inline-flex items-center rounded-full border border-white/15 bg-white/[0.09] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/85">
+                      <span className="inline-flex items-center rounded-full bg-white/[0.09] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white/85">
                         Canción
                       </span>
                       <h3 className="mt-2 truncate text-[22px] font-black leading-tight tracking-tight pm-text-primary sm:text-[26px]">
@@ -7523,7 +7556,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                 </button>
               )}
             </div>
-            <div className="rounded-[18px] border border-white/[0.07] bg-white/[0.025] p-1.5 sm:p-2">
+            <div className="pm-tracklist-card">
               {searchResults.songs.slice(0, 5).map((track, idx) => (
                 <TrackListRow
                   key={track.id}
@@ -7545,7 +7578,7 @@ export const SearchScreen: React.FC = React.memo(() => {
             <div
               data-testid="best-result-card"
               data-surface="content"
-              className="flex items-center justify-between gap-3.5 rounded-[16px] border border-white/[0.08] bg-white/[0.04] p-3.5 sm:p-4"
+              className="flex items-center justify-between gap-3.5 rounded-[16px] bg-[#141414] p-3.5 sm:p-4"
             >
               {bestResult.kind === 'artist' ? (
                 <div
@@ -7566,7 +7599,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       });
                     }
                   }}
-                  className="group relative flex min-h-[160px] w-full cursor-pointer flex-col items-start justify-end gap-3.5 overflow-hidden rounded-[18px] bg-[#0B0B0E] p-5 sm:flex-row sm:items-end sm:justify-between"
+                  className="group relative flex min-h-[160px] w-full cursor-pointer flex-col items-start justify-end gap-3.5 overflow-hidden rounded-[18px] bg-[#141414] p-5 sm:flex-row sm:items-end sm:justify-between"
                 >
                   {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
                     <img
@@ -7576,7 +7609,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       )}
                       alt=""
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%] transition-transform duration-700 ease-out group-hover:scale-[1.04]"
+                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
                     />
                   )}
                   <div
@@ -7584,7 +7617,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                     className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/15"
                   />
                   <div className="relative z-10 min-w-0 flex-1">
-                    <span className="inline-flex items-center rounded-full border border-white/20 bg-black/45 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white backdrop-blur-md">
+                    <span className="inline-flex items-center rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white">
                       Artista
                     </span>
                     <h3
@@ -7720,6 +7753,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                 title={artist.name}
                 subtitle={artist.subscribersText ?? 'Artista'}
                 round
+                frameless
                 onPrefetch={() =>
                   prefetchArtistDetail(artist.id, {
                     name: artist.name,
@@ -7751,6 +7785,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                 key={album.id}
                 image={album.thumbnailUrl}
                 title={album.title}
+                frameless
                 selectableCollection={{
                   key: `album:${album.id}`,
                   kind: 'album',
@@ -7811,7 +7846,7 @@ export const SearchScreen: React.FC = React.memo(() => {
               initialChunk={15}
               overscan={6}
               getKey={(track) => track.id}
-              className="space-y-0.5 rounded-[18px] border border-white/[0.07] bg-white/[0.02] p-1.5 sm:p-2"
+              className="pm-tracklist-card space-y-0.5"
               renderRow={(track, idx) => (
                 <TrackListRow
                   key={track.id}
@@ -7822,7 +7857,7 @@ export const SearchScreen: React.FC = React.memo(() => {
               )}
             />
           ) : (
-            <div className="space-y-0.5 rounded-[18px] border border-white/[0.07] bg-white/[0.02] p-1.5 sm:p-2">
+            <div className="pm-tracklist-card space-y-0.5">
               {searchResults.songs.slice(5).map((track, idx) => (
                 <TrackListRow
                   key={track.id}
@@ -7846,6 +7881,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                 image={pl.thumbnailUrl}
                 title={pl.title}
                 subtitle={`${pl.author ?? 'pMusic'} · ${pl.trackCount ?? 0} canciones`}
+                frameless
                 selectableCollection={{
                   key: `playlist:${pl.id}`,
                   kind: 'playlist',
@@ -8345,37 +8381,16 @@ export const LibraryScreen: React.FC = React.memo(() => {
         data-testid={testId}
         data-surface="content"
         onClick={onOpen}
-        className="pm-pressable group relative cursor-pointer"
+        className="pm-card-lift pm-pressable group relative cursor-pointer"
       >
         <div
-          className="relative aspect-square w-full overflow-hidden rounded-[16px] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]"
+          className="relative aspect-square w-full overflow-hidden rounded-[16px] shadow-[0_14px_34px_rgba(0,0,0,0.45)]"
           style={{ background: fallbackGradient }}
         >
-          {coverUrl && (
-            <img
-              src={optimizeArtworkUrl(coverUrl, 'card')}
-              alt=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-[16px] brightness-[0.6] saturate-150"
-            />
-          )}
-          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-black/15" />
-          <div className="relative z-10 flex h-full w-full items-center justify-center text-white/95 drop-shadow-[0_6px_22px_rgba(0,0,0,0.5)]">
+          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/28 via-transparent to-white/[0.05]" />
+          <div className="relative z-10 flex h-full w-full items-center justify-center text-[#E5E5EC] drop-shadow-[0_6px_22px_rgba(0,0,0,0.45)]">
             {icon}
           </div>
-          {onPlay && (
-            <button
-              type="button"
-              aria-label={playLabel ?? `Reproducir ${title}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onPlay();
-              }}
-              className="pm-accent-pill pm-compact-btn pm-pressable absolute bottom-2.5 right-2.5 inline-flex h-9 w-9 items-center justify-center rounded-full opacity-95 shadow-lg transition-transform duration-150 group-hover:scale-105"
-            >
-              <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-            </button>
-          )}
         </div>
         <div className="mt-2 px-0.5">
           <h3 className="truncate text-[13.5px] font-bold leading-snug pm-text-primary">
@@ -8403,27 +8418,22 @@ export const LibraryScreen: React.FC = React.memo(() => {
         ? 'En este dispositivo'
         : 'Escuchadas recientemente';
     const smartBadge = isOffline ? 'PLAYLIST OFFLINE' : 'PLAYLIST · TU BIBLIOTECA';
-    const smartCover = isLikes
-      ? likedHeroCover
-      : isOffline
-        ? offlineHeroCover
-        : recentHeroCover;
     const smartGradient = isLikes
-      ? 'linear-gradient(135deg, #4f1d6b 0%, #831843 52%, #1f122b 100%)'
+      ? 'radial-gradient(circle at 28% 22%, rgba(88, 86, 214, 0.72) 0%, transparent 56%), radial-gradient(circle at 80% 78%, rgba(67, 56, 202, 0.78) 0%, transparent 62%), linear-gradient(145deg, #1b1742 0%, #100e26 52%, #1d1a4c 100%)'
       : isOffline
-        ? 'linear-gradient(135deg, #065f46 0%, #0f766e 50%, #062822 100%)'
-        : 'linear-gradient(135deg, #7c2d12 0%, #9a3412 48%, #1c1917 100%)';
+        ? 'radial-gradient(circle at 28% 24%, rgba(34, 138, 132, 0.68) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(22, 102, 98, 0.74) 0%, transparent 62%), linear-gradient(145deg, #0b2b29 0%, #071918 52%, #113e3b 100%)'
+        : 'radial-gradient(circle at 26% 24%, rgba(194, 102, 32, 0.72) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(154, 72, 22, 0.76) 0%, transparent 62%), linear-gradient(145deg, #331908 0%, #1a0d05 52%, #4a230a 100%)';
     const smartTint = isLikes
-      ? '158, 36, 98'
+      ? '88, 86, 214'
       : isOffline
-        ? '16, 135, 108'
-        : '175, 78, 32';
+        ? '34, 138, 132'
+        : '194, 102, 32';
     const smartIcon = isLikes ? (
-      <Heart className="h-14 w-14 fill-current sm:h-16 sm:w-16" />
+      <Heart className="h-[72px] w-[72px] fill-current sm:h-[84px] sm:w-[84px]" />
     ) : isOffline ? (
-      <Download className="h-14 w-14 sm:h-16 sm:w-16" />
+      <Download strokeWidth={2} className="h-[72px] w-[72px] sm:h-[84px] sm:w-[84px]" />
     ) : (
-      <Clock className="h-14 w-14 sm:h-16 sm:w-16" />
+      <Clock strokeWidth={2} className="h-[72px] w-[72px] sm:h-[84px] sm:w-[84px]" />
     );
     const activeSmartTracks: Track[] = isLikes
       ? likedQueueContext
@@ -8474,15 +8484,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
                   className="relative flex h-[104px] w-[104px] shrink-0 items-center justify-center overflow-hidden rounded-[16px] shadow-[0_22px_50px_rgba(0,0,0,0.62)] sm:h-40 sm:w-40"
                   style={{ background: smartGradient }}
                 >
-                  {smartCover && (
-                    <img
-                      src={optimizeArtworkUrl(smartCover, 'card')}
-                      alt=""
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-[16px] brightness-[0.6] saturate-150"
-                    />
-                  )}
-                  <span className="relative z-10 text-white/95 drop-shadow-[0_6px_20px_rgba(0,0,0,0.5)]">
+                  <span className="relative z-10 text-[#E5E5EC] drop-shadow-[0_6px_20px_rgba(0,0,0,0.45)]">
                     {smartIcon}
                   </span>
                 </div>
@@ -8844,43 +8846,31 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     testId: 'library-hero-card-likes',
                     title: 'Canciones que te gustan',
                     subtitle: `${likedTracks.length} ${likedTracks.length === 1 ? 'pista' : 'pistas'}`,
-                    coverUrl: likedHeroCover,
-                    fallbackGradient: 'linear-gradient(135deg, #4f1d6b 0%, #831843 52%, #1f122b 100%)',
-                    icon: <Heart className="h-14 w-14 fill-current sm:h-16 sm:w-16" />,
+                    coverUrl: '',
+                    fallbackGradient:
+                      'radial-gradient(circle at 28% 22%, rgba(88, 86, 214, 0.72) 0%, transparent 56%), radial-gradient(circle at 80% 78%, rgba(67, 56, 202, 0.78) 0%, transparent 62%), linear-gradient(145deg, #1b1742 0%, #100e26 52%, #1d1a4c 100%)',
+                    icon: <Heart className="h-[76px] w-[76px] fill-current sm:h-[88px] sm:w-[88px]" />,
                     onOpen: () => setLibraryCategory('Me gusta'),
-                    onPlay:
-                      likedTracks.length > 0
-                        ? () => void playCollection(likedTracks.map((l) => l.track), { isPlaylist: true })
-                        : undefined,
-                    playLabel: 'Reproducir Me gusta',
                   })}
                   {renderSmartHeroCard({
                     testId: 'library-hero-card-recent',
                     title: 'Escuchadas recientemente',
                     subtitle: `${playHistory.length} ${playHistory.length === 1 ? 'pista' : 'pistas'}`,
-                    coverUrl: recentHeroCover,
-                    fallbackGradient: 'linear-gradient(135deg, #7c2d12 0%, #9a3412 48%, #1c1917 100%)',
-                    icon: <Clock className="h-14 w-14 sm:h-16 sm:w-16" />,
+                    coverUrl: '',
+                    fallbackGradient:
+                      'radial-gradient(circle at 26% 24%, rgba(194, 102, 32, 0.72) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(154, 72, 22, 0.76) 0%, transparent 62%), linear-gradient(145deg, #331908 0%, #1a0d05 52%, #4a230a 100%)',
+                    icon: <Clock strokeWidth={2} className="h-[76px] w-[76px] sm:h-[88px] sm:w-[88px]" />,
                     onOpen: () => setLibraryCategory('Historial'),
-                    onPlay:
-                      playHistory.length > 0
-                        ? () => void playCollection(playHistory.map((h) => h.track), { isPlaylist: true })
-                        : undefined,
-                    playLabel: 'Reproducir historial reciente',
                   })}
                   {renderSmartHeroCard({
                     testId: 'library-hero-card-offline',
                     title: 'En este dispositivo',
                     subtitle: `${offlineEntries.length} ${offlineEntries.length === 1 ? 'descargada' : 'descargadas'}`,
-                    coverUrl: offlineHeroCover,
-                    fallbackGradient: 'linear-gradient(135deg, #065f46 0%, #0f766e 50%, #062822 100%)',
-                    icon: <Download className="h-14 w-14 sm:h-16 sm:w-16" />,
+                    coverUrl: '',
+                    fallbackGradient:
+                      'radial-gradient(circle at 28% 24%, rgba(34, 138, 132, 0.68) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(22, 102, 98, 0.74) 0%, transparent 62%), linear-gradient(145deg, #0b2b29 0%, #071918 52%, #113e3b 100%)',
+                    icon: <Download strokeWidth={2} className="h-[76px] w-[76px] sm:h-[88px] sm:w-[88px]" />,
                     onOpen: () => setLibraryCategory('Descargas'),
-                    onPlay:
-                      playableOfflineTracks.length > 0
-                        ? () => void playCollection(playableOfflineTracks, { isPlaylist: true })
-                        : undefined,
-                    playLabel: 'Reproducir descargas offline',
                   })}
                 </>
               )}
@@ -8901,9 +8891,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
                         e.stopPropagation();
                         openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                       }}
-                      className="pm-pressable group relative cursor-pointer"
+                      className="pm-card-lift pm-pressable group relative cursor-pointer"
                     >
-                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
                         <PlaylistCoverArt
                           coverInfo={coverInfo}
                           title={sp.name}
@@ -8911,19 +8901,6 @@ export const LibraryScreen: React.FC = React.memo(() => {
                           variant="card"
                           iconClassName="h-8 w-8"
                         />
-                        {sp.tracks.length > 0 && (
-                          <button
-                            type="button"
-                            aria-label={`Reproducir ${sp.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void playCollection(sp.tracks, { isPlaylist: true });
-                            }}
-                            className="pm-btn-primary pm-compact-btn pm-pressable absolute bottom-2.5 right-2.5 inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg"
-                          >
-                            <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-                          </button>
-                        )}
                       </div>
                       <div className="mt-2 flex items-start justify-between gap-1 px-0.5">
                         <div className="min-w-0 flex-1">
@@ -9030,6 +9007,8 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     <article
                       key={pl.id}
                       data-surface="content"
+                      data-track-drop-playlist-id={pl.id}
+                      data-track-drop-playlist-name={pl.name}
                       onDragOver={(e) => {
                         e.preventDefault();
                         e.dataTransfer.dropEffect = 'copy';
@@ -9052,11 +9031,11 @@ export const LibraryScreen: React.FC = React.memo(() => {
                         openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                       }}
                       onClick={() => openLocalPlaylistDetail(pl.id)}
-                      className={`pm-pressable group relative cursor-pointer ${
+                      className={`pm-card-lift pm-pressable group relative cursor-pointer ${
                         isDropTarget ? 'rounded-[16px] bg-white/[0.08]' : ''
                       }`}
                     >
-                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
+                      <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
                         <PlaylistCoverArt
                           coverInfo={coverInfo}
                           title={pl.name}
@@ -9064,20 +9043,6 @@ export const LibraryScreen: React.FC = React.memo(() => {
                           variant="card"
                           iconClassName="h-8 w-8"
                         />
-                        {pl.tracks.length > 0 && (
-                          <button
-                            type="button"
-                            aria-label={`Reproducir ${pl.name}`}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              recordPlaylistPlay(pl);
-                              void playCollection(pl.tracks, { isPlaylist: true });
-                            }}
-                            className="pm-btn-primary pm-compact-btn pm-pressable absolute bottom-2.5 right-2.5 inline-flex h-9 w-9 items-center justify-center rounded-full shadow-lg"
-                          >
-                            <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-                          </button>
-                        )}
                       </div>
                       <div className="mt-2 flex items-start justify-between gap-1 px-0.5">
                         <div className="min-w-0 flex-1">
@@ -9257,9 +9222,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
                         thumbnailUrl: al.thumbnailUrl,
                       })
                     }
-                    className="pm-pressable group cursor-pointer"
+                    className="pm-card-lift pm-pressable group cursor-pointer"
                   >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-[16px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.015]">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-[16px] bg-white/[0.04] shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
                       <TrackArtwork
                         src={al.thumbnailUrl}
                         alt={al.title}
@@ -9350,9 +9315,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
                         thumbnailUrl: fa.thumbnailUrl,
                       })
                     }
-                    className="pm-pressable group relative flex cursor-pointer flex-col items-center text-center"
+                    className="pm-card-lift pm-pressable group relative flex cursor-pointer flex-col items-center text-center"
                   >
-                    <div className="relative aspect-square w-full overflow-hidden rounded-full bg-white/[0.05] shadow-[0_12px_28px_rgba(0,0,0,0.45)] transition-transform duration-200 group-hover:scale-[1.03]">
+                    <div className="relative aspect-square w-full overflow-hidden rounded-full bg-white/[0.05] shadow-[0_12px_28px_rgba(0,0,0,0.45)]">
                       {fa.thumbnailUrl ? (
                         <img
                           src={optimizeArtworkUrl(fa.thumbnailUrl, 'avatar')}

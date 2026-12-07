@@ -254,13 +254,12 @@ const PlaylistOptionsMenuInner: React.FC = () => {
                 top,
                 width: menuW,
                 maxHeight: 'calc(100vh - 24px)',
-                background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
               }
         }
         className={
           isMobileTouch
-            ? 'pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[26px] border-t border-white/15 bg-[#0e0e13]/96 px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl pm-no-scrollbar'
-            : 'pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[9999] overflow-y-auto rounded-[18px] border border-white/15 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.72)]'
+            ? 'pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[22px] bg-[#181818] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.88)] pm-no-scrollbar'
+            : 'pm-liner-menu pm-hud-dark pm-menu-pop fixed z-[9999] overflow-y-auto p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.84)]'
         }
       >
         {isMobileTouch && (
@@ -581,9 +580,8 @@ const PlaylistOptionsMenuInner: React.FC = () => {
               left: copyFlyoutRect.left,
               top: copyFlyoutRect.top,
               width: 230,
-              background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
             }}
-            className="pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[10000] max-h-64 space-y-0.5 overflow-y-auto rounded-[16px] border border-white/15 p-1.5 shadow-[0_20px_54px_rgba(0,0,0,0.78)]"
+            className="pm-liner-menu pm-hud-dark pm-menu-pop fixed z-[10000] max-h-64 space-y-0.5 overflow-y-auto p-1.5 shadow-[0_20px_54px_rgba(0,0,0,0.84)]"
           >
             {copyListContent}
           </div>,

@@ -3634,7 +3634,7 @@ const NowPlayingSheetInner: React.FC = () => {
             aria-label="Estilo de visualización de letras"
             data-testid="lyrics-style-switcher"
             onClick={(e) => e.stopPropagation()}
-            className="pm-glass-frosted-neutral pm-hud-dark pm-modal-pop max-h-[78dvh] w-full max-w-[400px] overflow-y-auto rounded-[24px] p-4 shadow-2xl pm-no-scrollbar sm:max-w-[600px] sm:rounded-[28px] sm:p-5"
+            className="pm-hud-dark pm-modal-pop max-h-[78dvh] w-full max-w-[400px] overflow-y-auto rounded-[20px] bg-[#141414] p-4 shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar sm:max-w-[600px] sm:p-5"
           >
             <div className="mb-3.5 flex items-center justify-between gap-3">
               <div>
@@ -3916,7 +3916,7 @@ const AudioStudioSheetInner: React.FC = () => {
         className={
           isMobileViewport
             ? 'pm-canvas pm-page-enter fixed inset-0 z-[95] flex flex-col overflow-y-auto px-4 pb-[max(2.25rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
-            : `pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[28px] px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[24px] sm:p-4 ${
+            : `pm-liner-menu pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[24px] px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[18px] sm:p-4 ${
                 nowPlayingOpen
                   ? 'sm:right-6 sm:bottom-[74px]'
                   : playerBarStyle === 'floating-island'
@@ -4699,7 +4699,7 @@ const DevicesConnectSheetInner: React.FC = () => {
         className={
           isMobileViewport
             ? 'pm-canvas pm-page-enter fixed inset-0 z-[95] flex flex-col overflow-y-auto px-4 pb-[max(2.25rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
-            : `pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[28px] px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[24px] sm:p-4 ${
+            : `pm-liner-menu pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[24px] px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[18px] sm:p-4 ${
                 nowPlayingOpen
                   ? 'sm:right-6 sm:bottom-[74px]'
                   : playerBarStyle === 'floating-island'
@@ -5252,7 +5252,7 @@ const JamInviteModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Invitar a esta Jam"
         data-testid="jam-invite-modal"
-        className="pm-glass-frosted-neutral pm-hud-dark pm-modal-pop relative z-10 w-full max-w-sm space-y-4 rounded-[26px] border border-white/15 p-6 text-center shadow-2xl"
+        className="pm-hud-dark pm-modal-pop relative z-10 w-full max-w-sm space-y-4 rounded-[20px] bg-[#141414] p-6 text-center shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
       >
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-extrabold tracking-wide text-white">
@@ -5521,7 +5521,7 @@ const JamJoinAudioModalInner: React.FC<{ code: string }> = ({ code }) => {
         aria-modal="true"
         aria-label="Unirse a la Jam"
         data-testid="jam-join-audio-modal"
-        className="pm-glass-frosted-neutral pm-hud-dark pm-modal-pop relative z-10 w-full max-w-md space-y-5 rounded-[26px] border border-white/15 p-6 shadow-2xl"
+        className="pm-hud-dark pm-modal-pop relative z-10 w-full max-w-md space-y-5 rounded-[20px] bg-[#141414] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
       >
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">

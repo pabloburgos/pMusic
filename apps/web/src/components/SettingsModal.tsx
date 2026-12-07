@@ -103,7 +103,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Interfaz',
     label: 'Apariencia',
     shortLabel: 'Apariencia',
-    subtitle: 'Material de cristal, tema visual, barra de reproducción inferior y color de acento.',
+    subtitle: 'Tema visual, barra de reproducción inferior y color de acento.',
     icon: <Palette className="h-4 w-4" />,
   },
   {
@@ -157,7 +157,7 @@ const SettingCard: React.FC<{
   <section
     data-surface="content"
     data-testid={testId}
-    className={`rounded-[16px] border pm-border bg-[color-mix(in_srgb,var(--pm-text-primary)_3.5%,transparent)] px-5 divide-y divide-[color-mix(in_srgb,var(--pm-text-primary)_7%,transparent)] ${className}`}
+    className={`rounded-[16px] bg-[color-mix(in_srgb,var(--pm-text-primary)_4%,var(--pm-bg-surface))] px-5 divide-y divide-[color-mix(in_srgb,var(--pm-text-primary)_6%,transparent)] ${className}`}
   >
     {children}
   </section>
@@ -312,8 +312,6 @@ const SettingsModalInner: React.FC = () => {
     themeId,
     playerBarStyle,
     accentPreset,
-    surfaceStyle,
-    liquidGlassMode,
     ambientMotionEnabled,
     alwaysShuffle,
     marqueeTextEnabled,
@@ -367,8 +365,6 @@ const SettingsModalInner: React.FC = () => {
     setTheme,
     setPlayerBarStyle,
     setAccentPreset,
-    setSurfaceStyle,
-    setLiquidGlassMode,
     setAmbientMotionEnabled,
     setAlwaysShuffle,
     setMarqueeTextEnabled,
@@ -1617,34 +1613,6 @@ const SettingsModalInner: React.FC = () => {
         return (
           <div className="space-y-4">
             <SettingCard>
-              <SettingRow
-                title="Material de cristal"
-                description="Elige el nivel de transparencia y reflejos en paneles y tarjetas."
-                right={
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      role="switch"
-                      data-testid="liquid-glass-toggle"
-                      aria-checked={liquidGlassMode}
-                      aria-label="Modo Liquid Glass integral"
-                      onClick={() => setLiquidGlassMode(!liquidGlassMode)}
-                      className="sr-only"
-                    />
-                    <SegmentedControl
-                      ariaLabel="Material de cristal"
-                      testIdPrefix="surface-style"
-                      value={surfaceStyle}
-                      onChange={(st) => setSurfaceStyle(st)}
-                      options={[
-                        { id: 'liquid-glass', label: 'Liquid Glass' },
-                        { id: 'frosted-glass', label: 'Frosted' },
-                        { id: 'simple', label: 'Sencillo' },
-                      ]}
-                    />
-                  </div>
-                }
-              />
               <SwitchRow
                 title="Fondo fluido vivo en Reproductor"
                 description="Mueve suavemente los brillos de la portada al ritmo de los graves."
@@ -2374,22 +2342,22 @@ const SettingsModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Ajustes de pMusic"
         data-testid="settings-view"
-        className={`pm-modal-pop relative z-10 flex h-[84dvh] max-h-[730px] w-full max-w-[960px] overflow-hidden rounded-[22px] border pm-border shadow-[0_32px_90px_rgba(0,0,0,0.86)] ${
-          isLightTheme ? 'bg-[#ECEEF2]' : 'bg-[#060608]'
+        className={`pm-modal-pop relative z-10 flex h-[84dvh] max-h-[730px] w-full max-w-[960px] overflow-hidden rounded-[20px] shadow-[0_32px_90px_rgba(0,0,0,0.88)] ${
+          isLightTheme ? 'bg-[#ECEEF2]' : 'bg-[#141414]'
         }`}
       >
         {/* Left Liner-style grouped navigation sidebar */}
         <aside
           className={`flex w-[236px] shrink-0 flex-col p-3 ${
-            isLightTheme ? 'bg-[#ECEEF2]' : 'bg-[#060608]'
+            isLightTheme ? 'bg-[#E2E5EB]' : 'bg-[#0F0F0F]'
           }`}
         >
           {/* Top Search Input */}
           <div
-            className={`mb-2 flex items-center gap-2 rounded-[11px] border px-3 py-2 ${
+            className={`mb-2 flex items-center gap-2 rounded-[11px] px-3 py-2 ${
               isLightTheme
-                ? 'border-black/10 bg-black/[0.04]'
-                : 'border-white/[0.06] bg-white/[0.05]'
+                ? 'bg-black/[0.06]'
+                : 'bg-[#1C1C1C]'
             }`}
           >
             <Search

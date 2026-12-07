@@ -35,6 +35,12 @@ import {
   readTracksFromDropEvent,
   setDraggedTrack,
 } from '../utils/track-dnd.ts';
+import {
+  endFreeTrackDrag,
+  hitTestTrackDropTarget,
+  startFreeTrackDrag,
+  updateFreeTrackDrag,
+} from '../utils/free-track-drag.ts';
 
 const QUEUE_INITIAL_RENDER_LIMIT = 60;
 const QUEUE_RENDER_CHUNK = 60;
@@ -96,7 +102,8 @@ interface QueueTrackRowProps {
   bpm: number;
   isDragOver: boolean;
   isPointerDragging?: boolean;
-  pointerDeltaY?: number;
+  pointerShiftY?: number;
+  hasActivePointerDrag?: boolean;
   isMoved: boolean;
   isDisplaced: boolean;
   onPlayAt: (realIdx: number) => void;
@@ -112,6 +119,7 @@ interface QueueTrackRowProps {
     e: React.PointerEvent<HTMLElement>,
     realIdx: number,
     rowKey: string,
+    track: Track,
     onDragActivated?: () => void
   ) => void;
 }
@@ -128,7 +136,8 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
     bpm: _bpm,
     isDragOver,
     isPointerDragging,
-    pointerDeltaY = 0,
+    pointerShiftY = 0,
+    hasActivePointerDrag = false,
     isMoved,
     isDisplaced,
     onPlayAt,
@@ -153,18 +162,20 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
           ...ROW_PERF_STYLE,
           ...(isPointerDragging
             ? {
-                transform: `translate3d(0, ${pointerDeltaY.toFixed(1)}px, 0) scale(1.015)`,
-                zIndex: 40,
-                borderRadius: '10px',
-                backgroundColor: '#262626',
-                boxShadow: '0 18px 42px rgba(0, 0, 0, 0.72)',
+                opacity: 0.2,
+                transition: 'opacity 140ms ease',
               }
-            : {}),
+            : hasActivePointerDrag
+              ? {
+                  transform: `translate3d(0, ${pointerShiftY}px, 0)`,
+                  transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                }
+              : {}),
         }}
         onPointerDown={(e) => {
           const el = e.target as HTMLElement | null;
           if (el?.closest('.pm-queue-row-actions')) return;
-          onPointerDragHandleDown?.(e, realIdx, rowKey, () => {
+          onPointerDragHandleDown?.(e, realIdx, rowKey, track, () => {
             suppressRowClickRef.current = true;
           });
         }}
@@ -443,6 +454,8 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const toggleLike = usePMusicStore((s) => s.toggleLike);
   const openTrackMenu = usePMusicStore((s) => s.openTrackMenu);
   const moveQueueItem = usePMusicStore((s) => s.moveQueueItem);
+  const addTracksToPlaylistBatch = usePMusicStore((s) => s.addTracksToPlaylistBatch);
+  const likeTrackIfNeeded = usePMusicStore((s) => s.likeTrackIfNeeded);
   const removeQueueItem = usePMusicStore((s) => s.removeQueueItem);
   const insertTracksIntoQueueAt = usePMusicStore((s) => s.insertTracksIntoQueueAt);
   const clearTrackSelection = usePMusicStore((s) => s.clearTrackSelection);
@@ -454,7 +467,12 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
   const [dragOverQueueIdx, setDragOverQueueIdx] = useState<number | null>(null);
   const [pointerDragKey, setPointerDragKey] = useState<string | null>(null);
-  const [pointerDragDeltaY, setPointerDragDeltaY] = useState(0);
+  const [pointerDragShift, setPointerDragShift] = useState<{
+    fromIdx: number;
+    targetIdx: number;
+    rowHeight: number;
+    insideList: boolean;
+  } | null>(null);
   const [queueSearchQuery, setQueueSearchQuery] = useState('');
   const [queueSearchResults, setQueueSearchResults] = useState<Track[]>([]);
   const [isQueueSearching, setIsQueueSearching] = useState(false);
@@ -697,102 +715,113 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
     e: React.PointerEvent<HTMLElement>,
     realIdx: number,
     rowKey: string,
+    draggedTrack: Track,
     onDragActivated?: () => void
   ) => {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
 
-    let startY = e.clientY;
+    const startX = e.clientX;
+    const startY = e.clientY;
     let activated = false;
-    let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-      holdTimer = null;
-      beginDrag(startY);
-    }, 180);
+    let targetIdx = realIdx;
+    let insideList = true;
+    let rowHeight = 60;
+    let scrollTopAtStart = 0;
+    let rowMidpoints: Array<{ idx: number; midY: number; height: number }> = [];
 
-    const beginDrag = (curY: number) => {
+    const beginDrag = (curX: number, curY: number) => {
       if (activated) return;
       activated = true;
       onDragActivated?.();
-      startY = curY;
+      const container = listContainerRef.current;
+      scrollTopAtStart = container?.scrollTop ?? 0;
+      if (container) {
+        const rows = Array.from(container.querySelectorAll<HTMLElement>('[data-queue-real-idx]'));
+        rowMidpoints = rows
+          .map((node) => {
+            const idxVal = Number(node.dataset.queueRealIdx);
+            const r = node.getBoundingClientRect();
+            return { idx: idxVal, midY: r.top + r.height * 0.5, height: r.height };
+          })
+          .filter((item) => Number.isFinite(item.idx) && item.idx > queueIndex)
+          .sort((a, b) => a.idx - b.idx);
+        rowHeight = rowMidpoints.find((r) => r.idx === realIdx)?.height ?? 60;
+      }
       pointerDragSessionRef.current = {
         currentIdx: realIdx,
         rowKey,
-        startY,
+        startY: curY,
         lastSwapAt: 0,
       };
       setPointerDragKey(rowKey);
-      setPointerDragDeltaY(0);
+      setPointerDragShift({ fromIdx: realIdx, targetIdx: realIdx, rowHeight, insideList: true });
+      startFreeTrackDrag({ tracks: [draggedTrack], x: curX, y: curY });
       document.body.style.cursor = 'grabbing';
     };
 
+    let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+      holdTimer = null;
+      beginDrag(startX, startY);
+    }, 160);
+
     const handleMove = (ev: PointerEvent) => {
       if (!activated) {
-        if (Math.abs(ev.clientY - startY) < 6) return;
+        if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
         if (holdTimer) {
           clearTimeout(holdTimer);
           holdTimer = null;
         }
-        beginDrag(ev.clientY);
+        beginDrag(ev.clientX, ev.clientY);
       }
-      const sess = pointerDragSessionRef.current;
-      if (!sess) return;
       ev.preventDefault();
+      const hit = updateFreeTrackDrag(ev.clientX, ev.clientY);
       const container = listContainerRef.current;
-      if (container) {
-        const cRect = container.getBoundingClientRect();
+      const cRect = container?.getBoundingClientRect();
+      if (container && cRect && !hit.playlistId && !hit.liked) {
         if (ev.clientY < cRect.top + 38) {
-          container.scrollTop = Math.max(0, container.scrollTop - 12);
+          container.scrollTop = Math.max(0, container.scrollTop - 10);
         } else if (ev.clientY > cRect.bottom - 38) {
-          container.scrollTop += 12;
+          container.scrollTop += 10;
         }
+      }
 
-        const nowMs = performance.now();
-        if (nowMs - sess.lastSwapAt >= 48) {
-          const rows = Array.from(
-            container.querySelectorAll<HTMLElement>('[data-queue-real-idx]')
-          );
-          let targetIdx: number | null = null;
-          let targetRowRect: DOMRect | null = null;
-          let draggedRowRect: DOMRect | null = null;
+      const nextInside =
+        !hit.playlistId &&
+        !hit.liked &&
+        Boolean(
+          cRect &&
+            ev.clientX >= cRect.left - 80 &&
+            ev.clientX <= cRect.right + 80 &&
+            ev.clientY >= cRect.top - 48 &&
+            ev.clientY <= cRect.bottom + 48
+        );
 
-          for (const node of rows) {
-            const idxVal = Number(node.dataset.queueRealIdx);
-            if (!Number.isFinite(idxVal)) continue;
-            const r = node.getBoundingClientRect();
-            if (idxVal === sess.currentIdx) {
-              draggedRowRect = r;
-              continue;
-            }
-            if (idxVal > queueIndex) {
-              const midY = r.top + r.height * 0.5;
-              if (idxVal < sess.currentIdx && ev.clientY < midY) {
-                targetIdx = idxVal;
-                targetRowRect = r;
-                break;
-              }
-              if (idxVal > sess.currentIdx && ev.clientY > midY) {
-                targetIdx = idxVal;
-                targetRowRect = r;
-              }
-            }
-          }
-
-          if (targetIdx !== null && targetIdx !== sess.currentIdx && targetIdx > queueIndex) {
-            const stepEstimate =
-              targetRowRect && draggedRowRect
-                ? targetRowRect.top - (draggedRowRect.top - (ev.clientY - sess.startY))
-                : (targetIdx - sess.currentIdx) * 62;
-            const prevIdx = sess.currentIdx;
-            sess.currentIdx = targetIdx;
-            sess.startY += stepEstimate;
-            sess.lastSwapAt = nowMs;
-            handleQueueMove(prevIdx, targetIdx, sess.rowKey);
+      let nextTarget = realIdx;
+      if (nextInside && rowMidpoints.length > 0 && container) {
+        const yAdjusted = ev.clientY + (container.scrollTop - scrollTopAtStart);
+        let bestDist = Infinity;
+        for (const r of rowMidpoints) {
+          const d = Math.abs(yAdjusted - r.midY);
+          if (d < bestDist) {
+            bestDist = d;
+            nextTarget = r.idx;
           }
         }
       }
-      setPointerDragDeltaY(ev.clientY - sess.startY);
+
+      if (nextInside !== insideList || nextTarget !== targetIdx) {
+        insideList = nextInside;
+        targetIdx = nextTarget;
+        setPointerDragShift({
+          fromIdx: realIdx,
+          targetIdx: insideList ? targetIdx : realIdx,
+          rowHeight,
+          insideList,
+        });
+      }
     };
 
-    const cleanup = () => {
+    const cleanup = (ev?: PointerEvent | Event) => {
       if (holdTimer) {
         clearTimeout(holdTimer);
         holdTimer = null;
@@ -804,8 +833,29 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
         document.body.style.cursor = '';
         pointerDragSessionRef.current = null;
         setPointerDragKey(null);
-        setPointerDragDeltaY(0);
+        setPointerDragShift(null);
         setDragOverQueueIdx(null);
+        endFreeTrackDrag();
+        const dropHit =
+          ev instanceof PointerEvent
+            ? hitTestTrackDropTarget(ev.clientX, ev.clientY)
+            : { playlistId: null, playlistName: null, liked: false };
+        if (dropHit.playlistId) {
+          void addTracksToPlaylistBatch(dropHit.playlistId, [draggedTrack]);
+        } else if (dropHit.liked) {
+          void likeTrackIfNeeded(draggedTrack);
+        } else if (insideList && targetIdx !== realIdx && targetIdx > queueIndex) {
+          if (isGuestInJam) {
+            const fromRel = realIdx - (queueIndex + 1);
+            const toRel = targetIdx - (queueIndex + 1);
+            const target = visibleUpNextTracks[fromRel];
+            if (target) {
+              void modifyJamQueueAsGuest('move', target.id, Math.max(0, toRel));
+            }
+          } else {
+            moveQueueItem(realIdx, targetIdx);
+          }
+        }
       }
     };
 
@@ -1367,7 +1417,14 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
                       bpm={trackAnalyses[track.id]?.bpm ?? 120}
                       isDragOver={dragOverQueueIdx === realIdx}
                       isPointerDragging={pointerDragKey === rowKey}
-                      pointerDeltaY={pointerDragKey === rowKey ? pointerDragDeltaY : 0}
+                      hasActivePointerDrag={Boolean(pointerDragShift)}
+                      pointerShiftY={(() => {
+                        if (!pointerDragShift || pointerDragKey === rowKey || !pointerDragShift.insideList) return 0;
+                        const { fromIdx, targetIdx, rowHeight } = pointerDragShift;
+                        if (fromIdx < targetIdx && realIdx > fromIdx && realIdx <= targetIdx) return -rowHeight;
+                        if (fromIdx > targetIdx && realIdx >= targetIdx && realIdx < fromIdx) return rowHeight;
+                        return 0;
+                      })()}
                       isMoved={recentlyMovedKey === rowKey}
                       isDisplaced={recentlyDisplacedKey === rowKey}
                       onPlayAt={handlePlayAt}

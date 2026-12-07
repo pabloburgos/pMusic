@@ -205,7 +205,7 @@ export const TrackInfoModal: React.FC = () => {
         aria-modal="true"
         aria-label={`Créditos de ${track.title}`}
         data-testid="track-info-modal"
-        className="pm-glass-regular pm-modal-pop relative z-10 flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-[24px] border border-white/15 shadow-2xl"
+        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[88dvh] w-full max-w-lg flex-col overflow-hidden rounded-[20px] bg-[#141414] pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
       >
         {/* Atmospheric blurred cover header */}
         <div className="relative overflow-hidden border-b pm-border px-5 pb-5 pt-4 sm:px-6">

@@ -91,6 +91,14 @@ import { ReleaseNotificationsModal } from './components/ReleaseNotificationsModa
 import { VolumeHoverPopover } from './components/VolumeHoverPopover.tsx';
 import { useRotatingSearchPlaceholder } from './utils/search-placeholders.ts';
 import { syncNativeSystemBars } from './utils/system-bars.ts';
+import { FreeTrackDragOverlay } from './components/FreeTrackDragOverlay.tsx';
+import {
+  endFreeTrackDrag,
+  hitTestTrackDropTarget,
+  startFreeTrackDrag,
+  subscribeFreeTrackDrag,
+  updateFreeTrackDrag,
+} from './utils/free-track-drag.ts';
 
 const PlaylistAppearanceModal = lazy(() =>
   import('./components/PlaylistAppearanceModal.tsx').then((m) => ({
@@ -589,13 +597,30 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
   const topSearchPlaceholder = useRotatingSearchPlaceholder({ paused: spotlightOpen });
   const [sidebarDropTargetId, setSidebarDropTargetId] = useState<string | null>(null);
   const [sidebarReorderTargetId, setSidebarReorderTargetId] = useState<string | null>(null);
+  const [freeDragHoverTarget, setFreeDragHoverTarget] = useState<{
+    playlistId: string | null;
+    liked: boolean;
+  }>({ playlistId: null, liked: false });
+  useEffect(() => {
+    return subscribeFreeTrackDrag((snap) => {
+      setFreeDragHoverTarget({
+        playlistId: snap?.dropPlaylistId ?? null,
+        liked: Boolean(snap?.dropLiked),
+      });
+    });
+  }, []);
   const [dockHoverVisible, setDockHoverVisible] = useState<boolean>(false);
   const [heartBurst, setHeartBurst] = useState(false);
   const [dockHeartBurstKey, setDockHeartBurstKey] = useState(0);
   const [dockHeartPhase, setDockHeartPhase] = useState<'idle' | 'fading-in'>('idle');
   const [sidebarDragOverIdx, setSidebarDragOverIdx] = useState<number | null>(null);
-  const [sidebarPointerDragKey, setSidebarPointerDragKey] = useState<string | null>(null);
-  const [sidebarPointerDeltaY, setSidebarPointerDeltaY] = useState(0);
+  const [sidebarPointerDragShift, setSidebarPointerDragShift] = useState<{
+    key: string;
+    fromIdx: number;
+    targetIdx: number;
+    rowHeight: number;
+    insideList: boolean;
+  } | null>(null);
   const sidebarQueueRef = useRef<HTMLDivElement | null>(null);
   const [sidebarQueueDropPos, setSidebarQueueDropPos] = useState<{
     idx: number;
@@ -2296,19 +2321,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       >
         {/* Desktop Liner-Style Compressed Rail & Epic Expanded pMusic Sidebar */}
         {!isMobileViewport && (() => {
-          const likesTileCover =
-            likedTracks[0]?.track?.thumbnailUrl || currentTrack?.thumbnailUrl || '';
-          const firstOffId = offlineEntries[0]?.trackId;
-          const offTrack = firstOffId
-            ? likedTracks.find((l) => l.track.id === firstOffId)?.track ??
-              playlists.flatMap((p) => p.tracks).find((t) => t.id === firstOffId) ??
-              queue.find((t) => t.id === firstOffId)
-            : undefined;
-          const downloadsTileCover =
-            offTrack?.thumbnailUrl ||
-            playlists[0]?.tracks[0]?.thumbnailUrl ||
-            currentTrack?.thumbnailUrl ||
-            '';
           const sidebarProfileLabel = (
             userProfile?.displayName ||
             userProfile?.username ||
@@ -2454,7 +2466,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   <div aria-hidden="true" className="mx-auto mb-0.5 h-px w-6 bg-white/[0.12]" />
                   {playlists.map((pl) => {
                     const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
-                    const isDropActive = sidebarDropTargetId === pl.id;
+                    const isDropActive =
+                      sidebarDropTargetId === pl.id || freeDragHoverTarget.playlistId === pl.id;
                     const isReorderTarget = sidebarReorderTargetId === pl.id;
                     return (
                       <div
@@ -2463,6 +2476,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         tabIndex={0}
                         draggable
                         data-testid={`sidebar-collapsed-playlist-${pl.id}`}
+                        data-track-drop-playlist-id={pl.id}
+                        data-track-drop-playlist-name={pl.name}
                         title={pl.name}
                         aria-label={`Playlist ${pl.name}`}
                         onKeyDown={(e) => {
@@ -2580,6 +2595,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   <button
                     type="button"
                     data-testid="sidebar-collapsed-likes-btn"
+                    data-track-drop-liked="true"
                     title="Canciones que te gustan"
                     aria-label="Canciones que te gustan"
                     onDragOver={(e) => {
@@ -2602,27 +2618,17 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Me gusta');
                     }}
-                    className={`pm-sidebar-squircle-tile mx-auto h-10 w-10 text-white ring-1 ring-inset ${
-                      sidebarDropTargetId === 'liked' ? 'ring-white/60 scale-105' : 'ring-white/[0.14]'
+                    style={{
+                      background:
+                        'radial-gradient(circle at 28% 22%, rgba(88, 86, 214, 0.72) 0%, transparent 56%), radial-gradient(circle at 80% 78%, rgba(67, 56, 202, 0.78) 0%, transparent 62%), linear-gradient(145deg, #1b1742 0%, #100e26 52%, #1d1a4c 100%)',
+                    }}
+                    className={`pm-sidebar-squircle-tile mx-auto h-10 w-10 text-[#E5E5EC] ${
+                      sidebarDropTargetId === 'liked' || freeDragHoverTarget.liked
+                        ? 'scale-105 brightness-125'
+                        : ''
                     }`}
                   >
-                    {likesTileCover ? (
-                      <img
-                        src={likesTileCover}
-                        alt=""
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
-                      />
-                    ) : null}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0"
-                      style={{
-                        background:
-                          'linear-gradient(135deg, rgba(67,56,202,0.74) 0%, rgba(190,24,93,0.56) 100%)',
-                      }}
-                    />
-                    <Heart className="relative z-10 h-[17px] w-[17px] fill-current drop-shadow" />
+                    <Heart className="relative z-10 h-[19px] w-[19px] fill-current drop-shadow" />
                   </button>
 
                   <button
@@ -2634,25 +2640,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Descargas');
                     }}
-                    className="pm-sidebar-squircle-tile mx-auto h-10 w-10 text-white ring-1 ring-inset ring-white/[0.14]"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 28% 24%, rgba(34, 138, 132, 0.68) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(22, 102, 98, 0.74) 0%, transparent 62%), linear-gradient(145deg, #0b2b29 0%, #071918 52%, #113e3b 100%)',
+                    }}
+                    className="pm-sidebar-squircle-tile mx-auto h-10 w-10 text-[#E5E5EC]"
                   >
-                    {downloadsTileCover ? (
-                      <img
-                        src={downloadsTileCover}
-                        alt=""
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
-                      />
-                    ) : null}
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute inset-0"
-                      style={{
-                        background:
-                          'linear-gradient(135deg, rgba(13,148,136,0.76) 0%, rgba(16,185,129,0.52) 100%)',
-                      }}
-                    />
-                    <Download className="relative z-10 h-[17px] w-[17px] drop-shadow" />
+                    <Download strokeWidth={2.2} className="relative z-10 h-[19px] w-[19px] drop-shadow" />
                   </button>
                 </div>
               )}
@@ -2689,7 +2683,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
 
                   {playlists.map((pl) => {
                     const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
-                    const isDropActive = sidebarDropTargetId === pl.id;
+                    const isDropActive =
+                      sidebarDropTargetId === pl.id || freeDragHoverTarget.playlistId === pl.id;
                     const isReorderTarget = sidebarReorderTargetId === pl.id;
                     return (
                       <div
@@ -2698,6 +2693,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                         tabIndex={0}
                         draggable
                         data-testid={`sidebar-playlist-${pl.id}`}
+                        data-track-drop-playlist-id={pl.id}
+                        data-track-drop-playlist-name={pl.name}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter' || e.key === ' ') {
                             e.preventDefault();
@@ -2836,6 +2833,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   <button
                     type="button"
                     data-testid="sidebar-expanded-likes-btn"
+                    data-track-drop-liked="true"
                     onDragOver={(e) => {
                       e.preventDefault();
                       e.dataTransfer.dropEffect = 'copy';
@@ -2857,36 +2855,26 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setLibraryCategory('Me gusta');
                     }}
                     className={`flex w-full items-center gap-3 rounded-[12px] px-2 py-1.5 text-left transition-colors ${
-                      sidebarDropTargetId === 'liked'
-                        ? 'bg-white/[0.11] ring-1 ring-inset ring-white/35'
+                      sidebarDropTargetId === 'liked' || freeDragHoverTarget.liked
+                        ? 'bg-white/[0.12]'
                         : 'pm-hover'
                     }`}
                   >
-                    <div className="pm-sidebar-squircle-tile h-9 w-9 text-white ring-1 ring-inset ring-white/[0.14]">
-                      {likesTileCover ? (
-                        <img
-                          src={likesTileCover}
-                          alt=""
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
-                        />
-                      ) : null}
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0"
-                        style={{
-                          background:
-                            'linear-gradient(135deg, rgba(67,56,202,0.74) 0%, rgba(190,24,93,0.56) 100%)',
-                        }}
-                      />
-                      <Heart className="relative z-10 h-4 w-4 fill-current drop-shadow" />
+                    <div
+                      className="pm-sidebar-squircle-tile h-9 w-9 text-[#E5E5EC]"
+                      style={{
+                        background:
+                          'radial-gradient(circle at 28% 22%, rgba(88, 86, 214, 0.72) 0%, transparent 56%), radial-gradient(circle at 80% 78%, rgba(67, 56, 202, 0.78) 0%, transparent 62%), linear-gradient(145deg, #1b1742 0%, #100e26 52%, #1d1a4c 100%)',
+                      }}
+                    >
+                      <Heart className="relative z-10 h-[18px] w-[18px] fill-current drop-shadow" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13px] font-semibold pm-text-primary">
                         Canciones que te gustan
                       </div>
                       <div className="text-[11px] pm-text-tertiary">
-                        {sidebarDropTargetId === 'liked'
+                        {sidebarDropTargetId === 'liked' || freeDragHoverTarget.liked
                           ? 'Suelta para guardar'
                           : `${likedTracks.length} pistas`}
                       </div>
@@ -2902,24 +2890,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     }}
                     className="pm-hover flex w-full items-center gap-3 rounded-[12px] px-2 py-1.5 text-left"
                   >
-                    <div className="pm-sidebar-squircle-tile h-9 w-9 text-white ring-1 ring-inset ring-white/[0.14]">
-                      {downloadsTileCover ? (
-                        <img
-                          src={downloadsTileCover}
-                          alt=""
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover blur-md saturate-150 opacity-75"
-                        />
-                      ) : null}
-                      <span
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-0"
-                        style={{
-                          background:
-                            'linear-gradient(135deg, rgba(13,148,136,0.76) 0%, rgba(16,185,129,0.52) 100%)',
-                        }}
-                      />
-                      <Download className="relative z-10 h-4 w-4 drop-shadow" />
+                    <div
+                      className="pm-sidebar-squircle-tile h-9 w-9 text-[#E5E5EC]"
+                      style={{
+                        background:
+                          'radial-gradient(circle at 28% 24%, rgba(34, 138, 132, 0.68) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(22, 102, 98, 0.74) 0%, transparent 62%), linear-gradient(145deg, #0b2b29 0%, #071918 52%, #113e3b 100%)',
+                      }}
+                    >
+                      <Download strokeWidth={2.2} className="relative z-10 h-[18px] w-[18px] drop-shadow" />
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-[13px] font-semibold pm-text-primary">
@@ -3175,19 +3153,19 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           </div>
         )}
 
-        {/* Desktop Collapsible Right "En Reproducción" Panel (>= 920px) */}
+        {/* Desktop Collapsible Right "En Reproducción" Panel (>= 920px, pure black docked symmetrically with left sidebar) */}
         {!isMobileViewport && (
           <aside
             data-testid="desktop-right-panel"
             data-panel-open={rightPanelOpen ? 'true' : 'false'}
             aria-hidden={!rightPanelOpen}
             aria-label="En reproducción y siguiente"
-            className={`pm-glass-surface pm-right-panel-shell hidden h-full shrink-0 flex-col rounded-[20px] pm-no-scrollbar min-[920px]:flex ${
+            className={`pm-right-panel-liner pm-right-panel-shell hidden h-full shrink-0 flex-col pm-no-scrollbar min-[920px]:flex ${
               rightPanelOpen
-                ? `w-[264px] xl:w-[304px] opacity-100 translate-x-0 p-3.5 lg:p-4 overflow-y-auto ${
+                ? `w-[264px] xl:w-[304px] opacity-100 translate-x-0 px-2.5 py-2 lg:px-3 lg:py-2.5 overflow-y-auto ${
                     playerBarStyle === 'floating-island' ? 'pb-24' : ''
                   }`
-                : 'w-0 min-w-0 opacity-0 translate-x-4 p-0 !border-transparent !shadow-none pointer-events-none overflow-hidden -ml-1.5 sm:-ml-3'
+                : 'w-0 min-w-0 opacity-0 translate-x-4 p-0 pointer-events-none overflow-hidden -ml-1.5 sm:-ml-3'
             }`}
           >
             <div className="pm-right-panel-inner flex w-full flex-col gap-4">
@@ -3220,7 +3198,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             {isShortViewport ? (
               <div
                 data-testid="right-panel-compact-nowplaying"
-                className="flex shrink-0 items-center justify-between gap-2.5 rounded-[12px] border pm-border bg-white/[0.03] p-2"
+                className="flex shrink-0 items-center justify-between gap-2.5 rounded-[12px] bg-[#141414] p-2"
               >
                 <button
                   type="button"
@@ -3282,28 +3260,20 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               </div>
             ) : (
               <>
-                {/* Song card with subtle localized cover halo ONLY for the active track artwork */}
+                {/* Clean Artwork Card Docked on Pure Black */}
                 <div data-surface="content" className="shrink-0 space-y-3">
                   <div
                     draggable
                     onDragStart={(e) => setDraggedTrack(e, currentTrack)}
                     onDragEnd={() => clearDraggedTrack()}
-                    className="pm-elevated relative cursor-grab overflow-hidden rounded-[14px] p-1 active:cursor-grabbing"
+                    className="relative cursor-grab overflow-hidden rounded-[14px] active:cursor-grabbing"
                   >
-                    <div
-                      aria-hidden="true"
-                      className="pointer-events-none absolute -inset-4 opacity-45 blur-xl"
-                      style={{
-                        background:
-                          'radial-gradient(circle at 50% 45%, var(--pm-ambient-1), transparent 70%)',
-                      }}
-                    />
                     <button
                       type="button"
                       aria-label="Abrir vista de canción"
                       onClick={() => setNowPlayingOpen(true)}
                       tabIndex={rightPanelOpen ? undefined : -1}
-                      className="relative block aspect-square w-full overflow-hidden rounded-[12px] shadow-2xl"
+                      className="relative block aspect-square w-full overflow-hidden rounded-[14px] shadow-xl"
                     >
                       <TrackArtwork
                         trackId={currentTrack.id}
@@ -3403,7 +3373,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setNowPlayingTab('Letras');
                     }}
                     tabIndex={rightPanelOpen ? undefined : -1}
-                    className="group/lyr pm-pressable flex w-full items-center justify-between border-y border-[var(--pm-border-subtle)]/65 bg-transparent px-0.5 py-2.5 text-xs font-semibold pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]"
+                    className="group/lyr pm-pressable flex w-full items-center justify-between rounded-[10px] bg-[#141414] px-3 py-2.5 text-xs font-semibold pm-text-secondary transition-colors hover:bg-[#222222] hover:text-[var(--pm-text-primary)]"
                   >
                     <span className="inline-flex items-center gap-2">
                       <Mic2 className="h-3.5 w-3.5" />
@@ -3415,8 +3385,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               </>
             )}
 
-            {/* Next in Queue Preview with Spotify-style Live Jam Queue + Drag Reorder + External DnD Drop */}
-            <div className="space-y-2.5 border-t pm-border pt-4">
+            {/* Next in Queue Preview with Live Jam Queue + Free Liner Drag Reorder & Playlist Drop */}
+            <div className="space-y-2.5 pt-2">
               <div
                 onDragOver={(e) => {
                   const hasExtTrack =
@@ -3506,7 +3476,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       : 'Añadir canción a la cola…'
                   }
                   aria-label="Buscar canción para añadir a la cola"
-                  className="w-full rounded-[10px] border pm-border bg-white/[0.04] py-1.5 pl-8 pr-7 text-[12px] pm-text-primary placeholder:pm-text-tertiary focus:border-white/25 focus:outline-none"
+                  className="w-full rounded-[10px] border-none bg-[#181818] py-1.5 pl-8 pr-7 text-[12px] pm-text-primary placeholder:pm-text-tertiary focus:bg-[#222222] focus:outline-none"
                 />
                 {sidebarSearchQuery.length > 0 && (
                   <button
@@ -3523,7 +3493,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               {sidebarSearchQuery.trim().length > 0 && (
                 <div
                   data-testid="sidebar-queue-search-results"
-                  className="space-y-1 rounded-[12px] border pm-border bg-black/25 p-1.5"
+                  className="space-y-1 rounded-[12px] bg-[#141414] p-1.5"
                 >
                   {sidebarSearchLoading ? (
                     <div className="flex items-center justify-center py-3">
@@ -3607,8 +3577,18 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   : upNextQueue
                 ).map((track, offset, arr) => {
                   const realIdx = queueIndex + 1 + offset;
+                  const rowKey = `${track.id}#${realIdx}`;
                   const isDropTarget = false;
-                  const isSidebarPtrDragging = sidebarPointerDragKey === `${track.id}#${realIdx}` || sidebarPointerDragKey === track.id;
+                  const isSidebarPtrDragging = sidebarPointerDragShift?.key === rowKey;
+                  const sidebarShiftY = (() => {
+                    if (!sidebarPointerDragShift || isSidebarPtrDragging || !sidebarPointerDragShift.insideList) {
+                      return 0;
+                    }
+                    const { fromIdx, targetIdx, rowHeight } = sidebarPointerDragShift;
+                    if (fromIdx < targetIdx && realIdx > fromIdx && realIdx <= targetIdx) return -rowHeight;
+                    if (fromIdx > targetIdx && realIdx >= targetIdx && realIdx < fromIdx) return rowHeight;
+                    return 0;
+                  })();
                   const extDropEdge =
                     sidebarQueueDropPos?.idx === realIdx
                       ? sidebarQueueDropPos.edge
@@ -3620,14 +3600,13 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       data-sidebar-q-idx={realIdx}
                       style={
                         isSidebarPtrDragging
-                          ? {
-                              transform: `translate3d(0, ${sidebarPointerDeltaY.toFixed(1)}px, 0) scale(1.015)`,
-                              zIndex: 30,
-                              borderRadius: '10px',
-                              backgroundColor: '#262626',
-                              boxShadow: '0 18px 42px rgba(0, 0, 0, 0.72)',
-                            }
-                          : undefined
+                          ? { opacity: 0.2, transition: 'opacity 140ms ease' }
+                          : sidebarPointerDragShift
+                            ? {
+                                transform: `translate3d(0, ${sidebarShiftY}px, 0)`,
+                                transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+                              }
+                            : undefined
                       }
                       onDragOver={(e) => {
                         const hasExtTrack =
@@ -3683,91 +3662,103 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                           const el = e.target as HTMLElement | null;
                           if (el?.closest('[data-queue-remove-btn="true"]')) return;
                           const rowHost = e.currentTarget;
-                          const activeKey = track.id;
-                          let curIdx = realIdx;
-                          let startY = e.clientY;
-                          let lastSwapAt = 0;
+                          const activeKey = rowKey;
+                          const startX = e.clientX;
+                          const startY = e.clientY;
                           let activated = false;
+                          let targetIdx = realIdx;
+                          let insideList = true;
+                          let rowHeight = 52;
+                          let scrollTopAtStart = 0;
+                          let scrollHost: HTMLElement | null = null;
+                          let rowMidpoints: Array<{ idx: number; midY: number; height: number }> = [];
 
-                          const beginDrag = (curY: number) => {
+                          const beginDrag = (curX: number, curY: number) => {
                             if (activated) return;
                             activated = true;
                             rowHost.dataset.dragActivated = '1';
-                            startY = curY;
-                            setSidebarPointerDragKey(activeKey);
-                            setSidebarPointerDeltaY(0);
+                            const listEl = sidebarQueueRef.current;
+                            scrollHost = listEl?.closest('aside') ?? null;
+                            scrollTopAtStart = scrollHost?.scrollTop ?? 0;
+                            if (listEl) {
+                              const nodes = Array.from(listEl.querySelectorAll<HTMLElement>('[data-sidebar-q-idx]'));
+                              rowMidpoints = nodes
+                                .map((n) => {
+                                  const idxVal = Number(n.dataset.sidebarQIdx);
+                                  const r = n.getBoundingClientRect();
+                                  return { idx: idxVal, midY: r.top + r.height * 0.5, height: r.height };
+                                })
+                                .filter((item) => Number.isFinite(item.idx) && item.idx > queueIndex)
+                                .sort((a, b) => a.idx - b.idx);
+                              rowHeight = rowMidpoints.find((r) => r.idx === realIdx)?.height ?? 52;
+                            }
+                            setSidebarPointerDragShift({
+                              key: activeKey,
+                              fromIdx: realIdx,
+                              targetIdx: realIdx,
+                              rowHeight,
+                              insideList: true,
+                            });
+                            startFreeTrackDrag({ tracks: [track], x: curX, y: curY });
                             document.body.style.cursor = 'grabbing';
                           };
 
                           let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
                             holdTimer = null;
-                            beginDrag(startY);
-                          }, 180);
+                            beginDrag(startX, startY);
+                          }, 160);
 
                           const onMove = (ev: PointerEvent) => {
                             if (!activated) {
-                              if (Math.abs(ev.clientY - startY) < 6) return;
+                              if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
                               if (holdTimer) {
                                 clearTimeout(holdTimer);
                                 holdTimer = null;
                               }
-                              beginDrag(ev.clientY);
+                              beginDrag(ev.clientX, ev.clientY);
                             }
                             ev.preventDefault();
+                            const hit = updateFreeTrackDrag(ev.clientX, ev.clientY);
                             const listEl = sidebarQueueRef.current;
-                            if (listEl) {
-                              const nowMs = performance.now();
-                              if (nowMs - lastSwapAt >= 48) {
-                                const nodes = Array.from(
-                                  listEl.querySelectorAll<HTMLElement>('[data-sidebar-q-idx]')
-                                );
-                                let targetIdx: number | null = null;
-                                let targetRect: DOMRect | null = null;
-                                let curRect: DOMRect | null = null;
-                                for (const n of nodes) {
-                                  const idxVal = Number(n.dataset.sidebarQIdx);
-                                  if (!Number.isFinite(idxVal)) continue;
-                                  const r = n.getBoundingClientRect();
-                                  if (idxVal === curIdx) {
-                                    curRect = r;
-                                    continue;
-                                  }
-                                  if (idxVal > queueIndex) {
-                                    const midY = r.top + r.height * 0.5;
-                                    if (idxVal < curIdx && ev.clientY < midY) {
-                                      targetIdx = idxVal;
-                                      targetRect = r;
-                                      break;
-                                    }
-                                    if (idxVal > curIdx && ev.clientY > midY) {
-                                      targetIdx = idxVal;
-                                      targetRect = r;
-                                    }
-                                  }
-                                }
-                                if (targetIdx !== null && targetIdx !== curIdx) {
-                                  const stepEst =
-                                    targetRect && curRect
-                                      ? targetRect.top - (curRect.top - (ev.clientY - startY))
-                                      : (targetIdx - curIdx) * 52;
-                                  const fromIdx = curIdx;
-                                  curIdx = targetIdx;
-                                  startY += stepEst;
-                                  lastSwapAt = nowMs;
-                                  if (isGuestInJam) {
-                                    const fromOff = fromIdx - (queueIndex + 1);
-                                    const toOff = targetIdx - (queueIndex + 1);
-                                    const item = arr[fromOff];
-                                    if (item) void modifyJamQueueAsGuest('move', item.id, Math.max(0, toOff));
-                                  } else {
-                                    moveQueueItem(fromIdx, targetIdx);
-                                  }
+                            const listRect = listEl?.getBoundingClientRect();
+                            const nextInside =
+                              !hit.playlistId &&
+                              !hit.liked &&
+                              Boolean(
+                                listRect &&
+                                  ev.clientX >= listRect.left - 48 &&
+                                  ev.clientX <= listRect.right + 48 &&
+                                  ev.clientY >= listRect.top - 40 &&
+                                  ev.clientY <= listRect.bottom + 40
+                              );
+
+                            let nextTarget = realIdx;
+                            if (nextInside && rowMidpoints.length > 0) {
+                              const curScrollTop = scrollHost?.scrollTop ?? 0;
+                              const yAdjusted = ev.clientY + (curScrollTop - scrollTopAtStart);
+                              let bestDist = Infinity;
+                              for (const r of rowMidpoints) {
+                                const d = Math.abs(yAdjusted - r.midY);
+                                if (d < bestDist) {
+                                  bestDist = d;
+                                  nextTarget = r.idx;
                                 }
                               }
                             }
-                            setSidebarPointerDeltaY(ev.clientY - startY);
+
+                            if (nextInside !== insideList || nextTarget !== targetIdx) {
+                              insideList = nextInside;
+                              targetIdx = nextTarget;
+                              setSidebarPointerDragShift({
+                                key: activeKey,
+                                fromIdx: realIdx,
+                                targetIdx: insideList ? targetIdx : realIdx,
+                                rowHeight,
+                                insideList,
+                              });
+                            }
                           };
-                          const onEnd = () => {
+                          const onEnd = (ev?: PointerEvent | Event) => {
                             if (holdTimer) {
                               clearTimeout(holdTimer);
                               holdTimer = null;
@@ -3777,8 +3768,26 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                             window.removeEventListener('pointercancel', onEnd);
                             if (activated) {
                               document.body.style.cursor = '';
-                              setSidebarPointerDragKey(null);
-                              setSidebarPointerDeltaY(0);
+                              setSidebarPointerDragShift(null);
+                              endFreeTrackDrag();
+                              const dropHit =
+                                ev instanceof PointerEvent
+                                  ? hitTestTrackDropTarget(ev.clientX, ev.clientY)
+                                  : { playlistId: null, playlistName: null, liked: false };
+                              if (dropHit.playlistId) {
+                                void addTracksToPlaylistBatch(dropHit.playlistId, [track]);
+                              } else if (dropHit.liked) {
+                                void likeTrackIfNeeded(track);
+                              } else if (insideList && targetIdx !== realIdx && targetIdx > queueIndex) {
+                                if (isGuestInJam) {
+                                  const fromOff = realIdx - (queueIndex + 1);
+                                  const toOff = targetIdx - (queueIndex + 1);
+                                  const item = arr[fromOff];
+                                  if (item) void modifyJamQueueAsGuest('move', item.id, Math.max(0, toOff));
+                                } else {
+                                  moveQueueItem(realIdx, targetIdx);
+                                }
+                              }
                             }
                           };
                           window.addEventListener('pointermove', onMove, { passive: false });
@@ -5320,7 +5329,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           data-testid="desktop-update-banner"
           role="status"
           aria-live="polite"
-          className="pm-glass-frosted-neutral fixed bottom-24 right-5 z-[140] w-72 rounded-2xl border border-white/15 p-3.5 shadow-2xl"
+          className="pm-liner-menu fixed bottom-24 right-5 z-[140] w-72 rounded-2xl p-3.5 shadow-2xl"
         >
           <div className="flex items-center gap-2.5">
             <PMusicLogo size={18} variant="mark" />
@@ -5341,6 +5350,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           </div>
         </div>
       )}
+      <FreeTrackDragOverlay />
       <TrackMarqueeSelector containerRef={mainScrollRef} />
     </div>
   );

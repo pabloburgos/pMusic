@@ -112,7 +112,7 @@ describe('v0.36.13: Literal Liner Palette, Zero Borders, Clean Track Rows & Smar
     // Large frameless icons without border/ring wrappers
     const likesCard = screen.getByTestId('library-hero-card-likes');
     const likesIconSvg = likesCard.querySelector('svg.lucide-heart');
-    expect(likesIconSvg?.getAttribute('class')).toContain('h-14');
+    expect(likesIconSvg?.getAttribute('class')).toContain('h-[76px]');
 
     // Opening Likes shows full Playlist-style smart view
     fireEvent.click(likesCard);

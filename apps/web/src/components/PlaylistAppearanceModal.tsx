@@ -125,7 +125,7 @@ const PlaylistAppearanceModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Personalizar playlist"
         data-testid="playlist-appearance-modal"
-        className="pm-glass-frosted-neutral pm-hud-dark pm-modal-pop relative z-10 max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-[24px] border border-white/15 p-5 shadow-2xl"
+        className="pm-hud-dark pm-modal-pop relative z-10 max-h-[90vh] w-full max-w-lg space-y-4 overflow-y-auto rounded-[20px] bg-[#141414] p-5 pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
       >
         <div className="flex items-center justify-between gap-2">
           <div>

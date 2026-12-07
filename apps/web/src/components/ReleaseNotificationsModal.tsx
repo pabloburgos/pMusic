@@ -63,7 +63,7 @@ const ReleaseNotificationsModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Novedades de tus artistas"
         data-testid="release-notifications-modal"
-        className="pm-glass-frosted-neutral pm-hud-dark pm-modal-pop relative z-10 flex max-h-[84vh] w-full max-w-lg flex-col overflow-hidden rounded-[26px] border border-white/15 shadow-2xl"
+        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[84vh] w-full max-w-lg flex-col overflow-hidden rounded-[20px] bg-[#141414] pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
       >
         <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
           <div className="flex items-center gap-2.5">

@@ -439,7 +439,7 @@ const MobileHubPageInner: React.FC = () => {
                     {
                       id: 'apariencia',
                       title: 'Apariencia y Temas',
-                      sub: 'Liquid Glass, colores, letras y fondos',
+                      sub: 'Colores, letras y fondos',
                       icon: <Palette className="h-4 w-4 text-rose-400" />,
                     },
                     {

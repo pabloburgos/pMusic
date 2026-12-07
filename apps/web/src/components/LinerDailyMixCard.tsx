@@ -76,7 +76,7 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
               <div
                 data-testid="liner-mix-collage-art"
                 data-collage-count={collageTiles.length}
-                className="grid h-full w-full grid-cols-2 grid-rows-2 transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+                className="grid h-full w-full grid-cols-2 grid-rows-2"
               >
                 <span data-testid="liner-mix-halftone-art" className="sr-only" />
                 {collageTiles.map((tileUrl, tileIdx) => (
@@ -136,17 +136,6 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
               ) : null}
             </div>
           </button>
-
-          {onPlay && (
-            <button
-              type="button"
-              aria-label={`Reproducir ${title}`}
-              onClick={onPlay}
-              className="pm-cover-play pm-btn-primary absolute top-2.5 right-2.5 z-20 hidden h-9 w-9 items-center justify-center rounded-full shadow-xl hover:scale-105 sm:flex"
-            >
-              <Play className="h-4 w-4 translate-x-[1px] fill-current" />
-            </button>
-          )}
         </div>
 
         <div className="mt-2.5 space-y-0.5 px-0.5">
