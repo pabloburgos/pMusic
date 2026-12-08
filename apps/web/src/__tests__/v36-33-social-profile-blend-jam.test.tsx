@@ -32,18 +32,18 @@ describe('v0.36.33: Global artist banner corner/badge fix, borderless Social & C
   });
 
   it('bumps version to 0.36.33 / versionCode 136 and defines .pm-artist-banner-card in index.css', () => {
-    expect(APP_VERSION).toBe('0.36.33');
+    expect(APP_VERSION).toBe('0.36.34');
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     );
-    expect(rootPkg.version).toBe('0.36.33');
+    expect(rootPkg.version).toBe('0.36.34');
 
     const buildApkSrc = readFileSync(
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(buildApkSrc).toContain('android:versionCode="136"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.33"');
+    expect(buildApkSrc).toContain('android:versionCode="137"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.34"');
 
     const cssSrc = readFileSync(resolve(__dirname, '../styles/index.css'), 'utf-8');
     expect(cssSrc).toContain('.pm-artist-banner-card');
@@ -136,7 +136,7 @@ describe('v0.36.33: Global artist banner corner/badge fix, borderless Social & C
 
     const { container } = render(<FriendProfileView userId={ownUserId} />);
     const hero = screen.getByTestId('friend-hero-banner');
-    expect(hero.getAttribute('style') ?? '').toContain('radial-gradient');
+    expect(hero.getAttribute('style') ?? '').toContain('var(--pm-page-stage-bg)');
     expect(container.querySelector('canvas')).toBeNull();
 
     const playlistsSec = screen.getByTestId('friend-public-playlists');

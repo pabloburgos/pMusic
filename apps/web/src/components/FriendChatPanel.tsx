@@ -359,22 +359,24 @@ export const FriendChatPanel: React.FC = React.memo(() => {
               </button>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
+                aria-label="Ver perfil"
+                title="Ver perfil"
                 onClick={() => void openFriendProfile(targetUserId)}
-                className="pm-pressable inline-flex items-center gap-1 rounded-full bg-sky-500/16 px-3 py-1.5 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/26"
+                className="pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full bg-transparent text-sky-300 transition hover:bg-white/[0.08]"
               >
-                <User className="h-3 w-3" />
-                <span className="hidden sm:inline">Perfil</span>
+                <User className="h-4 w-4" />
               </button>
               <button
                 type="button"
+                aria-label="Invitar a Jam"
+                title="Invitar a Jam"
                 onClick={() => void sendJamInviteToFriendChat(targetUserId)}
-                className="pm-pressable inline-flex items-center gap-1 rounded-full bg-emerald-500/16 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/26"
+                className="pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full bg-transparent text-emerald-300 transition hover:bg-white/[0.08]"
               >
-                <Radio className="h-3 w-3" />
-                <span>Invitar Jam</span>
+                <Radio className="h-4 w-4" />
               </button>
             </div>
           </div>
@@ -417,17 +419,19 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     )}
 
                     {msg.messageType === 'playlist' && msg.payload && (
-                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl bg-gradient-to-br from-violet-500/16 via-white/[0.06] to-indigo-500/12 p-3">
+                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl bg-violet-500/[0.15] p-3">
                         <div className="flex items-center gap-3">
-                          <PlaylistCoverArt
-                            coverInfo={resolvePlaylistCoverInfo({
-                              name: msg.payload.playlistName || 'Playlist',
-                              coverUrl: msg.payload.playlistCoverUrl,
-                              tracks: msg.payload.tracks ?? [],
-                            })}
-                            title={msg.payload.playlistName || 'Playlist'}
-                            className="h-12 w-12 shrink-0 rounded-lg"
-                          />
+                          <div className="h-12 w-12 shrink-0 overflow-hidden rounded-lg">
+                            <PlaylistCoverArt
+                              coverInfo={resolvePlaylistCoverInfo({
+                                name: msg.payload.playlistName || 'Playlist',
+                                coverUrl: msg.payload.playlistCoverUrl,
+                                tracks: msg.payload.tracks ?? [],
+                              })}
+                              title={msg.payload.playlistName || 'Playlist'}
+                              className="h-full w-full"
+                            />
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="text-[10px] font-bold uppercase tracking-wider text-white/60">
                               Playlist compartida
@@ -490,7 +494,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     )}
 
                     {msg.messageType === 'jam' && msg.payload?.jamCode && (
-                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl bg-gradient-to-br from-emerald-500/18 via-teal-500/10 to-white/[0.05] p-3">
+                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl bg-emerald-500/[0.15] p-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -529,7 +533,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     )}
 
                     {msg.messageType === 'track' && msg.payload?.track && (
-                      <div className="flex w-[min(280px,80vw)] items-center justify-between gap-2.5 rounded-2xl bg-gradient-to-r from-sky-500/14 to-white/[0.06] p-2.5">
+                      <div className="flex w-[min(280px,80vw)] items-center justify-between gap-2.5 rounded-2xl bg-sky-500/[0.14] p-2.5">
                         <div className="flex min-w-0 items-center gap-2.5">
                           <img
                             src={msg.payload.track.thumbnailUrl}
@@ -548,10 +552,11 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                         <button
                           type="button"
                           aria-label={`Reproducir ${msg.payload.track.title}`}
+                          title={`Reproducir ${msg.payload.track.title}`}
                           onClick={() => void playTrack(msg.payload!.track!)}
-                          className="pm-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                          className="pm-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-transparent text-white transition hover:bg-white/[0.1]"
                         >
-                          <Play className="h-3.5 w-3.5 fill-current" />
+                          <Play className="h-4 w-4 fill-current" />
                         </button>
                       </div>
                     )}

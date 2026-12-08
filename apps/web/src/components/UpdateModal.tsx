@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Download, Sparkles, X } from 'lucide-react';
 import {
@@ -11,60 +11,77 @@ import { PMusicLogo } from './PMusicLogo.tsx';
 export interface UpdateModalProps {
   update: AvailableUpdateInfo | null;
   onDismiss: () => void;
+  autoStart?: boolean;
 }
 
 /**
  * Interactive Liner-style update prompt & progress modal shown when a newer pMusic
- * release is detected so updates only begin after explicit user confirmation.
+ * release is detected. Supports immediate auto-start on cold startup or user confirmation
+ * when an update appears mid-session.
  */
-export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onDismiss }) => {
-  const [phase, setPhase] = useState<'prompt' | 'updating' | 'error'>('prompt');
-  const [progress, setProgress] = useState<{ percent: number; message: string }>({
-    percent: 8,
-    message: 'Preparando descarga…',
-  });
-  const [errorMsg, setErrorMsg] = useState<string>('');
-
-  useEffect(() => {
-    setPhase('prompt');
-    setProgress({
+export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
+  ({ update, onDismiss, autoStart = false }) => {
+    const [phase, setPhase] = useState<'prompt' | 'updating' | 'error'>(() =>
+      update && autoStart ? 'updating' : 'prompt'
+    );
+    const [progress, setProgress] = useState<{ percent: number; message: string }>({
       percent: 8,
       message: update ? `Descargando pMusic v${update.version}…` : 'Preparando descarga…',
     });
-    setErrorMsg('');
-  }, [update?.version]);
+    const [errorMsg, setErrorMsg] = useState<string>('');
+    const autoStartedVersionRef = useRef<string | null>(null);
 
-  useEffect(() => {
-    if (!update || phase !== 'prompt') return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        onDismiss();
+    const startUpdate = async (targetUpdate: AvailableUpdateInfo) => {
+      setPhase('updating');
+      setErrorMsg('');
+      setProgress({
+        percent: 8,
+        message: `Descargando pMusic v${targetUpdate.version}…`,
+      });
+      const res = await applyAvailableUpdate(targetUpdate, (next) => {
+        setProgress(next);
+      });
+      if (!res.ok) {
+        setErrorMsg(res.error || 'No se pudo completar la actualización.');
+        setPhase('error');
       }
     };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [update, phase, onDismiss]);
 
-  if (!update || typeof document === 'undefined') return null;
+    useEffect(() => {
+      if (!update) {
+        autoStartedVersionRef.current = null;
+        return;
+      }
+      if (autoStart) {
+        if (autoStartedVersionRef.current !== update.version) {
+          autoStartedVersionRef.current = update.version;
+          void startUpdate(update);
+        }
+        return;
+      }
+      setPhase('prompt');
+      setProgress({
+        percent: 8,
+        message: `Descargando pMusic v${update.version}…`,
+      });
+      setErrorMsg('');
+    }, [update, autoStart]);
 
-  const pct = Math.max(4, Math.min(100, Math.round(progress.percent)));
+    useEffect(() => {
+      if (!update || phase !== 'prompt') return;
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onDismiss();
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      return () => window.removeEventListener('keydown', onKey);
+    }, [update, phase, onDismiss]);
 
-  const startUpdate = async () => {
-    setPhase('updating');
-    setErrorMsg('');
-    setProgress({
-      percent: 8,
-      message: `Descargando pMusic v${update.version}…`,
-    });
-    const res = await applyAvailableUpdate(update, (next) => {
-      setProgress(next);
-    });
-    if (!res.ok) {
-      setErrorMsg(res.error || 'No se pudo completar la actualización.');
-      setPhase('error');
-    }
-  };
+    if (!update || typeof document === 'undefined') return null;
+
+    const pct = Math.max(4, Math.min(100, Math.round(progress.percent)));
 
   return createPortal(
     <div className="fixed inset-0 z-[150] flex items-end justify-center sm:items-center sm:p-4">
@@ -134,7 +151,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
               <button
                 type="button"
                 data-testid="update-confirm-btn"
-                onClick={() => void startUpdate()}
+                onClick={() => void startUpdate(update)}
                 className="pm-accent-pill pm-pressable inline-flex items-center justify-center gap-2 rounded-[12px] py-2.5 text-sm"
               >
                 <Download className="h-4 w-4" />
@@ -220,7 +237,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
               </button>
               <button
                 type="button"
-                onClick={() => void startUpdate()}
+                onClick={() => void startUpdate(update)}
                 className="pm-accent-pill pm-pressable rounded-[12px] py-2.5 text-sm font-bold"
               >
                 Reintentar

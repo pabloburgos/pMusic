@@ -299,9 +299,47 @@ fn launch_installer_and_exit(app: AppHandle, installer_path: String) -> Result<b
         }
     }
 
-    Command::new(&canonical)
-        .spawn()
-        .map_err(|e| format!("No se pudo iniciar el instalador: {}", e))?;
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let clean_installer = strip_verbatim_prefix(canonical.clone());
+        let installer_escaped = clean_installer.to_string_lossy().replace('\'', "''");
+        let relaunch_escaped = std::env::current_exe()
+            .ok()
+            .map(strip_verbatim_prefix)
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_default()
+            .replace('\'', "''");
+        let current_pid = std::process::id();
+        let ps_script = format!(
+            "Wait-Process -Id {pid} -Timeout 15 -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 350; Start-Process -FilePath '{inst}' -ArgumentList '/S' -Wait -WindowStyle Hidden; $exe = '{relaunch}'; if (-not $exe -or -not (Test-Path $exe)) {{ $exe = Join-Path $env:LOCALAPPDATA 'pMusic\\pMusic.exe' }}; if (Test-Path $exe) {{ Start-Process -FilePath $exe }}",
+            pid = current_pid,
+            inst = installer_escaped,
+            relaunch = relaunch_escaped
+        );
+        let mut cmd = Command::new("powershell.exe");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &ps_script,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn()
+            .map_err(|e| format!("No se pudo iniciar la actualización silenciosa: {}", e))?;
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        Command::new(&canonical)
+            .spawn()
+            .map_err(|e| format!("No se pudo iniciar el instalador: {}", e))?;
+    }
 
     let app_handle = app.clone();
     std::thread::spawn(move || {

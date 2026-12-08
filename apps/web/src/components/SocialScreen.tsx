@@ -28,6 +28,7 @@ import type { UserProfile } from '@pmusic/core';
 import { getSyncSupabaseClient, usePMusicStore } from '../store/usePMusicStore.ts';
 import type { TopStatsWindow } from '../lib/wrapped-stats.ts';
 import { getCachedArtistArtwork } from '../utils/artist-artwork.ts';
+import { extractCharacteristicImageColor } from '../utils/cover-color.ts';
 import {
   buildJamQrImageUrl,
   buildJamShareUrl,
@@ -36,6 +37,7 @@ import {
   buildPlaylistShareUrl,
   isJamQueueOpRequest,
   searchProfilesByUsername,
+  type FriendListeningActivity,
 } from '../services/social-service.ts';
 import { openExternalUrl } from '../platform/web-bridge.ts';
 import { PMusicSwitch } from './PMusicSwitch.tsx';
@@ -43,6 +45,96 @@ import { TelegramIcon, WhatsAppIcon } from './SocialBrandIcons.tsx';
 import { FriendChatPanel } from './FriendChatPanel.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+
+const LiveFriendTrackCard: React.FC<{
+  act: FriendListeningActivity;
+  friendName: string;
+  friendAvatar: string | null;
+  onOpenProfile: (userId: string) => void;
+  onPlay: (act: FriendListeningActivity) => void;
+}> = React.memo(({ act, friendName, friendAvatar, onOpenProfile, onPlay }) => {
+  const [cardRgb, setCardRgb] = useState<readonly [number, number, number] | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const url = act.thumbnailUrl?.trim();
+    if (!url) {
+      setCardRgb(null);
+      return;
+    }
+    void extractCharacteristicImageColor([url]).then((rgb) => {
+      if (!cancelled && rgb) setCardRgb(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [act.thumbnailUrl]);
+
+  const solidBg = cardRgb
+    ? `rgb(${Math.max(14, Math.round(cardRgb[0] * 0.44))}, ${Math.max(16, Math.round(cardRgb[1] * 0.44))}, ${Math.max(18, Math.round(cardRgb[2] * 0.44))})`
+    : '#14261E';
+
+  return (
+    <div
+      data-testid="friend-live-activity-card"
+      style={{ backgroundColor: solidBg }}
+      className="pm-card-lift flex flex-col gap-2.5 rounded-[16px] p-3"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={() => onOpenProfile(act.userId)}
+          className="inline-flex min-w-0 items-center gap-1.5 text-left text-[11px] font-bold text-emerald-200 transition hover:text-white"
+        >
+          <UserAvatar src={friendAvatar} name={friendName} size="xs" />
+          <span className="truncate">{friendName}</span>
+        </button>
+        <div aria-hidden="true" className="flex h-3.5 items-end gap-[2px]">
+          <span className="pm-eq-bar h-2 w-[2px] rounded-full bg-emerald-400" />
+          <span
+            className="pm-eq-bar h-3 w-[2px] rounded-full bg-emerald-300"
+            style={{ animationDelay: '0.2s' }}
+          />
+          <span
+            className="pm-eq-bar h-1.5 w-[2px] rounded-full bg-emerald-400"
+            style={{ animationDelay: '0.4s' }}
+          />
+        </div>
+      </div>
+
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <TrackArtwork
+            trackId={act.trackId}
+            src={act.thumbnailUrl}
+            title={act.trackTitle}
+            artistName={act.trackArtist}
+            alt={act.trackTitle}
+            variant="list"
+            imgClassName="h-12 w-12 shrink-0 rounded-[10px] object-cover"
+          />
+          <div className="min-w-0">
+            <div className="truncate text-[13.5px] font-extrabold leading-snug text-white">
+              {act.trackTitle}
+            </div>
+            <div className="truncate text-[11.5px] font-medium text-white/80">
+              {act.trackArtist}
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          aria-label={`Reproducir ${act.trackTitle}`}
+          onClick={() => onPlay(act)}
+          className="pm-pressable inline-flex h-10 w-10 shrink-0 items-center justify-center bg-transparent text-white transition hover:scale-110"
+        >
+          <Play className="h-5 w-5 translate-x-[0.5px] fill-current" />
+        </button>
+      </div>
+    </div>
+  );
+});
+LiveFriendTrackCard.displayName = 'LiveFriendTrackCard';
 
 export const SocialScreen: React.FC = React.memo(() => {
   const {
@@ -724,12 +816,10 @@ export const SocialScreen: React.FC = React.memo(() => {
             if (liveList.length === 0) return null;
             return (
               <div
-                className="space-y-3 rounded-[22px] p-4 sm:p-5"
-                style={{
-                  background: isLightTheme
-                    ? 'linear-gradient(135deg, rgba(16,185,129,0.12) 0%, rgba(28,25,21,0.04) 60%, rgba(56,189,248,0.08) 100%)'
-                    : 'linear-gradient(135deg, rgba(16,185,129,0.13) 0%, rgba(255,255,255,0.04) 55%, rgba(56,189,248,0.07) 100%)',
-                }}
+                data-testid="social-live-listening-section"
+                className={`space-y-3 rounded-[22px] p-4 sm:p-5 ${
+                  isLightTheme ? 'bg-emerald-500/[0.14]' : 'bg-emerald-500/[0.12]'
+                }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div
@@ -754,77 +844,14 @@ export const SocialScreen: React.FC = React.memo(() => {
                     const friendAvatar =
                       act.avatarUrl ?? matchedFriend?.otherProfile.avatarUrl ?? null;
                     return (
-                      <div
+                      <LiveFriendTrackCard
                         key={act.userId}
-                        data-testid="friend-live-activity-card"
-                        className="pm-card-lift relative isolate flex items-center justify-between gap-3 overflow-hidden rounded-[18px] bg-[#121619]/90 p-3 shadow-md"
-                      >
-                        {act.thumbnailUrl && (
-                          <>
-                            <img
-                              src={act.thumbnailUrl}
-                              alt=""
-                              aria-hidden="true"
-                              className="pointer-events-none absolute -inset-2 h-[calc(100%+16px)] w-[calc(100%+16px)] scale-125 object-cover opacity-35 blur-2xl saturate-150"
-                            />
-                            <div
-                              aria-hidden="true"
-                              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0A0D10]/85 via-[#0A0D10]/70 to-[#0A0D10]/85"
-                            />
-                          </>
-                        )}
-                        <div className="relative z-10 flex min-w-0 items-center gap-3">
-                          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[12px] bg-white/[0.08] shadow-md">
-                            <TrackArtwork
-                              trackId={act.trackId}
-                              src={act.thumbnailUrl}
-                              title={act.trackTitle}
-                              artistName={act.trackArtist}
-                              alt={act.trackTitle}
-                              variant="list"
-                              imgClassName="h-full w-full object-cover"
-                            />
-                            <div
-                              aria-hidden="true"
-                              className="absolute bottom-1 right-1 flex h-4 items-end gap-[2px] rounded-md bg-black/70 px-1 py-0.5"
-                            >
-                              <span className="pm-eq-bar h-2.5 w-[2px] rounded-full bg-emerald-400" />
-                              <span
-                                className="pm-eq-bar h-3 w-[2px] rounded-full bg-emerald-300"
-                                style={{ animationDelay: '0.2s' }}
-                              />
-                              <span
-                                className="pm-eq-bar h-2 w-[2px] rounded-full bg-emerald-400"
-                                style={{ animationDelay: '0.4s' }}
-                              />
-                            </div>
-                          </div>
-                          <div className="min-w-0">
-                            <button
-                              type="button"
-                              onClick={() => void openFriendProfile(act.userId)}
-                              className="mb-0.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-emerald-500/18 px-2 py-0.5 text-left text-[10.5px] font-bold text-emerald-300 transition hover:bg-emerald-500/28"
-                            >
-                              <UserAvatar src={friendAvatar} name={friendName} size="xs" />
-                              <span className="truncate">{friendName}</span>
-                            </button>
-                            <div className="truncate text-[13px] font-extrabold text-white">
-                              {act.trackTitle}
-                            </div>
-                            <div className="truncate text-[11px] font-medium text-white/75">
-                              {act.trackArtist}
-                            </div>
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={`Reproducir ${act.trackTitle}`}
-                          onClick={() => void playFriendActivityTrack(act)}
-                          className="pm-pressable relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-[#05140C] shadow-md transition hover:scale-105 hover:bg-emerald-300"
-                        >
-                          <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
-                        </button>
-                      </div>
+                        act={act}
+                        friendName={friendName}
+                        friendAvatar={friendAvatar}
+                        onOpenProfile={(uid) => void openFriendProfile(uid)}
+                        onPlay={(a) => void playFriendActivityTrack(a)}
+                      />
                     );
                   })}
                 </div>
@@ -1025,62 +1052,71 @@ export const SocialScreen: React.FC = React.memo(() => {
                         </div>
                       </div>
                     </button>
-                    <div className="flex flex-wrap items-center gap-1.5">
+                    <div className="flex shrink-0 items-center gap-1">
                       <button
                         type="button"
+                        aria-label={`Ver perfil de ${f.otherProfile.displayName}`}
+                        title="Ver perfil"
                         onClick={() => void openFriendProfile(f.otherProfile.userId)}
-                        className={`pm-pressable inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                        className={`pm-pressable inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent transition ${
                           isLightTheme
-                            ? 'bg-sky-500/15 text-sky-800 hover:bg-sky-500/25'
-                            : 'bg-sky-500/16 text-sky-300 hover:bg-sky-500/26'
+                            ? 'text-sky-700 hover:bg-black/[0.06]'
+                            : 'text-sky-300 hover:bg-white/[0.08]'
                         }`}
                       >
-                        <User className="h-3.5 w-3.5" /> Perfil
+                        <User className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
+                        aria-label={`Chatear con ${f.otherProfile.displayName}`}
+                        title="Chatear"
                         onClick={() => void openChatWithFriend(f.otherProfile.userId)}
-                        className={`pm-pressable inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                        className={`pm-pressable relative inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent transition ${
                           isLightTheme
-                            ? 'bg-violet-500/15 text-violet-800 hover:bg-violet-500/25'
-                            : 'bg-violet-500/16 text-violet-300 hover:bg-violet-500/26'
+                            ? 'text-violet-700 hover:bg-black/[0.06]'
+                            : 'text-violet-300 hover:bg-white/[0.08]'
                         }`}
                       >
-                        <MessageCircle className="h-3.5 w-3.5" />
-                        <span>Chat</span>
+                        <MessageCircle className="h-4 w-4" />
                         {unreadCount > 0 && (
-                          <span className="tabular-nums inline-flex min-w-[16px] items-center justify-center rounded-full bg-violet-400 px-1 text-[10px] font-black text-[#09070F]">
+                          <span className="tabular-nums absolute right-0.5 top-0.5 inline-flex min-w-[15px] items-center justify-center rounded-full bg-violet-400 px-1 text-[9px] font-black leading-[15px] text-[#09070F]">
                             {unreadCount}
                           </span>
                         )}
                       </button>
                       <button
                         type="button"
+                        aria-label={`Invitar a ${f.otherProfile.displayName} a Jam`}
+                        title="Invitar a Jam"
                         onClick={() => void sendJamInviteToFriendChat(f.otherProfile.userId)}
-                        className={`pm-pressable inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                        className={`pm-pressable inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent transition ${
                           isLightTheme
-                            ? 'bg-emerald-500/15 text-emerald-800 hover:bg-emerald-500/25'
-                            : 'bg-emerald-500/16 text-emerald-300 hover:bg-emerald-500/26'
+                            ? 'text-emerald-700 hover:bg-black/[0.06]'
+                            : 'text-emerald-300 hover:bg-white/[0.08]'
                         }`}
-                        title="Enviar invitación a Jam por chat"
                       >
-                        <Radio className="h-3.5 w-3.5" /> Jam
+                        <Radio className="h-4 w-4" />
                       </button>
                       <button
                         type="button"
                         disabled={isGeneratingBlend}
+                        aria-label={`Crear Blend 100 con ${f.otherProfile.displayName}`}
+                        title={isGeneratingBlend ? 'Creando Blend…' : 'Crear Blend 100'}
                         onClick={async () => {
                           const created = await createBlendWithFriend(f);
                           if (created) openSharedPlaylistDetail(created.id);
                         }}
-                        className="pm-pressable inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60"
+                        className={`pm-pressable inline-flex h-9 w-9 items-center justify-center rounded-full bg-transparent transition disabled:opacity-60 ${
+                          isLightTheme
+                            ? 'text-indigo-700 hover:bg-black/[0.06]'
+                            : 'text-indigo-300 hover:bg-white/[0.08]'
+                        }`}
                       >
                         {isGeneratingBlend ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
-                          <Disc3 className="h-3.5 w-3.5" />
+                          <Disc3 className="h-4 w-4" />
                         )}
-                        <span>{isGeneratingBlend ? 'Creando…' : 'Crear Blend'}</span>
                       </button>
                     </div>
                   </div>
@@ -1322,28 +1358,14 @@ export const SocialScreen: React.FC = React.memo(() => {
               <>
                 {/* Modern pMusic Hero Spotlight (matching artist/playlist visual language) */}
                 {(leadArtist || leadTrack) && (
-                  <section className="pm-hud-dark relative overflow-hidden rounded-[22px] bg-[#0B0B10] p-4 shadow-[0_14px_34px_rgba(0,0,0,0.28)] sm:p-5">
-                    {heroBackdrop && (
-                      <>
-                        <img
-                          src={heroBackdrop}
-                          alt=""
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -inset-2 h-[calc(100%+16px)] w-[calc(100%+16px)] scale-125 object-cover opacity-45 blur-3xl saturate-150"
-                        />
-                        <div
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-black/45 via-[#0a0a0f]/70 to-[#08080c]/95"
-                        />
-                      </>
-                    )}
-                    <div className="relative z-10 space-y-3">
+                  <section className="pm-surface-card rounded-[20px] p-4 sm:p-5">
+                    <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-300">
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-400">
                           <BarChart3 className="h-3.5 w-3.5" />
                           <span>{periodTag} EN PMUSIC</span>
                         </span>
-                        <span className="tabular-nums text-[11px] font-semibold text-white/75">
+                        <span className="tabular-nums text-[11px] font-semibold pm-text-secondary">
                           {formatTimeBadge(stats.totalMinutes)} · {stats.totalPlays} escuchas
                         </span>
                       </div>
@@ -1353,7 +1375,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                           <button
                             type="button"
                             onClick={() => handleOpenTopArtist(leadArtist.title, leadArtistThumb)}
-                            className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.09] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.15]"
+                            className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.06] p-3 text-left transition hover:bg-white/[0.11]"
                           >
                             <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full">
                               <TrackArtwork
@@ -1365,13 +1387,13 @@ export const SocialScreen: React.FC = React.memo(() => {
                               />
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-violet-300">
+                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-violet-400">
                                 Artista #1
                               </div>
-                              <div className="truncate text-[16px] font-black leading-tight text-white">
+                              <div className="truncate text-[16px] font-black leading-tight pm-text-primary">
                                 {leadArtist.title}
                               </div>
-                              <div className="tabular-nums truncate text-[11.5px] text-white/75">
+                              <div className="tabular-nums truncate text-[11.5px] pm-text-secondary">
                                 {leadArtist.minutes} min · {leadArtist.plays} rep
                               </div>
                             </div>
@@ -1386,7 +1408,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                                 `${leadTrack.title} ${leadTrack.subtitle ?? ''}`.trim()
                               )
                             }
-                            className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.09] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.15]"
+                            className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.06] p-3 text-left transition hover:bg-white/[0.11]"
                           >
                             <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[11px]">
                               <TrackArtwork
@@ -1400,18 +1422,18 @@ export const SocialScreen: React.FC = React.memo(() => {
                               />
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-sky-300">
+                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-sky-400">
                                 Canción #1
                               </div>
-                              <div className="truncate text-[16px] font-black leading-tight text-white">
+                              <div className="truncate text-[16px] font-black leading-tight pm-text-primary">
                                 {leadTrack.title}
                               </div>
-                              <div className="truncate text-[11.5px] text-white/75">
+                              <div className="truncate text-[11.5px] pm-text-secondary">
                                 {leadTrack.subtitle} · {leadTrack.plays} rep
                               </div>
                             </div>
-                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black shadow">
-                              <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
+                            <span className="flex h-9 w-9 shrink-0 items-center justify-center bg-transparent pm-text-primary">
+                              <Play className="h-5 w-5 translate-x-[0.5px] fill-current" />
                             </span>
                           </button>
                         )}
@@ -1518,7 +1540,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                                   <div
                                     className={`w-full max-w-[18px] rounded-full transition-all ${
                                       val > 0
-                                        ? 'bg-gradient-to-t from-indigo-500 to-sky-400'
+                                        ? 'bg-sky-400'
                                         : isLightTheme
                                           ? 'bg-black/10'
                                           : 'bg-white/10'

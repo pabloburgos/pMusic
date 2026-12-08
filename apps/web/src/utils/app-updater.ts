@@ -344,7 +344,7 @@ export async function applyAvailableUpdate(
         }
       }
       if (readyPath) {
-        emit(100, `Abriendo instalador v${info.version}…`);
+        emit(100, `Instalando pMusic v${info.version}…`);
         const launched = await launchTauriInstallerAndExit(readyPath);
         if (launched) return { ok: true };
       }

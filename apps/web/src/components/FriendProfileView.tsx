@@ -206,6 +206,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
   const [dominantHeroRgb, setDominantHeroRgb] = useState<readonly [number, number, number] | null>(
     null
   );
+  const [liveTrackRgb, setLiveTrackRgb] = useState<readonly [number, number, number] | null>(null);
 
   const isLightTheme = themeId === 'nordic-light';
   const isOwnProfile = Boolean(authState.userId && authState.userId === userId);
@@ -257,6 +258,21 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
       cancelled = true;
     };
   }, [avatarUrl]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const url = liveActivity?.thumbnailUrl?.trim();
+    if (!url) {
+      setLiveTrackRgb(null);
+      return;
+    }
+    void extractCharacteristicImageColor([url]).then((rgb) => {
+      if (!cancelled && rgb) setLiveTrackRgb(rgb);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [liveActivity?.thumbnailUrl]);
 
   const isPrivateProfile = !isOwnProfile && profile?.publicProfileEnabled === false;
   const ownPeriodStats = isOwnProfile ? personalTopStats[profileWindow] : null;
@@ -551,12 +567,12 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
 
   return (
     <div data-testid="friend-profile-view" className="pm-page-enter pb-10">
-      {/* Pure Dominant-Color Hero Banner (zero paint canvas, zero borders) */}
+      {/* Pure Dominant-Color Hero Banner fading seamlessly to stage background (--pm-page-stage-bg on desktop, #000 on mobile) */}
       <section
         data-surface="content"
         data-testid="friend-hero-banner"
         style={{
-          background: `radial-gradient(ellipse 90% 80% at 18% 12%, rgba(${heroR}, ${heroG}, ${heroB}, ${isLightTheme ? 0.34 : 0.62}) 0%, rgba(${heroR}, ${heroG}, ${heroB}, ${isLightTheme ? 0.14 : 0.24}) 55%, transparent 100%), linear-gradient(180deg, rgba(${heroR}, ${heroG}, ${heroB}, ${isLightTheme ? 0.22 : 0.42}) 0%, var(--pm-bg-canvas) 100%)`,
+          background: `linear-gradient(180deg, rgba(${heroR}, ${heroG}, ${heroB}, ${isLightTheme ? 0.32 : 0.54}) 0%, rgba(${heroR}, ${heroG}, ${heroB}, ${isLightTheme ? 0.14 : 0.22}) 56%, var(--pm-page-stage-bg) 100%)`,
         }}
         className="relative -mx-4 flex min-h-[260px] flex-col justify-end overflow-hidden px-5 pt-[calc(4.75rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-7 sm:min-h-[300px] sm:p-8 sm:pb-7"
       >
@@ -609,71 +625,80 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
           </div>
 
           {isOwnProfile ? (
-            <div className="flex flex-wrap items-center gap-2 md:shrink-0">
+            <div className="flex items-center gap-3 md:shrink-0">
               <button
                 type="button"
                 data-testid="own-profile-edit-btn"
+                aria-label="Editar perfil"
+                title="Editar perfil"
                 onClick={() =>
                   usePMusicStore.setState({ settingsInitialCategory: 'cuenta', settingsOpen: true })
                 }
-                className="pm-btn-primary pm-pressable inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                className={`pm-pressable inline-flex h-10 w-10 items-center justify-center bg-transparent transition hover:scale-110 ${
+                  isLightTheme ? 'text-[#1C1915]/85 hover:text-[#1C1915]' : 'text-white/85 hover:text-white'
+                }`}
               >
-                <Settings className="h-3.5 w-3.5" />
-                <span>Editar perfil</span>
+                <Settings className="h-[22px] w-[22px]" strokeWidth={1.9} />
               </button>
               <button
                 type="button"
                 data-testid="own-profile-recap-btn"
+                aria-label={`Abrir Recap ${new Date().getFullYear()}`}
+                title={`Abrir Recap ${new Date().getFullYear()}`}
                 onClick={() => void openRecapModal()}
-                className="pm-pressable inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-500/85 to-violet-500/85 px-4 py-2 text-xs font-bold text-white shadow-sm hover:brightness-110"
+                className={`pm-pressable inline-flex h-10 w-10 items-center justify-center bg-transparent transition hover:scale-110 ${
+                  isLightTheme ? 'text-[#1C1915]/85 hover:text-[#1C1915]' : 'text-white/85 hover:text-white'
+                }`}
               >
-                <Sparkles className="h-3.5 w-3.5" />
-                <span>Abrir Recap {new Date().getFullYear()}</span>
+                <Sparkles className="h-[22px] w-[22px]" strokeWidth={1.9} />
               </button>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center gap-2 md:shrink-0">
+            <div className="flex shrink-0 items-center gap-1">
               {isAcceptedFriend ? (
                 <>
                   <button
                     type="button"
                     data-testid="friend-profile-chat-btn"
+                    aria-label="Chatear"
+                    title="Chatear"
                     onClick={() => void openChatWithFriend(userId)}
-                    className="pm-btn-primary pm-pressable inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold"
+                    className="pm-pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-transparent text-white transition hover:bg-white/[0.08]"
                   >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    <span>Chatear</span>
+                    <MessageCircle className="h-4.5 w-4.5" />
                   </button>
                   {friendRecord && (
                     <button
                       type="button"
                       disabled={isGeneratingBlend}
                       data-testid="friend-profile-blend-btn"
+                      aria-label={isGeneratingBlend ? 'Creando Blend…' : 'Crear Blend 100'}
+                      title={isGeneratingBlend ? 'Creando Blend…' : 'Blend 100'}
                       onClick={async () => {
                         const created = await createBlendWithFriend(friendRecord);
                         if (created) openSharedPlaylistDetail(created.id);
                       }}
-                      className="pm-pressable inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-4 py-2 text-xs font-bold text-white shadow-sm hover:brightness-110 disabled:opacity-55"
+                      className="pm-pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-transparent text-indigo-300 transition hover:bg-white/[0.08] disabled:opacity-55"
                     >
                       {isGeneratingBlend ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        <Loader2 className="h-4.5 w-4.5 animate-spin" />
                       ) : (
-                        <Disc3 className="h-3.5 w-3.5" />
+                        <Disc3 className="h-4.5 w-4.5" />
                       )}
-                      <span>{isGeneratingBlend ? 'Creando Blend…' : 'Blend 100'}</span>
                     </button>
                   )}
                   <button
                     type="button"
                     data-testid="friend-profile-jam-btn"
+                    aria-label="Invitar a Jam"
+                    title="Invitar a Jam"
                     onClick={async () => {
                       await sendJamInviteToFriendChat(userId);
                       await openChatWithFriend(userId);
                     }}
-                    className="pm-pressable inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-3.5 py-2 text-xs font-bold text-emerald-300 hover:bg-emerald-500/30"
+                    className="pm-pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-transparent text-emerald-300 transition hover:bg-white/[0.08]"
                   >
-                    <Radio className="h-3.5 w-3.5" />
-                    <span>Invitar a Jam</span>
+                    <Radio className="h-4.5 w-4.5" />
                   </button>
                 </>
               ) : (
@@ -701,53 +726,30 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
       </section>
 
       <div className="mt-6 space-y-8">
-        {/* Live Now Playing Banner (aesthetic cover glow, zero borders) */}
+        {/* Live Now Playing Banner (solid cover dominant color, no gradient, no borders, bare Play icon) */}
         {liveActivity && (
-          <section className="relative isolate flex items-center justify-between gap-3 overflow-hidden rounded-[20px] bg-[#101619] p-3.5 shadow-md sm:p-4">
-            {liveActivity.thumbnailUrl && (
-              <>
-                <img
-                  src={liveActivity.thumbnailUrl}
-                  alt=""
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-2 h-[calc(100%+16px)] w-[calc(100%+16px)] scale-125 object-cover opacity-35 blur-2xl saturate-150"
-                />
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#090D10]/85 via-[#090D10]/68 to-[#090D10]/88"
-                />
-              </>
-            )}
-            <div className="relative z-10 flex min-w-0 items-center gap-3">
-              <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[12px] bg-white/[0.08] shadow">
-                <TrackArtwork
-                  trackId={liveActivity.trackId}
-                  src={liveActivity.thumbnailUrl}
-                  title={liveActivity.trackTitle}
-                  artistName={liveActivity.trackArtist}
-                  alt={liveActivity.trackTitle}
-                  variant="list"
-                  imgClassName="h-full w-full object-cover"
-                />
-                <div
-                  aria-hidden="true"
-                  className="absolute bottom-1 right-1 flex h-4 items-end gap-[2px] rounded-md bg-black/70 px-1 py-0.5"
-                >
-                  <span className="pm-eq-bar h-2.5 w-[2px] rounded-full bg-emerald-400" />
-                  <span
-                    className="pm-eq-bar h-3 w-[2px] rounded-full bg-emerald-300"
-                    style={{ animationDelay: '0.2s' }}
-                  />
-                  <span
-                    className="pm-eq-bar h-2 w-[2px] rounded-full bg-emerald-400"
-                    style={{ animationDelay: '0.4s' }}
-                  />
-                </div>
-              </div>
+          <section
+            style={{
+              backgroundColor: liveTrackRgb
+                ? `rgb(${Math.max(12, Math.round(liveTrackRgb[0] * 0.42))}, ${Math.max(14, Math.round(liveTrackRgb[1] * 0.42))}, ${Math.max(16, Math.round(liveTrackRgb[2] * 0.42))})`
+                : '#14221B',
+            }}
+            className="flex items-center justify-between gap-3 rounded-[18px] p-3.5 sm:p-4"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <TrackArtwork
+                trackId={liveActivity.trackId}
+                src={liveActivity.thumbnailUrl}
+                title={liveActivity.trackTitle}
+                artistName={liveActivity.trackArtist}
+                alt={liveActivity.trackTitle}
+                variant="list"
+                imgClassName="h-12 w-12 shrink-0 rounded-[10px] object-cover"
+              />
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                   <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
-                  <span>Sonando ahora en pMusic</span>
+                  <span>Sonando ahora</span>
                 </div>
                 <div className="truncate text-sm font-extrabold text-white">
                   {liveActivity.trackTitle}
@@ -757,11 +759,11 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
             </div>
             <button
               type="button"
+              aria-label={`Escuchar ${liveActivity.trackTitle}`}
               onClick={() => void playFriendActivityTrack(liveActivity)}
-              className="pm-pressable relative z-10 inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full bg-emerald-400 px-4 text-xs font-extrabold text-[#05140C] shadow hover:bg-emerald-300"
+              className="pm-pressable inline-flex h-10 w-10 shrink-0 items-center justify-center bg-transparent text-white transition hover:scale-110"
             >
-              <Play className="h-3.5 w-3.5 fill-current" />
-              <span>Escuchar</span>
+              <Play className="h-5 w-5 fill-current" />
             </button>
           </section>
         )}
@@ -948,15 +950,10 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
               </div>
 
               {(leadArtist || leadTrack) && (
-                <div
-                  className="pm-hud-dark relative overflow-hidden rounded-[22px] p-4 shadow-[0_14px_34px_rgba(0,0,0,0.22)] sm:p-5"
-                  style={{
-                    background: `radial-gradient(circle at 18% 20%, rgba(${heroR}, ${heroG}, ${heroB}, 0.42) 0%, #0B0B10 68%)`,
-                  }}
-                >
-                  <div className="relative z-10 space-y-3">
+                <div className="pm-surface-card rounded-[20px] p-4 sm:p-5">
+                  <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-300">
+                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-400">
                         <BarChart3 className="h-3.5 w-3.5" />
                         <span>
                           {isOwnProfile
@@ -968,7 +965,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                             : 'DESTACADOS DE PERFIL'}
                         </span>
                       </span>
-                      <span className="tabular-nums text-[11px] font-semibold text-white/75">
+                      <span className="tabular-nums text-[11px] font-semibold pm-text-secondary">
                         {formatTimeBadge(profileRecapStats.totalMinutes)} ·{' '}
                         {profileRecapStats.totalPlays} escuchas
                       </span>
@@ -990,7 +987,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                               thumbnailUrl: leadArtistResolved.primaryThumb,
                             })
                           }
-                          className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.08] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.14]"
+                          className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.06] p-3 text-left transition hover:bg-white/[0.11]"
                         >
                           <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full">
                             <TrackArtwork
@@ -1002,13 +999,13 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                             />
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-violet-300">
+                            <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-violet-400">
                               Artista #1
                             </div>
-                            <div className="truncate text-[16px] font-black leading-tight text-white">
+                            <div className="truncate text-[16px] font-black leading-tight pm-text-primary">
                               {leadArtist.artistName}
                             </div>
-                            <div className="tabular-nums truncate text-[11.5px] text-white/75">
+                            <div className="tabular-nums truncate text-[11.5px] pm-text-secondary">
                               {leadArtist.minutes ? `${leadArtist.minutes} min · ` : ''}
                               {leadArtist.plays} rep
                             </div>
@@ -1020,7 +1017,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                         <button
                           type="button"
                           onClick={() => void playTrack(leadTrack.track, topQueueTracks)}
-                          className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.08] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.14]"
+                          className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.06] p-3 text-left transition hover:bg-white/[0.11]"
                         >
                           <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[11px]">
                             <TrackArtwork
@@ -1034,19 +1031,19 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                             />
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-sky-300">
+                            <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-sky-400">
                               Canción #1
                             </div>
-                            <div className="truncate text-[16px] font-black leading-tight text-white">
+                            <div className="truncate text-[16px] font-black leading-tight pm-text-primary">
                               {leadTrack.track.title}
                             </div>
-                            <div className="truncate text-[11.5px] text-white/75">
+                            <div className="truncate text-[11.5px] pm-text-secondary">
                               {leadTrack.track.artists.map((a) => a.name).join(', ')} ·{' '}
                               {leadTrack.plays} rep
                             </div>
                           </div>
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white text-black shadow">
-                            <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
+                          <span className="flex h-9 w-9 shrink-0 items-center justify-center bg-transparent pm-text-primary">
+                            <Play className="h-5 w-5 fill-current" />
                           </span>
                         </button>
                       )}
@@ -1156,7 +1153,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                                 <div
                                   className={`w-full max-w-[18px] rounded-full transition-all ${
                                     val > 0
-                                      ? 'bg-gradient-to-t from-indigo-500 to-sky-400'
+                                      ? 'bg-sky-400'
                                       : isLightTheme
                                         ? 'bg-black/10'
                                         : 'bg-white/10'

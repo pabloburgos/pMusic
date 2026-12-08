@@ -1215,6 +1215,7 @@ const PMusicMainApp: React.FC<{
     initialAvailableUpdate
   );
   const [updateModalOpen, setUpdateModalOpen] = useState(Boolean(initialAvailableUpdate));
+  const [updateAutoStart, setUpdateAutoStart] = useState(false);
   const lastUpdateCheckAtRef = useRef<number>(0);
   const lastOpenedUpdateVersionRef = useRef<string | null>(
     initialAvailableUpdate?.version ?? null
@@ -1232,24 +1233,43 @@ const PMusicMainApp: React.FC<{
       (import.meta as any).env?.MODE !== 'test'
     ) {
       let cancelled = false;
-      const isTauri = isTauriDesktopRuntime();
-      const runCheck = () => {
+      const runCheck = (isStartupCheck: boolean) => {
         lastUpdateCheckAtRef.current = Date.now();
         void checkForAvailableUpdate().then((found) => {
           if (cancelled || !found) return;
           setAvailableUpdate(found);
+          if (isStartupCheck) {
+            let alreadyAutoAttempted = false;
+            try {
+              alreadyAutoAttempted =
+                sessionStorage.getItem('pmusic_startup_auto_update_attempted_v1') === found.version;
+              if (!alreadyAutoAttempted) {
+                sessionStorage.setItem('pmusic_startup_auto_update_attempted_v1', found.version);
+              }
+            } catch {
+              // ignore storage errors
+            }
+            if (!alreadyAutoAttempted) {
+              lastOpenedUpdateVersionRef.current = found.version;
+              setUpdateAutoStart(true);
+              setUpdateModalOpen(true);
+              return;
+            }
+          }
           if (lastOpenedUpdateVersionRef.current !== found.version) {
             lastOpenedUpdateVersionRef.current = found.version;
+            setUpdateAutoStart(false);
             setUpdateModalOpen(true);
           }
         });
       };
-      // Check update availability post-first-paint + live interval/focus polling so Discord icon appears without restarting
-      const timer = setTimeout(runCheck, isTauri ? 1200 : 1500);
-      const pollInterval = setInterval(runCheck, 10 * 60 * 1000);
+      // Cold startup: update immediately if an update is already published.
+      // Mid-session checks: show the interactive prompt instead of interrupting playback unexpectedly.
+      const timer = setTimeout(() => runCheck(true), 200);
+      const pollInterval = setInterval(() => runCheck(false), 10 * 60 * 1000);
       const onFocus = () => {
         if (Date.now() - lastUpdateCheckAtRef.current >= 3 * 60 * 1000) {
-          runCheck();
+          runCheck(false);
         }
       };
       window.addEventListener('focus', onFocus);
@@ -1949,7 +1969,7 @@ const PMusicMainApp: React.FC<{
                 data-testid="desktop-update-available-btn"
                 aria-label={`Actualizar a pMusic v${availableUpdate.version}`}
                 title={`Actualización disponible: pMusic v${availableUpdate.version}`}
-                onClick={() => setUpdateModalOpen(true)}
+                onClick={() => { setUpdateAutoStart(false); setUpdateModalOpen(true); }}
                 className="pm-no-drag pm-pressable relative hidden h-8 w-8 items-center justify-center bg-transparent text-emerald-500 transition hover:scale-110 hover:text-emerald-400 md:inline-flex"
               >
                 <Download className="h-[17px] w-[17px]" strokeWidth={2.35} />
@@ -4482,7 +4502,11 @@ const PMusicMainApp: React.FC<{
       <AppToast />
       <UpdateModal
         update={updateModalOpen ? availableUpdate : null}
-        onDismiss={() => setUpdateModalOpen(false)}
+        autoStart={updateAutoStart}
+        onDismiss={() => {
+          setUpdateAutoStart(false);
+          setUpdateModalOpen(false);
+        }}
       />
       <FreeTrackDragOverlay />
       <TrackMarqueeSelector containerRef={mainScrollRef} />
