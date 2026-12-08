@@ -810,7 +810,7 @@ html[data-theme="nordic-light"] .pm-accent-pill {
 }
 
 /* Liner-style accent pill volume bar & frameless dark context menu */
-.pm-range-liner-volume {
+input[type="range"].pm-range-liner-volume {
   -webkit-appearance: none;
   appearance: none;
   height: 6px !important;
@@ -821,8 +821,8 @@ html[data-theme="nordic-light"] .pm-accent-pill {
   background: linear-gradient(
     90deg,
     var(--pm-liner-heading-accent) var(--pm-fill, 80%),
-    #2E2E2E var(--pm-fill, 80%)
-  );
+    rgba(255, 255, 255, 0.22) var(--pm-fill, 80%)
+  ) !important;
   cursor: pointer;
   outline: none;
 }
@@ -866,12 +866,12 @@ html[data-theme="nordic-light"] .pm-accent-pill {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.32);
 }
 
-html[data-theme="nordic-light"] .pm-range-liner-volume {
+html[data-theme="nordic-light"] input[type="range"].pm-range-liner-volume {
   background: linear-gradient(
     90deg,
     var(--pm-liner-heading-accent) var(--pm-fill, 80%),
     #D4CBB9 var(--pm-fill, 80%)
-  );
+  ) !important;
 }
 
 html[data-theme="nordic-light"] .pm-range-liner-volume::-webkit-slider-thumb {

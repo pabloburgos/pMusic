@@ -4,6 +4,7 @@ import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import {
   bakeDailyMixBannerWall,
+  canonicalizeBannerCoverUrls,
   getCachedDailyMixBannerUrl,
   getLocalDayKey,
   loadCachedDailyMixBannerUrl,
@@ -200,23 +201,14 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
       [playlist.id, playlist.title]
     );
 
-    const rawCoverPool = useMemo(() => {
-      const seenKeys = new Set<string>();
-      const out: string[] = [];
-      const push = (raw?: string | null) => {
-        const clean = (raw ?? '').trim();
-        if (!clean) return;
-        const canon = canonicalizeArtworkKey(clean);
-        if (!canon || seenKeys.has(canon)) return;
-        seenKeys.add(canon);
-        out.push(clean);
-      };
-      for (const tr of tracks) {
-        push(tr.thumbnailUrl || tr.thumbnailHighUrl);
-      }
-      push(playlist.thumbnailUrl);
-      return out;
-    }, [tracks, playlist.thumbnailUrl]);
+    const rawCoverPool = useMemo(
+      () =>
+        canonicalizeBannerCoverUrls(
+          tracks.map((tr) => tr.thumbnailUrl || tr.thumbnailHighUrl),
+          playlist.thumbnailUrl
+        ),
+      [tracks, playlist.thumbnailUrl]
+    );
 
     const [cachedWallUrl, setCachedWallUrl] = useState<string | null>(() =>
       getCachedDailyMixBannerUrl(playlist.id, dayKey, rawCoverPool)
@@ -351,7 +343,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
                       src={optimizeArtworkUrl(tile.url, 'thumb')}
                       alt=""
                       loading={tile.idx < 16 ? 'eager' : 'lazy'}
-                      decoding="async"
+                      decoding={tile.idx < 16 ? 'sync' : 'async'}
                       onError={() => {
                         setFailedUrls((prev) =>
                           prev[tile.url] ? prev : { ...prev, [tile.url]: true }
@@ -410,7 +402,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
                       alt=""
                       aria-hidden="true"
                       draggable={false}
-                      decoding="async"
+                      decoding="sync"
                       className={
                         logoSpec.isWide
                           ? 'h-[82px] w-auto max-w-[88vw] -rotate-[2deg] object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.78)] sm:h-[108px] md:h-[130px]'

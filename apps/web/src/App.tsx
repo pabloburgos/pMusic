@@ -3018,7 +3018,15 @@ const PMusicMainApp: React.FC<{
               </div>
             )}
             {activeDetailView && (
-              <div className="pm-view-transition">
+              <div
+                className={
+                  activeDetailView.kind === 'playlist' &&
+                  (activeDetailView.data.playlist.source === 'mix' ||
+                    activeDetailView.data.playlist.id.startsWith('mix_'))
+                    ? ''
+                    : 'pm-view-transition'
+                }
+              >
                 <DetailViewPanel />
               </div>
             )}
@@ -3073,7 +3081,15 @@ const PMusicMainApp: React.FC<{
                 </div>
               )}
               {activeDetailView && (
-                <div className="pm-view-transition">
+                <div
+                  className={
+                    activeDetailView.kind === 'playlist' &&
+                    (activeDetailView.data.playlist.source === 'mix' ||
+                      activeDetailView.data.playlist.id.startsWith('mix_'))
+                      ? ''
+                      : 'pm-view-transition'
+                  }
+                >
                   <DetailViewPanel />
                 </div>
               )}
@@ -4118,11 +4134,11 @@ const PMusicMainApp: React.FC<{
         <>
           <div
             aria-hidden="true"
-            className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 h-36 bg-gradient-to-t to-transparent ${
-              themeId === 'nordic-light'
-                ? 'from-[#F4EFE6] via-[#F4EFE6]/80'
-                : 'from-[#0B0B0E] via-[#070709]/75'
-            }`}
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-36"
+            style={{
+              background:
+                'linear-gradient(to top, var(--pm-bg-base) 0%, color-mix(in srgb, var(--pm-bg-base) 82%, transparent) 52%, transparent 100%)',
+            }}
           />
           <div
             data-testid="mobile-mini-player"
@@ -4363,10 +4379,14 @@ const PMusicMainApp: React.FC<{
             role="tablist"
             aria-label="Navegación móvil"
             data-testid="mobile-tab-bar"
-            className={`fixed inset-x-3 bottom-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 grid grid-cols-4 gap-1 rounded-[22px] px-2 py-2 backdrop-blur-2xl ${
+            style={{
+              backgroundColor: 'color-mix(in srgb, var(--pm-bg-base) 92%, transparent)',
+              borderColor: 'var(--pm-border)',
+            }}
+            className={`fixed inset-x-3 bottom-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 grid grid-cols-4 gap-1 rounded-[22px] border px-2 py-2 backdrop-blur-2xl ${
               themeId === 'nordic-light'
-                ? 'border border-black/[0.08] bg-[#FDFBF7]/92 text-[#1C1915] shadow-[0_10px_30px_rgba(28,25,21,0.12)]'
-                : 'border border-white/[0.09] bg-[#141418]/90 text-white shadow-[0_12px_34px_rgba(0,0,0,0.62)]'
+                ? 'text-[#1C1915] shadow-[0_10px_30px_rgba(28,25,21,0.10)]'
+                : 'text-white shadow-[0_12px_34px_rgba(0,0,0,0.68)]'
             } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
             {mobileNavTabs.map((item) => {

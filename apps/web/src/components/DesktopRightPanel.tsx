@@ -300,8 +300,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                 />
               </button>
               <div
-                key={`np-meta-compact-${currentTrack.id}`}
-                className={`min-w-0 flex-1 ${reducedMotionPref ? '' : 'pm-np-track-swap'}`}
+                className="min-w-0 flex-1"
               >
                 <button
                   type="button"
@@ -374,13 +373,10 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
 
               <div className="flex items-start justify-between gap-2">
                 <div
-                  key={`np-meta-${currentTrack.id}`}
                   draggable
                   onDragStart={(e) => setDraggedTrack(e, currentTrack)}
                   onDragEnd={() => clearDraggedTrack()}
-                  className={`min-w-0 flex-1 cursor-grab active:cursor-grabbing ${
-                    reducedMotionPref ? '' : 'pm-np-track-swap'
-                  }`}
+                  className="min-w-0 flex-1 cursor-grab active:cursor-grabbing"
                 >
                   <MarqueeText
                     disabled={!marqueeTextEnabled || reducedMotionPref || crossfadePairActive}

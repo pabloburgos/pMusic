@@ -225,7 +225,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
         onUnavailableChange?.(false);
         const currentDisplayed = displayedSrcRef.current;
         if (
-          variant !== 'nowplaying' ||
+          (variant !== 'nowplaying' && variant !== 'card') ||
           !currentDisplayed ||
           currentDisplayed === nextUrl ||
           nextUrl.startsWith('data:') ||
@@ -234,7 +234,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
         ) {
           setDisplayedSrc(nextUrl);
         } else {
-          // Hold previous artwork visible on nowplaying track changes until incoming image is in cache
+          // Hold previous artwork visible on nowplaying/card track changes until incoming image is in cache
           const pre = new Image();
           let settled = false;
           const promote = () => {
@@ -703,7 +703,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
         src={renderSrc}
         alt={alt}
         loading={effectiveLoading}
-        decoding="async"
+        decoding={isEagerVariant || variant === 'card' ? 'sync' : 'async'}
         fetchPriority={variant === 'nowplaying' ? 'high' : 'low'}
         draggable={draggable}
         onLoad={handleImgLoad}

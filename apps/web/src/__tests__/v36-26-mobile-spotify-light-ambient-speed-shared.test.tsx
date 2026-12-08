@@ -70,13 +70,13 @@ describe('v0.36.26: Spotify Mobile Mini-Player, Floating Nav, Light Theme Polish
     expect(miniProgSnippet).toContain('absolute inset-x-2.5 bottom-0');
     expect(miniProgSnippet).toContain("backgroundColor: '#FFFFFF'");
 
-    // Floating glass pill nav bar + cream bottom scrim + no profile shadow
+    // Floating glass pill nav bar + theme-adaptive bottom scrim + no profile shadow
     expect(appSrc).toContain('data-testid="mobile-tab-bar"');
     const tabBarIdx = appSrc.indexOf('data-testid="mobile-tab-bar"');
     const tabBarSnippet = appSrc.slice(tabBarIdx, tabBarIdx + 420);
     expect(tabBarSnippet).toContain('rounded-[22px]');
     expect(tabBarSnippet).toContain('backdrop-blur-2xl');
-    expect(appSrc).toContain("from-[#F4EFE6] via-[#F4EFE6]/80");
+    expect(appSrc).toContain('var(--pm-bg-base)');
 
     const profileBtnIdx = appSrc.indexOf('data-testid="mobile-profile-btn"');
     const profileBtnSnippet = appSrc.slice(profileBtnIdx, profileBtnIdx + 280);
@@ -171,10 +171,10 @@ describe('v0.36.26: Spotify Mobile Mini-Player, Floating Nav, Light Theme Polish
     // Overlays: initial mount animation guard + thematic base + GPU-only Ambiental expand
     expect(overlaysSrc).toContain('sheetTabAnimEnabled');
     expect(overlaysSrc).toContain('hasTrackChangedInSheetRef');
-    expect(overlaysSrc).toContain('h-[56dvh]');
-    expect(overlaysSrc).toContain('className="w-full shrink-0 h-[44dvh]"');
-    expect(overlaysSrc).toContain("'-translate-y-[20dvh]'");
-    expect(overlaysSrc).toContain('-translate-y-[16%] scale-[0.94]');
+    expect(overlaysSrc).toContain('aspect-square w-full max-h-[58dvh]');
+    expect(overlaysSrc).toContain('h-[calc(100vw-4.25rem)] max-h-[43dvh] min-h-[26dvh]');
+    expect(overlaysSrc).toContain("'-translate-y-[15dvh]'");
+    expect(overlaysSrc).toContain('-translate-y-[8%] scale-[0.96]');
 
     // Store: no duplicate same-signature shelf/library swaps on startup
     expect(storeSrc).toContain('getShelfSignature');

@@ -103,6 +103,10 @@ import { formatCompactArtistListeners } from '../utils/artist-listeners.ts';
 import { buildSearchHomeRecommendations } from '../utils/instant-search.ts';
 import { useRotatingSearchPlaceholder } from '../utils/search-placeholders.ts';
 import { syncNativeSystemBars } from '../utils/system-bars.ts';
+import {
+  canonicalizeBannerCoverUrls,
+  prewarmDailyMixBannersInBackground,
+} from '../utils/daily-mix-banner-cache.ts';
 
 const SPANISH_SHORT_MONTHS = [
   'ene',
@@ -3333,7 +3337,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
       isPlaying && currentTrack && tracks.some((t) => t.id === currentTrack.id)
     );
     return (
-      <div className="pm-page-enter space-y-6">
+      <div className={isDailyMix ? 'space-y-6' : 'pm-page-enter space-y-6'}>
         {isDailyMix ? (
           <DailyMixHeroBanner
             playlist={playlist}
@@ -6010,6 +6014,30 @@ export const HomeScreen: React.FC = React.memo(() => {
 
     return cards;
   }, [mixes?.mixes, playlists, likedTracks, playHistory, because?.tracks, listen?.tracks]);
+
+  useEffect(() => {
+    if (
+      linerDailyMixCards.length === 0 ||
+      (typeof import.meta !== 'undefined' && Boolean((import.meta as { vitest?: unknown }).vitest))
+    ) {
+      return;
+    }
+    const timer = setTimeout(() => {
+      prewarmDailyMixBannersInBackground(
+        linerDailyMixCards
+          .map((mix) => ({
+            playlistId: mix.id,
+            coverUrls: canonicalizeBannerCoverUrls(
+              mix.tracks.map((t) => t.thumbnailUrl || t.thumbnailHighUrl),
+              mix.coverUrl
+            ),
+            accentHex: mix.accentColor,
+          }))
+          .filter((entry) => entry.coverUrls.length > 0)
+      );
+    }, 80);
+    return () => clearTimeout(timer);
+  }, [linerDailyMixCards]);
 
   const featuredAlbums = useMemo(
     () => filterFeaturedAlbums(releases?.albums),

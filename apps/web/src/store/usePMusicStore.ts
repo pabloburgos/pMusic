@@ -28,7 +28,11 @@ import {
   writeSyncedEditorialMixes,
   type SyncedEditorialMixesState,
 } from '../utils/editorial-cache.ts';
-import { prewarmDailyMixBannersInBackground } from '../utils/daily-mix-banner-cache.ts';
+import {
+  canonicalizeBannerCoverUrls,
+  hydrateDailyMixBannerCacheFromDb,
+  prewarmDailyMixBannersInBackground,
+} from '../utils/daily-mix-banner-cache.ts';
 import { optimizeArtworkUrl, setDataSaverMode, upgradeCoverUrlToHd } from '../utils/image-opt.ts';
 import { pickRandomCollageCovers } from '../utils/playlist-artwork.ts';
 import { findPlaylistDuplicates, getTrackDuplicateKey } from '../utils/playlist-tools.ts';
@@ -850,6 +854,7 @@ let gdriveIndexSyncPromise: Promise<number> | null = null;
 let offlineQualityMapCache: Record<string, AudioPlaybackQualityInfo> = readOfflineQualityMap();
 const resolvedTrackQualityById = new Map<string, AudioPlaybackQualityInfo>();
 let fastUpgradeEpoch = 0;
+let fastUpgradeInFlightTrackId: string | null = null;
 let fastStartOverrideForTrack: {
   trackId: string;
   quality: ConcreteStreamQuality;
@@ -3227,7 +3232,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                 )
               : plan.cueOutSec;
           const preloadKey = `${liveState.currentTrack.id}->${nextTrack.id}@${plan.cueInSec}`;
-          if (djPreloadedKey !== preloadKey) {
+          const allowPreloadNext =
+            fastUpgradeInFlightTrackId !== liveState.currentTrack.id &&
+            (safePos >= 5 || safeDur <= 18 || safePos >= safeDur - 45);
+          if (allowPreloadNext && djPreloadedKey !== preloadKey) {
             djPreloadedKey = preloadKey;
             preloadTrackCoverArt(nextTrack);
             void analyzeTrackAudioInBackground(nextTrack);
@@ -3259,7 +3267,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       const nextIdx = target?.nextIdx ?? 0;
       if (nextTrack && nextTrack.id !== liveState.currentTrack.id) {
         const cfPreloadKey = `${liveState.currentTrack.id}->${nextTrack.id}@0`;
-        if (djPreloadedKey !== cfPreloadKey) {
+        const allowCfPreload =
+          fastUpgradeInFlightTrackId !== liveState.currentTrack.id &&
+          (safePos >= 5 || safeDur <= 18 || safePos >= safeDur - 45);
+        if (allowCfPreload && djPreloadedKey !== cfPreloadKey) {
           djPreloadedKey = cfPreloadKey;
           preloadTrackCoverArt(nextTrack);
           prefetchAmbientPaletteFromCover(nextTrack.thumbnailUrl || nextTrack.thumbnailHighUrl);
@@ -3310,6 +3321,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (
         nextTrack &&
         nextTrack.id !== liveState.currentTrack.id &&
+        fastUpgradeInFlightTrackId !== liveState.currentTrack.id &&
         safeDur > 15 &&
         safePos >= Math.max(0, safeDur - 20)
       ) {
@@ -7017,25 +7029,45 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         void preloadTopHomeCovers(canonicalShelves);
         syncAndroidWidgetRecents();
         if (!isVitestEnv()) {
-          const mixShelves = canonicalShelves.filter(
-            (s) => s.id.startsWith('mix_') && (s.tracks?.length ?? 0) > 0
-          );
-          if (mixShelves.length > 0) {
+          const mixesShelf = canonicalShelves.find((s) => s.kind === 'mixes_for_you');
+          const nestedMixes = (mixesShelf?.mixes ?? [])
+            .filter((m) => (m.tracks?.length ?? 0) > 0)
+            .map((m) => ({
+              playlistId: m.id,
+              coverUrls: canonicalizeBannerCoverUrls(
+                m.tracks.map((t) => t.thumbnailUrl || t.thumbnailHighUrl),
+                m.coverUrl
+              ),
+              accentHex: m.accentColor,
+            }));
+          const flatMixes = canonicalShelves
+            .filter((s) => s.id.startsWith('mix_') && (s.tracks?.length ?? 0) > 0)
+            .map((s) => ({
+              playlistId: s.id,
+              coverUrls: canonicalizeBannerCoverUrls(
+                (s.tracks ?? []).map((t) => t.thumbnailUrl || t.thumbnailHighUrl)
+              ),
+            }));
+          const seenPrewarmIds = new Set<string>();
+          const prewarmList = [...nestedMixes, ...flatMixes].filter((entry) => {
+            if (!entry.playlistId || entry.coverUrls.length === 0 || seenPrewarmIds.has(entry.playlistId)) {
+              return false;
+            }
+            seenPrewarmIds.add(entry.playlistId);
+            return true;
+          });
+          if (prewarmList.length > 0) {
             setTimeout(() => {
-              prewarmDailyMixBannersInBackground(
-                mixShelves.map((s) => ({
-                  playlistId: s.id,
-                  coverUrls: (s.tracks ?? [])
-                    .map((t) => t.thumbnailUrl || t.thumbnailHighUrl)
-                    .filter((u): u is string => Boolean(u)),
-                }))
-              );
-            }, 300);
+              prewarmDailyMixBannersInBackground(prewarmList);
+            }, 120);
           }
         }
       }
     };
 
+    if (isLiveRuntime() && !isVitestEnv()) {
+      void hydrateDailyMixBannerCacheFromDb();
+    }
     const ownerKey = restoredAuth.connected ? restoredAuth.userId : null;
     activeEditorialMixesState = readSyncedEditorialMixes(ownerKey);
     const cachedHomeEntry = readCachedHomeShelves(ownerKey);
@@ -8859,6 +8891,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       const useFastStart = Boolean(
         st.fastStartMode && !offlineNow && !isAlreadyOffline && st.streamQuality !== 'low'
       );
+      fastUpgradeInFlightTrackId = useFastStart && isLiveRuntime() ? track.id : null;
       fastStartOverrideForTrack = useFastStart
         ? { trackId: track.id, quality: 'low', skipDrive: true }
         : null;
@@ -9073,10 +9106,79 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               cur.fastStartMode
             );
           };
+          fastUpgradeInFlightTrackId = targetTrack.id;
           try {
+            // Let the fast ECO stream start playing smoothly before upgrading Deck B
+            for (let waitStep = 0; waitStep < 6; waitStep++) {
+              if (!isStillValid()) return;
+              const liveNow = audioEngine.getLivePositionSec();
+              if (liveNow > 0.15) break;
+              await new Promise((r) => setTimeout(r, 150));
+            }
+            if (!isStillValid()) return;
+
             const curSt = get();
             const targetPref = curSt.streamQuality;
-            if (targetPref === 'low' || !isStillValid()) return;
+            if (targetPref === 'low') return;
+
+            const liveIndex =
+              curSt.gdriveIndex.length > 0 ? curSt.gdriveIndex : currentGdriveIndex;
+            const shouldTryFlac =
+              shouldPreferDriveFlacForQuality(
+                targetPref,
+                curSt.gdriveFlacEnabled,
+                liveIndex.length > 0
+              ) &&
+              (liveIndex.length > 0 || Boolean(curSt.gdriveFolderId));
+            const knownFlacMatch = shouldTryFlac
+              ? matchTrackToDriveFlac(targetTrack, liveIndex)
+              : null;
+
+            const attemptFlacUpgrade = async (): Promise<boolean> => {
+              const flacUrl = await resolveTrackStreamUrl(targetTrack, undefined, {
+                skipOffline: true,
+                skipDrive: false,
+                skipQualityStateUpdate: true,
+              });
+              if (!isStillValid()) return false;
+              if (!flacUrl.includes('/api/drive-stream/')) return false;
+              const livePosFlac = audioEngine.getLivePositionSec();
+              const swappedFlac = await audioEngine.reloadCurrentTrackSeamless(
+                targetTrack,
+                livePosFlac,
+                true,
+                flacUrl
+              );
+              if (swappedFlac && isStillValid()) {
+                const stAfterSwap = get();
+                const idxNow =
+                  stAfterSwap.gdriveIndex.length > 0
+                    ? stAfterSwap.gdriveIndex
+                    : currentGdriveIndex;
+                const match = matchTrackToDriveFlac(targetTrack, idxNow);
+                const flacInfo: AudioPlaybackQualityInfo = match
+                  ? buildDriveFlacQualityInfo(match, false)
+                  : {
+                      tier: 'lossless',
+                      codec: 'FLAC',
+                      bitrateKbps: 980,
+                      sampleRateHz: 44_100,
+                      bitDepth: 16,
+                      source: 'gdrive_flac',
+                      isOffline: false,
+                    };
+                recordResolvedTrackQuality(targetTrack.id, flacInfo);
+                void fetchAndApplyStreamLoudnessMeta(targetTrack, true);
+                return true;
+              }
+              return false;
+            };
+
+            // Direct ECO -> Drive FLAC upgrade when match is already indexed
+            if (knownFlacMatch) {
+              const upgradedDirectFlac = await attemptFlacUpgrade();
+              if (upgradedDirectFlac || !isStillValid()) return;
+            }
 
             const stepQuality: ConcreteStreamQuality =
               targetPref === 'medium'
@@ -9108,56 +9210,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               }
             }
 
-            if (!isStillValid()) return;
-            const stBeforeFlac = get();
-            const liveIndex =
-              stBeforeFlac.gdriveIndex.length > 0 ? stBeforeFlac.gdriveIndex : currentGdriveIndex;
-            const shouldTryFlac =
-              shouldPreferDriveFlacForQuality(
-                targetPref,
-                stBeforeFlac.gdriveFlacEnabled,
-                liveIndex.length > 0
-              ) &&
-              (liveIndex.length > 0 || Boolean(stBeforeFlac.gdriveFolderId));
-            if (shouldTryFlac) {
-              const flacUrl = await resolveTrackStreamUrl(targetTrack, undefined, {
-                skipOffline: true,
-                skipDrive: false,
-                skipQualityStateUpdate: true,
-              });
-              if (!isStillValid()) return;
-              if (flacUrl.includes('/api/drive-stream/')) {
-                const livePosFlac = audioEngine.getLivePositionSec();
-                const swappedFlac = await audioEngine.reloadCurrentTrackSeamless(
-                  targetTrack,
-                  livePosFlac,
-                  true,
-                  flacUrl
-                );
-                if (swappedFlac && isStillValid()) {
-                  const stAfterSwap = get();
-                  const idxNow =
-                    stAfterSwap.gdriveIndex.length > 0
-                      ? stAfterSwap.gdriveIndex
-                      : currentGdriveIndex;
-                  const match = matchTrackToDriveFlac(targetTrack, idxNow);
-                  const flacInfo: AudioPlaybackQualityInfo = match
-                    ? buildDriveFlacQualityInfo(match, false)
-                    : {
-                        tier: 'lossless',
-                        codec: 'FLAC',
-                        bitrateKbps: 980,
-                        sampleRateHz: 44_100,
-                        bitDepth: 16,
-                        source: 'gdrive_flac',
-                        isOffline: false,
-                      };
-                  recordResolvedTrackQuality(targetTrack.id, flacInfo);
-                }
-              }
+            if (shouldTryFlac && !knownFlacMatch && isStillValid()) {
+              await attemptFlacUpgrade();
             }
           } catch {
             // Keep fast stream active seamlessly if background upgrade fails
+          } finally {
+            if (fastUpgradeInFlightTrackId === targetTrack.id) {
+              fastUpgradeInFlightTrackId = null;
+              djPreloadedKey = '';
+            }
           }
         };
         void runProgressiveQualityUpgrade(track, myUpgradeEpoch);
@@ -9199,6 +9261,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         if (
           nextCandidate &&
           nextCandidate.id !== track.id &&
+          !useFastStart &&
+          fastUpgradeInFlightTrackId !== track.id &&
           resolveEffectiveStreamQuality(get().streamQuality) !== 'low'
         ) {
           preloadTrackCoverArt(nextCandidate);
@@ -15243,6 +15307,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
   setStreamQuality: (quality) => {
     ++fastUpgradeEpoch;
+    fastUpgradeInFlightTrackId = null;
     fastStartOverrideForTrack = null;
     currentStreamQualityPref = quality;
     writeStreamQualityPref(quality);
@@ -15308,6 +15373,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const clean = Boolean(enabled);
     if (!clean) {
       ++fastUpgradeEpoch;
+      fastUpgradeInFlightTrackId = null;
       fastStartOverrideForTrack = null;
     }
     writeFastStartModePref(clean);

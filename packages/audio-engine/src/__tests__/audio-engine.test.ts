@@ -1185,4 +1185,71 @@ describe('@pmusic/audio-engine', () => {
       await engine.dispose();
     }
   });
+
+  it('prevents preloadNextDeck from hijacking the inactive deck during reloadCurrentTrackSeamless and rejects stale swaps', async () => {
+    const created: ReturnType<typeof createFakeBrowserAudioElement>[] = [];
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => {
+        const el = createFakeBrowserAudioElement();
+        el.readyState = 4;
+        created.push(el);
+        return el;
+      },
+      body: { appendChild: () => {} },
+    };
+
+    let releasePreload!: (url: string) => void;
+    const engine = new DualDeckAudioEngine({
+      resolveStreamUrl: (t) => {
+        if (t.id === 'trk_2') {
+          return new Promise<string>((resolve) => {
+            releasePreload = resolve;
+          });
+        }
+        return Promise.resolve(`https://stream.test/${t.id}?q=low`);
+      },
+    });
+
+    try {
+      await engine.init();
+      await engine.loadAndPlay(SAMPLE_TRACKS[0]!, 0);
+      const initialDeckId = engine.getState().activeDeck;
+      const otherDeckIdx = initialDeckId === 'A' ? 1 : 0;
+
+      // Start async preloadNextDeck(trk_2) in background, then start reloadCurrentTrackSeamless(trk_1)
+      const preloadPromise = engine.preloadNextDeck(SAMPLE_TRACKS[1]!, 0);
+      await new Promise((r) => setTimeout(r, 10));
+
+      const swapped = await engine.reloadCurrentTrackSeamless(
+        SAMPLE_TRACKS[0]!,
+        2,
+        true,
+        'https://stream.test/trk_1?q=high'
+      );
+      expect(swapped).toBe(true);
+      const upgradedDeckIdx = engine.getState().activeDeck === 'A' ? 0 : 1;
+      expect(upgradedDeckIdx).toBe(otherDeckIdx);
+      expect(created[otherDeckIdx]?.src).toBe('https://stream.test/trk_1?q=high');
+
+      // Resolving the stale preloadNextDeck(trk_2) later must NOT overwrite the upgraded deck or start playing trk_2
+      releasePreload?.('https://stream.test/trk_2?q=high');
+      await preloadPromise;
+      expect(created[otherDeckIdx]?.src).toBe('https://stream.test/trk_1?q=high');
+      expect(created[otherDeckIdx]?.paused).toBe(false);
+
+      // reloadCurrentTrackSeamless must refuse to swap to a mismatched track id
+      const wrongTrackSwapped = await engine.reloadCurrentTrackSeamless(
+        SAMPLE_TRACKS[2]!,
+        0,
+        true,
+        'https://stream.test/trk_3?q=high'
+      );
+      expect(wrongTrackSwapped).toBe(false);
+      expect(created[otherDeckIdx]?.src).toBe('https://stream.test/trk_1?q=high');
+    } finally {
+      await engine.dispose();
+      (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
 });

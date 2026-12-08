@@ -351,7 +351,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private transitionResolve: (() => void) | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private loadGeneration = 0;
+  private inactiveDeckEpoch = 0;
   private isLoadingTrack = false;
+  private seamlessReloadActive = false;
   private preloadInflight: { trackId: string; promise: Promise<string> } | null = null;
   private readonly analyserBins = new Uint8Array(64);
   private eofFiredKey = '';
@@ -1145,6 +1147,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
     this.cancelActiveTransition();
     const loadGen = ++this.loadGeneration;
+    ++this.inactiveDeckEpoch;
+    const reusablePreload = this.preloadInflight?.trackId === track.id ? this.preloadInflight : null;
+    this.preloadInflight = null;
     this.isLoadingTrack = true;
 
     try {
@@ -1221,10 +1226,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
       this.loadStartWallByDeck.set(this.activeDeck, Date.now());
       let streamUrl = '';
       try {
-        streamUrl =
-          this.preloadInflight?.trackId === track.id
-            ? await this.preloadInflight.promise
-            : await this.resolveStreamUrlFn(track);
+        streamUrl = reusablePreload
+          ? await reusablePreload.promise
+          : await this.resolveStreamUrlFn(track);
       } catch (resolveErr) {
         if (loadGen === this.loadGeneration && this.deckA && this.deckB) {
           this.isPlaying = false;
@@ -1310,13 +1314,21 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.unlockAudioContext();
     await this.init();
     this.cancelActiveTransition();
+    if (!this.deckA || !this.deckB) return false;
+    const oldDeckId = this.activeDeck;
+    const oldDeck = this.getDeck(oldDeckId);
+    if (oldDeck.track?.id !== track.id) {
+      return false;
+    }
+
     const loadGen = ++this.loadGeneration;
+    ++this.inactiveDeckEpoch;
+    this.preloadInflight = null;
     this.isLoadingTrack = true;
+    this.seamlessReloadActive = true;
 
     try {
-      const oldDeckId = this.activeDeck;
       const newDeckId = this.getInactiveDeckId();
-      const oldDeck = this.getDeck(oldDeckId);
       const newDeck = this.getDeck(newDeckId);
 
       // Purge any stale preloaded next-track buffer on the inactive deck before loading
@@ -1339,7 +1351,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
       }
 
       const streamUrl = explicitStreamUrl || (await this.resolveStreamUrlFn(track));
-      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return false;
+      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB || oldDeck.track?.id !== track.id) {
+        return false;
+      }
 
       const targetPos = Math.max(
         0,
@@ -1358,16 +1372,18 @@ export class DualDeckAudioEngine implements IAudioEngine {
       setPreservesPitchIfChanged(newDeck.audio, this.preservesPitch);
 
       let loadFailed = false;
-      if (typeof (newDeck.audio as { readyState?: unknown }).readyState === 'number') {
+      const hasNumericReadyState =
+        typeof (newDeck.audio as { readyState?: unknown }).readyState === 'number';
+      if (hasNumericReadyState) {
         await new Promise<void>((resolveReady) => {
           let settled = false;
+          let safety: ReturnType<typeof setTimeout> | null = null;
           const done = () => {
             if (settled) return;
             settled = true;
-            clearTimeout(safety);
+            if (safety !== null) clearTimeout(safety);
             resolveReady();
           };
-          const safety = setTimeout(done, 4500);
           const applyPos = () => {
             try {
               const liveNow =
@@ -1381,6 +1397,17 @@ export class DualDeckAudioEngine implements IAudioEngine {
               // ignore
             }
           };
+          if (newDeck.audio.readyState >= 2) {
+            applyPos();
+            done();
+            return;
+          }
+          safety = setTimeout(() => {
+            if (newDeck.audio.readyState < 2) {
+              loadFailed = true;
+            }
+            done();
+          }, 12000);
           newDeck.audio.addEventListener('loadedmetadata', applyPos, { once: true });
           newDeck.audio.addEventListener(
             'canplay',
@@ -1415,7 +1442,13 @@ export class DualDeckAudioEngine implements IAudioEngine {
 
       if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return false;
 
-      if (loadFailed || newDeck.audio.error) {
+      if (
+        loadFailed ||
+        newDeck.audio.error ||
+        oldDeck.track?.id !== track.id ||
+        newDeck.track?.id !== track.id ||
+        !newDeck.audio.src
+      ) {
         try {
           newDeck.audio.pause();
         } catch {
@@ -1451,10 +1484,43 @@ export class DualDeckAudioEngine implements IAudioEngine {
         try {
           await newDeck.audio.play();
         } catch {
-          // ignore autoplay errors
+          try {
+            newDeck.audio.pause();
+          } catch {
+            // ignore
+          }
+          newDeck.track = null;
+          this.resetDeckDsp(newDeck, 0);
+          if (typeof newDeck.audio.removeAttribute === 'function') {
+            newDeck.audio.removeAttribute('src');
+          } else {
+            newDeck.audio.src = '';
+          }
+          return false;
         }
       }
-      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return false;
+      if (
+        loadGen !== this.loadGeneration ||
+        !this.deckA ||
+        !this.deckB ||
+        oldDeck.track?.id !== track.id ||
+        newDeck.track?.id !== track.id ||
+        !newDeck.audio.src
+      ) {
+        try {
+          newDeck.audio.pause();
+        } catch {
+          // ignore
+        }
+        newDeck.track = null;
+        this.resetDeckDsp(newDeck, 0);
+        if (typeof newDeck.audio.removeAttribute === 'function') {
+          newDeck.audio.removeAttribute('src');
+        } else {
+          newDeck.audio.src = '';
+        }
+        return false;
+      }
 
       // Switch active deck and normalize gain cleanly without summing two full-volume decks
       this.activeDeck = newDeckId;
@@ -1504,11 +1570,13 @@ export class DualDeckAudioEngine implements IAudioEngine {
     } finally {
       if (loadGen === this.loadGeneration) {
         this.isLoadingTrack = false;
+        this.seamlessReloadActive = false;
       }
     }
   }
 
   public clearPreloadedNextDeck(): void {
+    ++this.inactiveDeckEpoch;
     this.preloadInflight = null;
     if (!this.deckA || !this.deckB) return;
     const inactive = this.getDeck(this.getInactiveDeckId());
@@ -1532,8 +1600,23 @@ export class DualDeckAudioEngine implements IAudioEngine {
   }
 
   public async preloadNextDeck(track: Track, startSec = 0): Promise<void> {
+    if (this.isLoadingTrack || this.isTransitioning || this.seamlessReloadActive) {
+      return;
+    }
     if (!this.deckA || !this.deckB || !this.audioUnlockAttached) {
       await this.init();
+    }
+    if (
+      this.isLoadingTrack ||
+      this.isTransitioning ||
+      this.seamlessReloadActive ||
+      !this.deckA ||
+      !this.deckB
+    ) {
+      return;
+    }
+    if (this.getDeck(this.activeDeck).track?.id === track.id) {
+      return;
     }
     const targetDeckId = this.getInactiveDeckId();
     const nextDeck = this.getDeck(targetDeckId);
@@ -1560,6 +1643,8 @@ export class DualDeckAudioEngine implements IAudioEngine {
       return;
     }
 
+    const myLoadGen = this.loadGeneration;
+    const myInactiveEpoch = ++this.inactiveDeckEpoch;
     nextDeck.track = track;
     this.resetDeckDsp(nextDeck, 0);
     const urlPromise = this.resolveStreamUrlFn(track);
@@ -1573,8 +1658,18 @@ export class DualDeckAudioEngine implements IAudioEngine {
       }
     }
 
-    // Abort if decks swapped or a newer track was assigned while resolving
-    if (!this.deckA || !this.deckB || this.activeDeck === targetDeckId || nextDeck.track?.id !== track.id) {
+    // Abort if any load/swap/transition occurred or inactive deck epoch changed while resolving
+    if (
+      myLoadGen !== this.loadGeneration ||
+      myInactiveEpoch !== this.inactiveDeckEpoch ||
+      this.isLoadingTrack ||
+      this.isTransitioning ||
+      this.seamlessReloadActive ||
+      !this.deckA ||
+      !this.deckB ||
+      this.activeDeck === targetDeckId ||
+      nextDeck.track?.id !== track.id
+    ) {
       return;
     }
 

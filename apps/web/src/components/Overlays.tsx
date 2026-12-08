@@ -1732,7 +1732,7 @@ const NowPlayingSheetInner: React.FC = () => {
               }
             }
           }}
-          className="w-full shrink-0 h-[44dvh]"
+          className="w-full shrink-0 h-[calc(100vw-4.25rem)] max-h-[43dvh] min-h-[26dvh]"
         />
       ) : (
       <div
@@ -2121,7 +2121,6 @@ const NowPlayingSheetInner: React.FC = () => {
           ) : (
             <>
               <h1
-                key={`np-showcase-title-${currentTrack.id}`}
                 data-testid="np-showcase-title"
                 className="w-full break-words px-2 text-center text-[24px] font-extrabold leading-[1.14] tracking-tight text-white opacity-100 md:text-[30px]"
               >
@@ -2678,20 +2677,20 @@ const NowPlayingSheetInner: React.FC = () => {
             {isMobileBackdrop ? (
               <>
                 <div
-                  className={`relative h-[56dvh] w-full overflow-hidden transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+                  className={`relative aspect-square w-full max-h-[58dvh] overflow-hidden transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
                     nowPlayingTab !== 'Portada'
                       ? 'blur-[20px] brightness-[0.36]'
                       : mobileQueuePeek && !musicOnlyActive
-                        ? '-translate-y-[16%] scale-[0.94]'
+                        ? '-translate-y-[8%] scale-[0.96]'
                         : ''
                   }`}
                   style={
                     nowPlayingTab === 'Portada'
                       ? {
                           maskImage:
-                            'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
+                            'linear-gradient(180deg, #000 0%, #000 66%, rgba(0,0,0,0.74) 81%, rgba(0,0,0,0.24) 93%, transparent 100%)',
                           WebkitMaskImage:
-                            'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
+                            'linear-gradient(180deg, #000 0%, #000 66%, rgba(0,0,0,0.74) 81%, rgba(0,0,0,0.24) 93%, transparent 100%)',
                         }
                       : undefined
                   }
@@ -2699,6 +2698,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   <img
                     src={currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl}
                     alt=""
+                    decoding="sync"
                     className="h-full w-full object-cover object-center"
                   />
                 </div>
@@ -3137,7 +3137,7 @@ const NowPlayingSheetInner: React.FC = () => {
             }flex h-full min-h-full items-center justify-center transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
               isMobileBackdrop && mobileQueuePeek && !musicOnlyActive
                 ? nowPlayingBackdropStyle === 'ambient'
-                  ? '-translate-y-[20dvh]'
+                  ? '-translate-y-[15dvh]'
                   : '-translate-y-[21dvh] scale-[0.95]'
                 : ''
             }`}

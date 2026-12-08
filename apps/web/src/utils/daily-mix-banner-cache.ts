@@ -1,4 +1,5 @@
 import { optimizeArtworkUrl } from './image-opt.ts';
+import { MIX_LOGO_SPECS } from './mix-logos.ts';
 
 const DB_NAME = 'pmusic_daily_banner_cache_v1';
 const STORE_NAME = 'banners';
@@ -6,15 +7,51 @@ const MAX_MEM_ENTRIES = 12;
 
 interface StoredBannerRecord {
   cacheKey: string;
+  playlistId?: string;
   dayKey: string;
   blob: Blob;
   savedAtMs: number;
 }
 
 const memUrlCache = new Map<string, string>();
+const memPlaylistDayCache = new Map<string, string>();
 const inflightBake = new Map<string, Promise<string | null>>();
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 let lastPrunedDayKey = '';
+
+export function canonicalizeDailyBannerUrl(raw: string): string {
+  const clean = raw.trim();
+  if (!clean) return '';
+  try {
+    const withoutQuery = clean.split('?')[0] ?? clean;
+    return withoutQuery
+      .replace(/\/(250x250|500x500|1000x1000|120x120|64x64|300x300)-[^/]+\.(jpg|jpeg|png|webp)$/i, '/cover')
+      .replace(/=w\d+-h\d+[^/]*$/i, '')
+      .replace(/=s\d+[^/]*$/i, '')
+      .toLowerCase();
+  } catch {
+    return clean.toLowerCase();
+  }
+}
+
+export function canonicalizeBannerCoverUrls(
+  urls: readonly (string | null | undefined)[],
+  fallbackCover?: string | null
+): string[] {
+  const seenKeys = new Set<string>();
+  const out: string[] = [];
+  const push = (raw?: string | null) => {
+    const clean = (raw ?? '').trim();
+    if (!clean) return;
+    const canon = canonicalizeDailyBannerUrl(clean);
+    if (!canon || seenKeys.has(canon)) return;
+    seenKeys.add(canon);
+    out.push(clean);
+  };
+  for (const u of urls) push(u);
+  if (fallbackCover) push(fallbackCover);
+  return out;
+}
 
 export function getLocalDayKey(date = new Date()): string {
   const y = date.getFullYear();
@@ -71,6 +108,14 @@ function openBannerDb(): Promise<IDBDatabase | null> {
   return dbPromise;
 }
 
+function parsePlaylistAndDayFromKey(cacheKey: string): { playlistId: string; dayKey: string } | null {
+  const parts = cacheKey.split('::');
+  if (parts.length >= 2 && parts[0] && parts[1]) {
+    return { playlistId: parts[0], dayKey: parts[1] };
+  }
+  return null;
+}
+
 function putMemBannerUrl(cacheKey: string, url: string): void {
   if (memUrlCache.has(cacheKey)) {
     const prev = memUrlCache.get(cacheKey);
@@ -95,9 +140,20 @@ function putMemBannerUrl(cacheKey: string, url: string): void {
         }
       }
       memUrlCache.delete(oldest);
+      const oldMeta = parsePlaylistAndDayFromKey(oldest);
+      if (oldMeta) {
+        const dayPlKey = `${oldMeta.playlistId}::${oldMeta.dayKey}`;
+        if (memPlaylistDayCache.get(dayPlKey) === oldUrl) {
+          memPlaylistDayCache.delete(dayPlKey);
+        }
+      }
     }
   }
   memUrlCache.set(cacheKey, url);
+  const meta = parsePlaylistAndDayFromKey(cacheKey);
+  if (meta) {
+    memPlaylistDayCache.set(`${meta.playlistId}::${meta.dayKey}`, url);
+  }
 }
 
 /**
@@ -109,7 +165,61 @@ export function getCachedDailyMixBannerUrl(
   coverUrls: readonly string[]
 ): string | null {
   const key = buildDailyBannerCacheKey(playlistId, dayKey, coverUrls);
-  return memUrlCache.get(key) ?? null;
+  return memUrlCache.get(key) ?? memPlaylistDayCache.get(`${playlistId}::${dayKey}`) ?? null;
+}
+
+/**
+ * Hydrates all cached banners for `todayDayKey` from IndexedDB into in-memory lookup
+ * maps at startup and deletes stale records from prior days, enabling 0ms synchronous access.
+ */
+export async function hydrateDailyMixBannerCacheFromDb(
+  todayDayKey = getLocalDayKey()
+): Promise<void> {
+  const db = await openBannerDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.openCursor();
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (!cursor) {
+          resolve();
+          return;
+        }
+        const rec = cursor.value as StoredBannerRecord | undefined;
+        if (rec) {
+          if (rec.dayKey !== todayDayKey) {
+            try {
+              cursor.delete();
+            } catch {
+              // ignore
+            }
+          } else if (
+            rec.blob &&
+            typeof URL !== 'undefined' &&
+            typeof URL.createObjectURL === 'function'
+          ) {
+            try {
+              const existing = memUrlCache.get(rec.cacheKey);
+              if (!existing) {
+                const objUrl = URL.createObjectURL(rec.blob);
+                putMemBannerUrl(rec.cacheKey, objUrl);
+              }
+            } catch {
+              // ignore
+            }
+          }
+        }
+        cursor.continue();
+      };
+      req.onerror = () => resolve();
+    } catch {
+      resolve();
+    }
+  });
 }
 
 /**
@@ -131,7 +241,7 @@ export async function loadCachedDailyMixBannerUrl(
   coverUrls: readonly string[]
 ): Promise<string | null> {
   const key = buildDailyBannerCacheKey(playlistId, dayKey, coverUrls);
-  const hit = memUrlCache.get(key);
+  const hit = memUrlCache.get(key) ?? memPlaylistDayCache.get(`${playlistId}::${dayKey}`);
   if (hit) return hit;
 
   const db = await openBannerDb();
@@ -154,7 +264,39 @@ export async function loadCachedDailyMixBannerUrl(
             // fall through
           }
         }
-        resolve(null);
+        // Fallback: hydrate any record for today matching playlistId prefix
+        try {
+          const idx = store.index('dayKey');
+          const dayReq = idx.openCursor(IDBKeyRange.only(dayKey));
+          dayReq.onsuccess = () => {
+            const c = dayReq.result;
+            if (!c) {
+              resolve(null);
+              return;
+            }
+            const candidate = c.value as StoredBannerRecord | undefined;
+            const candidatePl = candidate?.playlistId ?? candidate?.cacheKey.split('::')[0];
+            if (
+              candidate?.blob &&
+              candidatePl === playlistId &&
+              typeof URL !== 'undefined' &&
+              typeof URL.createObjectURL === 'function'
+            ) {
+              try {
+                const objUrl = URL.createObjectURL(candidate.blob);
+                putMemBannerUrl(candidate.cacheKey, objUrl);
+                resolve(objUrl);
+                return;
+              } catch {
+                // ignore
+              }
+            }
+            c.continue();
+          };
+          dayReq.onerror = () => resolve(null);
+        } catch {
+          resolve(null);
+        }
       };
       req.onerror = () => resolve(null);
     } catch {
@@ -181,6 +323,12 @@ export async function pruneStaleDailyBannerCache(todayDayKey = getLocalDayKey())
           // ignore
         }
       }
+    }
+  }
+  const daySuffix = `::${todayDayKey}`;
+  for (const k of Array.from(memPlaylistDayCache.keys())) {
+    if (!k.endsWith(daySuffix)) {
+      memPlaylistDayCache.delete(k);
     }
   }
 
@@ -245,13 +393,15 @@ export async function bakeDailyMixBannerWall(
   opts: BakeDailyMixBannerOptions
 ): Promise<string | null> {
   if (typeof document === 'undefined' || opts.coverUrls.length === 0) return null;
+  const canonicalUrls = canonicalizeBannerCoverUrls(opts.coverUrls);
+  if (canonicalUrls.length === 0) return null;
   const dayKey = opts.dayKey ?? getLocalDayKey();
-  const key = buildDailyBannerCacheKey(opts.playlistId, dayKey, opts.coverUrls);
+  const key = buildDailyBannerCacheKey(opts.playlistId, dayKey, canonicalUrls);
 
-  const memHit = memUrlCache.get(key);
+  const memHit = memUrlCache.get(key) ?? memPlaylistDayCache.get(`${opts.playlistId}::${dayKey}`);
   if (memHit) return memHit;
 
-  const idbHit = await loadCachedDailyMixBannerUrl(opts.playlistId, dayKey, opts.coverUrls);
+  const idbHit = await loadCachedDailyMixBannerUrl(opts.playlistId, dayKey, canonicalUrls);
   if (idbHit) return idbHit;
 
   const existingFlight = inflightBake.get(key);
@@ -259,7 +409,7 @@ export async function bakeDailyMixBannerWall(
 
   const task = (async (): Promise<string | null> => {
     try {
-      const uniqueUrls = opts.coverUrls.slice(0, 24);
+      const uniqueUrls = canonicalUrls.slice(0, 24);
       const loadedMap = new Map<string, HTMLImageElement>();
       // Load in gentle chunks of 6 so startup bandwidth/CPU stay butter-smooth
       for (let i = 0; i < uniqueUrls.length; i += 6) {
@@ -371,13 +521,22 @@ export async function bakeDailyMixBannerWall(
       }
       ctx.restore();
 
-      const blob = await new Promise<Blob | null>((resolve) => {
+      let blob = await new Promise<Blob | null>((resolve) => {
         try {
           canvas.toBlob((b) => resolve(b), 'image/webp', 0.84);
         } catch {
           resolve(null);
         }
       });
+      if (!blob) {
+        blob = await new Promise<Blob | null>((resolve) => {
+          try {
+            canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.86);
+          } catch {
+            resolve(null);
+          }
+        });
+      }
       if (!blob) return null;
 
       const db = await openBannerDb();
@@ -387,6 +546,7 @@ export async function bakeDailyMixBannerWall(
           const store = tx.objectStore(STORE_NAME);
           store.put({
             cacheKey: key,
+            playlistId: opts.playlistId,
             dayKey,
             blob,
             savedAtMs: Date.now(),
@@ -430,6 +590,14 @@ export function prewarmDailyMixBannersInBackground(
 ): void {
   if (typeof window === 'undefined' || mixes.length === 0) return;
   const epoch = ++prewarmEpoch;
+  // Preload centerpiece mix logo images so 0ms logo display requires zero decode delay
+  if (typeof Image !== 'undefined') {
+    for (const spec of Object.values(MIX_LOGO_SPECS)) {
+      const logoImg = new Image();
+      logoImg.decoding = 'async';
+      logoImg.src = spec.src;
+    }
+  }
   // Eagerly warm first 16 unique covers per mix in browser image cache for 0ms visual paint
   for (const mix of mixes) {
     const seen = new Set<string>();
@@ -461,17 +629,17 @@ export function prewarmDailyMixBannersInBackground(
           accentHex: item.accentHex,
         }).finally(() => {
           if (epoch === prewarmEpoch && idx < mixes.length) {
-            setTimeout(step, 450);
+            setTimeout(step, 150);
           }
         });
       };
       const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
       if (typeof ric === 'function') {
-        ric(scheduleWork, { timeout: 1200 });
+        ric(scheduleWork, { timeout: 600 });
       } else {
-        setTimeout(scheduleWork, 60);
+        setTimeout(scheduleWork, 40);
       }
     };
-    setTimeout(step, 400);
+    setTimeout(step, 120);
   });
 }
