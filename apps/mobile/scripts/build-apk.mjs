@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="128"
-    android:versionName="0.36.25">
+    android:versionCode="129"
+    android:versionName="0.36.26">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.25";
+    private static final String NATIVE_APP_VERSION = "0.36.26";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -4744,15 +4744,51 @@ public class MainActivity extends Activity {
             String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
             boolean hasClientRange = clientRange != null && !clientRange.trim().isEmpty();
 
-            // Instant <2ms RAM headBytes fast-path for initial range=bytes=0-... playback start
-            if (!isHead && hasClientRange && fullStream.headBytes != null && fullStream.headBytes.length > 0 && fullStream.totalContentLength > fullStream.headBytes.length) {
-                long[] bounds = parseByteRangeStartEnd(clientRange, fullStream.totalContentLength);
-                if (bounds != null && bounds[0] == 0L) {
-                    long sliceEnd = Math.min((long) fullStream.headBytes.length - 1L, bounds[1]);
-                    int sliceLen = (int) (sliceEnd + 1L);
-                    if (sliceLen > 0) {
+            // Instant <2ms RAM headBytes fast-path for initial range=bytes=0-... or full non-Range GET playback start
+            if (!isHead && fullStream.headBytes != null && fullStream.headBytes.length > 0 && fullStream.totalContentLength > fullStream.headBytes.length) {
+                if (hasClientRange) {
+                    long[] bounds = parseByteRangeStartEnd(clientRange, fullStream.totalContentLength);
+                    if (bounds != null && bounds[0] == 0L) {
+                        long sliceEnd = Math.min((long) fullStream.headBytes.length - 1L, bounds[1]);
+                        int sliceLen = (int) (sliceEnd + 1L);
+                        if (sliceLen > 0) {
+                            StringBuilder rsb = new StringBuilder();
+                            rsb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                            rsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                            rsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                            rsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                            rsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+                            rsb.append("Accept-Ranges: bytes\\r\\n");
+                            rsb.append("Cache-Control: no-cache\\r\\n");
+                            rsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                            if (!fullStream.codec.isEmpty()) rsb.append("X-PMusic-Stream-Codec: ").append(fullStream.codec).append("\\r\\n");
+                            if (fullStream.bitrate > 0L) rsb.append("X-PMusic-Stream-Bitrate: ").append(fullStream.bitrate).append("\\r\\n");
+                            if (fullStream.loudnessLufs != null) rsb.append("X-PMusic-Loudness-Lufs: ").append(fullStream.loudnessLufs).append("\\r\\n");
+                            rsb.append("Content-Type: ").append(fullStream.mime).append("\\r\\n");
+                            rsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
+                            rsb.append("Content-Range: bytes 0-").append(sliceEnd).append('/').append(fullStream.totalContentLength).append("\\r\\n");
+                            rsb.append("Connection: close\\r\\n\\r\\n");
+                            out.write(rsb.toString().getBytes(StandardCharsets.US_ASCII));
+                            out.write(fullStream.headBytes, 0, sliceLen);
+                            out.flush();
+                            return;
+                        }
+                    }
+                } else {
+                    long tailOffset = fullStream.headBytes.length;
+                    conn = (HttpURLConnection) new URL(fullStream.url).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(8000);
+                    conn.setReadTimeout(25000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", fullStream.userAgent);
+                    conn.setRequestProperty("Range", "bytes=" + tailOffset + "-" + (fullStream.totalContentLength - 1L));
+                    conn.setRequestProperty("Accept", "*/*");
+                    conn.setRequestProperty("Connection", "close");
+                    int tailCode = conn.getResponseCode();
+                    if (tailCode == 200 || tailCode == 206) {
                         StringBuilder rsb = new StringBuilder();
-                        rsb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                        rsb.append("HTTP/1.1 200 OK\\r\\n");
                         rsb.append("Access-Control-Allow-Origin: *\\r\\n");
                         rsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
                         rsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
@@ -4764,14 +4800,27 @@ public class MainActivity extends Activity {
                         if (fullStream.bitrate > 0L) rsb.append("X-PMusic-Stream-Bitrate: ").append(fullStream.bitrate).append("\\r\\n");
                         if (fullStream.loudnessLufs != null) rsb.append("X-PMusic-Loudness-Lufs: ").append(fullStream.loudnessLufs).append("\\r\\n");
                         rsb.append("Content-Type: ").append(fullStream.mime).append("\\r\\n");
-                        rsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
-                        rsb.append("Content-Range: bytes 0-").append(sliceEnd).append('/').append(fullStream.totalContentLength).append("\\r\\n");
+                        rsb.append("Content-Length: ").append(fullStream.totalContentLength).append("\\r\\n");
                         rsb.append("Connection: close\\r\\n\\r\\n");
                         out.write(rsb.toString().getBytes(StandardCharsets.US_ASCII));
-                        out.write(fullStream.headBytes, 0, sliceLen);
+                        out.write(fullStream.headBytes);
                         out.flush();
+                        if (tailCode == 206) {
+                            InputStream tailIn = conn.getInputStream();
+                            byte[] buf = new byte[65536];
+                            int r;
+                            while ((r = tailIn.read(buf)) != -1) {
+                                out.write(buf, 0, r);
+                            }
+                            tailIn.close();
+                        }
+                        out.flush();
+                        conn.disconnect();
+                        conn = null;
                         return;
                     }
+                    conn.disconnect();
+                    conn = null;
                 }
             }
             boolean isLowQuality = "low".equals(qQuality);
@@ -4847,7 +4896,7 @@ public class MainActivity extends Activity {
                 }
                 conn.disconnect();
                 conn = null;
-                if ((code == 403 || code == 410) && attempt == 0) {
+                if ((code == 403 || code == 410 || code >= 500) && attempt == 0) {
                     synchronized (fullStreamCache) {
                         fullStreamCache.remove(cacheKey);
                     }
@@ -5161,11 +5210,51 @@ public class MainActivity extends Activity {
             String focusedQuery = (primaryArtist.isEmpty() ? strippedTitle : primaryArtist + " " + strippedTitle).trim();
 
             if (System.currentTimeMillis() >= ytBotCooldownUntilMs) {
-                // 1) Primary: YouTube Music Songs search (WEB_REMIX)
-                List<Candidate> ytmCandidates = searchYtMusicSongs(focusedQuery, strippedTitle, primaryArtist, targetDur);
-                for (int i = 0; i < Math.min(3, ytmCandidates.size()); i++) {
+                // Race YouTube Music Songs (WEB_REMIX) & Standard YouTube (WEB) concurrently for instant resolution
+                final String fQuery = focusedQuery;
+                final String sTitle = strippedTitle;
+                final String pArtist = primaryArtist;
+                final int tDur = targetDur;
+                final String ytPrimaryQuery = pArtist.isEmpty() ? sTitle + " audio" : fQuery + " audio";
+                Future<List<Candidate>> ytmFuture = streamRacePool.submit(new Callable<List<Candidate>>() {
+                    @Override
+                    public List<Candidate> call() {
+                        return searchYtMusicSongs(fQuery, sTitle, pArtist, tDur);
+                    }
+                });
+                Future<List<Candidate>> ytParallelFuture = streamRacePool.submit(new Callable<List<Candidate>>() {
+                    @Override
+                    public List<Candidate> call() {
+                        return searchStandardYoutube(ytPrimaryQuery, sTitle, pArtist, tDur);
+                    }
+                });
+
+                List<Candidate> mergedCandidates = new ArrayList<Candidate>();
+                Set<String> seenVids = new HashSet<String>();
+                try {
+                    List<Candidate> ytmList = ytmFuture.get(4500L, TimeUnit.MILLISECONDS);
+                    if (ytmList != null) {
+                        for (int i = 0; i < Math.min(3, ytmList.size()); i++) {
+                            Candidate c = ytmList.get(i);
+                            if (seenVids.add(c.videoId)) mergedCandidates.add(c);
+                        }
+                    }
+                } catch (Exception ignoredYtm) {
+                }
+                try {
+                    List<Candidate> ytList = ytParallelFuture.get(4500L, TimeUnit.MILLISECONDS);
+                    if (ytList != null) {
+                        for (int i = 0; i < Math.min(3, ytList.size()); i++) {
+                            Candidate c = ytList.get(i);
+                            if (seenVids.add(c.videoId)) mergedCandidates.add(c);
+                        }
+                    }
+                } catch (Exception ignoredYt) {
+                }
+
+                for (int i = 0; i < mergedCandidates.size(); i++) {
                     if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
-                    String candVid = ytmCandidates.get(i).videoId;
+                    String candVid = mergedCandidates.get(i).videoId;
                     ResolvedStream rs = fetchYoutubeIosPlayerStream(candVid, targetDur, qQuality);
                     if (rs != null) {
                         rememberVideoIdForMeta(metaNoQ, candVid);
@@ -5173,21 +5262,20 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                // 2) Fallback: Standard YouTube search (WEB) matching Desktop strategies
-                String[] ytQueries = primaryArtist.isEmpty()
-                        ? new String[] { strippedTitle + " audio", strippedTitle }
+                // Fallback secondary YouTube queries only if both primary concurrent searches failed
+                String[] ytFallbackQueries = primaryArtist.isEmpty()
+                        ? new String[] { strippedTitle }
                         : new String[] {
                             primaryArtist + " - " + strippedTitle + " audio",
-                            primaryArtist + " " + strippedTitle + " topic",
-                            focusedQuery + " audio",
                             focusedQuery
                         };
-                for (int q = 0; q < ytQueries.length; q++) {
+                for (int q = 0; q < ytFallbackQueries.length; q++) {
                     if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
-                    List<Candidate> ytCandidates = searchStandardYoutube(ytQueries[q], strippedTitle, primaryArtist, targetDur);
-                    for (int i = 0; i < Math.min(3, ytCandidates.size()); i++) {
+                    List<Candidate> ytCandidates = searchStandardYoutube(ytFallbackQueries[q], strippedTitle, primaryArtist, targetDur);
+                    for (int i = 0; i < Math.min(2, ytCandidates.size()); i++) {
                         if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
                         String candVid = ytCandidates.get(i).videoId;
+                        if (!seenVids.add(candVid)) continue;
                         ResolvedStream rs = fetchYoutubeIosPlayerStream(candVid, targetDur, qQuality);
                         if (rs != null) {
                             rememberVideoIdForMeta(metaNoQ, candVid);
@@ -5411,88 +5499,29 @@ public class MainActivity extends Activity {
     }
 
     private ProbeHeadResult probeAndCaptureHead(final String streamUrl, final String userAgent, final long knownContentLen, final boolean isAdaptive) {
-        Future<Boolean> tailFuture = null;
-        if (isAdaptive && knownContentLen > 262144L) {
-            final long tailStart = Math.max(0L, knownContentLen - 1024L);
-            final long tailEnd = knownContentLen - 1L;
-            tailFuture = streamRacePool.submit(new Callable<Boolean>() {
-                @Override
-                public Boolean call() {
-                    return Boolean.valueOf(isStreamableUrlRange(streamUrl, userAgent, "bytes=" + tailStart + "-" + tailEnd));
-                }
-            });
-        } else if (isAdaptive && knownContentLen <= 0L) {
-            tailFuture = streamRacePool.submit(new Callable<Boolean>() {
-                @Override
-                public Boolean call() {
-                    return Boolean.valueOf(isStreamableUrlRange(streamUrl, userAgent, "bytes=0-1023"));
-                }
-            });
-        }
-
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(streamUrl).openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(3500);
-            conn.setReadTimeout(4500);
+            conn.setConnectTimeout(2200);
+            conn.setReadTimeout(2800);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", userAgent);
-            conn.setRequestProperty("Range", "bytes=0-196607");
+            conn.setRequestProperty("Range", "bytes=0-65535");
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Connection", "keep-alive");
             int code = conn.getResponseCode();
             String ctype = conn.getContentType();
             boolean html = ctype != null && ctype.toLowerCase(Locale.ROOT).startsWith("text/html");
             if ((code != 200 && code != 206) || html) {
-                if (tailFuture != null) tailFuture.cancel(true);
                 return new ProbeHeadResult(false, null, -1L);
             }
             long parsedTotal = parseTotalLenFromContentRange(conn.getHeaderField("Content-Range"));
             if (parsedTotal <= 0L && knownContentLen > 0L) parsedTotal = knownContentLen;
-            byte[] head = readBoundedBytes(conn.getInputStream(), 196608);
-            if (tailFuture != null) {
-                try {
-                    Boolean tailOk = tailFuture.get(3200L, TimeUnit.MILLISECONDS);
-                    if (tailOk == null || !tailOk.booleanValue()) {
-                        return new ProbeHeadResult(false, null, -1L);
-                    }
-                } catch (Exception ignoredTail) {
-                    return new ProbeHeadResult(false, null, -1L);
-                }
-            }
-            return new ProbeHeadResult(head.length > 0, head, parsedTotal);
+            byte[] head = readBoundedBytes(conn.getInputStream(), 65536);
+            return new ProbeHeadResult(head.length >= 4096 || (parsedTotal > 0L && parsedTotal < 4096L && head.length > 0), head, parsedTotal);
         } catch (Exception ignored) {
-            if (tailFuture != null) tailFuture.cancel(true);
             return new ProbeHeadResult(false, null, -1L);
-        } finally {
-            if (conn != null) {
-                try {
-                    conn.disconnect();
-                } catch (Exception ignored2) {
-                }
-            }
-        }
-    }
-
-    private boolean isStreamableUrlRange(String streamUrl, String userAgent, String rangeHeader) {
-        HttpURLConnection conn = null;
-        try {
-            conn = (HttpURLConnection) new URL(streamUrl).openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(3500);
-            conn.setReadTimeout(3500);
-            conn.setInstanceFollowRedirects(true);
-            conn.setRequestProperty("User-Agent", userAgent);
-            conn.setRequestProperty("Range", rangeHeader);
-            conn.setRequestProperty("Accept", "*/*");
-            conn.setRequestProperty("Connection", "keep-alive");
-            int code = conn.getResponseCode();
-            String ctype = conn.getContentType();
-            boolean html = ctype != null && ctype.toLowerCase(Locale.ROOT).startsWith("text/html");
-            return (code == 200 || code == 206) && !html;
-        } catch (Exception ignored) {
-            return false;
         } finally {
             if (conn != null) {
                 try {
@@ -5505,7 +5534,7 @@ public class MainActivity extends Activity {
 
     private ResolvedStream fetchYoutubeIosPlayerStream(final String videoId, final int expectedDurSec, final String qQuality) {
         final int[] botRejects = new int[] { 0 };
-        String[] wave1 = new String[] { "ANDROID_VR", "IOS", "ANDROID" };
+        String[] wave1 = new String[] { "ANDROID_VR", "IOS", "ANDROID", "ANDROID_21" };
         CompletionService<ResolvedStream> ecs = new ExecutorCompletionService<ResolvedStream>(streamRacePool);
         List<Future<ResolvedStream>> futures = new ArrayList<Future<ResolvedStream>>(wave1.length);
         for (int i = 0; i < wave1.length; i++) {
@@ -5517,7 +5546,7 @@ public class MainActivity extends Activity {
                 }
             }));
         }
-        long deadlineMs = System.currentTimeMillis() + 4500L;
+        long deadlineMs = System.currentTimeMillis() + 5500L;
         ResolvedStream winner = null;
         for (int i = 0; i < wave1.length; i++) {
             long rem = deadlineMs - System.currentTimeMillis();
@@ -5541,7 +5570,7 @@ public class MainActivity extends Activity {
             return winner;
         }
 
-        String[] wave2 = new String[] { "ANDROID_21", "MWEB" };
+        String[] wave2 = new String[] { "MWEB" };
         for (int i = 0; i < wave2.length; i++) {
             ResolvedStream stream = fetchYoutubeClientPlayerStream(videoId, expectedDurSec, wave2[i], qQuality, botRejects);
             if (stream != null) {
@@ -5550,7 +5579,7 @@ public class MainActivity extends Activity {
             }
         }
         if (botRejects[0] >= wave1.length + wave2.length) {
-            ytBotCooldownUntilMs = System.currentTimeMillis() + 30000L;
+            ytBotCooldownUntilMs = System.currentTimeMillis() + 8000L;
         }
         return null;
     }
@@ -5772,7 +5801,7 @@ public class MainActivity extends Activity {
                 }
             }
 
-            for (int i = 0; i < orderedJson.size(); i++) {
+            for (int i = 0; i < Math.min(2, orderedJson.size()); i++) {
                 JSONObject f = orderedJson.get(i);
                 boolean isAdap = orderedIsAdap.get(i).booleanValue();
                 String candUrl = f.optString("url", "");
@@ -5886,7 +5915,7 @@ public class MainActivity extends Activity {
                     return new WebResourceResponse(active.mime, null, outStatus, outReason, respHeaders, wrapped);
                 }
                 conn.disconnect();
-                if ((code == 403 || code == 410) && attempt == 0) {
+                if ((code == 403 || code == 410 || code >= 500) && attempt == 0) {
                     synchronized (fullStreamCache) {
                         fullStreamCache.remove(cacheKey);
                     }

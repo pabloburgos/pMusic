@@ -92,8 +92,10 @@ export const SocialScreen: React.FC = React.memo(() => {
     playCollection,
     setAuthOnboardingOpen,
     showToast,
+    themeId,
   } = usePMusicStore(
     useShallow((s) => ({
+      themeId: s.themeId,
       authState: s.authState,
       userProfile: s.userProfile,
       socialSubTab: s.socialSubTab,
@@ -154,6 +156,7 @@ export const SocialScreen: React.FC = React.memo(() => {
   const [joinJamInput, setJoinJamInput] = useState('');
   const [topWindow, setTopWindow] = useState<TopStatsWindow>('7d');
 
+  const isLightTheme = themeId === 'nordic-light';
   const sb = getSyncSupabaseClient();
   const myUserId = authState.userId;
 
@@ -296,7 +299,9 @@ export const SocialScreen: React.FC = React.memo(() => {
         <div
           role="tablist"
           aria-label="Secciones de Social"
-          className="pm-no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:inline-flex sm:w-auto sm:gap-1 sm:rounded-full sm:bg-white/[0.04] sm:p-1"
+          className={`pm-no-scrollbar flex w-full flex-nowrap gap-1.5 overflow-x-auto pb-0.5 sm:inline-flex sm:w-auto sm:gap-1 sm:rounded-full sm:p-1 ${
+            isLightTheme ? 'sm:bg-black/[0.06]' : 'sm:bg-white/[0.04]'
+          }`}
         >
           {[
             {
@@ -318,12 +323,14 @@ export const SocialScreen: React.FC = React.memo(() => {
               className={`pm-compact-btn pm-pressable inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3.5 text-xs font-bold transition sm:px-4 ${
                 socialSubTab === tab.id
                   ? 'pm-accent-pill shadow-sm'
-                  : 'bg-white/[0.05] pm-text-secondary hover:text-white sm:bg-transparent'
+                  : isLightTheme
+                    ? 'bg-black/[0.06] pm-text-secondary hover:text-[#1C1915] sm:bg-transparent'
+                    : 'bg-white/[0.05] pm-text-secondary hover:text-white sm:bg-transparent'
               }`}
             >
               <span>{tab.label}</span>
               {tab.badge > 0 && (
-                <span className="tabular-nums inline-flex min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-black leading-[16px] text-[#070709]">
+                <span className="tabular-nums inline-flex min-w-[16px] items-center justify-center rounded-full bg-emerald-600 px-1 text-[10px] font-black leading-[16px] text-white">
                   {tab.badge > 9 ? '9+' : tab.badge}
                 </span>
               )}
@@ -333,7 +340,13 @@ export const SocialScreen: React.FC = React.memo(() => {
       </div>
 
       {socialError && (
-        <div className="rounded-2xl border border-amber-400/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+        <div
+          className={`rounded-2xl border px-4 py-3 text-xs ${
+            isLightTheme
+              ? 'border-amber-600/35 bg-amber-500/15 text-amber-900'
+              : 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+          }`}
+        >
           {socialError}
         </div>
       )}
@@ -343,14 +356,28 @@ export const SocialScreen: React.FC = React.memo(() => {
         <div className="space-y-4">
           {!activeJamSession?.active ? (
             <div className="space-y-4">
-              <div className="pm-surface-card relative overflow-hidden space-y-5 rounded-[24px] border border-white/12 bg-white/[0.03] p-5 sm:p-6">
+              <div className="pm-surface-card relative overflow-hidden space-y-5 rounded-[24px] p-5 sm:p-6">
                 <div className="flex items-start gap-4">
-                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-400/30">
+                  <div
+                    className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ring-1 ${
+                      isLightTheme
+                        ? 'bg-emerald-600/15 text-emerald-700 ring-emerald-600/30'
+                        : 'bg-emerald-500/20 text-emerald-300 ring-emerald-400/30'
+                    }`}
+                  >
                     <Radio className="h-6 w-6" />
                   </div>
                   <div className="space-y-1">
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-300">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                    <div
+                      className={`inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-[0.14em] ${
+                        isLightTheme ? 'text-emerald-700' : 'text-emerald-300'
+                      }`}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          isLightTheme ? 'bg-emerald-600' : 'bg-emerald-400'
+                        }`}
+                      />
                       TIEMPO REAL MULTIDISPOSITIVO
                     </div>
                     <h2 className="text-lg font-black tracking-tight pm-text-primary sm:text-xl">
@@ -362,7 +389,13 @@ export const SocialScreen: React.FC = React.memo(() => {
                   </div>
                 </div>
 
-                <label className="flex cursor-pointer items-center justify-between gap-3 rounded-2xl border border-white/10 bg-black/35 px-4 py-3">
+                <label
+                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
+                    isLightTheme
+                      ? 'border-black/10 bg-black/[0.04]'
+                      : 'border-white/10 bg-black/35'
+                  }`}
+                >
                   <div>
                     <div className="text-xs font-bold pm-text-primary">
                       Control de reproducción por invitados
@@ -376,7 +409,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                     data-testid="social-jam-allow-controls-toggle"
                     checked={jamAllowGuestPlaybackControls}
                     onChange={(e) => setJamAllowGuestPlaybackControls(e.target.checked)}
-                    className="h-4 w-4 accent-white"
+                    className={`h-4 w-4 ${isLightTheme ? 'accent-[#1C1915]' : 'accent-white'}`}
                   />
                 </label>
 
@@ -1169,7 +1202,7 @@ export const SocialScreen: React.FC = React.memo(() => {
               <>
                 {/* Modern pMusic Hero Spotlight (matching artist/playlist visual language) */}
                 {(leadArtist || leadTrack) && (
-                  <section className="relative overflow-hidden rounded-[22px] border border-white/[0.08] bg-[var(--pm-bg-canvas)] p-4 shadow-[0_18px_46px_rgba(0,0,0,0.45)] sm:p-5">
+                  <section className="pm-hud-dark relative overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#0B0B10] p-4 shadow-[0_14px_34px_rgba(0,0,0,0.28)] sm:p-5">
                     {heroBackdrop && (
                       <>
                         <img

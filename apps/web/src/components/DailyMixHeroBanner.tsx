@@ -384,7 +384,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
               radial-gradient(52% 50% at 24% 26%, color-mix(in srgb, ${emblem.accentHex} 46%, transparent) 0%, transparent 72%),
               radial-gradient(48% 52% at 78% 26%, color-mix(in srgb, ${emblem.highlightHex} 38%, transparent) 0%, transparent 70%),
               radial-gradient(44% 38% at 50% 56%, rgba(${r}, ${g}, ${b}, 0.28) 0%, transparent 72%),
-              linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.22) 44%, color-mix(in srgb, var(--pm-bg-stage) 78%, transparent) 84%, var(--pm-bg-stage) 100%)
+              linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.20) 42%, color-mix(in srgb, var(--pm-page-stage-bg, var(--pm-bg-stage)) 76%, transparent) 82%, var(--pm-page-stage-bg, var(--pm-bg-stage)) 100%)
             `,
           }}
         />

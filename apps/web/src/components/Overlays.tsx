@@ -488,6 +488,12 @@ const NowPlayingSheetInner: React.FC = () => {
   lyricsStyleRef.current = lyricsStyle;
   const [lyricsStyleModalOpen, setLyricsStyleModalOpen] = useState(false);
   const prevTabForModalRef = useRef<string>(nowPlayingTab);
+  const [sheetTabAnimEnabled, setSheetTabAnimEnabled] = useState(false);
+  const initialSheetTrackIdRef = useRef<string>(currentTrack.id);
+  const hasTrackChangedInSheetRef = useRef<boolean>(false);
+  if (currentTrack.id !== initialSheetTrackIdRef.current) {
+    hasTrackChangedInSheetRef.current = true;
+  }
   const lyricsLongPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lyricsPointerStartRef = useRef<{ x: number; y: number } | null>(null);
   const [smoothPosSec, setSmoothPosSec] = useState(initialPosSec);
@@ -573,6 +579,9 @@ const NowPlayingSheetInner: React.FC = () => {
   useEffect(() => {
     if (!nowPlayingOpen || nowPlayingTab !== 'Letras') {
       setLyricsStyleModalOpen(false);
+    }
+    if (prevTabForModalRef.current !== nowPlayingTab) {
+      setSheetTabAnimEnabled(true);
     }
     prevTabForModalRef.current = nowPlayingTab;
   }, [nowPlayingTab, nowPlayingOpen]);
@@ -1723,9 +1732,7 @@ const NowPlayingSheetInner: React.FC = () => {
               }
             }
           }}
-          className={`w-full shrink-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            mobileQueuePeek && !musicOnlyActive ? 'h-[14dvh]' : 'h-[38dvh]'
-          }`}
+          className="w-full shrink-0 h-[44dvh]"
         />
       ) : (
       <div
@@ -1761,7 +1768,10 @@ const NowPlayingSheetInner: React.FC = () => {
           }
         }}
         className={`${
-          reducedMotionPref || cfActive || isPostCrossfadeSameTrack
+          reducedMotionPref ||
+          cfActive ||
+          isPostCrossfadeSameTrack ||
+          !hasTrackChangedInSheetRef.current
             ? ''
             : lastTrackDirection === 'prev'
               ? 'pm-cover-slide-prev'
@@ -2066,7 +2076,10 @@ const NowPlayingSheetInner: React.FC = () => {
         className={`${
           useShowcaseCleanLayout
             ? ''
-            : reducedMotionPref || cfActive || isPostCrossfadeSameTrack
+            : reducedMotionPref ||
+                cfActive ||
+                isPostCrossfadeSameTrack ||
+                !hasTrackChangedInSheetRef.current
               ? ''
               : 'pm-track-meta-in'
         } flex w-full flex-col ${
@@ -2599,6 +2612,7 @@ const NowPlayingSheetInner: React.FC = () => {
       data-light-backdrop={isLightBackdrop ? 'true' : 'false'}
       style={
         {
+          background: 'color-mix(in srgb, var(--pm-ambient-3, #0A0A10) 42%, #070709)',
           '--pm-ink-transition-ms': `${cfActiveBackdrop ? Math.min(900, Math.round(cfDurBackdropSec * 350)) : 450}ms`,
         } as React.CSSProperties
       }
@@ -2664,20 +2678,20 @@ const NowPlayingSheetInner: React.FC = () => {
             {isMobileBackdrop ? (
               <>
                 <div
-                  className={`relative w-full overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative h-[56dvh] w-full overflow-hidden transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
                     nowPlayingTab !== 'Portada'
-                      ? 'h-[62dvh] blur-[20px] brightness-[0.36]'
+                      ? 'blur-[20px] brightness-[0.36]'
                       : mobileQueuePeek && !musicOnlyActive
-                        ? 'h-[48dvh] -translate-y-[3%]'
-                        : 'h-[62dvh]'
+                        ? '-translate-y-[16%] scale-[0.94]'
+                        : ''
                   }`}
                   style={
                     nowPlayingTab === 'Portada'
                       ? {
                           maskImage:
-                            'linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.68) 72%, rgba(0,0,0,0.18) 88%, transparent 100%)',
+                            'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
                           WebkitMaskImage:
-                            'linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.68) 72%, rgba(0,0,0,0.18) 88%, transparent 100%)',
+                            'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
                         }
                       : undefined
                   }
@@ -3118,10 +3132,12 @@ const NowPlayingSheetInner: React.FC = () => {
                 }
               }
             }}
-            className={`pm-view-transition flex h-full min-h-full items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`${
+              sheetTabAnimEnabled ? 'pm-view-transition ' : ''
+            }flex h-full min-h-full items-center justify-center transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
               isMobileBackdrop && mobileQueuePeek && !musicOnlyActive
                 ? nowPlayingBackdropStyle === 'ambient'
-                  ? '-translate-y-[12dvh]'
+                  ? '-translate-y-[20dvh]'
                   : '-translate-y-[21dvh] scale-[0.95]'
                 : ''
             }`}
@@ -3574,7 +3590,7 @@ const NowPlayingSheetInner: React.FC = () => {
           <div
             key="np-letras"
             data-testid={musicOnlyActive ? 'np-lyrics-music-only-stage' : undefined}
-            className="pm-view-transition mx-auto grid h-full min-h-0 max-w-6xl grid-cols-1 grid-rows-[minmax(0,1fr)] gap-8 lg:grid-cols-12"
+            className={`${sheetTabAnimEnabled ? 'pm-view-transition ' : ''}mx-auto grid h-full min-h-0 max-w-6xl grid-cols-1 grid-rows-[minmax(0,1fr)] gap-8 lg:grid-cols-12`}
           >
             <div
               data-testid="letras-left-deck"
@@ -4121,7 +4137,7 @@ const NowPlayingSheetInner: React.FC = () => {
         )}
 
         {nowPlayingTab === 'Cola' && (
-          <div key="np-cola" className="pm-view-transition mx-auto grid h-full min-h-0 max-w-6xl grid-cols-1 grid-rows-[minmax(0,1fr)] gap-8 lg:grid-cols-12">
+          <div key="np-cola" className={`${sheetTabAnimEnabled ? 'pm-view-transition ' : ''}mx-auto grid h-full min-h-0 max-w-6xl grid-cols-1 grid-rows-[minmax(0,1fr)] gap-8 lg:grid-cols-12`}>
             <div className="hidden h-full min-h-0 px-4 lg:col-span-5 lg:flex lg:items-center lg:justify-center">
               {PlayerDeckColumn(true)}
             </div>

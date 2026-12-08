@@ -450,6 +450,7 @@ export const TrackListRow: React.FC<{
   index?: number;
   queueContext?: Track[];
   playlistId?: string;
+  showAddedBy?: boolean;
   onDropReorder?: (fromIndex: number, toIndex: number) => void;
   isPointerDragging?: boolean;
   pointerShiftY?: number;
@@ -466,6 +467,7 @@ export const TrackListRow: React.FC<{
     index,
     queueContext,
     playlistId,
+    showAddedBy = false,
     onDropReorder,
     isPointerDragging = false,
     pointerShiftY = 0,
@@ -829,19 +831,6 @@ export const TrackListRow: React.FC<{
               className="min-w-0 shrink-0 max-w-[70%] !py-0 !leading-[1.2]"
               linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
             />
-            {track.addedBy?.displayName && (
-              <span
-                data-testid="track-added-by-pill"
-                className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[10.5px] font-semibold pm-text-secondary"
-              >
-                <UserAvatar
-                  src={track.addedBy.avatarUrl}
-                  name={track.addedBy.displayName}
-                  size="xs"
-                />
-                <span className="max-w-[95px] truncate">{track.addedBy.displayName}</span>
-              </span>
-            )}
             {track.album && (
               <span className="hidden min-w-0 flex-1 truncate leading-[1.2] pm-text-tertiary lg:inline">
                 · {track.album.name}
@@ -850,6 +839,20 @@ export const TrackListRow: React.FC<{
           </div>
         </div>
       </div>
+
+      {showAddedBy && track.addedBy?.displayName && (
+        <span
+          data-testid="track-added-by-pill"
+          className="hidden shrink-0 self-center items-center gap-1.5 rounded-full bg-[var(--pm-hover-tint)] px-2.5 py-1 text-[11px] font-semibold pm-text-secondary sm:inline-flex"
+        >
+          <UserAvatar
+            src={track.addedBy.avatarUrl}
+            name={track.addedBy.displayName}
+            size="xs"
+          />
+          <span className="max-w-[110px] truncate">{track.addedBy.displayName}</span>
+        </span>
+      )}
 
       <div className="pm-row-actions flex items-center gap-0.5 sm:gap-1">
         <button
@@ -4363,6 +4366,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                               track={t}
                               index={originalIndex}
                               queueContext={sharedQueue}
+                              showAddedBy
                             />
                           </div>
                           {(sharedPl.ownerId === authState.userId || t.addedBy?.userId === authState.userId) && (
@@ -6013,7 +6017,7 @@ export const HomeScreen: React.FC = React.memo(() => {
   );
 
   return (
-    <div ref={homeRootRef} className="pm-page-enter relative isolate space-y-6 sm:space-y-8">
+    <div ref={homeRootRef} className="relative isolate space-y-6 sm:space-y-8">
       <div
         aria-hidden="true"
         data-testid="home-thematic-backdrop"

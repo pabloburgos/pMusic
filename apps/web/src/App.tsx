@@ -297,12 +297,12 @@ const MobileMiniProgressBar: React.FC = React.memo(() => {
   );
   const pct = Math.max(0, Math.min(100, (posSec / durSec) * 100));
   return (
-    <div className="mt-1.5 h-[2px] w-full overflow-hidden rounded-full bg-[var(--pm-slider-track)]">
+    <div className="pointer-events-none absolute inset-x-2.5 bottom-0 h-[2px] overflow-hidden rounded-full bg-white/25">
       <div
         className="h-full w-full rounded-full will-change-transform"
         style={{
           transform: `translate3d(${(pct - 100).toFixed(4)}%, 0, 0)`,
-          backgroundColor: 'var(--pm-slider-active)',
+          backgroundColor: '#FFFFFF',
         }}
       />
     </div>
@@ -1950,13 +1950,9 @@ const PMusicMainApp: React.FC<{
                 aria-label={`Actualizar a pMusic v${availableUpdate.version}`}
                 title={`Actualización disponible: pMusic v${availableUpdate.version}`}
                 onClick={() => setUpdateModalOpen(true)}
-                className="pm-no-drag pm-pressable relative hidden h-8 w-8 items-center justify-center rounded-full bg-emerald-500/18 text-emerald-400 ring-1 ring-emerald-400/35 transition hover:scale-105 hover:bg-emerald-500/28 hover:text-emerald-300 md:inline-flex"
+                className="pm-no-drag pm-pressable relative hidden h-8 w-8 items-center justify-center bg-transparent text-emerald-500 transition hover:scale-110 hover:text-emerald-400 md:inline-flex"
               >
-                <Download className="h-[16px] w-[16px]" strokeWidth={2.2} />
-                <span
-                  aria-hidden="true"
-                  className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070709]"
-                />
+                <Download className="h-[17px] w-[17px]" strokeWidth={2.35} />
               </button>
             )}
 
@@ -2222,7 +2218,7 @@ const PMusicMainApp: React.FC<{
               data-testid="mobile-profile-btn"
               aria-label="Tu cuenta y preajustes"
               onClick={() => setMobileHubOpen(true)}
-              className="pm-pressable relative flex items-center justify-center rounded-full bg-transparent p-0 transition-transform duration-150 hover:scale-105 active:scale-90 focus:outline-none drop-shadow-[0_4px_14px_rgba(0,0,0,0.45)]"
+              className="pm-pressable relative flex items-center justify-center rounded-full bg-transparent p-0 transition-transform duration-150 hover:scale-105 active:scale-90 focus:outline-none"
             >
               <UserAvatar
                 src={userProfile?.avatarUrl || authState.avatarUrl}
@@ -4122,7 +4118,11 @@ const PMusicMainApp: React.FC<{
         <>
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-36 bg-gradient-to-t from-[#141416] via-[#070709]/80 to-transparent"
+            className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 h-36 bg-gradient-to-t to-transparent ${
+              themeId === 'nordic-light'
+                ? 'from-[#F4EFE6] via-[#F4EFE6]/80'
+                : 'from-[#0B0B0E] via-[#070709]/75'
+            }`}
           />
           <div
             data-testid="mobile-mini-player"
@@ -4138,10 +4138,13 @@ const PMusicMainApp: React.FC<{
             onPointerDown={(e) => handleMiniPlayerSwipeStart(e.clientX)}
             onPointerUp={(e) => handleMiniPlayerSwipeEnd(e.clientX)}
             style={{
-              background:
-                'linear-gradient(135deg, color-mix(in srgb, var(--pm-ambient-1, #27272f) 62%, #121216) 0%, color-mix(in srgb, var(--pm-ambient-2, #1a1a22) 54%, #0d0d11) 100%)',
+              backgroundColor: 'color-mix(in srgb, var(--pm-ambient-1, #27272f) 66%, #14141A)',
             }}
-            className={`pm-hud-dark fixed inset-x-3 bottom-[calc(4.4rem+var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 overflow-hidden rounded-[16px] px-3 py-2 text-white shadow-[0_14px_38px_rgba(0,0,0,0.68)] transition-[background] duration-500 ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
+            className={`pm-hud-dark fixed inset-x-3 bottom-[calc(4.85rem+max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))] z-40 overflow-hidden rounded-[14px] px-3 pt-2 pb-2.5 !text-white transition-[background-color] duration-500 ${
+              themeId === 'nordic-light'
+                ? 'shadow-[0_10px_28px_rgba(28,25,21,0.16)]'
+                : 'shadow-[0_14px_38px_rgba(0,0,0,0.68)]'
+            } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
             {remoteControlledDeviceId && (
               <button
@@ -4200,11 +4203,11 @@ const PMusicMainApp: React.FC<{
                             </button>
                             <div className="min-w-0 flex-1">
                               <div className="flex h-[17px] items-center">
-                                <div className="block max-w-full truncate text-left text-[14px] font-semibold leading-[1.15] pm-text-primary">
+                                <div className="block max-w-full truncate text-left text-[14px] font-semibold leading-[1.15] !text-white">
                                   {trackItem.title}
                                 </div>
                               </div>
-                              <div className="mt-[2px] flex h-[15px] items-center truncate text-xs leading-[1.2] pm-text-secondary">
+                              <div className="mt-[2px] flex h-[15px] items-center truncate text-xs leading-[1.2] !text-white/75">
                                 {trackItem.artists.map((a) => a.name).join(', ')}
                               </div>
                             </div>
@@ -4267,7 +4270,7 @@ const PMusicMainApp: React.FC<{
                           <button
                             type="button"
                             onClick={() => setNowPlayingOpen(true)}
-                            className="block text-left text-[14px] font-semibold leading-[1.15] pm-text-primary hover:underline"
+                            className="block text-left text-[14px] font-semibold leading-[1.15] !text-white hover:underline"
                           >
                             {currentTrack.title}
                           </button>
@@ -4276,12 +4279,12 @@ const PMusicMainApp: React.FC<{
                       <MarqueeText
                         disabled={!marqueeTextEnabled || reducedMotionPref || crossfadePairActive}
                         testId="mini-artist-marquee"
-                        className="mt-[2px] h-[15px] w-full text-xs leading-[1.2] pm-text-secondary"
+                        className="mt-[2px] h-[15px] w-full text-xs leading-[1.2] !text-white/75"
                       >
                         <ArtistLinks
                           artists={currentTrack.artists}
                           className="inline-flex whitespace-nowrap !py-0 !leading-[1.2]"
-                          linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
+                          linkClassName="hover:underline hover:text-white"
                         />
                       </MarqueeText>
                     </div>
@@ -4290,8 +4293,8 @@ const PMusicMainApp: React.FC<{
                     type="button"
                     aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
                     onClick={() => void toggleLike(currentTrack)}
-                    className={`pm-icon-btn pm-pressable flex h-10 w-10 shrink-0 items-center justify-center ${
-                      isLiked ? '!text-rose-500' : ''
+                    className={`pm-pressable flex h-10 w-10 shrink-0 items-center justify-center bg-transparent ${
+                      isLiked ? '!text-rose-500' : '!text-white/85 hover:!text-white'
                     }`}
                   >
                     <LiquidHeartIcon liked={isLiked} className="h-4 w-4" />
@@ -4299,14 +4302,14 @@ const PMusicMainApp: React.FC<{
                 </>
               )}
 
-              <div className="flex shrink-0 items-center gap-1">
+              <div className="flex shrink-0 items-center gap-0.5">
                 <button
                   type="button"
                   disabled={isGuestInJam}
                   data-testid="mobile-play-btn"
                   aria-label={showBuffering ? 'Cargando canción' : isPlaying ? 'Pausar' : 'Reproducir'}
                   onClick={() => void togglePlayPause()}
-                  className={`pm-btn-primary pm-pressable relative flex h-10 w-10 items-center justify-center overflow-visible rounded-full shadow-md ${
+                  className={`pm-pressable relative flex h-10 w-10 items-center justify-center overflow-visible bg-transparent !text-white ${
                     isGuestInJam ? 'cursor-not-allowed opacity-45' : ''
                   }`}
                 >
@@ -4340,7 +4343,7 @@ const PMusicMainApp: React.FC<{
                     triggerDockTransportAnim('next');
                     void nextTrack();
                   }}
-                  className={`pm-pressable relative flex h-10 w-10 items-center justify-center overflow-visible rounded-full pm-text-primary ${
+                  className={`pm-pressable relative flex h-10 w-10 items-center justify-center overflow-visible bg-transparent !text-white ${
                     isGuestInJam ? 'cursor-not-allowed opacity-40' : ''
                   }`}
                 >
@@ -4360,10 +4363,10 @@ const PMusicMainApp: React.FC<{
             role="tablist"
             aria-label="Navegación móvil"
             data-testid="mobile-tab-bar"
-            className={`fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 gap-1 px-2 pt-2 pb-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] ${
+            className={`fixed inset-x-3 bottom-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 grid grid-cols-4 gap-1 rounded-[22px] px-2 py-2 backdrop-blur-2xl ${
               themeId === 'nordic-light'
-                ? 'bg-[#E5DDD0] text-[#1C1915]'
-                : 'bg-[#141416] text-white'
+                ? 'border border-black/[0.08] bg-[#FDFBF7]/92 text-[#1C1915] shadow-[0_10px_30px_rgba(28,25,21,0.12)]'
+                : 'border border-white/[0.09] bg-[#141418]/90 text-white shadow-[0_12px_34px_rgba(0,0,0,0.62)]'
             } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
             {mobileNavTabs.map((item) => {

@@ -6888,10 +6888,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           ? [firstReal, ...fisherYatesShuffle(baseQueue.filter((t) => t.id !== firstReal.id))]
           : baseQueue;
 
+      const getShelfSignature = (shelves: HomeEditorialShelf[]) =>
+        shelves
+          .map(
+            (s) =>
+              `${s.id}:${s.tracks?.length ?? 0}:${s.tracks?.[0]?.id ?? ''}:${s.tracks?.[s.tracks.length - 1]?.id ?? ''}`
+          )
+          .join('|');
+      const currentShelves = get().homeShelves;
+      const shelvesChanged =
+        getShelfSignature(currentShelves) !== getShelfSignature(canonicalShelves);
+
       set((prev) => ({
-        homeShelves: canonicalShelves.some((s) => (s.tracks?.length ?? 0) > 0)
-          ? canonicalShelves
-          : prev.homeShelves,
+        ...(shelvesChanged && canonicalShelves.some((s) => (s.tracks?.length ?? 0) > 0)
+          ? { homeShelves: canonicalShelves }
+          : {}),
         homeFeedReady: true,
         ...(firstReal && !prev.isPlaying && !prev.currentTrack
           ? {
@@ -7059,16 +7070,30 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                   persistToDisk: true,
                 });
               }
+              const nextPlaylists = getOrderedPlaylists().map((pl) => ({
+                ...pl,
+                tracks: pl.tracks.map(canonicalizeTrackArtists),
+              }));
+              const nextLiked = libraryStore.getLikedTracks().map((l) => ({
+                ...l,
+                track: canonicalizeTrackArtists(l.track),
+              }));
+              const plSig = (arr: typeof nextPlaylists) =>
+                arr.map((p) => `${p.id}:${p.name}:${p.tracks.length}:${p.tracks[0]?.id ?? ''}`).join('|');
+              const likedSig = (arr: typeof nextLiked) =>
+                `${arr.length}:${arr[0]?.trackId ?? ''}:${arr[arr.length - 1]?.trackId ?? ''}`;
+              const histSig = (arr: typeof syncedHist) =>
+                `${arr.length}:${arr[0]?.track?.id ?? ''}:${arr[0]?.playedAt ?? ''}`;
               return {
-                playlists: getOrderedPlaylists().map((pl) => ({
-                  ...pl,
-                  tracks: pl.tracks.map(canonicalizeTrackArtists),
-                })),
-                likedTracks: libraryStore.getLikedTracks().map((l) => ({
-                  ...l,
-                  track: canonicalizeTrackArtists(l.track),
-                })),
-                playHistory: syncedHist,
+                ...(plSig(prev.playlists) !== plSig(nextPlaylists)
+                  ? { playlists: nextPlaylists }
+                  : {}),
+                ...(likedSig(prev.likedTracks) !== likedSig(nextLiked)
+                  ? { likedTracks: nextLiked }
+                  : {}),
+                ...(histSig(prev.playHistory) !== histSig(syncedHist)
+                  ? { playHistory: syncedHist }
+                  : {}),
                 ...(validSyncTrack
                   ? {
                       currentTrack: validSyncTrack,
@@ -7149,7 +7174,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
       if (hasWarmHome && cachedHome) {
         const syncedCachedHome = applySyncedMixesToShelves(cachedHome, activeEditorialMixesState);
-        await commitShelvesAndSeedPlayer(syncedCachedHome);
+        const shelfSig = (shelves: HomeEditorialShelf[]) =>
+          shelves
+            .map((s) => `${s.id}:${s.tracks?.length ?? 0}:${s.tracks?.[0]?.id ?? ''}`)
+            .join('|');
+        if (shelfSig(get().homeShelves) !== shelfSig(syncedCachedHome)) {
+          await commitShelvesAndSeedPlayer(syncedCachedHome);
+        }
         const syncedNow = activeEditorialMixesState;
         const needsDescubreAlgoUpgrade =
           !syncedNow || (syncedNow.descubre.algoVersion ?? 1) < DESCUBRE_ALGO_VERSION;
