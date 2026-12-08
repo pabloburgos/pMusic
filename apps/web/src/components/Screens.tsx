@@ -85,6 +85,7 @@ import {
   updateFreeTrackDrag,
 } from '../utils/free-track-drag.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
+import { DailyMixHeroBanner } from './DailyMixHeroBanner.tsx';
 import { LinerDailyMixCard } from './LinerDailyMixCard.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
 import { VirtualizedTrackList } from './VirtualizedTrackList.tsx';
@@ -549,10 +550,24 @@ export const TrackListRow: React.FC<{
     }
   };
 
+  const rowDragStyle: React.CSSProperties | undefined = isPointerDragging
+    ? {
+        opacity: 0,
+        pointerEvents: 'none',
+        transition: 'opacity 90ms ease',
+      }
+    : hasActivePointerDrag
+      ? {
+          transform: `translate3d(0, ${pointerShiftY}px, 0)`,
+          transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
+        }
+      : undefined;
+
   return (
     <SwipeableTrackRow
       onSwipeRight={() => addToQueue(track)}
       onSwipeLeft={() => setAddToPlaylistModalTrack(track)}
+      wrapperStyle={rowDragStyle}
     >
       <div
       role="row"
@@ -562,20 +577,6 @@ export const TrackListRow: React.FC<{
       data-pl-row-idx={typeof index === 'number' ? index : undefined}
       data-track-selected={isSelected ? 'true' : undefined}
       draggable={false}
-      style={
-        isPointerDragging
-          ? {
-              opacity: 0,
-              pointerEvents: 'none',
-              transition: 'opacity 90ms ease',
-            }
-          : hasActivePointerDrag
-            ? {
-                transform: `translate3d(0, ${pointerShiftY}px, 0)`,
-                transition: 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)',
-              }
-            : undefined
-      }
       onMouseEnter={() => prefetchTrackStream(track)}
       onPointerDown={(e) => {
         prefetchTrackStream(track, true);
@@ -1576,7 +1577,13 @@ export const DetailViewPanel: React.FC = React.memo(() => {
           })
           .filter((item) => Number.isFinite(item.idx))
           .sort((a, b) => a.idx - b.idx);
-        rowHeight = rowMidpoints.find((r) => r.idx === originalIndex)?.height ?? (rowRect.height || 64);
+        const baseH =
+          rowMidpoints.find((r) => r.idx === originalIndex)?.height ?? (rowRect.height || 64);
+        const adjacentPitch =
+          rowMidpoints.length >= 2
+            ? Math.abs(rowMidpoints[1]!.midY - rowMidpoints[0]!.midY)
+            : baseH + 2;
+        rowHeight = adjacentPitch > 0 ? adjacentPitch : baseH + 2;
       }
 
       setPlDragState({ fromIdx: originalIndex, targetIdx: originalIndex, rowHeight, insideList: true });
@@ -3136,8 +3143,44 @@ const activeArtistLatestAppearanceCandidate = (() => {
     const isDownloadingThis = playlistDownloadProgress?.playlistId === playlist.id;
     const allDownloaded =
       tracks.length > 0 && tracks.every((t) => offlineDownloads[t.id] === 'downloaded');
+    const isDailyMix = playlist.source === 'mix' || playlist.id.startsWith('mix_');
+    const isPlayingMixOrEd = Boolean(
+      isPlaying && currentTrack && tracks.some((t) => t.id === currentTrack.id)
+    );
     return (
       <div className="pm-page-enter space-y-6">
+        {isDailyMix ? (
+          <DailyMixHeroBanner
+            playlist={playlist}
+            tracks={tracks}
+            heroTintRgb={heroTintRgb}
+            totalDurText={totalDurText}
+            isPlayingThis={isPlayingMixOrEd}
+            isDownloadingThis={isDownloadingThis}
+            downloadProgress={playlistDownloadProgress}
+            allDownloaded={allDownloaded}
+            onPlayToggle={() => {
+              if (isPlayingMixOrEd) {
+                void togglePlayPause();
+              } else if (tracks.length > 0) {
+                void playCollection(tracks, { isPlaylist: true });
+              }
+            }}
+            onDownloadToggle={() => {
+              if (isDownloadingThis) cancelPlaylistDownload();
+              else void downloadPlaylistOffline(playlist.id, tracks, playlist.title);
+            }}
+            onMoreClick={(e) =>
+              openHeroMoreDropdown(
+                e,
+                `ed:${playlist.id}`,
+                playlist.title,
+                tracks,
+                playlist.id
+              )
+            }
+          />
+        ) : (
         <section
           data-surface="content"
           data-testid="playlist-hero-banner"
@@ -3284,6 +3327,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             </div>
           </div>
         </section>
+        )}
 
         {activeDetailView.isLoading && tracks.length === 0 ? (
           <div data-testid="playlist-loading-skeleton" className="space-y-2">

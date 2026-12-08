@@ -757,10 +757,10 @@ html[data-theme="nordic-light"] .pm-home-thematic-aurora {
 }
 
 .pm-tracklist-card {
-  border-radius: 16px;
-  background: var(--pm-bg-surface);
+  border-radius: 0;
+  background: transparent;
   border: none !important;
-  padding: 8px;
+  padding: 0;
 }
 
 .pm-tracklist-card .pm-hover:hover,
@@ -769,7 +769,7 @@ html[data-theme="nordic-light"] .pm-home-thematic-aurora {
 }
 
 html[data-theme="nordic-light"] .pm-tracklist-card {
-  background: rgba(17, 17, 22, 0.04);
+  background: transparent;
 }
 
 .pm-accent-pill {
@@ -1664,6 +1664,98 @@ input[type="range"].pm-eq-vertical {
 .pm-settings-subcard {
   border: none;
   background-color: var(--pm-bg-input);
+}
+
+@keyframes pmUpdateBarSheen {
+  0% {
+    background-position: -120% 0;
+  }
+  100% {
+    background-position: 220% 0;
+  }
+}
+
+.pm-update-bar-sheen {
+  background-image: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.36) 50%,
+    transparent 100%
+  );
+  background-size: 60% 100%;
+  background-repeat: no-repeat;
+  animation: pmUpdateBarSheen 1.4s linear infinite;
+}
+
+/* ── Daily Mix 50-Cover Graffiti Mosaic & Motion Layers ── */
+@keyframes pmMixWallRowA {
+  0%, 100% {
+    transform: translate3d(0%, 0, 0);
+  }
+  50% {
+    transform: translate3d(-4%, 0, 0);
+  }
+}
+
+@keyframes pmMixWallRowB {
+  0%, 100% {
+    transform: translate3d(-3%, 0, 0);
+  }
+  50% {
+    transform: translate3d(1.5%, 0, 0);
+  }
+}
+
+@keyframes pmMixTileBreathe {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.72;
+  }
+  50% {
+    transform: scale(1.05);
+    opacity: 0.96;
+  }
+}
+
+.pm-mix-wall-row-a {
+  will-change: transform;
+  animation: pmMixWallRowA 22s ease-in-out infinite;
+}
+
+.pm-mix-wall-row-b {
+  will-change: transform;
+  animation: pmMixWallRowB 26s ease-in-out infinite;
+}
+
+.pm-mix-tile-breathe {
+  animation: pmMixTileBreathe 7.5s ease-in-out infinite;
+}
+
+.pm-graffiti-word {
+  font-family: var(--pm-font-recap-display), "Fredoka", "Baloo 2", sans-serif;
+  font-weight: 900;
+  letter-spacing: -0.04em;
+  line-height: 0.86;
+  color: #FFFFFF;
+  -webkit-text-stroke: 2.5px #070709;
+  paint-order: stroke fill;
+  text-shadow:
+    3px 4px 0 #070709,
+    6px 8px 0 rgba(0, 0, 0, 0.78),
+    0 14px 36px rgba(0, 0, 0, 0.72);
+}
+
+.pm-graffiti-num {
+  font-family: var(--pm-font-recap-display), "Fredoka", "Baloo 2", sans-serif;
+  font-weight: 900;
+  letter-spacing: -0.06em;
+  line-height: 0.82;
+  -webkit-text-stroke: 3px #070709;
+  paint-order: stroke fill;
+  text-shadow:
+    4px 5px 0 #070709,
+    8px 10px 0 rgba(0, 0, 0, 0.75),
+    0 0 28px var(--pm-mix-glow, rgba(255, 255, 255, 0.45));
 }
 
 @keyframes pmModalPop {
@@ -3484,6 +3576,10 @@ html.pm-reduced-motion .pm-panel-slide-from-right,
 html.pm-reduced-motion .pm-panel-slide-from-left,
 html.pm-reduced-motion .pm-heading-swap,
 html.pm-reduced-motion .pm-expand-reveal,
+html.pm-reduced-motion .pm-update-bar-sheen,
+html.pm-reduced-motion .pm-mix-wall-row-a,
+html.pm-reduced-motion .pm-mix-wall-row-b,
+html.pm-reduced-motion .pm-mix-tile-breathe,
 html.pm-reduced-motion .pm-modal-pop,
 html.pm-reduced-motion .pm-menu-pop,
 html.pm-reduced-motion .pm-toast-enter,

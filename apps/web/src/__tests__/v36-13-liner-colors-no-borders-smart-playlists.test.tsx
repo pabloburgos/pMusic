@@ -43,7 +43,7 @@ describe('v0.36.13: Literal Liner Palette, Zero Borders, Clean Track Rows & Smar
 
     const tracklistBlock = cssSrc.split('.pm-tracklist-card {')[1]?.split('}')[0] ?? '';
     expect(tracklistBlock).toContain('border: none !important');
-    expect(tracklistBlock).toContain('var(--pm-bg-surface)');
+    expect(tracklistBlock).toContain('background: transparent');
 
     expect(cssSrc).not.toContain('.pm-sidebar-nav-item[aria-selected="true"]::before');
   });

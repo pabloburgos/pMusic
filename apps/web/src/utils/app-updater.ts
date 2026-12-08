@@ -4,20 +4,49 @@ import {
   launchTauriInstallerAndExit,
 } from '../platform/web-bridge.ts';
 
-export const APP_VERSION = '0.36.17';
+export const APP_VERSION = '0.36.18';
 
 const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json';
 const GITHUB_LATEST_RELEASE_URL =
   'https://api.github.com/repos/pabloburgos/pMusic/releases/latest';
 const RAW_DESKTOP_PKG_URL =
-  'https://raw.githubusercontent.com/pabloburgos/pMusic/main/apps/desktop/package.json';
+  'https://raw.githubusercontent.com/pabloburgos/pMusic/main/apps/desktop-tauri/package.json';
 const WEB_RELOAD_GUARD_KEY = 'pmusic_web_updated_version_v1';
 
 export interface SplashUpdateState {
   updating: boolean;
   message?: string;
   percent?: number;
+}
+
+export type UpdateChannel = 'electron' | 'tauri' | 'android-ota' | 'android-apk' | 'web';
+
+export interface AvailableUpdateInfo {
+  version: string;
+  minNativeVersion?: string;
+  bundleUrl?: string;
+  apkUrl?: string;
+  exeUrl?: string;
+  channel: UpdateChannel;
+}
+
+interface NativeUpdaterWindow {
+  pmusicDesktop?: {
+    checkAndApplyUpdate?: (
+      currentWebVersion?: string
+    ) => Promise<{ updated: boolean; version?: string }>;
+    onUpdateProgress?: (
+      cb: (p: { phase?: string; version?: string; percent?: number; message?: string }) => void
+    ) => () => void;
+  };
+  PMusicNative?: {
+    getNativeVersion?: () => string;
+    downloadAndInstallOtaBundle?: (zipUrl: string, version: string) => boolean;
+    downloadAndInstallUpdate?: (apkUrl: string, version: string) => boolean;
+    showAppUpdateNotification?: (version: string) => void;
+  };
+  __pmusicUpdateProgress?: (percent: number, message: string) => void;
 }
 
 export function compareSemver(remoteRaw: string, localRaw: string): number {
@@ -86,7 +115,6 @@ async function fetchLatestReleaseInfo(timeoutMs = 3200): Promise<{
 } | null> {
   if (typeof fetch !== 'function') return null;
 
-  // 1. Primary fast OTA manifest (enables in-splash instant updates on Android & Windows)
   const acOta = new AbortController();
   const tOta = setTimeout(() => acOta.abort(), timeoutMs);
   try {
@@ -118,7 +146,6 @@ async function fetchLatestReleaseInfo(timeoutMs = 3200): Promise<{
     clearTimeout(tOta);
   }
 
-  // 2. GitHub Releases API fallback (for native binary upgrades)
   const ghRelease = await fetchLatestGithubReleaseAssets(timeoutMs);
   if (ghRelease) return ghRelease;
 
@@ -160,67 +187,96 @@ export function setSplashUpdateBanner(statusText: string | null, percent?: numbe
   }
 }
 
-export async function runSplashAutoUpdateCheck(
-  onStateChange?: (state: SplashUpdateState) => void
-): Promise<{ updating: boolean }> {
+/**
+ * Checks remotely whether a newer version of pMusic is published without
+ * downloading or installing automatically so the UI can prompt the user first.
+ */
+export async function checkForAvailableUpdate(): Promise<AvailableUpdateInfo | null> {
   if (
     typeof window === 'undefined' ||
     (typeof navigator !== 'undefined' && navigator.onLine === false)
   ) {
-    return { updating: false };
+    return null;
   }
 
-  const win = window as unknown as {
-    pmusicDesktop?: {
-      checkAndApplyUpdate?: (
-        currentWebVersion?: string
-      ) => Promise<{ updated: boolean; version?: string }>;
-      onUpdateProgress?: (
-        cb: (p: { phase?: string; version?: string; percent?: number; message?: string }) => void
-      ) => () => void;
-    };
-    PMusicNative?: {
-      getNativeVersion?: () => string;
-      downloadAndInstallOtaBundle?: (zipUrl: string, version: string) => boolean;
-      downloadAndInstallUpdate?: (apkUrl: string, version: string) => boolean;
-      showAppUpdateNotification?: (version: string) => void;
-    };
-    __pmusicUpdateProgress?: (percent: number, message: string) => void;
+  const win = window as unknown as NativeUpdaterWindow;
+  const remote = await fetchLatestReleaseInfo(3200);
+  if (!remote || compareSemver(remote.version, APP_VERSION) <= 0) {
+    return null;
+  }
+
+  if (win.pmusicDesktop?.checkAndApplyUpdate) {
+    return { ...remote, channel: 'electron' };
+  }
+
+  if (isTauriDesktopRuntime()) {
+    return { ...remote, channel: 'tauri' };
+  }
+
+  const nativeVer = win.PMusicNative?.getNativeVersion?.() ?? APP_VERSION;
+  const nativeCompatible =
+    !remote.minNativeVersion || compareSemver(remote.minNativeVersion, nativeVer) <= 0;
+
+  if (win.PMusicNative?.downloadAndInstallOtaBundle && remote.bundleUrl && nativeCompatible) {
+    return { ...remote, channel: 'android-ota' };
+  }
+
+  if (win.PMusicNative?.downloadAndInstallUpdate && remote.apkUrl) {
+    return { ...remote, channel: 'android-apk' };
+  }
+
+  try {
+    const alreadyReloadedFor = sessionStorage.getItem(WEB_RELOAD_GUARD_KEY);
+    if (alreadyReloadedFor === remote.version || window.location.hostname.includes('127.0.0.1')) {
+      return null;
+    }
+  } catch {
+    // ignore storage errors
+  }
+
+  return { ...remote, channel: 'web' };
+}
+
+/**
+ * Applies a previously discovered update after the user confirms, reporting
+ * real download/installation progress to the modal progress bar.
+ */
+export async function applyAvailableUpdate(
+  info: AvailableUpdateInfo,
+  onProgress?: (p: { percent: number; message: string }) => void
+): Promise<{ ok: boolean; error?: string }> {
+  if (typeof window === 'undefined') {
+    return { ok: false, error: 'Entorno no disponible para actualizar.' };
+  }
+
+  const win = window as unknown as NativeUpdaterWindow;
+  const emit = (percent: number, message: string) => {
+    onProgress?.({ percent, message });
+    setSplashUpdateBanner(message, percent);
   };
 
-  // 1. Electron Desktop native / OTA updater
-  if (win.pmusicDesktop?.checkAndApplyUpdate) {
+  if (info.channel === 'electron' && win.pmusicDesktop?.checkAndApplyUpdate) {
     let unsub: (() => void) | undefined;
+    emit(8, `Preparando pMusic v${info.version}…`);
     try {
       unsub = win.pmusicDesktop.onUpdateProgress?.((p) => {
-        const msg = p.message || `Actualización v${p.version ?? ''} · Instalando…`;
+        const msg = p.message || `Actualizando a pMusic v${p.version ?? info.version}…`;
         const pct = typeof p.percent === 'number' ? p.percent : 15;
-        onStateChange?.({ updating: true, message: msg, percent: pct });
-        setSplashUpdateBanner(msg, pct);
+        emit(pct, msg);
       });
       const res = await win.pmusicDesktop.checkAndApplyUpdate(APP_VERSION);
-      if (res?.updated) {
-        return { updating: true };
-      }
-      return { updating: false };
+      return res?.updated
+        ? { ok: true }
+        : { ok: false, error: 'No se pudo completar la instalación automática.' };
     } catch {
-      return { updating: false };
+      return { ok: false, error: 'Error descargando la actualización de escritorio.' };
     } finally {
       unsub?.();
     }
   }
 
-  // 2. Tauri / Android / Web fast release & OTA check
-  const remote = await fetchLatestReleaseInfo(3200);
-  if (!remote || compareSemver(remote.version, APP_VERSION) <= 0) {
-    return { updating: false };
-  }
-
-  // 2a. Tauri Desktop native NSIS .exe updater via local sidecar downloader (runs in splash before entering)
-  if (isTauriDesktopRuntime()) {
-    const startMsg = `Actualizando a pMusic v${remote.version}…`;
-    onStateChange?.({ updating: true, message: startMsg, percent: 6 });
-    setSplashUpdateBanner(startMsg, 6);
+  if (info.channel === 'tauri') {
+    emit(6, `Descargando pMusic v${info.version}…`);
     const tryDownloadExe = async (exeUrl: string, targetVersion: string): Promise<string | null> => {
       try {
         const [baseUrl, authHeaders] = await Promise.all([
@@ -252,10 +308,9 @@ export async function runSplashAutoUpdateCheck(
                 error?: string;
               };
               if (evt.error) return null;
-              const pct = typeof evt.percent === 'number' ? evt.percent : 12;
-              const msg = evt.message || `Actualizando a pMusic v${targetVersion}…`;
-              onStateChange?.({ updating: true, message: msg, percent: pct });
-              setSplashUpdateBanner(msg, pct);
+              const pct = typeof evt.percent === 'number' ? evt.percent : 15;
+              const msg = evt.message || `Descargando pMusic v${targetVersion}…`;
+              emit(pct, msg);
               if (evt.ready && evt.path) {
                 readyPath = evt.path;
               }
@@ -279,105 +334,80 @@ export async function runSplashAutoUpdateCheck(
     };
 
     try {
-      let readyPath = remote.exeUrl ? await tryDownloadExe(remote.exeUrl, remote.version) : null;
+      let readyPath = info.exeUrl ? await tryDownloadExe(info.exeUrl, info.version) : null;
       if (!readyPath) {
         const ghLatest = await fetchLatestGithubReleaseAssets(3500);
-        if (
-          ghLatest?.exeUrl &&
-          ghLatest.exeUrl !== remote.exeUrl &&
-          compareSemver(ghLatest.version, APP_VERSION) > 0
-        ) {
+        if (ghLatest?.exeUrl && compareSemver(ghLatest.version, APP_VERSION) > 0) {
           readyPath = await tryDownloadExe(ghLatest.exeUrl, ghLatest.version);
         }
       }
       if (readyPath) {
+        emit(100, `Abriendo instalador v${info.version}…`);
         const launched = await launchTauriInstallerAndExit(readyPath);
-        if (launched) {
-          return { updating: true };
-        }
+        if (launched) return { ok: true };
       }
     } catch {
-      return { updating: false };
+      return { ok: false, error: 'Error descargando el instalador para Windows.' };
     }
-    return { updating: false };
+    return { ok: false, error: 'No se pudo descargar el instalador de Windows.' };
   }
 
-  try {
-    win.PMusicNative?.showAppUpdateNotification?.(remote.version);
-  } catch {
-    // ignore notification errors
-  }
-
-  // Android WebView OTA bundle (installs right inside splash without APK reinstall)
-  const nativeVer = win.PMusicNative?.getNativeVersion?.() ?? APP_VERSION;
-  const nativeCompatible =
-    !remote.minNativeVersion || compareSemver(remote.minNativeVersion, nativeVer) <= 0;
-  if (win.PMusicNative?.downloadAndInstallOtaBundle && remote.bundleUrl && nativeCompatible) {
-    const msg = `Actualización v${remote.version} · Descargando…`;
-    onStateChange?.({ updating: true, message: msg, percent: 8 });
-    setSplashUpdateBanner(msg, 8);
+  if (info.channel === 'android-ota' && win.PMusicNative?.downloadAndInstallOtaBundle && info.bundleUrl) {
+    const startMsg = `Descargando actualización v${info.version}…`;
+    emit(8, startMsg);
     win.__pmusicUpdateProgress = (pct: number, customMsg?: string) => {
-      const m = customMsg || msg;
-      onStateChange?.({ updating: true, message: m, percent: pct });
-      setSplashUpdateBanner(m, pct);
+      emit(pct, customMsg || startMsg);
     };
     try {
-      const started = win.PMusicNative.downloadAndInstallOtaBundle(
-        remote.bundleUrl,
-        remote.version
-      );
-      if (started) {
-        return { updating: true };
-      }
+      const started = win.PMusicNative.downloadAndInstallOtaBundle(info.bundleUrl, info.version);
+      return started
+        ? { ok: true }
+        : { ok: false, error: 'No se pudo iniciar la actualización OTA.' };
     } catch {
-      // fall through
+      return { ok: false, error: 'Error descargando la actualización OTA.' };
     }
-    return { updating: false };
   }
 
-  // Android native APK download & install prompt (only when minNativeVersion requires APK upgrade)
-  if (win.PMusicNative?.downloadAndInstallUpdate && remote.apkUrl) {
-    const msg = `Actualizando a pMusic v${remote.version}…`;
-    onStateChange?.({ updating: true, message: msg, percent: 8 });
-    setSplashUpdateBanner(msg, 8);
+  if (info.channel === 'android-apk' && win.PMusicNative?.downloadAndInstallUpdate && info.apkUrl) {
+    const startMsg = `Descargando pMusic v${info.version}…`;
+    emit(8, startMsg);
     win.__pmusicUpdateProgress = (pct: number, customMsg?: string) => {
-      const m = customMsg || msg;
-      onStateChange?.({ updating: true, message: m, percent: pct });
-      setSplashUpdateBanner(m, pct);
+      emit(pct, customMsg || startMsg);
     };
     try {
-      const started = win.PMusicNative.downloadAndInstallUpdate(remote.apkUrl, remote.version);
-      if (started) {
-        return { updating: true };
-      }
+      const started = win.PMusicNative.downloadAndInstallUpdate(info.apkUrl, info.version);
+      return started
+        ? { ok: true }
+        : { ok: false, error: 'No se pudo iniciar la descarga del APK.' };
     } catch {
-      // fall through
+      return { ok: false, error: 'Error descargando la actualización de Android.' };
     }
-    return { updating: false };
   }
 
-  // 3. Web browser cache bust once per new remote version
+  // Web channel: clear caches and reload into new bundle
   try {
-    const alreadyReloadedFor = sessionStorage.getItem(WEB_RELOAD_GUARD_KEY);
-    if (alreadyReloadedFor !== remote.version && !window.location.hostname.includes('127.0.0.1')) {
-      sessionStorage.setItem(WEB_RELOAD_GUARD_KEY, remote.version);
-      onStateChange?.({
-        updating: true,
-        message: `Actualizando a pMusic v${remote.version}…`,
-        percent: 70,
-      });
-      setSplashUpdateBanner(`Actualizando a pMusic v${remote.version}…`, 70);
-      if (typeof caches !== 'undefined') {
-        const names = await caches.keys();
-        await Promise.all(names.map((n) => caches.delete(n).catch(() => false)));
-      }
-      setTimeout(() => window.location.reload(), 250);
-      return { updating: true };
+    sessionStorage.setItem(WEB_RELOAD_GUARD_KEY, info.version);
+    emit(45, `Limpiando caché para v${info.version}…`);
+    if (typeof caches !== 'undefined') {
+      const names = await caches.keys();
+      await Promise.all(names.map((n) => caches.delete(n).catch(() => false)));
     }
+    emit(100, `Recargando pMusic v${info.version}…`);
+    setTimeout(() => window.location.reload(), 280);
+    return { ok: true };
   } catch {
-    // ignore storage errors
+    return { ok: false, error: 'No se pudo recargar la versión web.' };
   }
-
-  return { updating: false };
 }
 
+export async function runSplashAutoUpdateCheck(
+  onStateChange?: (state: SplashUpdateState) => void
+): Promise<{ updating: boolean }> {
+  const available = await checkForAvailableUpdate();
+  if (!available) return { updating: false };
+  onStateChange?.({ updating: true, message: `Actualizando a pMusic v${available.version}…`, percent: 8 });
+  const res = await applyAvailableUpdate(available, ({ percent, message }) => {
+    onStateChange?.({ updating: true, message, percent });
+  });
+  return { updating: res.ok };
+}

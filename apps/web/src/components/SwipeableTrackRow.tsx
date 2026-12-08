@@ -6,6 +6,7 @@ interface SwipeableTrackRowProps {
   onSwipeLeft?: () => void;
   onSwipeRight?: () => void;
   disabled?: boolean;
+  wrapperStyle?: React.CSSProperties;
   children: React.ReactNode;
 }
 
@@ -17,6 +18,7 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
   onSwipeLeft,
   onSwipeRight,
   disabled = false,
+  wrapperStyle,
   children,
 }) => {
   // Only discrete state transitions (rail side / armed threshold) trigger React renders;
@@ -152,11 +154,12 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
   return (
     <div
       data-testid="swipeable-track-row"
+      style={wrapperStyle}
       onTouchStart={handleTouchStart}
       onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={resetGesture}
-      className="relative overflow-hidden rounded-[10px]"
+      className={`relative rounded-[10px] ${activeReveal ? 'overflow-hidden' : 'overflow-visible'}`}
     >
       {/* Minimalist Icon-Only Action Rails */}
       {activeReveal && (

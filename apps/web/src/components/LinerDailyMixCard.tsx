@@ -1,5 +1,4 @@
-import React, { useRef } from 'react';
-import { Play } from 'lucide-react';
+import React, { useId, useRef, useState } from 'react';
 import { PMusicLogo } from './PMusicLogo.tsx';
 import { optimizeArtworkUrl } from '../utils/image-opt.ts';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
@@ -28,8 +27,9 @@ export interface LinerDailyMixCardProps {
 }
 
 /**
- * Clean 4-cover aesthetic Daily Mix collage with standalone pMusic logo mark
- * at top-left and pMusic rounded display lettering along the bottom edge.
+ * Painterly 4-cover Daily Mix collage with organic SVG brush distortion,
+ * translucent acrylic paint strokes over cover seams, automatic broken-cover
+ * fallback, standalone pMusic logo mark, and display lettering along the bottom.
  */
 export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
   ({
@@ -43,22 +43,34 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
     labelLeft,
     labelRight,
     onOpen,
-    onPlay,
+    onPlay: _onPlay,
     selectableKey,
     selectableCollection,
   }) => {
     const suppressClickRef = useRef(false);
+    const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
+    const rawFilterId = useId();
+    const paintFilterId = `pm-mix-paint-${rawFilterId.replace(/[^a-zA-Z0-9_-]/g, '')}`;
+
     if (selectableCollection) {
       registerVisibleCollection(selectableCollection);
     }
 
-    const basePool = Array.from(
-      new Set([coverUrl, ...(coverUrls ?? [])].map((u) => (u ?? '').trim()).filter(Boolean))
-    );
+    const rawCandidates = [
+      coverUrl,
+      ...(coverUrls ?? []),
+      ...((selectableCollection?.tracks ?? []).map((t) => t.thumbnailHighUrl ?? t.thumbnailUrl ?? '')),
+    ]
+      .map((u) => (u ?? '').trim())
+      .filter(Boolean);
+
+    const workingPool = Array.from(new Set(rawCandidates)).filter((u) => !failedUrls[u]);
     const collageTiles =
-      basePool.length > 0
-        ? Array.from({ length: 4 }, (_, idx) => basePool[idx % basePool.length]!)
+      workingPool.length > 0
+        ? Array.from({ length: 4 }, (_, idx) => workingPool[idx % workingPool.length]!)
         : [];
+
+    const pigment = accentColor || 'var(--pm-ambient-1)';
 
     return (
       <article
@@ -86,7 +98,7 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
             clientY: e.clientY,
             collection: selectableCollection,
             subtitle,
-            thumbnailUrl: coverUrl,
+            thumbnailUrl: workingPool[0] ?? coverUrl,
             onDragActivated: () => {
               suppressClickRef.current = true;
             },
@@ -113,6 +125,30 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
         className="pm-card-lift group relative w-[156px] shrink-0 cursor-pointer snap-start select-none sm:w-[176px] md:w-[190px]"
       >
         <div className="relative aspect-square w-full overflow-hidden rounded-[14px] bg-[#141414] shadow-[0_12px_30px_rgba(0,0,0,0.48)]">
+          {/* SVG painterly brush distortion filter */}
+          <svg aria-hidden="true" className="pointer-events-none absolute h-0 w-0 overflow-hidden">
+            <defs>
+              <filter id={paintFilterId} x="-5%" y="-5%" width="110%" height="110%">
+                <feTurbulence
+                  type="fractalNoise"
+                  baseFrequency="0.032"
+                  numOctaves="2"
+                  seed={variant === 'descubre' ? 7 : variant === 'discover' ? 19 : 11}
+                  result="noise"
+                />
+                <feDisplacementMap
+                  in="SourceGraphic"
+                  in2="noise"
+                  scale="6"
+                  xChannelSelector="R"
+                  yChannelSelector="G"
+                  result="painted"
+                />
+                <feColorMatrix in="painted" type="saturate" values="1.18" />
+              </filter>
+            </defs>
+          </svg>
+
           <button
             type="button"
             draggable={false}
@@ -124,17 +160,22 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
               <div
                 data-testid="liner-mix-collage-art"
                 data-collage-count={collageTiles.length}
-                className="grid h-full w-full grid-cols-2 grid-rows-2"
+                data-paint-effect="true"
+                style={{ filter: `url(#${paintFilterId})` }}
+                className="grid h-full w-full scale-[1.03] grid-cols-2 grid-rows-2"
               >
                 <span data-testid="liner-mix-halftone-art" className="sr-only" />
                 {collageTiles.map((tileUrl, tileIdx) => (
                   <img
-                    key={`${id}-tile-${tileIdx}`}
+                    key={`${id}-tile-${tileIdx}-${tileUrl.slice(-14)}`}
                     src={optimizeArtworkUrl(tileUrl, 'thumb')}
                     alt={tileIdx === 0 ? title : ''}
                     aria-hidden={tileIdx > 0}
                     loading="lazy"
                     decoding="async"
+                    onError={() => {
+                      setFailedUrls((prev) => (prev[tileUrl] ? prev : { ...prev, [tileUrl]: true }));
+                    }}
                     className="pointer-events-none h-full w-full object-cover"
                   />
                 ))}
@@ -147,13 +188,52 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
               />
             )}
 
+            {/* Acrylic brushstroke & pigment wash overlay melting seams naturally */}
+            <svg
+              data-testid="liner-mix-paint-overlay"
+              aria-hidden="true"
+              viewBox="0 0 200 200"
+              preserveAspectRatio="none"
+              className="pointer-events-none absolute inset-0 h-full w-full mix-blend-screen opacity-70"
+            >
+              <defs>
+                <radialGradient id={`${paintFilterId}-blob1`} cx="24%" cy="30%" r="48%">
+                  <stop offset="0%" stopColor={pigment} stopOpacity="0.62" />
+                  <stop offset="100%" stopColor={pigment} stopOpacity="0" />
+                </radialGradient>
+                <radialGradient id={`${paintFilterId}-blob2`} cx="80%" cy="68%" r="50%">
+                  <stop offset="0%" stopColor={pigment} stopOpacity="0.5" />
+                  <stop offset="100%" stopColor={pigment} stopOpacity="0" />
+                </radialGradient>
+              </defs>
+              <rect x="0" y="0" width="200" height="200" fill={`url(#${paintFilterId}-blob1)`} />
+              <rect x="0" y="0" width="200" height="200" fill={`url(#${paintFilterId}-blob2)`} />
+              <path
+                d="M-12 96 C 42 74, 96 120, 152 88 C 178 74, 198 86, 214 98"
+                stroke="rgba(255,255,255,0.22)"
+                strokeWidth="12"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <path
+                d="M84 -8 C 102 48, 86 112, 114 174 C 122 192, 116 204, 108 212"
+                stroke={pigment}
+                strokeOpacity="0.34"
+                strokeWidth="14"
+                strokeLinecap="round"
+                fill="none"
+              />
+              <circle cx="38" cy="142" r="5" fill="rgba(255,255,255,0.16)" />
+              <circle cx="158" cy="46" r="7" fill={pigment} fillOpacity="0.32" />
+              <circle cx="168" cy="60" r="2.8" fill="rgba(255,255,255,0.22)" />
+            </svg>
+
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 opacity-22 mix-blend-screen"
+              className="pointer-events-none absolute inset-0 opacity-20 mix-blend-overlay"
               style={{
-                background: `radial-gradient(circle at 75% 25%, ${
-                  accentColor || 'var(--pm-ambient-1)'
-                }, transparent 70%)`,
+                background:
+                  'radial-gradient(circle at 22% 18%, rgba(255,255,255,0.45), transparent 52%), radial-gradient(circle at 82% 82%, rgba(0,0,0,0.45), transparent 58%)',
               }}
             />
 
@@ -162,7 +242,7 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
               className="pointer-events-none absolute inset-0"
               style={{
                 background:
-                  'linear-gradient(180deg, rgba(0,0,0,0.34) 0%, transparent 32%, transparent 52%, rgba(0,0,0,0.82) 100%)',
+                  'linear-gradient(180deg, rgba(0,0,0,0.34) 0%, transparent 32%, transparent 50%, rgba(0,0,0,0.86) 100%)',
               }}
             />
 

@@ -71,7 +71,11 @@ import { MarqueeText } from './components/MarqueeText.tsx';
 import { OverlayScrollbar } from './components/OverlayScrollbar.tsx';
 import { useDelayedBuffering } from './hooks/useDelayedBuffering.ts';
 import { TrackArtwork } from './components/TrackArtwork.tsx';
-import { runSplashAutoUpdateCheck } from './utils/app-updater.ts';
+import {
+  checkForAvailableUpdate,
+  type AvailableUpdateInfo,
+} from './utils/app-updater.ts';
+import { UpdateModal } from './components/UpdateModal.tsx';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal.tsx';
 import { AppToast, TrackContextMenu } from './components/TrackMenu.tsx';
 import { CollectionContextMenu } from './components/CollectionContextMenu.tsx';
@@ -1252,11 +1256,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     }
   };
 
-  const [splashUpdating, setSplashUpdating] = useState(false);
-  const [desktopUpdateBanner, setDesktopUpdateBanner] = useState<{
-    message: string;
-    percent: number;
-  } | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
 
   useEffect(() => onTauriWindowRestored(() => {
     usePMusicStore.getState().setAppHidden(false);
@@ -1269,26 +1269,18 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       !Boolean((import.meta as any).vitest) &&
       (import.meta as any).env?.MODE !== 'test'
     ) {
+      let cancelled = false;
       const isTauri = isTauriDesktopRuntime();
-      // Run update check post-first-paint so cold startup never blocks splash dismissal
+      // Check update availability post-first-paint and prompt the user instead of auto-updating
       const timer = setTimeout(() => {
-        void runSplashAutoUpdateCheck((stUp) => {
-          if (stUp.updating) {
-            setSplashUpdating(true);
-            setDesktopUpdateBanner({
-              message: stUp.message || 'Descargando actualización de pMusic…',
-              percent: typeof stUp.percent === 'number' ? stUp.percent : 8,
-            });
+        void checkForAvailableUpdate().then((found) => {
+          if (!cancelled && found) {
+            setAvailableUpdate(found);
           }
-        })
-          .then((res) => {
-            if (!res.updating) {
-              setSplashUpdating(false);
-              setDesktopUpdateBanner(null);
-            }
-          });
+        });
       }, isTauri ? 1200 : 1500);
       return () => {
+        cancelled = true;
         clearTimeout(timer);
       };
     }
@@ -1322,7 +1314,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       Boolean((import.meta as any).vitest) || (import.meta as any).env?.MODE === 'test';
     let cancelled = false;
     const dismissSplash = () => {
-      if (cancelled || splashUpdating) return;
+      if (cancelled) return;
       const el = document.getElementById('pm-boot-splash');
       if (!el || el.classList.contains('pm-splash-hide')) return;
       el.classList.add('pm-splash-hide');
@@ -1337,18 +1329,18 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         : isOfflineStart
           ? 250
           : 450;
-    const safetyTimer = splashUpdating ? null : setTimeout(dismissSplash, maxCapMs);
-    if (!appReady || (!homeFeedReady && !isJamBoot) || splashUpdating) {
+    const safetyTimer = setTimeout(dismissSplash, maxCapMs);
+    if (!appReady || (!homeFeedReady && !isJamBoot)) {
       return () => {
         cancelled = true;
-        if (safetyTimer) clearTimeout(safetyTimer);
+        clearTimeout(safetyTimer);
       };
     }
     if (isTestEnv || (isJamBoot && !authState.connected)) {
       const hideNow = setTimeout(dismissSplash, 0);
       return () => {
         cancelled = true;
-        if (safetyTimer) clearTimeout(safetyTimer);
+        clearTimeout(safetyTimer);
         clearTimeout(hideNow);
       };
     }
@@ -1360,9 +1352,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     return () => {
       cancelled = true;
       cancelAnimationFrame(rafId);
-      if (safetyTimer) clearTimeout(safetyTimer);
+      clearTimeout(safetyTimer);
     };
-  }, [appReady, homeFeedReady, splashUpdating]);
+  }, [appReady, homeFeedReady]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -5237,32 +5229,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         </Suspense>
       )}
       <AppToast />
-      {desktopUpdateBanner && (
-        <div
-          data-testid="desktop-update-banner"
-          role="status"
-          aria-live="polite"
-          className="pm-liner-menu fixed bottom-24 right-5 z-[140] w-72 rounded-2xl p-3.5 shadow-2xl"
-        >
-          <div className="flex items-center gap-2.5">
-            <PMusicLogo size={18} variant="mark" />
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-xs font-bold text-white">
-                {desktopUpdateBanner.message}
-              </p>
-            </div>
-            <span className="shrink-0 font-mono text-[11px] font-bold text-white/75">
-              {Math.max(4, Math.min(100, Math.round(desktopUpdateBanner.percent)))}%
-            </span>
-          </div>
-          <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
-            <div
-              className="h-full rounded-full bg-white transition-[width] duration-200"
-              style={{ width: `${Math.max(4, Math.min(100, desktopUpdateBanner.percent))}%` }}
-            />
-          </div>
-        </div>
-      )}
+      <UpdateModal
+        update={availableUpdate}
+        onDismiss={() => setAvailableUpdate(null)}
+      />
       <FreeTrackDragOverlay />
       <TrackMarqueeSelector containerRef={mainScrollRef} />
     </div>
