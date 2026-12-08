@@ -5551,7 +5551,7 @@ const HomeArtistBannerImg: React.FC<{
       <div
         aria-hidden="true"
         data-testid="home-artist-banner-fallback-bg"
-        className="pointer-events-none absolute inset-0"
+        className="pointer-events-none absolute -inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)]"
         style={{ background: `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)` }}
       />
     );
@@ -5566,7 +5566,7 @@ const HomeArtistBannerImg: React.FC<{
       decoding="async"
       loading="lazy"
       onError={() => setIdx((i) => i + 1)}
-      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
+      className="pointer-events-none absolute -inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)] object-cover object-[50%_20%]"
     />
   );
 });
@@ -7035,7 +7035,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                     void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img });
                   }
                 }}
-                className="pm-card-lift pm-pressable pm-theme-cream-surface group relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] bg-[#141414] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
+                className="pm-artist-banner-card pm-card-lift pm-pressable group relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-end overflow-hidden rounded-[20px] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
               >
                 <HomeArtistBannerImg
                   artistName={a.name}
@@ -7054,17 +7054,12 @@ export const HomeScreen: React.FC = React.memo(() => {
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/92 via-black/40 to-black/15"
+                  className="pointer-events-none absolute -inset-[1px] bg-gradient-to-t from-black/92 via-black/40 to-black/15"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
+                  className="pointer-events-none absolute -inset-[1px] bg-gradient-to-r from-black/75 via-black/20 to-transparent"
                 />
-                <div className="relative z-10 flex items-center justify-between">
-                  <span className="inline-flex items-center rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.1em] text-white">
-                    Artista
-                  </span>
-                </div>
                 <div className="relative z-10 mt-auto flex items-end justify-between gap-2.5 pt-4">
                   <div className="min-w-0 flex-1">
                     <h3 className="line-clamp-2 break-words text-[18px] font-black leading-[1.06] tracking-tight text-white drop-shadow-[0_3px_14px_rgba(0,0,0,0.85)] sm:text-[20px]">
@@ -8147,7 +8142,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                     });
                   }
                 }}
-                className="pm-theme-cream-surface group relative flex min-h-[250px] flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] bg-[#141414] p-5 shadow-2xl sm:p-6 lg:min-h-[296px]"
+                className="pm-artist-banner-card group relative flex min-h-[250px] flex-1 cursor-pointer flex-col justify-end overflow-hidden rounded-[22px] p-5 shadow-2xl sm:p-6 lg:min-h-[296px]"
               >
                 {/* Full-bleed thematic Artist Banner matching ArtistDetail hero aesthetic */}
                 {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
@@ -8159,22 +8154,17 @@ export const SearchScreen: React.FC = React.memo(() => {
                     )}
                     alt=""
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
+                    className="pointer-events-none absolute -inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)] object-cover object-[50%_20%]"
                   />
                 )}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/15"
+                  className="pointer-events-none absolute -inset-[1px] bg-gradient-to-t from-black/95 via-black/45 to-black/15"
                 />
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 bg-gradient-to-r from-black/75 via-black/20 to-transparent"
+                  className="pointer-events-none absolute -inset-[1px] bg-gradient-to-r from-black/75 via-black/20 to-transparent"
                 />
-                <div className="relative z-10 flex items-center justify-between">
-                  <span className="inline-flex items-center rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white">
-                    Artista
-                  </span>
-                </div>
                 <div className="relative z-10 mt-auto flex flex-col gap-3.5 pt-10">
                   <div className="w-full min-w-0">
                     <h3
@@ -8385,7 +8375,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       });
                     }
                   }}
-                  className="pm-theme-cream-surface group relative flex min-h-[160px] w-full cursor-pointer flex-col items-start justify-end gap-3.5 overflow-hidden rounded-[18px] bg-[#141414] p-5 sm:flex-row sm:items-end sm:justify-between"
+                  className="pm-artist-banner-card group relative flex min-h-[160px] w-full cursor-pointer flex-col items-start justify-end gap-3.5 overflow-hidden rounded-[18px] p-5 sm:flex-row sm:items-end sm:justify-between"
                 >
                   {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
                     <img
@@ -8395,17 +8385,14 @@ export const SearchScreen: React.FC = React.memo(() => {
                       )}
                       alt=""
                       aria-hidden="true"
-                      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
+                      className="pointer-events-none absolute -inset-[1px] h-[calc(100%+2px)] w-[calc(100%+2px)] object-cover object-[50%_20%]"
                     />
                   )}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/95 via-black/45 to-black/15"
+                    className="pointer-events-none absolute -inset-[1px] bg-gradient-to-t from-black/95 via-black/45 to-black/15"
                   />
                   <div className="relative z-10 min-w-0 flex-1">
-                    <span className="inline-flex items-center rounded-full bg-black/55 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.12em] text-white">
-                      Artista
-                    </span>
                     <h3
                       data-testid="best-result-artist-name"
                       className="mt-1.5 break-words text-[clamp(1.35rem,2.4vw,1.9rem)] font-black leading-[1.06] text-white drop-shadow-[0_4px_18px_rgba(0,0,0,0.85)]"

@@ -62,6 +62,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
       nowPlayingOpen,
       activeJamSession,
       activeJamRole,
+      activeJamParticipants,
       setRightPanelOpen,
       setNowPlayingOpen,
       setNowPlayingTab,
@@ -103,6 +104,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
         nowPlayingOpen: s.nowPlayingOpen,
         activeJamSession: s.activeJamSession,
         activeJamRole: s.activeJamRole,
+        activeJamParticipants: s.activeJamParticipants,
         setRightPanelOpen: s.setRightPanelOpen,
         setNowPlayingOpen: s.setNowPlayingOpen,
         setNowPlayingTab: s.setNowPlayingTab,
@@ -522,6 +524,15 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                   <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
                 )}
               </div>
+              {activeJamSession?.active && activeJamParticipants.length > 0 && (
+                <div
+                  data-testid="right-panel-jam-participants"
+                  title={`En la Jam: ${activeJamParticipants.map((p) => p.displayName).join(', ')}`}
+                  className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/14 px-2 py-0.5 text-[10px] font-bold text-emerald-300"
+                >
+                  <span>{activeJamParticipants.length} dentro</span>
+                </div>
+              )}
               <div className="flex shrink-0 items-center gap-1.5">
                 {activeJamSession?.active && (
                   <button

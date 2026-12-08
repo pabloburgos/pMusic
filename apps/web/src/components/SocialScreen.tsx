@@ -61,6 +61,7 @@ export const SocialScreen: React.FC = React.memo(() => {
     activeJamSession,
     activeJamRole,
     activeJamRequests,
+    activeJamParticipants,
     setSocialSubTab,
     setShareListeningActivity,
     setPublicProfileEnabled,
@@ -111,6 +112,7 @@ export const SocialScreen: React.FC = React.memo(() => {
       activeJamSession: s.activeJamSession,
       activeJamRole: s.activeJamRole,
       activeJamRequests: s.activeJamRequests,
+      activeJamParticipants: s.activeJamParticipants,
       jamAllowGuestPlaybackControls: s.jamAllowGuestPlaybackControls,
       setSocialSubTab: s.setSocialSubTab,
       setShareListeningActivity: s.setShareListeningActivity,
@@ -390,10 +392,8 @@ export const SocialScreen: React.FC = React.memo(() => {
                 </div>
 
                 <label
-                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl border px-4 py-3 ${
-                    isLightTheme
-                      ? 'border-black/10 bg-black/[0.04]'
-                      : 'border-white/10 bg-black/35'
+                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 py-3 ${
+                    isLightTheme ? 'bg-black/[0.04]' : 'bg-white/[0.05]'
                   }`}
                 >
                   <div>
@@ -460,8 +460,42 @@ export const SocialScreen: React.FC = React.memo(() => {
                 <img
                   src={buildJamQrImageUrl(activeJamSession.code)}
                   alt={`QR Jam ${activeJamSession.code}`}
-                  className="h-44 w-44 rounded-2xl border border-white/15 bg-[#050507] p-2"
+                  className="h-44 w-44 rounded-2xl bg-[#050507] p-2.5"
                 />
+
+                {activeJamParticipants.length > 0 && (
+                  <div
+                    data-testid="social-jam-participants"
+                    className="w-full space-y-1.5 rounded-2xl bg-white/[0.04] p-3 text-left"
+                  >
+                    <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-[0.1em] text-emerald-300">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                        Personas en la Jam ({activeJamParticipants.length})
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {activeJamParticipants.map((p) => (
+                        <span
+                          key={p.clientId || p.userId || p.displayName}
+                          className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold ${
+                            p.role === 'host'
+                              ? 'bg-emerald-500/20 text-emerald-200'
+                              : 'bg-white/[0.08] text-white/90'
+                          }`}
+                        >
+                          <UserAvatar src={p.avatarUrl} name={p.displayName} size="xs" />
+                          <span className="max-w-[110px] truncate">{p.displayName}</span>
+                          {p.role === 'host' && (
+                            <span className="text-[9px] font-extrabold uppercase tracking-wider text-emerald-300">
+                              Host
+                            </span>
+                          )}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 <div className="w-full space-y-2">
                   <button
@@ -575,7 +609,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                     {visibleJamReqs.map((req) => (
                       <div
                         key={req.id}
-                        className="flex items-center gap-3 rounded-2xl border pm-border bg-white/[0.03] p-2.5"
+                        className="flex items-center gap-3 rounded-2xl bg-white/[0.045] p-2.5"
                       >
                         {req.track?.thumbnailUrl && (
                           <img
@@ -689,12 +723,26 @@ export const SocialScreen: React.FC = React.memo(() => {
             const liveList = Object.values(friendActivities);
             if (liveList.length === 0) return null;
             return (
-              <div className="pm-surface-card space-y-2.5 rounded-2xl border border-emerald-400/20 bg-emerald-500/[0.05] p-4">
-                <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-wider text-emerald-300">
-                  <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
-                  Escuchando ahora ({liveList.length})
+              <div
+                className="space-y-3 rounded-[22px] p-4 sm:p-5"
+                style={{
+                  background: isLightTheme
+                    ? 'linear-gradient(135deg, rgba(16,185,129,0.12) 0%, rgba(28,25,21,0.04) 60%, rgba(56,189,248,0.08) 100%)'
+                    : 'linear-gradient(135deg, rgba(16,185,129,0.13) 0%, rgba(255,255,255,0.04) 55%, rgba(56,189,248,0.07) 100%)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div
+                    className={`flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.12em] ${
+                      isLightTheme ? 'text-emerald-700' : 'text-emerald-300'
+                    }`}
+                  >
+                    <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+                    Escuchando ahora ({liveList.length})
+                  </div>
+                  <span className="text-[11px] font-medium pm-text-tertiary">En directo</span>
                 </div>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                   {liveList.map((act) => {
                     const matchedFriend = acceptedFriends.find(
                       (f) => f.otherProfile.userId === act.userId
@@ -703,14 +751,30 @@ export const SocialScreen: React.FC = React.memo(() => {
                       act.displayName ||
                       matchedFriend?.otherProfile.displayName ||
                       (act.username ? `@${act.username}` : 'Amigo');
+                    const friendAvatar =
+                      act.avatarUrl ?? matchedFriend?.otherProfile.avatarUrl ?? null;
                     return (
                       <div
                         key={act.userId}
                         data-testid="friend-live-activity-card"
-                        className="flex items-center justify-between gap-2.5 rounded-xl border pm-border bg-white/[0.03] p-2.5"
+                        className="pm-card-lift relative isolate flex items-center justify-between gap-3 overflow-hidden rounded-[18px] bg-[#121619]/90 p-3 shadow-md"
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[9px] bg-white/[0.06]">
+                        {act.thumbnailUrl && (
+                          <>
+                            <img
+                              src={act.thumbnailUrl}
+                              alt=""
+                              aria-hidden="true"
+                              className="pointer-events-none absolute -inset-2 h-[calc(100%+16px)] w-[calc(100%+16px)] scale-125 object-cover opacity-35 blur-2xl saturate-150"
+                            />
+                            <div
+                              aria-hidden="true"
+                              className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0A0D10]/85 via-[#0A0D10]/70 to-[#0A0D10]/85"
+                            />
+                          </>
+                        )}
+                        <div className="relative z-10 flex min-w-0 items-center gap-3">
+                          <div className="relative h-12 w-12 shrink-0 overflow-hidden rounded-[12px] bg-white/[0.08] shadow-md">
                             <TrackArtwork
                               trackId={act.trackId}
                               src={act.thumbnailUrl}
@@ -720,19 +784,34 @@ export const SocialScreen: React.FC = React.memo(() => {
                               variant="list"
                               imgClassName="h-full w-full object-cover"
                             />
+                            <div
+                              aria-hidden="true"
+                              className="absolute bottom-1 right-1 flex h-4 items-end gap-[2px] rounded-md bg-black/70 px-1 py-0.5"
+                            >
+                              <span className="pm-eq-bar h-2.5 w-[2px] rounded-full bg-emerald-400" />
+                              <span
+                                className="pm-eq-bar h-3 w-[2px] rounded-full bg-emerald-300"
+                                style={{ animationDelay: '0.2s' }}
+                              />
+                              <span
+                                className="pm-eq-bar h-2 w-[2px] rounded-full bg-emerald-400"
+                                style={{ animationDelay: '0.4s' }}
+                              />
+                            </div>
                           </div>
                           <div className="min-w-0">
                             <button
                               type="button"
                               onClick={() => void openFriendProfile(act.userId)}
-                              className="block max-w-full truncate text-left text-[11px] font-bold text-emerald-300 hover:underline"
+                              className="mb-0.5 inline-flex max-w-full items-center gap-1.5 rounded-full bg-emerald-500/18 px-2 py-0.5 text-left text-[10.5px] font-bold text-emerald-300 transition hover:bg-emerald-500/28"
                             >
-                              {friendName}
+                              <UserAvatar src={friendAvatar} name={friendName} size="xs" />
+                              <span className="truncate">{friendName}</span>
                             </button>
-                            <div className="truncate text-xs font-bold pm-text-primary">
+                            <div className="truncate text-[13px] font-extrabold text-white">
                               {act.trackTitle}
                             </div>
-                            <div className="truncate text-[11px] pm-text-secondary">
+                            <div className="truncate text-[11px] font-medium text-white/75">
                               {act.trackArtist}
                             </div>
                           </div>
@@ -741,9 +820,9 @@ export const SocialScreen: React.FC = React.memo(() => {
                           type="button"
                           aria-label={`Reproducir ${act.trackTitle}`}
                           onClick={() => void playFriendActivityTrack(act)}
-                          className="pm-btn-primary inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full shadow-sm"
+                          className="pm-pressable relative z-10 inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-emerald-400 text-[#05140C] shadow-md transition hover:scale-105 hover:bg-emerald-300"
                         >
-                          <Play className="h-3.5 w-3.5 translate-x-[0.5px] fill-current" />
+                          <Play className="h-4 w-4 translate-x-[0.5px] fill-current" />
                         </button>
                       </div>
                     );
@@ -898,28 +977,51 @@ export const SocialScreen: React.FC = React.memo(() => {
               acceptedFriends.map((f) => {
                 const isGeneratingBlend = blendGeneratingForUserId === f.otherProfile.userId;
                 const unreadCount = unreadDmCounts[f.otherProfile.userId] ?? 0;
+                const friendLiveAct = friendActivities[f.otherProfile.userId];
                 return (
                   <div
                     key={f.id}
-                    className="flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border pm-border bg-white/[0.02] p-3"
+                    data-testid="social-friend-row"
+                    className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3.5 transition-colors ${
+                      isLightTheme
+                        ? 'bg-black/[0.045] hover:bg-black/[0.08]'
+                        : 'bg-white/[0.045] hover:bg-white/[0.08]'
+                    }`}
                   >
                     <button
                       type="button"
                       onClick={() => void openFriendProfile(f.otherProfile.userId)}
                       className="flex min-w-0 items-center gap-3 text-left"
                     >
-                      <UserAvatar
-                        src={f.otherProfile.avatarUrl}
-                        name={f.otherProfile.displayName}
-                        size="md"
-                        showRing
-                      />
+                      <div className="relative shrink-0">
+                        <UserAvatar
+                          src={f.otherProfile.avatarUrl}
+                          name={f.otherProfile.displayName}
+                          size="md"
+                          showRing
+                        />
+                        {friendLiveAct && (
+                          <span
+                            aria-label="Escuchando en directo"
+                            className="absolute bottom-0 right-0 h-3 w-3 rounded-full bg-emerald-400 shadow-[0_0_0_2px_#0d0e12]"
+                          />
+                        )}
+                      </div>
                       <div className="min-w-0">
-                        <div className="truncate text-sm font-bold pm-text-primary hover:underline">
-                          {f.otherProfile.displayName}
+                        <div className="flex items-center gap-2">
+                          <span className="truncate text-sm font-bold pm-text-primary hover:underline">
+                            {f.otherProfile.displayName}
+                          </span>
+                          {friendLiveAct && (
+                            <span className="hidden rounded-full bg-emerald-500/18 px-2 py-0.5 text-[10px] font-bold text-emerald-300 sm:inline-block">
+                              En vivo
+                            </span>
+                          )}
                         </div>
                         <div className="truncate text-xs pm-text-secondary">
-                          @{f.otherProfile.username} · Ver perfil Top 10
+                          {friendLiveAct
+                            ? `Escuchando ${friendLiveAct.trackTitle}`
+                            : `@${f.otherProfile.username} · Ver perfil y playlists`}
                         </div>
                       </div>
                     </button>
@@ -927,19 +1029,27 @@ export const SocialScreen: React.FC = React.memo(() => {
                       <button
                         type="button"
                         onClick={() => void openFriendProfile(f.otherProfile.userId)}
-                        className="pm-btn-secondary inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold"
+                        className={`pm-pressable inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                          isLightTheme
+                            ? 'bg-sky-500/15 text-sky-800 hover:bg-sky-500/25'
+                            : 'bg-sky-500/16 text-sky-300 hover:bg-sky-500/26'
+                        }`}
                       >
                         <User className="h-3.5 w-3.5" /> Perfil
                       </button>
                       <button
                         type="button"
                         onClick={() => void openChatWithFriend(f.otherProfile.userId)}
-                        className="pm-btn-secondary inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold"
+                        className={`pm-pressable inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                          isLightTheme
+                            ? 'bg-violet-500/15 text-violet-800 hover:bg-violet-500/25'
+                            : 'bg-violet-500/16 text-violet-300 hover:bg-violet-500/26'
+                        }`}
                       >
                         <MessageCircle className="h-3.5 w-3.5" />
                         <span>Chat</span>
                         {unreadCount > 0 && (
-                          <span className="tabular-nums inline-flex min-w-[16px] items-center justify-center rounded-full bg-white px-1 text-[10px] font-black text-[#070709]">
+                          <span className="tabular-nums inline-flex min-w-[16px] items-center justify-center rounded-full bg-violet-400 px-1 text-[10px] font-black text-[#09070F]">
                             {unreadCount}
                           </span>
                         )}
@@ -947,10 +1057,14 @@ export const SocialScreen: React.FC = React.memo(() => {
                       <button
                         type="button"
                         onClick={() => void sendJamInviteToFriendChat(f.otherProfile.userId)}
-                        className="pm-btn-secondary inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold"
+                        className={`pm-pressable inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-xs font-semibold transition ${
+                          isLightTheme
+                            ? 'bg-emerald-500/15 text-emerald-800 hover:bg-emerald-500/25'
+                            : 'bg-emerald-500/16 text-emerald-300 hover:bg-emerald-500/26'
+                        }`}
                         title="Enviar invitación a Jam por chat"
                       >
-                        <Radio className="h-3.5 w-3.5 text-emerald-400" /> Jam
+                        <Radio className="h-3.5 w-3.5" /> Jam
                       </button>
                       <button
                         type="button"
@@ -959,7 +1073,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                           const created = await createBlendWithFriend(f);
                           if (created) openSharedPlaylistDetail(created.id);
                         }}
-                        className="pm-btn-primary inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold disabled:opacity-60"
+                        className="pm-pressable inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-indigo-500 to-fuchsia-500 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110 disabled:opacity-60"
                       >
                         {isGeneratingBlend ? (
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1099,7 +1213,11 @@ export const SocialScreen: React.FC = React.memo(() => {
       {socialSubTab === 'top' && (
         <div data-testid="social-top-panel" className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="inline-flex rounded-full border pm-border bg-white/[0.04] p-1">
+            <div
+              className={`inline-flex rounded-full p-1 ${
+                isLightTheme ? 'bg-black/[0.06]' : 'bg-white/[0.06]'
+              }`}
+            >
               {[
                 { id: '7d' as const, label: '7 días', testId: 'top-window-7d' },
                 { id: '30d' as const, label: '30 días', testId: 'top-window-30d' },
@@ -1111,7 +1229,9 @@ export const SocialScreen: React.FC = React.memo(() => {
                   data-testid={win.testId}
                   onClick={() => setTopWindow(win.id)}
                   className={`pm-compact-btn h-8 rounded-full px-3.5 text-xs font-bold transition ${
-                    topWindow === win.id ? 'pm-btn-primary shadow-sm' : 'pm-text-secondary hover:text-white'
+                    topWindow === win.id
+                      ? 'pm-btn-primary shadow-sm'
+                      : 'pm-text-secondary hover:text-[var(--pm-text-primary)]'
                   }`}
                 >
                   {win.label}
@@ -1202,28 +1322,28 @@ export const SocialScreen: React.FC = React.memo(() => {
               <>
                 {/* Modern pMusic Hero Spotlight (matching artist/playlist visual language) */}
                 {(leadArtist || leadTrack) && (
-                  <section className="pm-hud-dark relative overflow-hidden rounded-[22px] border border-white/[0.08] bg-[#0B0B10] p-4 shadow-[0_14px_34px_rgba(0,0,0,0.28)] sm:p-5">
+                  <section className="pm-hud-dark relative overflow-hidden rounded-[22px] bg-[#0B0B10] p-4 shadow-[0_14px_34px_rgba(0,0,0,0.28)] sm:p-5">
                     {heroBackdrop && (
                       <>
                         <img
                           src={heroBackdrop}
                           alt=""
                           aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-40 blur-3xl saturate-150"
+                          className="pointer-events-none absolute -inset-2 h-[calc(100%+16px)] w-[calc(100%+16px)] scale-125 object-cover opacity-45 blur-3xl saturate-150"
                         />
                         <div
                           aria-hidden="true"
-                          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-black/50 via-[#0a0a0f]/75 to-[#08080c]/95"
+                          className="pointer-events-none absolute inset-0 bg-gradient-to-br from-black/45 via-[#0a0a0f]/70 to-[#08080c]/95"
                         />
                       </>
                     )}
                     <div className="relative z-10 space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-white/70">
+                        <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-300">
                           <BarChart3 className="h-3.5 w-3.5" />
                           <span>{periodTag} EN PMUSIC</span>
                         </span>
-                        <span className="tabular-nums text-[11px] font-semibold text-white/65">
+                        <span className="tabular-nums text-[11px] font-semibold text-white/75">
                           {formatTimeBadge(stats.totalMinutes)} · {stats.totalPlays} escuchas
                         </span>
                       </div>
@@ -1233,9 +1353,9 @@ export const SocialScreen: React.FC = React.memo(() => {
                           <button
                             type="button"
                             onClick={() => handleOpenTopArtist(leadArtist.title, leadArtistThumb)}
-                            className="pm-pressable group flex items-center gap-3 rounded-[16px] border border-white/10 bg-white/[0.06] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.11]"
+                            className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.09] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.15]"
                           >
-                            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full ring-1 ring-white/20">
+                            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-full">
                               <TrackArtwork
                                 src={leadArtistThumb}
                                 artistName={leadArtist.title}
@@ -1245,13 +1365,13 @@ export const SocialScreen: React.FC = React.memo(() => {
                               />
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-white/60">
+                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-violet-300">
                                 Artista #1
                               </div>
                               <div className="truncate text-[16px] font-black leading-tight text-white">
                                 {leadArtist.title}
                               </div>
-                              <div className="tabular-nums truncate text-[11.5px] text-white/70">
+                              <div className="tabular-nums truncate text-[11.5px] text-white/75">
                                 {leadArtist.minutes} min · {leadArtist.plays} rep
                               </div>
                             </div>
@@ -1266,9 +1386,9 @@ export const SocialScreen: React.FC = React.memo(() => {
                                 `${leadTrack.title} ${leadTrack.subtitle ?? ''}`.trim()
                               )
                             }
-                            className="pm-pressable group flex items-center gap-3 rounded-[16px] border border-white/10 bg-white/[0.06] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.11]"
+                            className="pm-pressable group flex items-center gap-3 rounded-[16px] bg-white/[0.09] p-3 text-left backdrop-blur-md transition hover:bg-white/[0.15]"
                           >
-                            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[11px] ring-1 ring-white/20">
+                            <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[11px]">
                               <TrackArtwork
                                 trackId={leadTrack.key}
                                 src={leadTrack.thumbnailUrl}
@@ -1280,13 +1400,13 @@ export const SocialScreen: React.FC = React.memo(() => {
                               />
                             </div>
                             <div className="min-w-0 flex-1">
-                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-white/60">
+                              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-sky-300">
                                 Canción #1
                               </div>
                               <div className="truncate text-[16px] font-black leading-tight text-white">
                                 {leadTrack.title}
                               </div>
-                              <div className="truncate text-[11.5px] text-white/70">
+                              <div className="truncate text-[11.5px] text-white/75">
                                 {leadTrack.subtitle} · {leadTrack.plays} rep
                               </div>
                             </div>
@@ -1300,34 +1420,66 @@ export const SocialScreen: React.FC = React.memo(() => {
                   </section>
                 )}
 
-                {/* Core Listening Stats Grid */}
+                {/* Core Listening Stats Grid (borderless tonal accents) */}
                 <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
-                  <div className="pm-surface-card rounded-[16px] p-3.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold pm-text-tertiary">
+                  <div
+                    className={`rounded-[18px] p-3.5 ${
+                      isLightTheme ? 'bg-sky-500/12' : 'bg-sky-500/[0.10]'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                        isLightTheme ? 'text-sky-800' : 'text-sky-300'
+                      }`}
+                    >
                       <Clock className="h-3.5 w-3.5" /> Tiempo
                     </div>
                     <div className="tabular-nums mt-1 text-xl font-black pm-text-primary sm:text-2xl">
                       {formatTimeBadge(stats.totalMinutes)}
                     </div>
                   </div>
-                  <div className="pm-surface-card rounded-[16px] p-3.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold pm-text-tertiary">
+                  <div
+                    className={`rounded-[18px] p-3.5 ${
+                      isLightTheme ? 'bg-amber-500/14' : 'bg-amber-500/[0.10]'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                        isLightTheme ? 'text-amber-800' : 'text-amber-300'
+                      }`}
+                    >
                       <Flame className="h-3.5 w-3.5" /> Escuchas
                     </div>
                     <div className="tabular-nums mt-1 text-xl font-black pm-text-primary sm:text-2xl">
                       {stats.totalPlays}
                     </div>
                   </div>
-                  <div className="pm-surface-card rounded-[16px] p-3.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold pm-text-tertiary">
+                  <div
+                    className={`rounded-[18px] p-3.5 ${
+                      isLightTheme ? 'bg-violet-500/12' : 'bg-violet-500/[0.10]'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                        isLightTheme ? 'text-violet-800' : 'text-violet-300'
+                      }`}
+                    >
                       <Users className="h-3.5 w-3.5" /> Artistas
                     </div>
                     <div className="tabular-nums mt-1 text-xl font-black pm-text-primary sm:text-2xl">
                       {stats.uniqueArtists}
                     </div>
                   </div>
-                  <div className="pm-surface-card rounded-[16px] p-3.5">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold pm-text-tertiary">
+                  <div
+                    className={`rounded-[18px] p-3.5 ${
+                      isLightTheme ? 'bg-emerald-500/12' : 'bg-emerald-500/[0.10]'
+                    }`}
+                  >
+                    <div
+                      className={`flex items-center gap-1.5 text-[11px] font-bold ${
+                        isLightTheme ? 'text-emerald-800' : 'text-emerald-300'
+                      }`}
+                    >
                       <Calendar className="h-3.5 w-3.5" /> Días activos
                     </div>
                     <div className="tabular-nums mt-1 text-xl font-black pm-text-primary sm:text-2xl">
@@ -1346,7 +1498,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                             Ritmo semanal
                           </span>
                           {stats.avgMinutesPerActiveDay > 0 && (
-                            <span className="tabular-nums text-[11px] font-semibold pm-text-secondary">
+                            <span className="tabular-nums text-[11px] font-semibold text-sky-400">
                               ~{stats.avgMinutesPerActiveDay} min/día
                             </span>
                           )}
@@ -1365,7 +1517,11 @@ export const SocialScreen: React.FC = React.memo(() => {
                                 <div className="flex h-14 w-full items-end justify-center">
                                   <div
                                     className={`w-full max-w-[18px] rounded-full transition-all ${
-                                      val > 0 ? 'bg-white/85' : 'bg-white/10'
+                                      val > 0
+                                        ? 'bg-gradient-to-t from-indigo-500 to-sky-400'
+                                        : isLightTheme
+                                          ? 'bg-black/10'
+                                          : 'bg-white/10'
                                     }`}
                                     style={{ height: `${pct}%` }}
                                   />
@@ -1382,40 +1538,40 @@ export const SocialScreen: React.FC = React.memo(() => {
 
                     <div className="pm-surface-card flex flex-col justify-between gap-3 rounded-[18px] p-4 lg:col-span-7">
                       <div className="flex flex-wrap gap-2">
-                        <div className="rounded-[12px] bg-white/[0.04] px-3 py-2">
+                        <div className="rounded-[12px] bg-white/[0.05] px-3 py-2">
                           <div className="text-[10px] font-bold uppercase tracking-wider pm-text-tertiary">
                             Racha máx.
                           </div>
-                          <div className="tabular-nums text-sm font-black pm-text-primary">
+                          <div className="tabular-nums text-sm font-black text-amber-300">
                             {stats.longestStreakDays ?? 0}{' '}
                             {stats.longestStreakDays === 1 ? 'día' : 'días'}
                           </div>
                         </div>
                         {stats.peakTimeOfDay && (
-                          <div className="rounded-[12px] bg-white/[0.04] px-3 py-2">
+                          <div className="rounded-[12px] bg-white/[0.05] px-3 py-2">
                             <div className="text-[10px] font-bold uppercase tracking-wider pm-text-tertiary">
                               Tu momento
                             </div>
-                            <div className="text-sm font-black pm-text-primary">
+                            <div className="text-sm font-black text-violet-300">
                               {stats.peakTimeOfDay}
                             </div>
                           </div>
                         )}
                         {stats.peakDayOfWeek && (
-                          <div className="rounded-[12px] bg-white/[0.04] px-3 py-2">
+                          <div className="rounded-[12px] bg-white/[0.05] px-3 py-2">
                             <div className="text-[10px] font-bold uppercase tracking-wider pm-text-tertiary">
                               Día más fuerte
                             </div>
-                            <div className="text-sm font-black pm-text-primary">
+                            <div className="text-sm font-black text-emerald-300">
                               {stats.peakDayOfWeek}
                             </div>
                           </div>
                         )}
-                        <div className="rounded-[12px] bg-white/[0.04] px-3 py-2">
+                        <div className="rounded-[12px] bg-white/[0.05] px-3 py-2">
                           <div className="text-[10px] font-bold uppercase tracking-wider pm-text-tertiary">
                             Temas distintos
                           </div>
-                          <div className="tabular-nums text-sm font-black pm-text-primary">
+                          <div className="tabular-nums text-sm font-black text-sky-300">
                             {stats.uniqueTracks}
                           </div>
                         </div>
@@ -1429,7 +1585,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                           {stats.topGenres.slice(0, 4).map((g) => (
                             <span
                               key={g.genre}
-                              className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-[11px] font-semibold pm-text-primary"
+                              className="inline-flex items-center gap-1 rounded-full bg-white/[0.07] px-2.5 py-0.5 text-[11px] font-semibold pm-text-primary"
                             >
                               <span>{g.genre}</span>
                               <span className="tabular-nums text-[10px] pm-text-tertiary">

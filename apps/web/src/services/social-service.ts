@@ -168,6 +168,87 @@ export interface JamQueueOpPayload {
   track?: Track;
 }
 
+export interface JamParticipant {
+  clientId: string;
+  userId?: string;
+  username?: string;
+  displayName: string;
+  avatarUrl?: string | null;
+  role: 'host' | 'guest';
+  joinedAt: number;
+}
+
+export function mergeJamParticipants(params: {
+  hostUserId?: string;
+  hostName: string;
+  hostAvatarUrl?: string | null;
+  presenceState?: Record<string, unknown[]> | null;
+  selfParticipant?: JamParticipant | null;
+}): JamParticipant[] {
+  const byKey = new Map<string, JamParticipant>();
+  const upsert = (cand: Partial<JamParticipant> | null | undefined) => {
+    if (!cand) return;
+    const rawName = typeof cand.displayName === 'string' ? cand.displayName.trim() : '';
+    const clientId = typeof cand.clientId === 'string' ? cand.clientId.trim() : '';
+    const userId = typeof cand.userId === 'string' && cand.userId.trim() ? cand.userId.trim() : undefined;
+    const displayName = rawName || (cand.username ? `@${cand.username}` : 'Invitado');
+    if (!clientId && !userId && !rawName) return;
+    const isHost = cand.role === 'host' || Boolean(userId && params.hostUserId && userId === params.hostUserId);
+    const key = isHost ? `host:${params.hostUserId || 'self'}` : userId ? `u:${userId}` : `c:${clientId || displayName.toLowerCase()}`;
+    const prev = byKey.get(key);
+    const joinedAt =
+      typeof cand.joinedAt === 'number' && Number.isFinite(cand.joinedAt)
+        ? cand.joinedAt
+        : prev?.joinedAt ?? Date.now();
+    byKey.set(key, {
+      clientId: clientId || prev?.clientId || key,
+      userId: userId ?? prev?.userId,
+      username: (typeof cand.username === 'string' && cand.username.trim()) || prev?.username,
+      displayName: displayName || prev?.displayName || 'Invitado',
+      avatarUrl: cand.avatarUrl ?? prev?.avatarUrl ?? null,
+      role: isHost ? 'host' : 'guest',
+      joinedAt: prev ? Math.min(prev.joinedAt, joinedAt) : joinedAt,
+    });
+  };
+
+  upsert({
+    clientId: `host:${params.hostUserId || 'host'}`,
+    userId: params.hostUserId,
+    displayName: params.hostName || 'Anfitrión',
+    avatarUrl: params.hostAvatarUrl ?? null,
+    role: 'host',
+    joinedAt: 0,
+  });
+
+  if (params.presenceState && typeof params.presenceState === 'object') {
+    for (const [presenceKey, entries] of Object.entries(params.presenceState)) {
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (!entry || typeof entry !== 'object') continue;
+        const p = entry as Record<string, any>;
+        upsert({
+          clientId: typeof p.clientId === 'string' ? p.clientId : presenceKey,
+          userId: typeof p.userId === 'string' ? p.userId : undefined,
+          username: typeof p.username === 'string' ? p.username : undefined,
+          displayName: typeof p.displayName === 'string' ? p.displayName : undefined,
+          avatarUrl: typeof p.avatarUrl === 'string' ? p.avatarUrl : null,
+          role: p.role === 'host' ? 'host' : 'guest',
+          joinedAt: typeof p.joinedAt === 'number' ? p.joinedAt : Date.now(),
+        });
+      }
+    }
+  }
+
+  if (params.selfParticipant) {
+    upsert(params.selfParticipant);
+  }
+
+  return Array.from(byKey.values()).sort((a, b) => {
+    if (a.role !== b.role) return a.role === 'host' ? -1 : 1;
+    return a.joinedAt - b.joinedAt;
+  });
+}
+
 export interface JamSessionRecord {
   code: string;
   hostUserId: string;
@@ -910,6 +991,9 @@ export function buildCurated100Blend(input: {
   myArtists?: string[];
   friendTracks?: Track[];
   friendArtists?: string[];
+  myExpansionPool?: Track[];
+  friendExpansionPool?: Track[];
+  bridgePool?: Track[];
   extraPool?: Track[];
   friendLabel: string;
   myProfile?: UserProfile | null;
@@ -958,17 +1042,26 @@ export function buildCurated100Blend(input: {
   const myTrackKeys = new Set(input.myTracks.map(getBlendTrackKey));
   const friendTrackKeys = new Set((input.friendTracks ?? []).map(getBlendTrackKey));
 
-  // Real compatibility score weighted by shared artists/tracks + deterministic variance
+  // Real compatibility score weighted by shared artists/tracks + bridge overlap + deterministic variance
   let hash = 0;
   for (let i = 0; i < input.friendLabel.length; i++) {
     hash = (hash * 31 + input.friendLabel.charCodeAt(i)) % 1000;
   }
+  const mutualTracksCount = Array.from(friendTrackKeys).filter((k) => myTrackKeys.has(k)).length;
   const unionArtistsCount = Math.max(1, new Set([...myArtistSet, ...friendArtistSet]).size);
   const artistOverlapRatio = sharedArtists.size / Math.min(12, unionArtistsCount);
+  const trackOverlapRatio = Math.min(1, mutualTracksCount / 8);
+  const bridgeBoost = Math.min(0.18, ((input.bridgePool?.length ?? 0) / 30) * 0.12);
   const score =
     friendArtistSet.size > 0
-      ? Math.max(62, Math.min(99, Math.round(68 + artistOverlapRatio * 26 + (hash % 7))))
-      : 74 + (hash % 24);
+      ? Math.max(
+          58,
+          Math.min(
+            99,
+            Math.round(62 + (artistOverlapRatio * 0.65 + trackOverlapRatio * 0.35 + bridgeBoost) * 32 + (hash % 6))
+          )
+        )
+      : 72 + (hash % 24);
 
   const cleanAndDedup = (list: Track[], stamp?: TrackAdderIdentity | null): Track[] => {
     const out: Track[] = [];
@@ -983,61 +1076,85 @@ export function buildCurated100Blend(input: {
     return out;
   };
 
-  const myClean = cleanAndDedup(input.myTracks, myStamp);
-  const friendClean = cleanAndDedup(input.friendTracks ?? [], friendStamp);
+  const myDirectClean = cleanAndDedup(input.myTracks, myStamp);
+  const friendDirectClean = cleanAndDedup(input.friendTracks ?? [], friendStamp);
+  const myExpClean = cleanAndDedup(input.myExpansionPool ?? [], myStamp);
+  const friendExpClean = cleanAndDedup(input.friendExpansionPool ?? [], friendStamp);
+  const bridgeClean = cleanAndDedup(input.bridgePool ?? []);
   const extraClean = cleanAndDedup(input.extraPool ?? []);
 
-  // Layer 1: Mutual tracks & tracks matching both taste profiles (highest affinity)
-  const layerMutual: Track[] = [];
-  for (const t of [...friendClean, ...myClean]) {
-    const k = getBlendTrackKey(t);
-    const hasSharedArtist = t.artists.some((a) => sharedArtists.has(a.name.trim().toLowerCase()));
-    if ((myTrackKeys.has(k) && friendTrackKeys.has(k)) || hasSharedArtist) {
-      layerMutual.push(t);
+  // Classify extraPool tracks by which friend's taste they match if dedicated pools weren't explicitly provided
+  const extraForFriend: Track[] = [];
+  const extraForMe: Track[] = [];
+  const extraMutual: Track[] = [];
+  for (const t of extraClean) {
+    const aNames = t.artists.map((a) => a.name.trim().toLowerCase());
+    const inMy = aNames.some((n) => myArtistSet.has(n));
+    const inFriend = aNames.some((n) => friendArtistSet.has(n));
+    if (inMy && inFriend) {
+      extraMutual.push(t);
+    } else if (inFriend) {
+      extraForFriend.push(friendStamp ? stampTrackAddedBy(t, friendStamp) : t);
+    } else if (inMy) {
+      extraForMe.push(myStamp ? stampTrackAddedBy(t, myStamp) : t);
+    } else {
+      extraMutual.push(t);
     }
   }
 
-  // Layer 2: Interleaved personal favorites from both friends
-  const layerInterleaved: Track[] = [];
-  const maxLen = Math.max(myClean.length, friendClean.length);
-  for (let i = 0; i < maxLen; i++) {
-    if (i < friendClean.length) layerInterleaved.push(friendClean[i]!);
-    if (i < myClean.length) layerInterleaved.push(myClean[i]!);
+  // Bucket 1: Shared tracks & artists in BOTH libraries (core glue of the Blend)
+  const sharedBucketRaw: Track[] = [];
+  const friendMixedAll = [...friendDirectClean, ...friendExpClean, ...extraForFriend];
+  const myMixedAll = [...myDirectClean, ...myExpClean, ...extraForMe];
+  const sharedMax = Math.max(friendMixedAll.length, myMixedAll.length);
+  for (let i = 0; i < sharedMax; i++) {
+    const ft = friendMixedAll[i];
+    if (ft) {
+      const k = getBlendTrackKey(ft);
+      const hasSharedArtist = ft.artists.some((a) => sharedArtists.has(a.name.trim().toLowerCase()));
+      if ((myTrackKeys.has(k) && friendTrackKeys.has(k)) || hasSharedArtist) {
+        sharedBucketRaw.push(ft);
+      }
+    }
+    const mt = myMixedAll[i];
+    if (mt) {
+      const k = getBlendTrackKey(mt);
+      const hasSharedArtist = mt.artists.some((a) => sharedArtists.has(a.name.trim().toLowerCase()));
+      if ((myTrackKeys.has(k) && friendTrackKeys.has(k)) || hasSharedArtist) {
+        sharedBucketRaw.push(mt);
+      }
+    }
   }
+  const sharedBucket = cleanAndDedup(sharedBucketRaw);
 
-  // Layer 3: Score extraPool by artist affinity across both friends + interleave artists
-  const scoredExtra = extraClean
-    .map((t, idx) => {
-      const aNames = t.artists.map((a) => a.name.trim().toLowerCase());
-      const inMy = aNames.some((n) => myArtistSet.has(n)) ? 1 : 0;
-      const inFriend = aNames.some((n) => friendArtistSet.has(n)) ? 1 : 0;
-      const both = inMy && inFriend ? 4 : inMy || inFriend ? 2 : 0;
-      const stamped =
-        inFriend && !inMy && friendStamp
-          ? stampTrackAddedBy(t, friendStamp)
-          : inMy && !inFriend && myStamp
-            ? stampTrackAddedBy(t, myStamp)
-            : t;
-      return { track: stamped, weight: both, idx };
-    })
-    .sort((a, b) => b.weight - a.weight || a.idx - b.idx)
-    .map((x) => x.track);
+  // Bucket 2 & 3: Symmetric personal + artist-expanded taste per friend (excluding already-shared tracks when possible)
+  const sharedKeys = new Set(sharedBucket.map(getBlendTrackKey));
+  const friendBucket = [...friendDirectClean, ...friendExpClean, ...extraForFriend].filter(
+    (t) => !sharedKeys.has(getBlendTrackKey(t))
+  );
+  const myBucket = [...myDirectClean, ...myExpClean, ...extraForMe].filter(
+    (t) => !sharedKeys.has(getBlendTrackKey(t))
+  );
 
-  const orderedPool = [...layerMutual, ...layerInterleaved, ...scoredExtra];
+  // Bucket 4: Bridge tracks connecting both users' scenes
+  const bridgeBucket = cleanAndDedup([...bridgeClean, ...extraMutual]).filter(
+    (t) => !sharedKeys.has(getBlendTrackKey(t))
+  );
+
   const seenKeys = new Set<string>();
   const deferred: Track[] = [];
   const result: Track[] = [];
   const artistCounts = new Map<string, number>();
 
-  const pushIfUnique = (track: Track, enforceSpacing: boolean): boolean => {
+  const tryPush = (track: Track, maxPerArtist: number, enforceNoAdjacent: boolean): boolean => {
     const key = getBlendTrackKey(track);
     if (seenKeys.has(key)) return false;
     const primaryArtist = (track.artists[0]?.name ?? 'unknown').trim().toLowerCase();
     const recent1 = result[result.length - 1]?.artists[0]?.name.trim().toLowerCase();
     const recent2 = result[result.length - 2]?.artists[0]?.name.trim().toLowerCase();
-    if (enforceSpacing) {
+    if (enforceNoAdjacent) {
       const count = artistCounts.get(primaryArtist) ?? 0;
-      if ((primaryArtist && recent1 === primaryArtist && recent2 === primaryArtist) || count >= 6) {
+      if ((primaryArtist && (recent1 === primaryArtist || recent2 === primaryArtist)) || count >= maxPerArtist) {
         deferred.push(track);
         return false;
       }
@@ -1048,13 +1165,42 @@ export function buildCurated100Blend(input: {
     return true;
   };
 
-  for (const t of orderedPool) {
-    if (result.length >= targetCount) break;
-    pushIfUnique(t, true);
+  // Balanced cyclic schedule: shared -> friend -> mine -> friend -> mine -> bridge
+  // Keeps friend & user evenly represented even if one user has 200+ local tracks and the other has 15.
+  const cursors = { s: 0, f: 0, m: 0, b: 0 };
+  const takeFrom = (list: Track[], cursorKey: keyof typeof cursors, maxPerArtist: number): boolean => {
+    while (cursors[cursorKey] < list.length) {
+      const cand = list[cursors[cursorKey]++]!;
+      if (tryPush(cand, maxPerArtist, true)) return true;
+    }
+    return false;
+  };
+
+  const schedule: Array<keyof typeof cursors> = ['s', 'f', 'm', 'f', 'm', 'b'];
+  const bucketMap: Record<keyof typeof cursors, Track[]> = {
+    s: sharedBucket,
+    f: friendBucket,
+    m: myBucket,
+    b: bridgeBucket,
+  };
+
+  let progress = true;
+  let stepIdx = 0;
+  while (result.length < targetCount && progress) {
+    progress = false;
+    for (let attempt = 0; attempt < schedule.length && result.length < targetCount; attempt++) {
+      const lane = schedule[(stepIdx + attempt) % schedule.length]!;
+      if (takeFrom(bucketMap[lane], lane, 4)) {
+        progress = true;
+        stepIdx = (stepIdx + attempt + 1) % schedule.length;
+        break;
+      }
+    }
   }
-  for (const t of deferred) {
+
+  for (const t of [...deferred, ...sharedBucket, ...friendBucket, ...myBucket, ...bridgeBucket]) {
     if (result.length >= targetCount) break;
-    pushIfUnique(t, false);
+    tryPush(t, 8, false);
   }
 
   return { score, tracks: result.slice(0, targetCount) };

@@ -46,10 +46,12 @@ import {
   fetchPublicJamSession,
   getAnonSupabaseClient,
   isJamQueueOpRequest,
+  mergeJamParticipants,
   searchPublicCatalog,
   submitPublicJamPlaybackOp,
   submitPublicJamQueueOp,
   submitPublicJamRequest,
+  type JamParticipant,
   type JamRequestRecord,
   type JamSessionRecord,
 } from '../services/social-service.ts';
@@ -149,6 +151,11 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
   const [syncedPosSec, setSyncedPosSec] = useState(0);
   const [scrubbingPosSec, setScrubbingPosSec] = useState<number | null>(null);
+  const [jamParticipants, setJamParticipants] = useState<JamParticipant[]>([]);
+  const guestNameRef = useRef(guestName);
+  guestNameRef.current = guestName;
+  const sessionHostRef = useRef<{ id?: string; name?: string }>({});
+  sessionHostRef.current = { id: session?.hostUserId, name: session?.hostName };
   const searchSeqRef = useRef(0);
   const guestChannelRef = useRef<any>(null);
   const guestClockOffsetMsRef = useRef<number>(0);
@@ -228,10 +235,34 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
 
     try {
       sb = getAnonSupabaseClient();
+      const syncGuestPresence = () => {
+        if (!active) return;
+        const raw =
+          typeof channel?.presenceState === 'function'
+            ? (channel.presenceState() as Record<string, unknown[]>)
+            : null;
+        setJamParticipants(
+          mergeJamParticipants({
+            hostUserId: sessionHostRef.current.id,
+            hostName: sessionHostRef.current.name || 'Anfitrión',
+            presenceState: raw,
+            selfParticipant: {
+              clientId: guestClientIdRef.current,
+              displayName: guestNameRef.current.trim() || 'Invitado Web',
+              role: 'guest',
+              joinedAt: Date.now(),
+            },
+          })
+        );
+      };
+
       channel = sb
         .channel(`pmusic-jam-room:${cleanCode}`, {
-          config: { broadcast: { self: false, ack: true } },
+          config: { broadcast: { self: false, ack: true }, presence: { key: guestClientIdRef.current } },
         })
+        .on('presence', { event: 'sync' }, syncGuestPresence)
+        .on('presence', { event: 'join' }, syncGuestPresence)
+        .on('presence', { event: 'leave' }, syncGuestPresence)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'jam_sessions', filter: `code=eq.${cleanCode}` },
@@ -305,7 +336,20 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           guestClockOffsetMsRef.current = hostNow - (t0 + t1) / 2;
         })
         .subscribe((status: string) => {
-          if (status === 'SUBSCRIBED') sendPing();
+          if (status === 'SUBSCRIBED') {
+            sendPing();
+            try {
+              void channel?.track?.({
+                clientId: guestClientIdRef.current,
+                displayName: guestNameRef.current.trim() || 'Invitado Web',
+                role: 'guest',
+                joinedAt: Date.now(),
+              });
+            } catch {
+              // ignore
+            }
+            syncGuestPresence();
+          }
         });
       guestChannelRef.current = channel;
     } catch {
@@ -324,6 +368,7 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
       window.clearInterval(pingIv);
       window.clearInterval(timer);
       try {
+        void channel?.untrack?.();
         void channel?.unsubscribe?.();
         if (channel && sb) sb.removeChannel?.(channel);
       } catch {
@@ -331,6 +376,19 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
       }
     };
   }, [cleanCode]);
+
+  useEffect(() => {
+    try {
+      void guestChannelRef.current?.track?.({
+        clientId: guestClientIdRef.current,
+        displayName: guestName.trim() || 'Invitado Web',
+        role: 'guest',
+        joinedAt: Date.now(),
+      });
+    } catch {
+      // ignore
+    }
+  }, [guestName]);
 
   const syncMeta = useMemo(() => extractJamSyncMeta(session), [session]);
 
@@ -881,11 +939,24 @@ export const PublicJamGuestPage: React.FC<{ code: string }> = ({ code }) => {
           <h1 className="truncate text-[21px] font-bold leading-tight tracking-tight text-white">
             {activeTrack?.title ?? `Jam de ${session.hostName}`}
           </h1>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-emerald-500/18 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
             <Radio className="h-3 w-3 animate-pulse" />
-            EN VIVO
+            EN VIVO{jamParticipants.length > 0 ? ` · ${jamParticipants.length}` : ''}
           </span>
         </div>
+        {jamParticipants.length > 0 && (
+          <div className="flex flex-wrap items-center gap-1.5 pt-1">
+            {jamParticipants.slice(0, 6).map((p) => (
+              <span
+                key={p.clientId || p.userId || p.displayName}
+                className="inline-flex items-center gap-1 rounded-full bg-white/[0.08] px-2 py-0.5 text-[10.5px] font-semibold text-white/85"
+              >
+                <UserAvatar src={p.avatarUrl} name={p.displayName} size="xs" />
+                <span className="max-w-[90px] truncate">{p.displayName}</span>
+              </span>
+            ))}
+          </div>
+        )}
         <p className="truncate text-sm text-white/70">
           {activeTrack?.artists.map((a) => a.name).join(', ') ?? 'En directo'}
           {activeTrack?.album?.name ? ` · ${activeTrack.album.name}` : ''}

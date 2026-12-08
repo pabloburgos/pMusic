@@ -214,7 +214,7 @@ describe('v0.36.15: Liner Library Icons, Free Drag, Docked Right Panel & Unified
     });
     render(<SearchScreen />);
     const bestCard = screen.getByTestId('best-result-card');
-    expect(bestCard.className).toContain('bg-[#141414]');
+    expect(bestCard.className).toContain('pm-artist-banner-card');
     expect(bestCard.className).not.toContain('border-white');
   });
 });

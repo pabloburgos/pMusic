@@ -219,8 +219,8 @@ export const FriendChatPanel: React.FC = React.memo(() => {
 
   if (acceptedFriends.length === 0) {
     return (
-      <div className="pm-surface-card rounded-2xl border border-white/[0.08] bg-white/[0.02] p-8 text-center">
-        <MessageCircle className="mx-auto mb-2.5 h-8 w-8 text-white/35" />
+      <div className="pm-surface-card rounded-2xl p-8 text-center">
+        <MessageCircle className="mx-auto mb-2.5 h-8 w-8 text-indigo-400/70" />
         <h3 className="text-sm font-bold pm-text-primary">Chats directos en pMusic</h3>
         <p className="mt-1 text-xs pm-text-secondary">
           Añade amigos en la pestaña Amigos para chatear, mandar imágenes, compartir playlists e
@@ -260,7 +260,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
       <aside
         className={`${
           mobileListMode ? 'flex' : 'hidden md:flex'
-        } h-full min-h-0 flex-col gap-1.5 overflow-y-auto rounded-[20px] border border-white/[0.08] bg-white/[0.02] p-2.5 pm-no-scrollbar`}
+        } pm-surface-card h-full min-h-0 flex-col gap-1.5 overflow-y-auto rounded-[20px] p-2.5 pm-no-scrollbar`}
       >
         <div className="px-2 py-1 text-[10.5px] font-bold uppercase tracking-wider pm-text-tertiary">
           Conversaciones ({sortedFriends.length})
@@ -282,8 +282,8 @@ export const FriendChatPanel: React.FC = React.memo(() => {
               }}
               className={`flex items-center gap-2.5 rounded-[14px] px-2.5 py-2.5 text-left transition-colors ${
                 isSelected
-                  ? 'bg-white/[0.1] ring-1 ring-white/[0.14]'
-                  : 'hover:bg-white/[0.05]'
+                  ? 'bg-indigo-500/20 text-white'
+                  : 'hover:bg-white/[0.06]'
               }`}
             >
               <div className="relative shrink-0">
@@ -294,7 +294,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                   showRing
                 />
                 {isOnline && (
-                  <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-[#070709] bg-emerald-400" />
+                  <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_0_2px_#0d0e12]" />
                 )}
               </div>
               <div className="min-w-0 flex-1">
@@ -303,7 +303,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     {f.otherProfile.displayName}
                   </span>
                   {unread > 0 && (
-                    <span className="tabular-nums inline-flex min-w-[18px] items-center justify-center rounded-full bg-white px-1.5 py-0.5 text-[10px] font-black text-[#070709]">
+                    <span className="tabular-nums inline-flex min-w-[18px] items-center justify-center rounded-full bg-indigo-400 px-1.5 py-0.5 text-[10px] font-black text-[#070709]">
                       {unread}
                     </span>
                   )}
@@ -322,10 +322,10 @@ export const FriendChatPanel: React.FC = React.memo(() => {
         <section
           className={`${
             !mobileListMode ? 'flex' : 'hidden md:flex'
-          } h-full min-h-0 flex-col overflow-hidden rounded-[20px] border border-white/[0.08] bg-white/[0.02]`}
+          } pm-surface-card h-full min-h-0 flex-col overflow-hidden rounded-[20px]`}
         >
           {/* Chat Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-white/[0.08] bg-white/[0.02] px-3.5 py-3">
+          <div className="flex items-center justify-between gap-2 bg-white/[0.035] px-3.5 py-3">
             <div className="flex min-w-0 items-center gap-2.5">
               <button
                 type="button"
@@ -363,7 +363,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
               <button
                 type="button"
                 onClick={() => void openFriendProfile(targetUserId)}
-                className="pm-btn-secondary inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                className="pm-pressable inline-flex items-center gap-1 rounded-full bg-sky-500/16 px-3 py-1.5 text-[11px] font-semibold text-sky-300 transition hover:bg-sky-500/26"
               >
                 <User className="h-3 w-3" />
                 <span className="hidden sm:inline">Perfil</span>
@@ -371,9 +371,9 @@ export const FriendChatPanel: React.FC = React.memo(() => {
               <button
                 type="button"
                 onClick={() => void sendJamInviteToFriendChat(targetUserId)}
-                className="pm-btn-secondary inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold"
+                className="pm-pressable inline-flex items-center gap-1 rounded-full bg-emerald-500/16 px-3 py-1.5 text-[11px] font-semibold text-emerald-300 transition hover:bg-emerald-500/26"
               >
-                <Radio className="h-3 w-3 text-emerald-400" />
+                <Radio className="h-3 w-3" />
                 <span>Invitar Jam</span>
               </button>
             </div>
@@ -398,7 +398,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     className={`flex flex-col ${isOwn ? 'items-end' : 'items-start'}`}
                   >
                     {msg.messageType === 'image' && msg.payload?.imageDataUrl && (
-                      <div className="max-w-[260px] space-y-1.5 rounded-2xl border border-white/[0.08] bg-white/[0.04] p-1.5">
+                      <div className="max-w-[260px] space-y-1.5 rounded-2xl bg-white/[0.06] p-1.5">
                         <button
                           type="button"
                           onClick={() => setLightboxImageUrl(msg.payload?.imageDataUrl ?? null)}
@@ -417,7 +417,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     )}
 
                     {msg.messageType === 'playlist' && msg.payload && (
-                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl border border-white/[0.1] bg-white/[0.05] p-3">
+                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl bg-gradient-to-br from-violet-500/16 via-white/[0.06] to-indigo-500/12 p-3">
                         <div className="flex items-center gap-3">
                           <PlaylistCoverArt
                             coverInfo={resolvePlaylistCoverInfo({
@@ -490,7 +490,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     )}
 
                     {msg.messageType === 'jam' && msg.payload?.jamCode && (
-                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl border border-emerald-400/25 bg-emerald-500/[0.06] p-3">
+                      <div className="w-[min(290px,82vw)] space-y-2.5 rounded-2xl bg-gradient-to-br from-emerald-500/18 via-teal-500/10 to-white/[0.05] p-3">
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-emerald-300">
                             <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
@@ -529,7 +529,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     )}
 
                     {msg.messageType === 'track' && msg.payload?.track && (
-                      <div className="flex w-[min(280px,80vw)] items-center justify-between gap-2.5 rounded-2xl border border-white/[0.1] bg-white/[0.05] p-2.5">
+                      <div className="flex w-[min(280px,80vw)] items-center justify-between gap-2.5 rounded-2xl bg-gradient-to-r from-sky-500/14 to-white/[0.06] p-2.5">
                         <div className="flex min-w-0 items-center gap-2.5">
                           <img
                             src={msg.payload.track.thumbnailUrl}
@@ -560,8 +560,8 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                       <div
                         className={`max-w-[78%] break-words rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${
                           isOwn
-                            ? 'bg-white text-[#070709] font-medium'
-                            : 'border border-white/[0.08] bg-white/[0.06] pm-text-primary'
+                            ? 'bg-indigo-500 text-white font-medium'
+                            : 'bg-white/[0.08] pm-text-primary'
                         }`}
                       >
                         {msg.body}
@@ -580,7 +580,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
 
           {/* Playlist Picker Popover */}
           {playlistPickerOpen && (
-            <div className="border-t border-white/[0.08] bg-[#0c0c10] p-2.5">
+            <div className="bg-black/35 p-2.5">
               <div className="mb-1.5 flex items-center justify-between px-1">
                 <span className="text-[11px] font-bold pm-text-secondary">
                   Elegir playlist para enviar
@@ -599,9 +599,9 @@ export const FriendChatPanel: React.FC = React.memo(() => {
                     key={`pick-${pl.kind}-${pl.id}`}
                     type="button"
                     onClick={() => void handleSendPlaylist(pl)}
-                    className="inline-flex items-center gap-1.5 rounded-full border border-white/[0.1] bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.1]"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.07] px-3 py-1.5 text-xs font-medium text-white hover:bg-white/[0.14]"
                   >
-                    <ListMusic className="h-3 w-3 text-white/70" />
+                    <ListMusic className="h-3 w-3 text-violet-300" />
                     <span className="max-w-[160px] truncate">{pl.name}</span>
                   </button>
                 ))}
@@ -612,7 +612,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
           {/* Composer */}
           <form
             onSubmit={handleSendText}
-            className="flex items-center gap-1.5 border-t border-white/[0.08] bg-white/[0.02] p-2.5"
+            className="flex items-center gap-1.5 bg-white/[0.035] p-2.5"
           >
             <input
               ref={fileInputRef}

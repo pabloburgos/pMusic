@@ -1191,6 +1191,25 @@ html[data-theme="nordic-light"] .pm-glass-search {
   box-shadow: none !important;
 }
 
+.pm-artist-banner-card {
+  background-color: transparent !important;
+  border: none !important;
+  isolation: isolate;
+  transform: translateZ(0);
+  -webkit-mask-image: -webkit-radial-gradient(white, black);
+  mask-image: radial-gradient(white, black);
+}
+
+@keyframes pmLiveEqBounce {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
+
+.pm-eq-bar {
+  transform-origin: bottom center;
+  animation: pmLiveEqBounce 0.9s ease-in-out infinite;
+}
+
 .pm-card-lift {
   transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms ease, opacity 200ms ease;
   will-change: transform;

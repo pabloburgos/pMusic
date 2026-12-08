@@ -82,12 +82,11 @@ describe('v0.36.16: Borderless Spotlight, Dock Polish, Morphing Drag & Collectio
 
     render(<SpotlightSearchModal />);
     const card = screen.getByTestId('best-result-card');
-    expect(card.className).toContain('bg-[#141414]');
+    expect(card.className).toContain('pm-artist-banner-card');
     expect(card.className).not.toContain('border');
     const bannerImg = screen.getByTestId('spotlight-best-artist-banner');
     expect(bannerImg.className).not.toContain('group-hover:scale');
-    const pillBadge = screen.getByText('Artista');
-    expect(pillBadge.className).not.toContain('border-white');
+    expect(screen.queryByText('Artista')).toBeNull();
 
     cleanup();
 

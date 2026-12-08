@@ -68,13 +68,13 @@ describe('v0.36.31: Windows SMTC identity, notif dedup, fav artist banners, remi
     );
     expect(bridgeSrc).toContain("tauriInvoke('update_media_session'");
 
-    expect(APP_VERSION).toBe('0.36.32');
+    expect(APP_VERSION).toBe('0.36.33');
     const buildApkSrc = readFileSync(
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(buildApkSrc).toContain('android:versionCode="135"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.32"');
+    expect(buildApkSrc).toContain('android:versionCode="136"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.33"');
   });
 
   it('deduplicates collaboration release notifications into a single merged item', () => {

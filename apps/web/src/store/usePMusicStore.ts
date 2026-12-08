@@ -426,7 +426,9 @@ import {
   listSharedPlaylists,
   listActiveGlobalJamSessions,
   markDirectMessagesRead,
+  mergeJamParticipants,
   publishOrUpdateSharedPlaylistLink,
+  type JamParticipant,
   removeTrackFromSharedPlaylist,
   respondFriendRequest,
   searchPublicCatalog,
@@ -2434,6 +2436,7 @@ export interface PMusicStoreState {
   activeJamSession: JamSessionRecord | null;
   activeJamRole: 'host' | 'guest' | null;
   activeJamRequests: JamRequestRecord[];
+  activeJamParticipants: JamParticipant[];
   jamInviteModalOpen: boolean;
   jamAllowGuestPlaybackControls: boolean;
   jamGuestAudioMode: 'local_and_host' | 'host_only';
@@ -4392,6 +4395,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     guestPendingOpGuard = null;
     if (jamRealtimeChannel) {
       try {
+        void jamRealtimeChannel.untrack?.();
         void jamRealtimeChannel.unsubscribe?.();
         getSyncSupabaseClient()?.removeChannel?.(jamRealtimeChannel);
         getAnonSupabaseClient().removeChannel?.(jamRealtimeChannel);
@@ -4896,6 +4900,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           activeJamRole: null,
           activeJamCode: null,
           activeJamRequests: [],
+          activeJamParticipants: [],
           jamInviteModalOpen: false,
         });
         get().showToast('La sala Jam ha finalizado');
@@ -5062,10 +5067,42 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     };
 
     try {
+      const syncJamPresence = () => {
+        const st = get();
+        if (!st.activeJamSession || st.activeJamSession.code !== cleanCode) return;
+        const identity = getOwnAdderIdentity();
+        const selfParticipant: JamParticipant = {
+          clientId: jamClientId,
+          userId: st.authState.userId ?? undefined,
+          username: st.userProfile?.username,
+          displayName: identity.displayName,
+          avatarUrl: identity.avatarUrl ?? null,
+          role: st.activeJamRole === 'host' ? 'host' : 'guest',
+          joinedAt: Date.now(),
+        };
+        const rawPresence =
+          typeof jamRealtimeChannel?.presenceState === 'function'
+            ? (jamRealtimeChannel.presenceState() as Record<string, unknown[]>)
+            : null;
+        set({
+          activeJamParticipants: mergeJamParticipants({
+            hostUserId: st.activeJamSession.hostUserId,
+            hostName: st.activeJamSession.hostName,
+            hostAvatarUrl:
+              st.activeJamRole === 'host' ? st.userProfile?.avatarUrl ?? st.authState.avatarUrl ?? null : null,
+            presenceState: rawPresence,
+            selfParticipant,
+          }),
+        });
+      };
+
       jamRealtimeChannel = sb
         .channel(`pmusic-jam-room:${cleanCode}`, {
-          config: { broadcast: { self: false, ack: true } },
+          config: { broadcast: { self: false, ack: true }, presence: { key: jamClientId } },
         })
+        .on('presence', { event: 'sync' }, syncJamPresence)
+        .on('presence', { event: 'join' }, syncJamPresence)
+        .on('presence', { event: 'leave' }, syncJamPresence)
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'jam_sessions', filter: `code=eq.${cleanCode}` },
@@ -5110,7 +5147,22 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         })
         .subscribe((status: string) => {
           if (status === 'SUBSCRIBED') {
-            if (get().activeJamRole === 'host') {
+            const st = get();
+            const identity = getOwnAdderIdentity();
+            try {
+              void jamRealtimeChannel?.track?.({
+                clientId: jamClientId,
+                userId: st.authState.userId ?? undefined,
+                username: st.userProfile?.username,
+                displayName: identity.displayName,
+                avatarUrl: identity.avatarUrl ?? null,
+                role: st.activeJamRole === 'host' ? 'host' : 'guest',
+                joinedAt: Date.now(),
+              });
+            } catch {
+              // ignore presence track errors
+            }
+            if (st.activeJamRole === 'host') {
               broadcastHostJamState();
             } else {
               sendClockPing();
@@ -6225,6 +6277,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   activeJamSession: null,
   activeJamRole: null,
   activeJamRequests: [],
+  activeJamParticipants: [],
   jamInviteModalOpen: false,
   jamAllowGuestPlaybackControls: true,
   jamGuestAudioMode: 'local_and_host',
@@ -11621,6 +11674,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           activeJamRole: 'host',
           activeJamCode: existing.code,
           activeJamRequests: reqs,
+          activeJamParticipants: mergeJamParticipants({
+            hostUserId: myUserId,
+            hostName: getOwnAdderIdentity().displayName,
+            hostAvatarUrl: getOwnAdderIdentity().avatarUrl ?? null,
+          }),
           jamAllowGuestPlaybackControls: allowPlaybackCtrl,
           ...(opts?.openSheet !== false
             ? { nowPlayingOpen: true, nowPlayingTab: 'Cola' as const, jamInviteModalOpen: true }
@@ -11684,6 +11742,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         activeJamRole: 'host',
         activeJamCode: created.code,
         activeJamRequests: [],
+        activeJamParticipants: mergeJamParticipants({
+          hostUserId: myUserId,
+          hostName: identity.displayName,
+          hostAvatarUrl: identity.avatarUrl ?? null,
+        }),
         jamAllowGuestPlaybackControls: allowPlaybackCtrl,
         ...(opts?.openSheet !== false
           ? { nowPlayingOpen: true, nowPlayingTab: 'Cola' as const, jamInviteModalOpen: true }
@@ -11758,11 +11821,25 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       ? Math.min(cleanTrack?.durationSec || 9999, syncMeta.positionSec + elapsedSec)
       : 0;
 
+    const selfIdentity = getOwnAdderIdentity();
     set({
       activeJamSession: sess,
       activeJamRole: isOwnHost ? 'host' : 'guest',
       activeJamCode: sess.code,
       activeJamRequests: reqs,
+      activeJamParticipants: mergeJamParticipants({
+        hostUserId: sess.hostUserId,
+        hostName: sess.hostName,
+        selfParticipant: {
+          clientId: jamClientId,
+          userId: st.authState.userId ?? undefined,
+          username: st.userProfile?.username,
+          displayName: selfIdentity.displayName,
+          avatarUrl: selfIdentity.avatarUrl ?? null,
+          role: isOwnHost ? 'host' : 'guest',
+          joinedAt: Date.now(),
+        },
+      }),
       jamGuestAudioMode: chosenMode,
       pendingJamJoinCode: null,
       nowPlayingOpen: true,
@@ -11867,6 +11944,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       activeJamRole: null,
       activeJamCode: null,
       activeJamRequests: [],
+      activeJamParticipants: [],
       jamInviteModalOpen: false,
     });
   },
@@ -12164,8 +12242,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     st.showToast(`Creando Blend de 100 canciones con @${friend.otherProfile.username}…`);
     try {
       const friendProfile =
+        (await fetchFriendPublicProfile(sb, friendUserId).catch(() => null)) ??
         st.friendProfilesCache[friendUserId] ??
-        (await fetchFriendPublicProfile(sb, friendUserId).catch(() => null));
+        null;
       if (friendProfile) {
         set((prev) => ({
           friendProfilesCache: { ...prev.friendProfilesCache, [friendUserId]: friendProfile },
@@ -12173,10 +12252,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }
 
       const myTracks = [
-        ...st.likedTracks.map((l) => l.track),
-        ...st.playHistory.slice(0, 80).map((h) => h.track),
-        ...st.playlists.flatMap((p) => p.tracks.slice(0, 30)),
-        ...st.queue,
+        ...st.likedTracks.slice(0, 60).map((l) => l.track),
+        ...st.playHistory.slice(0, 60).map((h) => h.track),
+        ...st.playlists.flatMap((p) => p.tracks.slice(0, 20)),
+        ...st.queue.slice(0, 20),
       ];
       const myTopArtistsStats = st.personalTopStats['30d']?.topArtists ?? [];
       const myArtists = Array.from(
@@ -12186,7 +12265,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           ...st.seedArtists.map((s) => s.displayName),
           ...myTracks.flatMap((t) => t.artists.slice(0, 2).map((a) => a.name)),
         ])
-      ).slice(0, 12);
+      ).slice(0, 10);
 
       const friendTopTracks = (friendProfile?.topTracks ?? []).map((x) => x.track).filter(Boolean);
       const friendPlaylistTracks = (friendProfile?.publicPlaylists ?? []).flatMap((p) =>
@@ -12195,53 +12274,100 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       const sharedWithFriendTracks = st.sharedPlaylists
         .filter((sp) => sp.ownerId === friendUserId || sp.memberIds.includes(friendUserId))
         .flatMap((sp) => sp.tracks);
+      const friendLive = st.friendActivities[friendUserId];
+      const friendLiveTrack: Track[] = friendLive?.trackId
+        ? [
+            {
+              id: friendLive.trackId,
+              title: friendLive.trackTitle,
+              artists: [{ name: friendLive.trackArtist || 'Artista' }],
+              durationSec: 180,
+              thumbnailUrl: friendLive.thumbnailUrl ?? '',
+              thumbnailHighUrl: friendLive.thumbnailUrl,
+              source: 'youtube',
+            },
+          ]
+        : [];
       const friendTracks = [
         ...friendTopTracks,
         ...friendPlaylistTracks,
         ...sharedWithFriendTracks,
+        ...friendLiveTrack,
       ];
       const friendArtists = Array.from(
         new Set([
           ...(friendProfile?.topArtists ?? []).map((a) => a.artistName),
           ...friendTracks.flatMap((t) => t.artists.slice(0, 2).map((a) => a.name)),
-          ...(st.friendActivities[friendUserId]?.trackArtist
-            ? [st.friendActivities[friendUserId]!.trackArtist]
-            : []),
+          ...(friendLive?.trackArtist ? [friendLive.trackArtist] : []),
         ])
-      ).slice(0, 12);
+      ).slice(0, 10);
 
-      const seedArtists = Array.from(
-        new Set([...friendArtists.slice(0, 6), ...myArtists.slice(0, 6)])
-      );
-      const artistDetailsRes = await Promise.allSettled(
-        seedArtists.map((name) => musicProvider.getArtist(name))
-      );
+      // Fetch artist catalogs separately for both sides so we can build a symmetric 50/50 + bridge blend
+      const mySeedSlice = myArtists.slice(0, 7);
+      const friendSeedSlice = friendArtists.slice(0, 7);
+      const [myArtistRes, friendArtistRes] = await Promise.all([
+        Promise.allSettled(mySeedSlice.map((name) => musicProvider.getArtist(name, undefined, { name }))),
+        Promise.allSettled(friendSeedSlice.map((name) => musicProvider.getArtist(name, undefined, { name }))),
+      ]);
+
+      const myExpansionPool: Track[] = [];
+      const friendExpansionPool: Track[] = [];
+      const myRelatedNames = new Set<string>();
+      const friendRelatedNames = new Set<string>();
+
+      for (const res of myArtistRes) {
+        if (res.status !== 'fulfilled' || !res.value) continue;
+        myExpansionPool.push(...res.value.topSongs.slice(0, 8), ...(res.value.appearances ?? []).slice(0, 4));
+        for (const rel of res.value.relatedArtists.slice(0, 6)) {
+          if (rel.name) myRelatedNames.add(rel.name.trim());
+        }
+      }
+      for (const res of friendArtistRes) {
+        if (res.status !== 'fulfilled' || !res.value) continue;
+        friendExpansionPool.push(...res.value.topSongs.slice(0, 8), ...(res.value.appearances ?? []).slice(0, 4));
+        for (const rel of res.value.relatedArtists.slice(0, 6)) {
+          if (rel.name) friendRelatedNames.add(rel.name.trim());
+        }
+      }
+
+      const myRelatedLow = new Set(Array.from(myRelatedNames).map((n) => n.toLowerCase()));
+      const myArtistsLow = new Set(myArtists.map((n) => n.trim().toLowerCase()));
+      const friendArtistsLow = new Set(friendArtists.map((n) => n.trim().toLowerCase()));
+      const bridgeNames: string[] = [];
+      for (const rel of friendRelatedNames) {
+        const low = rel.toLowerCase();
+        if (myRelatedLow.has(low) || myArtistsLow.has(low)) {
+          bridgeNames.push(rel);
+        }
+      }
+      for (const rel of myRelatedNames) {
+        if (friendArtistsLow.has(rel.toLowerCase()) && !bridgeNames.includes(rel)) {
+          bridgeNames.push(rel);
+        }
+      }
+
+      const bridgePool: Track[] = [];
+      const bridgeSeeds = bridgeNames.slice(0, 6);
+      if (bridgeSeeds.length > 0) {
+        const bridgeRes = await Promise.allSettled(
+          bridgeSeeds.map((name) => musicProvider.getArtist(name, undefined, { name }))
+        );
+        for (const res of bridgeRes) {
+          if (res.status !== 'fulfilled' || !res.value) continue;
+          bridgePool.push(...res.value.topSongs.slice(0, 8));
+        }
+      }
 
       const extraPool: Track[] = [...st.exploreSimilarTracks];
-      const relatedSeeds: string[] = [];
-      for (const res of artistDetailsRes) {
-        if (res.status !== 'fulfilled' || !res.value) continue;
-        extraPool.push(...res.value.topSongs, ...(res.value.appearances ?? []));
-        for (const rel of res.value.relatedArtists.slice(0, 3)) {
-          if (rel.name && !seedArtists.includes(rel.name)) {
-            relatedSeeds.push(rel.name);
-          }
-        }
-      }
-
-      const uniqueRelated = Array.from(new Set(relatedSeeds)).slice(0, 10);
-      if (extraPool.length + myTracks.length + friendTracks.length < 130 && uniqueRelated.length > 0) {
-        const relRes = await Promise.allSettled(
-          uniqueRelated.map((name) => musicProvider.getArtist(name))
-        );
-        for (const res of relRes) {
-          if (res.status !== 'fulfilled' || !res.value) continue;
-          extraPool.push(...res.value.topSongs.slice(0, 10));
-        }
-      }
-
-      if (extraPool.length + myTracks.length + friendTracks.length < 120) {
-        const qList = [...friendArtists.slice(0, 2), ...myArtists.slice(0, 2)].filter(Boolean);
+      if (
+        myTracks.length +
+          friendTracks.length +
+          myExpansionPool.length +
+          friendExpansionPool.length +
+          bridgePool.length <
+        115
+      ) {
+        const qList = [...friendArtists.slice(0, 3), ...myArtists.slice(0, 3)].filter(Boolean);
         const searchRes = await Promise.allSettled(
           qList.map((q) => musicProvider.search(q, 'song'))
         );
@@ -12255,6 +12381,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         myArtists,
         friendTracks,
         friendArtists,
+        myExpansionPool,
+        friendExpansionPool,
+        bridgePool,
         extraPool,
         friendLabel: friend.otherProfile.username,
         myProfile: st.userProfile,

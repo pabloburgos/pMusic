@@ -505,6 +505,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const activeJamSession = usePMusicStore((s) => s.activeJamSession);
   const activeJamRole = usePMusicStore((s) => s.activeJamRole);
   const activeJamRequests = usePMusicStore((s) => s.activeJamRequests);
+  const activeJamParticipants = usePMusicStore((s) => s.activeJamParticipants);
 
   const setNowPlayingOpen = usePMusicStore((s) => s.setNowPlayingOpen);
   const setJamInviteModalOpen = usePMusicStore((s) => s.setJamInviteModalOpen);
@@ -981,7 +982,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
           </div>
           <p className="text-xs text-[#D4D4E0]">
             {isJamActive && activeJamSession
-              ? `Anfitrión: ${activeJamSession.hostName} · ${totalUpNextCount} en cola compartida`
+              ? `Anfitrión: ${activeJamSession.hostName} · ${Math.max(1, activeJamParticipants.length)} dentro · ${totalUpNextCount} en cola`
               : `${totalUpNextCount} en tu cola · ${recommendedQueue.length} recomendadas infinitas`}
           </p>
         </div>
@@ -1065,6 +1066,35 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
           data-testid="queue-jam-control-strip"
           className="pm-jam-live-card space-y-2.5 rounded-[16px] px-3 py-2.5"
         >
+          {activeJamParticipants.length > 0 && (
+            <div
+              data-testid="jam-participants-strip"
+              className="flex flex-wrap items-center gap-1.5"
+            >
+              <span className="inline-flex items-center gap-1 text-[10px] font-bold uppercase tracking-[0.08em] text-emerald-300/90">
+                <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-emerald-400" />
+                En la Jam ({activeJamParticipants.length})
+              </span>
+              {activeJamParticipants.map((p) => (
+                <span
+                  key={p.clientId || p.userId || p.displayName}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    p.role === 'host'
+                      ? 'bg-emerald-500/20 text-emerald-200'
+                      : 'bg-white/[0.09] text-white/90'
+                  }`}
+                >
+                  <UserAvatar src={p.avatarUrl} name={p.displayName} size="xs" />
+                  <span className="max-w-[110px] truncate">{p.displayName}</span>
+                  {p.role === 'host' && (
+                    <span className="text-[9px] font-extrabold uppercase tracking-wider text-emerald-300">
+                      Host
+                    </span>
+                  )}
+                </span>
+              ))}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <button
