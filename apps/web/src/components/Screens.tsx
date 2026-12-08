@@ -282,10 +282,10 @@ export const PlaylistSortControl: React.FC<{
 };
 
 const LINER_MIX_PALETTES = [
-  '#10B981',
-  '#2563EB',
-  '#E11D48',
-  '#8B5CF6',
+  '#FACC15',
+  '#A855F7',
+  '#FB923C',
+  '#3B82F6',
 ] as const;
 
 export function filterFeaturedAlbums(albums: readonly AlbumSummary[] | undefined | null): AlbumSummary[] {
@@ -5832,7 +5832,7 @@ export const HomeScreen: React.FC = React.memo(() => {
       return fb;
     };
 
-    const pickFourCovers = (tracks: readonly Track[], leadCover: string): string[] => {
+    const pickMixCardCovers = (tracks: readonly Track[], leadCover: string): string[] => {
       const seen = new Set<string>();
       const out: string[] = [];
       if (leadCover.trim()) {
@@ -5844,14 +5844,14 @@ export const HomeScreen: React.FC = React.memo(() => {
         if (!u || seen.has(u)) continue;
         seen.add(u);
         out.push(u);
-        if (out.length >= 4) return out;
+        if (out.length >= 9) return out;
       }
       for (const t of combinedPool) {
         const u = (t.thumbnailHighUrl ?? t.thumbnailUrl ?? '').trim();
         if (!u || seen.has(u)) continue;
         seen.add(u);
         out.push(u);
-        if (out.length >= 4) return out;
+        if (out.length >= 9) return out;
       }
       return out;
     };
@@ -5893,7 +5893,7 @@ export const HomeScreen: React.FC = React.memo(() => {
         title: descubreMix.title,
         subtitle: formatMixArtistsSubtitle(descubreMix.tracks, descubreMix.subtitle),
         coverUrl: descCover,
-        coverUrls: pickFourCovers(descubreMix.tracks, descCover),
+        coverUrls: pickMixCardCovers(descubreMix.tracks, descCover),
         accentColor: LINER_MIX_PALETTES[0],
         variant: 'descubre',
         kicker: 'DESCUBRE',
@@ -5913,7 +5913,7 @@ export const HomeScreen: React.FC = React.memo(() => {
         title: 'Daily Mix 1',
         subtitle: formatMixArtistsSubtitle(dm1Tracks, dailyMix.subtitle),
         coverUrl: dm1Cover,
-        coverUrls: pickFourCovers(dm1Tracks, dm1Cover),
+        coverUrls: pickMixCardCovers(dm1Tracks, dm1Cover),
         accentColor: LINER_MIX_PALETTES[1],
         variant: 'mix',
         kicker: 'DAILY',
@@ -5950,7 +5950,7 @@ export const HomeScreen: React.FC = React.memo(() => {
           title: 'Daily Mix 2',
           subtitle: formatMixArtistsSubtitle(orderedDm2, 'Tu segundo mix diario'),
           coverUrl: dm2Cover,
-          coverUrls: pickFourCovers(orderedDm2, dm2Cover),
+          coverUrls: pickMixCardCovers(orderedDm2, dm2Cover),
           accentColor: LINER_MIX_PALETTES[2],
           variant: 'mix',
           kicker: 'DAILY',
@@ -5973,7 +5973,7 @@ export const HomeScreen: React.FC = React.memo(() => {
             title: `Daily Mix ${mixNum}`,
             subtitle: formatMixArtistsSubtitle(sliced, m.subtitle),
             coverUrl: mCover,
-            coverUrls: pickFourCovers(sliced, mCover),
+            coverUrls: pickMixCardCovers(sliced, mCover),
             accentColor: LINER_MIX_PALETTES[mixNum] ?? LINER_MIX_PALETTES[1],
             variant: 'mix',
             kicker: 'DAILY',
@@ -5993,7 +5993,7 @@ export const HomeScreen: React.FC = React.memo(() => {
         title: discoverMix.title,
         subtitle: formatMixArtistsSubtitle(discoverMix.tracks, discoverMix.subtitle),
         coverUrl: discCover,
-        coverUrls: pickFourCovers(discoverMix.tracks, discCover),
+        coverUrls: pickMixCardCovers(discoverMix.tracks, discCover),
         accentColor: LINER_MIX_PALETTES[3],
         variant: 'discover',
         kicker: 'DAILY',

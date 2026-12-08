@@ -87,8 +87,9 @@ describe('v0.36.23: Vectorized Mix SVGs, Cached Banners, Instant Skip, Ambient M
 
     const cachedImg = screen.getByTestId('daily-mix-cached-mosaic') as HTMLImageElement;
     expect(cachedImg.getAttribute('src')).toBe('blob:https://pmusic.local/cached-mix1');
-    const emblemSvg = screen.getByTestId('daily-mix-svg-logo-mix01');
-    expect(emblemSvg.tagName.toLowerCase()).toBe('svg');
+    const logoImg = screen.getByTestId('daily-mix-logo-img-mix01');
+    expect(logoImg.tagName.toLowerCase()).toBe('img');
+    expect(logoImg.getAttribute('src')).toBe('./mix-logos/mix01.webp');
     expect(container.querySelector('[data-testid="pmusic-logo-icon"]')).toBeNull();
 
     // Daily cache rollover clears entries from yesterday

@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Check, Clock, Download, Loader2, MoreHorizontal, Music2 } from 'lucide-react';
 import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
@@ -9,7 +9,7 @@ import {
   loadCachedDailyMixBannerUrl,
 } from '../utils/daily-mix-banner-cache.ts';
 import { optimizeArtworkUrl } from '../utils/image-opt.ts';
-import { DAILY_MIX_LOGO_SVGS, type DailyMixLogoKey } from './daily-mix-logo-paths.ts';
+import { resolveMixLogoSpec, type MixLogoKey } from '../utils/mix-logos.ts';
 import { RoundedPauseIcon, RoundedPlayIcon } from './TransportIcons.tsx';
 
 export type RgbTriple = [number, number, number];
@@ -42,7 +42,7 @@ interface EmblemWordToken {
 }
 
 interface ParsedMixEmblem {
-  svgKey: DailyMixLogoKey | null;
+  svgKey: MixLogoKey | null;
   tokens: EmblemWordToken[];
   accentHex: string;
   highlightHex: string;
@@ -50,11 +50,11 @@ interface ParsedMixEmblem {
 }
 
 const MIX_PALETTES = [
-  { accentHex: '#F43F5E', highlightHex: '#FDA4AF', deepHex: '#BE123C' }, // Crimson Red
-  { accentHex: '#F97316', highlightHex: '#FDBA74', deepHex: '#C2410C' }, // Sunset Orange
+  { accentHex: '#A855F7', highlightHex: '#E9D5FF', deepHex: '#6D28D9' }, // Mix 01 Purple
+  { accentHex: '#FB923C', highlightHex: '#FED7AA', deepHex: '#EA580C' }, // Mix 02 Orange
+  { accentHex: '#FACC15', highlightHex: '#FEF08A', deepHex: '#CA8A04' }, // Gold
+  { accentHex: '#3B82F6', highlightHex: '#7DD3FC', deepHex: '#1D4ED8' }, // Blue
   { accentHex: '#10B981', highlightHex: '#6EE7B7', deepHex: '#047857' }, // Emerald
-  { accentHex: '#A855F7', highlightHex: '#D8B4FE', deepHex: '#7E22CE' }, // Violet
-  { accentHex: '#06B6D4', highlightHex: '#67E8F9', deepHex: '#0E7490' }, // Cyan
 ] as const;
 
 export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
@@ -67,9 +67,9 @@ export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
         { text: 'Descubre', accent: false, tilt: '-3.5deg', offsetY: '-4px' },
         { text: 'lo nuevo', accent: true, tilt: '2.8deg', offsetY: '4px' },
       ],
-      accentHex: '#FF6B1A',
-      highlightHex: '#FFB347',
-      deepHex: '#B83300',
+      accentHex: '#FACC15',
+      highlightHex: '#FEF08A',
+      deepHex: '#CA8A04',
     };
   }
 
@@ -162,7 +162,6 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
     onDownloadToggle,
     onMoreClick,
   }) => {
-    const svgGradId = `dm-logo-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
     const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
     const [isInView, setIsInView] = useState(true);
     const [isDocVisible, setIsDocVisible] = useState(() =>
@@ -390,55 +389,38 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
           }}
         />
 
-        {/* Centerpiece Vectorized pMusic-Style Wordmark SVG Logo (Zero ribbons, dots, pMusic icon, or underline) */}
+        {/* Centerpiece Custom Glossy Mix Wordmark Logo */}
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center py-5 text-center sm:py-7">
           <div
             data-testid="daily-mix-graffiti-title"
             aria-label={playlist.title}
             className="relative inline-flex flex-col items-center select-none"
           >
-            {emblem.svgKey ? (() => {
-              const spec = DAILY_MIX_LOGO_SVGS[emblem.svgKey];
-              const isWide = spec.width / spec.height > 3.1;
+            {(() => {
+              const logoSpec = resolveMixLogoSpec(playlist.id, playlist.title);
+              if (logoSpec) {
+                return (
+                  <>
+                    <span className="sr-only">
+                      {emblem.tokens.map((t) => t.text).join(' ')}
+                    </span>
+                    <img
+                      data-testid={`daily-mix-logo-img-${logoSpec.key}`}
+                      src={logoSpec.src}
+                      alt=""
+                      aria-hidden="true"
+                      draggable={false}
+                      decoding="async"
+                      className={
+                        logoSpec.isWide
+                          ? 'h-[82px] w-auto max-w-[88vw] -rotate-[2deg] object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.78)] sm:h-[108px] md:h-[130px]'
+                          : 'h-[112px] w-auto max-w-[78vw] -rotate-[2deg] object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.78)] sm:h-[144px] md:h-[168px]'
+                      }
+                    />
+                  </>
+                );
+              }
               return (
-                <>
-                  <span className="sr-only">
-                    {emblem.tokens.map((t) => t.text).join(' ')}
-                  </span>
-                  <svg
-                    data-testid={`daily-mix-svg-logo-${emblem.svgKey}`}
-                    viewBox={spec.viewBox}
-                    aria-hidden="true"
-                    className={
-                      isWide
-                        ? 'h-[62px] w-auto max-w-[86vw] drop-shadow-[0_12px_28px_rgba(0,0,0,0.68)] sm:h-[82px] md:h-[96px]'
-                        : 'h-[84px] w-auto max-w-[82vw] drop-shadow-[0_12px_28px_rgba(0,0,0,0.68)] sm:h-[108px] md:h-[124px]'
-                    }
-                  >
-                    <defs>
-                      <linearGradient id={svgGradId} x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor={emblem.highlightHex} />
-                        <stop offset="52%" stopColor={emblem.accentHex} />
-                        <stop offset="100%" stopColor={emblem.deepHex} />
-                      </linearGradient>
-                    </defs>
-                    <path
-                      d={spec.whitePath}
-                      fill="#FFFFFF"
-                      fillRule="evenodd"
-                      transform="translate(2, 3)"
-                      fillOpacity="0.18"
-                    />
-                    <path d={spec.whitePath} fill="#FFFFFF" fillRule="evenodd" />
-                    <path
-                      d={spec.accentPath}
-                      fill={`url(#${svgGradId})`}
-                      fillRule="evenodd"
-                    />
-                  </svg>
-                </>
-              );
-            })() : (
               <div
                 className="relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 sm:gap-x-4"
                 style={{ transform: 'rotate(-4.5deg)' }}
@@ -469,7 +451,8 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
                   );
                 })}
               </div>
-            )}
+              );
+            })()}
           </div>
         </div>
 
