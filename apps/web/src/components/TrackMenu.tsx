@@ -668,11 +668,12 @@ export const AppToast: React.FC = () => {
       role="status"
       aria-live="polite"
       data-testid="app-toast"
-      className={`pm-btn-primary pm-toast-enter pointer-events-none fixed left-1/2 z-[80] rounded-full border pm-border px-4 py-2 text-xs font-bold shadow-[0_14px_36px_rgba(0,0,0,0.45)] ${
+      className={`pm-toast-enter pointer-events-none fixed left-1/2 z-[80] flex items-center gap-2 rounded-[14px] bg-[#161616] px-4 py-2.5 text-[12.5px] font-semibold text-white shadow-[0_16px_42px_rgba(0,0,0,0.78)] ${
         nowPlayingOpen ? 'bottom-6' : 'bottom-[156px] md:bottom-[98px]'
       }`}
     >
-      {toastMessage}
+      <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-[#3B82F6]" />
+      <span>{toastMessage}</span>
     </div>
   );
 };

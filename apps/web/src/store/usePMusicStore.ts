@@ -335,7 +335,12 @@ import {
   RecommendationEngine,
   type SearchPersonalSignals,
 } from '@pmusic/recommendations';
-import { LibraryStore, SyncEngine, type SavedAccountSlot } from '@pmusic/sync';
+import {
+  computeBlockReorderedTracks,
+  LibraryStore,
+  SyncEngine,
+  type SavedAccountSlot,
+} from '@pmusic/sync';
 import {
   addTrackToSharedPlaylist,
   buildCurated100Blend,
@@ -2150,6 +2155,8 @@ export interface PMusicStoreState {
   importProgress: ImportProgressEvent | null;
   importResult: PlaylistImportResult | null;
   importError: string | null;
+  importActiveName: string | null;
+  importBackgroundDismissed: boolean;
 
   // Sync & Connect Devices
   syncMode: SyncMode;
@@ -2495,6 +2502,12 @@ export interface PMusicStoreState {
   removePlaylistDuplicates: (playlistId: string) => Promise<number>;
   removePlaylistTrackIndices: (playlistId: string, indices: number[]) => Promise<number>;
   reorderPlaylistTrack: (playlistId: string, fromIndex: number, toIndex: number) => Promise<void>;
+  reorderPlaylistTracksBlock: (
+    playlistId: string,
+    fromIndices: number[],
+    targetIndex: number,
+    anchorIndex?: number
+  ) => Promise<void>;
   likeTrackIfNeeded: (track: Track) => Promise<void>;
   searchTracksForPlaylist: (query: string) => Promise<Track[]>;
   dismissPlaylistRecommendation: (playlistId: string, trackId: string) => void;
@@ -2512,6 +2525,7 @@ export interface PMusicStoreState {
 
   // Importer Actions
   setImportUrlInput: (url: string) => void;
+  setImportBackgroundDismissed: (dismissed: boolean) => void;
   startPlaylistImport: (url?: string) => Promise<void>;
   startRawTracksPlaylistImport: (
     name: string,
@@ -5804,6 +5818,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   importProgress: null,
   importResult: null,
   importError: null,
+  importActiveName: null,
+  importBackgroundDismissed: false,
 
   syncMode: syncEngine.mode,
   selfDeviceId: syncEngine.deviceId,
@@ -12432,6 +12448,33 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     scheduleLibraryCloudSync();
   },
 
+  reorderPlaylistTracksBlock: async (playlistId, fromIndices, targetIndex, anchorIndex) => {
+    const current = get().playlists;
+    const plIdx = current.findIndex((p) => p.id === playlistId);
+    if (plIdx >= 0) {
+      const target = current[plIdx]!;
+      const nextTracks = computeBlockReorderedTracks(
+        target.tracks,
+        fromIndices,
+        targetIndex,
+        anchorIndex
+      );
+      const nextPlaylists = current.slice();
+      nextPlaylists[plIdx] = {
+        ...target,
+        tracks: nextTracks,
+        updatedAt: new Date().toISOString(),
+      };
+      set({ playlists: nextPlaylists });
+    }
+    await libraryStore.reorderPlaylistTracksBlock(playlistId, fromIndices, targetIndex, anchorIndex);
+    const syncedPlaylists = libraryStore.getPlaylists();
+    if (syncedPlaylists.some((p) => p.id === playlistId)) {
+      set({ playlists: sortPlaylistsWithSavedOrder(syncedPlaylists) });
+    }
+    scheduleLibraryCloudSync();
+  },
+
   addTracksToPlaylistBatch: async (playlistId, tracks) => {
     const cleanList = tracks.filter((t) => Boolean(t?.id));
     if (cleanList.length === 0) return 0;
@@ -12941,30 +12984,50 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
   setImportUrlInput: (url) => set({ importUrlInput: url, importError: null }),
 
+  setImportBackgroundDismissed: (dismissed) =>
+    set({ importBackgroundDismissed: dismissed }),
+
   startPlaylistImport: async (url) => {
     const rawUrl = (url ?? get().importUrlInput).trim();
     importAbortController?.abort();
     importAbortController = new AbortController();
 
+    const fallbackLabel = /spotify\.com/i.test(rawUrl)
+      ? 'Playlist de Spotify'
+      : /(youtu\.be|youtube\.com)/i.test(rawUrl)
+        ? 'Playlist de YouTube'
+        : 'Importando playlist';
+
     set({
       importError: null,
       importResult: null,
+      importActiveName: fallbackLabel,
+      importBackgroundDismissed: false,
       importProgress: {
         phase: 'resolving_url',
         completed: 0,
         total: 1,
         matchedCount: 0,
         unmatchedCount: 0,
+        playlistName: fallbackLabel,
       },
     });
 
     try {
       const result = await playlistImporter.importFromUrl(
         rawUrl,
-        (ev) => set({ importProgress: ev }),
+        (ev) =>
+          set((st) => ({
+            importProgress: ev,
+            importActiveName: ev.playlistName ?? st.importActiveName,
+          })),
         importAbortController.signal
       );
-      set({ importResult: result });
+      set({
+        importResult: result,
+        importActiveName: result.name,
+        importProgress: null,
+      });
     } catch (err) {
       set({
         importError:
@@ -12972,6 +13035,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             ? err.message
             : 'No se pudo importar la playlist. Comprueba que el enlace sea público.',
         importProgress: null,
+        importActiveName: null,
       });
     }
   },
@@ -12979,31 +13043,43 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   startRawTracksPlaylistImport: async (name, tracks) => {
     importAbortController?.abort();
     importAbortController = new AbortController();
+    const resolvedName = name.trim() || 'Playlist importada';
 
     set({
       importError: null,
       importResult: null,
+      importActiveName: resolvedName,
+      importBackgroundDismissed: false,
       importProgress: {
         phase: 'extracting_source',
         completed: 0,
         total: Math.max(1, tracks.length),
         matchedCount: 0,
         unmatchedCount: 0,
+        playlistName: resolvedName,
       },
     });
 
     try {
       const result = await playlistImporter.importFromSourceTracks(
         {
-          name: name.trim() || 'Playlist importada',
+          name: resolvedName,
           sourcePlatform: 'spotify',
           sourceUrl: 'import://csv',
           tracks,
         },
-        (ev) => set({ importProgress: ev }),
+        (ev) =>
+          set((st) => ({
+            importProgress: ev,
+            importActiveName: ev.playlistName ?? st.importActiveName,
+          })),
         importAbortController.signal
       );
-      set({ importResult: result });
+      set({
+        importResult: result,
+        importActiveName: result.name,
+        importProgress: null,
+      });
     } catch (err) {
       set({
         importError:
@@ -13011,6 +13087,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             ? err.message
             : 'No se pudo procesar el archivo CSV/lista de canciones.',
         importProgress: null,
+        importActiveName: null,
       });
     }
   },
@@ -13020,6 +13097,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     importAbortController = null;
     set({
       importProgress: null,
+      importResult: null,
+      importActiveName: null,
+      importBackgroundDismissed: false,
       importError: 'Importación cancelada.',
     });
   },
@@ -13047,6 +13127,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       importModalOpen: false,
       importResult: null,
       importProgress: null,
+      importActiveName: null,
+      importBackgroundDismissed: false,
       importUrlInput: '',
       activeTab: 'Biblioteca',
     });

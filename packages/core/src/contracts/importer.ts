@@ -42,6 +42,7 @@ export interface ImportProgressEvent {
   matchedCount: number;
   unmatchedCount: number;
   currentTrackTitle?: string;
+  playlistName?: string;
 }
 
 export interface PlaylistImportResult {

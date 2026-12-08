@@ -126,7 +126,7 @@ const CreatePlaylistModalInner: React.FC = () => {
             <p className="mt-0.5 text-xs text-[#9E9E9E]">
               {mode === 'scratch'
                 ? 'Crear una lista de reproducción vacía'
-                : 'Importa listas desde Spotify, YouTube Music o archivo CSV'}
+                : 'Pega un enlace de Spotify, YouTube Music o archivo CSV — pMusic lo detectará solo'}
             </p>
           </div>
           <button
@@ -283,7 +283,10 @@ const CreatePlaylistModalInner: React.FC = () => {
             data-testid="create-playlist-pane-import"
             className={`mt-4 ${paneAnimClass}`}
           >
-            <PlaylistImportFlow onClose={close} />
+            <PlaylistImportFlow
+              onClose={close}
+              onImportStarted={() => setCreatePlaylistModalOpen(false)}
+            />
           </div>
         )}
       </div>

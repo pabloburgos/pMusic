@@ -891,6 +891,7 @@ export class PlaylistImporter implements IPlaylistImporter {
         total: items.length,
         matchedCount: items.length,
         unmatchedCount: 0,
+        playlistName: detail.playlist.title,
       });
 
       return {
@@ -946,6 +947,15 @@ export class PlaylistImporter implements IPlaylistImporter {
       string,
       Promise<Awaited<ReturnType<typeof this.musicProvider.search>>>
     >();
+
+    onProgress?.({
+      phase: 'matching_tracks',
+      completed: 0,
+      total,
+      matchedCount: 0,
+      unmatchedCount: 0,
+      playlistName: input.name,
+    });
 
     const searchWithRetry = (query: string) => {
       const cacheKey = query.toLowerCase();
@@ -1075,6 +1085,7 @@ export class PlaylistImporter implements IPlaylistImporter {
               matchedCount,
               unmatchedCount,
               currentTrackTitle: sourceTrack.title,
+              playlistName: input.name,
             });
           }
         }
@@ -1087,6 +1098,7 @@ export class PlaylistImporter implements IPlaylistImporter {
       total,
       matchedCount,
       unmatchedCount,
+      playlistName: input.name,
     });
 
     return {

@@ -78,6 +78,7 @@ import {
 import { UpdateModal } from './components/UpdateModal.tsx';
 import { SpotlightSearchModal } from './components/SpotlightSearchModal.tsx';
 import { AppToast, TrackContextMenu } from './components/TrackMenu.tsx';
+import { ImportBackgroundPill } from './components/ImportBackgroundPill.tsx';
 import { CollectionContextMenu } from './components/CollectionContextMenu.tsx';
 import { PlaylistOptionsMenu } from './components/PlaylistOptionsMenu.tsx';
 import { LiquidHeartIcon } from './components/LiquidHeartIcon.tsx';
@@ -379,6 +380,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     activeJamRole,
     globalActiveJams,
     releaseNotifications,
+    importProgress,
+    importResult,
+    importActiveName,
     setAuthOnboardingOpen,
     setActiveTab,
     setSidebarCollapsed,
@@ -500,6 +504,9 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       activeJamRole: s.activeJamRole,
       globalActiveJams: s.globalActiveJams,
       releaseNotifications: s.releaseNotifications,
+      importProgress: s.importProgress,
+      importResult: s.importResult,
+      importActiveName: s.importActiveName,
       setAuthOnboardingOpen: s.setAuthOnboardingOpen,
       setActiveTab: s.setActiveTab,
       setSidebarCollapsed: s.setSidebarCollapsed,
@@ -2605,6 +2612,40 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       <Plus className="h-3.5 w-3.5" />
                     </button>
                   </div>
+
+                  {((importProgress && importProgress.phase !== 'done') || importResult) && (
+                    <button
+                      type="button"
+                      data-testid="sidebar-importing-playlist-item"
+                      onClick={() => setImportModalOpen(true)}
+                      className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] bg-white/[0.04] px-2 py-1.5 text-left transition hover:bg-white/[0.08]"
+                    >
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] bg-[#161616]">
+                        {importProgress && importProgress.phase !== 'done' ? (
+                          <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#2A2A2A] border-t-[#3B82F6]" />
+                        ) : (
+                          <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-[13px] font-semibold text-white">
+                          {importProgress?.playlistName ||
+                            importResult?.name ||
+                            importActiveName ||
+                            'Importando...'}
+                        </div>
+                        <div className="tabular-nums truncate text-[11px] pm-text-tertiary">
+                          {importProgress && importProgress.phase !== 'done'
+                            ? importProgress.total > 1
+                              ? `${importProgress.matchedCount} / ${importProgress.total} encontradas`
+                              : 'Analizando enlace...'
+                            : `Lista para revisar · ${
+                                importResult?.items.filter((i) => Boolean(i.match)).length ?? 0
+                              }`}
+                        </div>
+                      </div>
+                    </button>
+                  )}
 
                   {playlists.map((pl) => {
                     const coverInfo = resolvePlaylistCoverInfo(pl, playlistAppearances[pl.id]);
@@ -5228,6 +5269,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           <PlaylistAppearanceModal />
         </Suspense>
       )}
+      <ImportBackgroundPill />
       <AppToast />
       <UpdateModal
         update={availableUpdate}

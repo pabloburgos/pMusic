@@ -1687,75 +1687,108 @@ input[type="range"].pm-eq-vertical {
   animation: pmUpdateBarSheen 1.4s linear infinite;
 }
 
-/* ── Daily Mix 50-Cover Graffiti Mosaic & Motion Layers ── */
+/* ── Daily Mix 50-Cover Graffiti Mosaic & GPU-Friendly Motion Layers ── */
 @keyframes pmMixWallRowA {
   0%, 100% {
     transform: translate3d(0%, 0, 0);
   }
   50% {
-    transform: translate3d(-4%, 0, 0);
+    transform: translate3d(-2.5%, 0, 0);
   }
 }
 
 @keyframes pmMixWallRowB {
   0%, 100% {
-    transform: translate3d(-3%, 0, 0);
+    transform: translate3d(-2%, 0, 0);
   }
   50% {
-    transform: translate3d(1.5%, 0, 0);
-  }
-}
-
-@keyframes pmMixTileBreathe {
-  0%, 100% {
-    transform: scale(1);
-    opacity: 0.72;
-  }
-  50% {
-    transform: scale(1.05);
-    opacity: 0.96;
+    transform: translate3d(1%, 0, 0);
   }
 }
 
 .pm-mix-wall-row-a {
-  will-change: transform;
-  animation: pmMixWallRowA 22s ease-in-out infinite;
+  animation: pmMixWallRowA 58s ease-in-out infinite;
+  animation-play-state: paused;
 }
 
 .pm-mix-wall-row-b {
+  animation: pmMixWallRowB 66s ease-in-out infinite;
+  animation-play-state: paused;
+}
+
+.pm-mix-wall-playing .pm-mix-wall-row-a,
+.pm-mix-wall-playing .pm-mix-wall-row-b {
   will-change: transform;
-  animation: pmMixWallRowB 26s ease-in-out infinite;
+  animation-play-state: running;
 }
 
-.pm-mix-tile-breathe {
-  animation: pmMixTileBreathe 7.5s ease-in-out infinite;
-}
-
-.pm-graffiti-word {
-  font-family: var(--pm-font-recap-display), "Fredoka", "Baloo 2", sans-serif;
+.pm-graffiti-word-wrap {
+  position: relative;
+  display: inline-block;
+  font-family: "Bricolage Grotesque", "Fredoka", "Baloo 2", sans-serif;
   font-weight: 900;
-  letter-spacing: -0.04em;
-  line-height: 0.86;
-  color: #FFFFFF;
-  -webkit-text-stroke: 2.5px #070709;
+  font-style: italic;
+  letter-spacing: -0.045em;
+  line-height: 0.84;
+}
+
+.pm-graffiti-word-shadow {
+  -webkit-text-stroke: 7px #070709;
+  color: #070709;
   paint-order: stroke fill;
   text-shadow:
     3px 4px 0 #070709,
-    6px 8px 0 rgba(0, 0, 0, 0.78),
-    0 14px 36px rgba(0, 0, 0, 0.72);
+    6px 7px 0 #070709,
+    9px 11px 0 rgba(0, 0, 0, 0.85),
+    0 0 26px color-mix(in srgb, var(--pm-mix-glow, #c084fc) 38%, transparent);
 }
 
-.pm-graffiti-num {
-  font-family: var(--pm-font-recap-display), "Fredoka", "Baloo 2", sans-serif;
+.pm-graffiti-word-fill {
+  background-image: linear-gradient(
+    172deg,
+    #ffffff 0%,
+    #f6f7fb 46%,
+    color-mix(in srgb, var(--pm-mix-glow, #c084fc) 26%, #d4d8e2) 78%,
+    #b5bbc8 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.pm-graffiti-num-wrap {
+  position: relative;
+  display: inline-block;
+  font-family: "Bricolage Grotesque", "Fredoka", "Baloo 2", sans-serif;
   font-weight: 900;
+  font-style: italic;
   letter-spacing: -0.06em;
-  line-height: 0.82;
-  -webkit-text-stroke: 3px #070709;
+  line-height: 0.8;
+}
+
+.pm-graffiti-num-shadow {
+  -webkit-text-stroke: 8px #070709;
+  color: #070709;
   paint-order: stroke fill;
   text-shadow:
     4px 5px 0 #070709,
-    8px 10px 0 rgba(0, 0, 0, 0.75),
-    0 0 28px var(--pm-mix-glow, rgba(255, 255, 255, 0.45));
+    8px 9px 0 rgba(0, 0, 0, 0.85),
+    0 0 32px color-mix(in srgb, var(--pm-mix-glow, #c084fc) 65%, transparent);
+}
+
+.pm-graffiti-num-fill {
+  background-image: linear-gradient(
+    165deg,
+    #ffffff 0%,
+    color-mix(in srgb, var(--pm-mix-glow, #c084fc) 78%, #ffffff) 40%,
+    var(--pm-mix-glow, #c084fc) 85%,
+    color-mix(in srgb, var(--pm-mix-glow, #c084fc) 65%, #000000) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
 }
 
 @keyframes pmModalPop {
@@ -3579,7 +3612,6 @@ html.pm-reduced-motion .pm-expand-reveal,
 html.pm-reduced-motion .pm-update-bar-sheen,
 html.pm-reduced-motion .pm-mix-wall-row-a,
 html.pm-reduced-motion .pm-mix-wall-row-b,
-html.pm-reduced-motion .pm-mix-tile-breathe,
 html.pm-reduced-motion .pm-modal-pop,
 html.pm-reduced-motion .pm-menu-pop,
 html.pm-reduced-motion .pm-toast-enter,

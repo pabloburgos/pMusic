@@ -43,6 +43,7 @@ import {
   X,
 } from 'lucide-react';
 import { formatDurationSec, type AlbumSummary, type ArtistSummary, type Track, type UserProfile } from '@pmusic/core';
+import { computeBlockInsertionSlot } from '@pmusic/sync';
 import {
   filterAndSortPlaylistTracks,
   findPlaylistDuplicates,
@@ -724,6 +725,18 @@ export const TrackListRow: React.FC<{
           e.stopPropagation();
           suppressPointerClickRef.current = false;
           suppressTouchClickRef.current = false;
+          return;
+        }
+        if (e.ctrlKey || e.metaKey || e.shiftKey) {
+          const el = e.target as HTMLElement | null;
+          if (el?.closest('.pm-row-actions, [data-row-action="true"]')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          selectTrackExplorer(track, queueContext ?? [track], {
+            ctrl: e.ctrlKey || e.metaKey,
+            shift: e.shiftKey,
+            playlistId,
+          });
         }
       }}
       className={`group flex h-16 cursor-grab active:cursor-grabbing select-none items-center justify-between gap-3 overflow-hidden rounded-[10px] px-2.5 transition-colors ${
@@ -1411,6 +1424,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     removePlaylistDuplicates,
     removePlaylistTrackIndices,
     reorderPlaylistTrack,
+    reorderPlaylistTracksBlock,
     searchTracksForPlaylist,
     dismissPlaylistRecommendation,
     fetchPlaylistRecommendations,
@@ -1469,6 +1483,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       removePlaylistDuplicates: s.removePlaylistDuplicates,
       removePlaylistTrackIndices: s.removePlaylistTrackIndices,
       reorderPlaylistTrack: s.reorderPlaylistTrack,
+      reorderPlaylistTracksBlock: s.reorderPlaylistTracksBlock,
       searchTracksForPlaylist: s.searchTracksForPlaylist,
       dismissPlaylistRecommendation: s.dismissPlaylistRecommendation,
       fetchPlaylistRecommendations: s.fetchPlaylistRecommendations,
@@ -1521,6 +1536,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const localPlaylistListRef = useRef<HTMLDivElement | null>(null);
   const [plDragState, setPlDragState] = useState<{
     fromIdx: number;
+    draggedIndices: number[];
+    totalCount: number;
     targetIdx: number;
     rowHeight: number;
     insideList: boolean;
@@ -1546,6 +1563,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     let scrollContainer: HTMLElement | null = null;
     let rowMidpoints: Array<{ idx: number; midY: number; height: number }> = [];
     let draggedTracks: Track[] = [dragLeadTrack];
+    let draggedIndices: number[] = [originalIndex];
+    let totalCountAtStart = 0;
 
     const beginDrag = (curX: number, curY: number) => {
       if (activated) return;
@@ -1558,8 +1577,29 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       }
 
       const stNow = usePMusicStore.getState();
-      if (stNow.selectedTrackIds.includes(dragLeadTrack.id) && stNow.selectedTrackItems.length > 1) {
-        draggedTracks = stNow.selectedTrackItems;
+      const targetPl = stNow.playlists.find((p) => p.id === playlistId);
+      totalCountAtStart = targetPl?.tracks.length ?? 0;
+
+      if (stNow.selectedTrackIds.includes(dragLeadTrack.id) && stNow.selectedTrackIds.length > 1 && targetPl) {
+        const selectedIdSet = new Set(stNow.selectedTrackIds);
+        const resolvedIndices: number[] = [];
+        const resolvedTracks: Track[] = [];
+        targetPl.tracks.forEach((tr, idx) => {
+          if (selectedIdSet.has(tr.id)) {
+            resolvedIndices.push(idx);
+            resolvedTracks.push(tr);
+          }
+        });
+        if (resolvedIndices.length > 1 && resolvedIndices.includes(originalIndex)) {
+          draggedIndices = resolvedIndices;
+          // Put the directly grabbed track first on the visual deck while keeping playlist order for remaining tracks
+          draggedTracks = [
+            dragLeadTrack,
+            ...resolvedTracks.filter((tr) => tr.id !== dragLeadTrack.id),
+          ];
+        } else if (stNow.selectedTrackItems.length > 1) {
+          draggedTracks = stNow.selectedTrackItems;
+        }
       }
 
       const rowRect = rowHost.getBoundingClientRect();
@@ -1584,9 +1624,17 @@ export const DetailViewPanel: React.FC = React.memo(() => {
             ? Math.abs(rowMidpoints[1]!.midY - rowMidpoints[0]!.midY)
             : baseH + 2;
         rowHeight = adjacentPitch > 0 ? adjacentPitch : baseH + 2;
+        if (totalCountAtStart === 0) totalCountAtStart = rowMidpoints.length;
       }
 
-      setPlDragState({ fromIdx: originalIndex, targetIdx: originalIndex, rowHeight, insideList: true });
+      setPlDragState({
+        fromIdx: originalIndex,
+        draggedIndices,
+        totalCount: totalCountAtStart,
+        targetIdx: originalIndex,
+        rowHeight,
+        insideList: true,
+      });
       startFreeTrackDrag({
         tracks: draggedTracks,
         x: curX,
@@ -1658,6 +1706,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
         targetIdx = nextTarget;
         setPlDragState({
           fromIdx: originalIndex,
+          draggedIndices,
+          totalCount: totalCountAtStart,
           targetIdx: insideList ? targetIdx : originalIndex,
           rowHeight,
           insideList,
@@ -1699,7 +1749,11 @@ export const DetailViewPanel: React.FC = React.memo(() => {
               : `${draggedTracks.length} canciones añadidas a la cola`
           );
         } else if (insideList && targetIdx !== originalIndex) {
-          void reorderPlaylistTrack(playlistId, originalIndex, targetIdx);
+          if (draggedIndices.length > 1) {
+            void reorderPlaylistTracksBlock(playlistId, draggedIndices, targetIdx, originalIndex);
+          } else {
+            void reorderPlaylistTrack(playlistId, originalIndex, targetIdx);
+          }
         }
       }
     };
@@ -4875,19 +4929,35 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         index={originalIndex}
                         queueContext={localQueue}
                         playlistId={localPl.id}
-                        isPointerDragging={allowManualReorder && plDragState?.fromIdx === originalIndex}
+                        isPointerDragging={
+                          allowManualReorder &&
+                          Boolean(plDragState?.draggedIndices.includes(originalIndex))
+                        }
                         hasActivePointerDrag={Boolean(allowManualReorder && plDragState)}
                         pointerShiftY={(() => {
                           if (!allowManualReorder || !plDragState || !plDragState.insideList) return 0;
-                          const { fromIdx, targetIdx, rowHeight } = plDragState;
-                          if (originalIndex === fromIdx) return 0;
-                          if (fromIdx < targetIdx && originalIndex > fromIdx && originalIndex <= targetIdx) {
-                            return -rowHeight;
+                          const { fromIdx, draggedIndices, totalCount, targetIdx, rowHeight } = plDragState;
+                          if (draggedIndices.includes(originalIndex)) return 0;
+                          if (targetIdx === fromIdx) return 0;
+                          if (draggedIndices.length <= 1) {
+                            if (fromIdx < targetIdx && originalIndex > fromIdx && originalIndex <= targetIdx) {
+                              return -rowHeight;
+                            }
+                            if (fromIdx > targetIdx && originalIndex >= targetIdx && originalIndex < fromIdx) {
+                              return rowHeight;
+                            }
+                            return 0;
                           }
-                          if (fromIdx > targetIdx && originalIndex >= targetIdx && originalIndex < fromIdx) {
-                            return rowHeight;
-                          }
-                          return 0;
+                          const { uniqueSorted, remainingIndices, insertAt } = computeBlockInsertionSlot(
+                            Math.max(totalCount, localPl.tracks.length),
+                            draggedIndices,
+                            targetIdx,
+                            fromIdx
+                          );
+                          const remPos = remainingIndices.indexOf(originalIndex);
+                          if (remPos < 0) return 0;
+                          const newSlot = remPos < insertAt ? remPos : remPos + uniqueSorted.length;
+                          return (newSlot - originalIndex) * rowHeight;
                         })()}
                         onRowPointerDragDown={
                           allowManualReorder
@@ -5112,6 +5182,9 @@ export const HomeScreen: React.FC = React.memo(() => {
     playlists,
     sharedPlaylists,
     playlistAppearances,
+    importProgress,
+    importResult,
+    importActiveName,
     likedTracks,
     playHistory,
     searchResults,
@@ -5147,6 +5220,9 @@ export const HomeScreen: React.FC = React.memo(() => {
       playlists: s.playlists,
       sharedPlaylists: s.sharedPlaylists,
       playlistAppearances: s.playlistAppearances,
+      importProgress: s.importProgress,
+      importResult: s.importResult,
+      importActiveName: s.importActiveName,
       likedTracks: s.likedTracks,
       playHistory: s.playHistory,
       searchResults: s.searchResults,
@@ -8198,6 +8274,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
     playlists,
     sharedPlaylists,
     playlistAppearances,
+    importProgress,
+    importResult,
+    importActiveName,
     likedTracks,
     favoriteArtists,
     playHistory,
@@ -8210,6 +8289,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
     setLibraryCategory,
     setLibraryFilterQuery,
     setCreatePlaylistModalOpen,
+    setImportModalOpen,
     addTracksToPlaylistBatch,
     openLocalPlaylistDetail,
     openSharedPlaylistDetail,
@@ -8234,6 +8314,9 @@ export const LibraryScreen: React.FC = React.memo(() => {
       playlists: s.playlists,
       sharedPlaylists: s.sharedPlaylists,
       playlistAppearances: s.playlistAppearances,
+      importProgress: s.importProgress,
+      importResult: s.importResult,
+      importActiveName: s.importActiveName,
       likedTracks: s.likedTracks,
       favoriteArtists: s.favoriteArtists,
       playHistory: s.playHistory,
@@ -8246,6 +8329,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
       setLibraryCategory: s.setLibraryCategory,
       setLibraryFilterQuery: s.setLibraryFilterQuery,
       setCreatePlaylistModalOpen: s.setCreatePlaylistModalOpen,
+      setImportModalOpen: s.setImportModalOpen,
       addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
       openSharedPlaylistDetail: s.openSharedPlaylistDetail,
@@ -8426,6 +8510,14 @@ export const LibraryScreen: React.FC = React.memo(() => {
     [sharedPlaylists, playlists, filterNorm, sortBy]
   );
   const totalUnifiedPlaylistCount = filteredPlaylists.length + filteredSharedPlaylists.length;
+
+  const liveImportActive = Boolean(importProgress && importProgress.phase !== 'done');
+  const liveImportReady = Boolean(!liveImportActive && importResult);
+  const liveImportTitle =
+    importProgress?.playlistName || importResult?.name || importActiveName || 'Importando lista';
+  const showLiveImportCard =
+    (liveImportActive || liveImportReady) &&
+    (!filterNorm || liveImportTitle.toLowerCase().includes(filterNorm));
 
   const filteredLikes = useMemo(
     () =>
@@ -9103,7 +9195,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
               </h2>
             </div>
           )}
-          {libraryCategory === 'Todo' || totalUnifiedPlaylistCount > 0 ? (
+          {libraryCategory === 'Todo' || totalUnifiedPlaylistCount > 0 || showLiveImportCard ? (
             <div
               data-testid="library-liner-grid"
               className={
@@ -9146,6 +9238,120 @@ export const LibraryScreen: React.FC = React.memo(() => {
                   })}
                 </>
               )}
+              {showLiveImportCard && (() => {
+                const liveTotal = liveImportActive
+                  ? Math.max(1, importProgress!.total)
+                  : Math.max(1, importResult?.items.length ?? 1);
+                const liveMatched = liveImportActive
+                  ? importProgress!.matchedCount
+                  : importResult?.items.filter((it) => Boolean(it.match)).length ?? 0;
+                const livePct = liveImportActive
+                  ? importProgress!.phase === 'resolving_url'
+                    ? 6
+                    : importProgress!.phase === 'extracting_source'
+                      ? 14
+                      : Math.max(8, Math.min(99, Math.round((liveMatched / liveTotal) * 100)))
+                  : 100;
+                const sublineText = liveImportActive
+                  ? importProgress!.total > 1
+                    ? `${liveMatched} de ${liveTotal} canciones encontradas...`
+                    : 'Analizando playlist...'
+                  : `Lista para revisar · ${liveMatched} de ${liveTotal}`;
+
+                if (viewMode === 'grid') {
+                  return (
+                    <article
+                      key="lib-importing-live"
+                      role="button"
+                      tabIndex={0}
+                      data-testid="library-importing-playlist-card"
+                      onClick={() => setImportModalOpen(true)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          setImportModalOpen(true);
+                        }
+                      }}
+                      className="pm-card-lift pm-pressable group relative cursor-pointer"
+                    >
+                      <div className="relative flex aspect-square w-full flex-col justify-end overflow-hidden rounded-[14px] bg-[#161616] p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
+                        <div className="space-y-2.5">
+                          <div className="tabular-nums flex items-baseline gap-1 leading-none">
+                            <span className="text-[28px] font-black tracking-tight text-[#E8E8E8]">
+                              {liveImportActive && importProgress!.total <= 1 ? '…' : liveMatched}
+                            </span>
+                            {(!liveImportActive || importProgress!.total > 1) && (
+                              <span className="text-[15px] font-bold text-[#7A7A7A]">
+                                / {liveTotal}
+                              </span>
+                            )}
+                          </div>
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2A2A2A]">
+                            <div
+                              data-testid="library-importing-progress-bar"
+                              className={`h-full rounded-full transition-[width] duration-300 ease-out ${
+                                liveImportReady ? 'bg-emerald-400' : 'bg-[#E5E5E5]'
+                              }`}
+                              style={{ width: `${livePct}%` }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                      <div className="mt-2 px-0.5">
+                        <h3 className="truncate text-[13.5px] font-bold leading-snug pm-text-primary">
+                          {liveImportTitle}
+                        </h3>
+                        <p className="mt-0.5 flex items-center gap-1.5 truncate text-[11.5px] pm-text-tertiary">
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                              liveImportReady ? 'bg-emerald-400' : 'bg-[#D4D4D4] animate-pulse'
+                            }`}
+                          />
+                          <span className="truncate">{sublineText}</span>
+                        </p>
+                      </div>
+                    </article>
+                  );
+                }
+
+                return (
+                  <article
+                    key="lib-importing-live"
+                    role="button"
+                    tabIndex={0}
+                    data-testid="library-importing-playlist-card"
+                    onClick={() => setImportModalOpen(true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setImportModalOpen(true);
+                      }
+                    }}
+                    className="pm-hover sm:pm-surface-card relative flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5"
+                  >
+                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                      <div className="relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-[10px] bg-[#161616] px-1 sm:h-13 sm:w-13">
+                        <span className="tabular-nums text-[11px] font-black text-white">
+                          {liveMatched}
+                        </span>
+                        <div className="mt-1 h-1 w-8 overflow-hidden rounded-full bg-[#2A2A2A]">
+                          <div
+                            className="h-full rounded-full bg-white"
+                            style={{ width: `${livePct}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h3 className="truncate text-[15px] font-bold leading-tight pm-text-primary">
+                          {liveImportTitle}
+                        </h3>
+                        <p className="mt-0.5 truncate text-xs pm-text-tertiary">{sublineText}</p>
+                      </div>
+                    </div>
+                  </article>
+                );
+              })()}
               {filteredSharedPlaylists.map((sp) => {
                 const spApp = playlistAppearances[sp.id];
                 const coverInfo = resolvePlaylistCoverInfo(sp, spApp);

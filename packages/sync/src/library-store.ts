@@ -202,6 +202,65 @@ export class OfflineOutbox {
   }
 }
 
+export function computeBlockInsertionSlot(
+  totalCount: number,
+  fromIndices: readonly number[],
+  targetIndex: number,
+  anchorIndex?: number
+): {
+  uniqueSorted: number[];
+  remainingIndices: number[];
+  insertAt: number;
+} {
+  const uniqueSorted = Array.from(
+    new Set(fromIndices.filter((i) => Number.isInteger(i) && i >= 0 && i < totalCount))
+  ).sort((a, b) => a - b);
+  const clampedTarget = Math.max(0, Math.min(totalCount - 1, targetIndex));
+  const draggedSet = new Set(uniqueSorted);
+  const remainingIndices: number[] = [];
+  for (let i = 0; i < totalCount; i++) {
+    if (!draggedSet.has(i)) remainingIndices.push(i);
+  }
+  const leadAnchor =
+    anchorIndex ??
+    (clampedTarget > (uniqueSorted[uniqueSorted.length - 1] ?? 0)
+      ? (uniqueSorted[uniqueSorted.length - 1] ?? 0)
+      : (uniqueSorted[0] ?? 0));
+  const movingDown = clampedTarget > leadAnchor;
+  let insertAt = 0;
+  for (const idx of remainingIndices) {
+    if (movingDown ? idx <= clampedTarget : idx < clampedTarget) {
+      insertAt++;
+    }
+  }
+  return { uniqueSorted, remainingIndices, insertAt };
+}
+
+export function computeBlockReorderedTracks<T>(
+  tracks: readonly T[],
+  fromIndices: readonly number[],
+  targetIndex: number,
+  anchorIndex?: number
+): T[] {
+  if (tracks.length === 0 || fromIndices.length === 0) return [...tracks];
+  const { uniqueSorted, remainingIndices, insertAt } = computeBlockInsertionSlot(
+    tracks.length,
+    fromIndices,
+    targetIndex,
+    anchorIndex
+  );
+  if (uniqueSorted.length === 0) return [...tracks];
+  if (anchorIndex !== undefined && targetIndex === anchorIndex) return [...tracks];
+
+  const movedItems = uniqueSorted.map((i) => tracks[i]!);
+  const remainingItems = remainingIndices.map((i) => tracks[i]!);
+  return [
+    ...remainingItems.slice(0, insertAt),
+    ...movedItems,
+    ...remainingItems.slice(insertAt),
+  ];
+}
+
 export class LibraryStore {
   private readonly storage: IPreferencesStorageBridge;
   public readonly outbox: OfflineOutbox;
@@ -560,6 +619,25 @@ export class LibraryStore {
     copy.splice(toIndex, 0, moved);
     return this.updatePlaylist(playlistId, {
       tracks: copy,
+    });
+  }
+
+  public async reorderPlaylistTracksBlock(
+    playlistId: string,
+    fromIndices: number[],
+    targetIndex: number,
+    anchorIndex?: number
+  ): Promise<PlaylistRecord | null> {
+    const pl = this.playlists.find((p) => p.id === playlistId);
+    if (!pl) return null;
+    const nextTracks = computeBlockReorderedTracks(
+      pl.tracks,
+      fromIndices,
+      targetIndex,
+      anchorIndex
+    );
+    return this.updatePlaylist(playlistId, {
+      tracks: nextTracks,
     });
   }
 

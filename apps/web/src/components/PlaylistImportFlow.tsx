@@ -1,18 +1,56 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Check, Info, Loader2, X } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Check, FileText, Info, Link2, Loader2, Upload, X } from 'lucide-react';
 import { parsePlaylistCsvOrText } from '@pmusic/providers';
 import { useShallow } from 'zustand/react/shallow';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 
+export type DetectedImportSource =
+  | { kind: 'empty' }
+  | { kind: 'url'; platform: 'spotify' | 'youtube'; url: string }
+  | { kind: 'csv'; trackCount: number; fromFile?: string };
+
+export function detectImportInputKind(
+  rawText: string,
+  attachedFileName?: string | null
+): DetectedImportSource {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return attachedFileName ? { kind: 'csv', trackCount: 0, fromFile: attachedFileName } : { kind: 'empty' };
+  }
+  const firstLine = trimmed.split(/\r?\n/)[0]?.trim() ?? '';
+  const hasSingleLineUrl =
+    !trimmed.includes('\n') &&
+    /(https?:\/\/)?(open\.spotify\.com|spotify\.com|youtu\.be|youtube\.com|music\.youtube\.com)\//i.test(
+      firstLine
+    );
+  if (!attachedFileName && hasSingleLineUrl) {
+    const platform: 'spotify' | 'youtube' = /spotify\.com/i.test(firstLine)
+      ? 'spotify'
+      : 'youtube';
+    const url = /^https?:\/\//i.test(firstLine) ? firstLine : `https://${firstLine}`;
+    return { kind: 'url', platform, url };
+  }
+  const parsed = parsePlaylistCsvOrText(rawText);
+  return {
+    kind: 'csv',
+    trackCount: parsed.length,
+    fromFile: attachedFileName ?? undefined,
+  };
+}
+
 export interface PlaylistImportFlowProps {
   onClose?: () => void;
+  onImportStarted?: () => void;
 }
 
 /**
- * Shared Liner-styled playlist import & review workflow used inside both
+ * Shared Liner-styled smart auto-detect playlist import & review workflow used inside
  * CreatePlaylistModal ("Importar" tab) and ImportPlaylistModal.
  */
-export const PlaylistImportFlow: React.FC<PlaylistImportFlowProps> = ({ onClose }) => {
+export const PlaylistImportFlow: React.FC<PlaylistImportFlowProps> = ({
+  onClose,
+  onImportStarted,
+}) => {
   const {
     importUrlInput,
     setImportUrlInput,
@@ -37,150 +75,222 @@ export const PlaylistImportFlow: React.FC<PlaylistImportFlowProps> = ({ onClose 
     }))
   );
 
-  const [importMode, setImportMode] = useState<'url' | 'csv'>('url');
-  const [csvPlaylistName, setCsvPlaylistName] = useState('Playlist importada');
-  const [csvRawText, setCsvRawText] = useState('');
+  const [smartInput, setSmartInput] = useState(() => importUrlInput);
+  const [attachedFileName, setAttachedFileName] = useState<string | null>(null);
+  const [playlistName, setPlaylistName] = useState('Playlist importada');
+  const [isDragOver, setIsDragOver] = useState(false);
   const [matchFilter, setMatchFilter] = useState<'all' | 'low50' | 'unmatched'>('all');
   const [excludedIndices, setExcludedIndices] = useState<number[]>([]);
-  const csvFileInputRef = useRef<HTMLInputElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setMatchFilter('all');
     setExcludedIndices([]);
   }, [importResult]);
 
+  const detected = useMemo(
+    () => detectImportInputKind(smartInput, attachedFileName),
+    [smartInput, attachedFileName]
+  );
+
   const isImporting = Boolean(importProgress && importProgress.phase !== 'done');
+
+  const handleLoadFile = async (file: File) => {
+    const baseName = file.name
+      .replace(/\.(csv|txt)$/i, '')
+      .replace(/[_-]+/g, ' ')
+      .trim();
+    if (baseName) setPlaylistName(baseName);
+    setAttachedFileName(file.name);
+    const text = await file.text();
+    setSmartInput(text);
+  };
+
+  const handleSmartImport = () => {
+    if (detected.kind === 'empty') return;
+    if (detected.kind === 'url') {
+      setImportUrlInput(detected.url);
+      void startPlaylistImport(detected.url);
+      onImportStarted?.();
+      return;
+    }
+    const parsed = parsePlaylistCsvOrText(smartInput);
+    if (parsed.length === 0) return;
+    void startRawTracksPlaylistImport(playlistName, parsed);
+    onImportStarted?.();
+  };
+
+  const canSubmit =
+    detected.kind === 'url' || (detected.kind === 'csv' && detected.trackCount > 0);
 
   return (
     <div className="space-y-4">
       {!importResult && !isImporting && (
-        <>
-          <div className="grid grid-cols-2 gap-1 rounded-[12px] bg-[#1E1E1E] p-1">
-            <button
-              type="button"
-              onClick={() => setImportMode('url')}
-              className={`rounded-[9px] py-2 text-xs font-bold transition ${
-                importMode === 'url'
-                  ? 'bg-[#2C2C2C] text-white'
-                  : 'text-[#8C8C8C] hover:text-white'
-              }`}
-            >
-              Enlace (Spotify / YouTube)
-            </button>
-            <button
-              type="button"
-              onClick={() => setImportMode('csv')}
-              className={`rounded-[9px] py-2 text-xs font-bold transition ${
-                importMode === 'csv'
-                  ? 'bg-[#2C2C2C] text-white'
-                  : 'text-[#8C8C8C] hover:text-white'
-              }`}
-            >
-              Archivo CSV / Texto
-            </button>
-          </div>
+        <div
+          data-testid="import-smart-input"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragOver(true);
+          }}
+          onDragLeave={() => setIsDragOver(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setIsDragOver(false);
+            const droppedFile = e.dataTransfer?.files?.[0];
+            if (droppedFile) {
+              void handleLoadFile(droppedFile);
+              return;
+            }
+            const droppedText = e.dataTransfer?.getData('text/plain');
+            if (droppedText) {
+              setAttachedFileName(null);
+              setSmartInput(droppedText);
+            }
+          }}
+          className={`space-y-3 rounded-[14px] p-1 transition-colors ${
+            isDragOver ? 'bg-white/[0.06]' : ''
+          }`}
+        >
+          <div className="space-y-2 rounded-[14px] bg-[#1A1A1A] p-3">
+            <textarea
+              rows={3}
+              aria-label="Enlace de Spotify o YouTube, lista de canciones o CSV"
+              data-testid="import-unified-textarea"
+              value={smartInput}
+              onChange={(e) => {
+                setAttachedFileName(null);
+                const val = e.target.value;
+                setSmartInput(val);
+                if (/^(https?:\/\/)?(open\.spotify|youtu\.be|youtube\.com|music\.youtube\.com)/i.test(val.trim())) {
+                  setImportUrlInput(val.trim());
+                }
+              }}
+              placeholder={'Pega un enlace de Spotify / YouTube Music, pega canciones (Artista - Título) o arrastra un .csv…'}
+              className="w-full resize-none bg-transparent text-xs leading-relaxed text-white placeholder:text-[#767676] focus:outline-none"
+            />
 
-          {importMode === 'url' ? (
-            <div className="space-y-3">
-              <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5">
                 <input
-                  type="text"
-                  aria-label="URL de playlist de Spotify o YouTube"
-                  placeholder="https://open.spotify.com/playlist/... o YouTube Music"
-                  value={importUrlInput}
-                  onChange={(e) => setImportUrlInput(e.target.value)}
-                  className="flex-1 rounded-[12px] bg-[#1E1E1E] px-3.5 py-2.5 text-xs text-white placeholder:text-[#767676] focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => void startPlaylistImport()}
-                  className="pm-accent-pill shrink-0 rounded-[12px] px-5 py-2.5 text-xs"
-                >
-                  Importar
-                </button>
-              </div>
-
-              <div className="flex flex-wrap gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    void startPlaylistImport('https://open.spotify.com/playlist/37i9dQZF1DX123456')
-                  }
-                  className="rounded-full bg-[#1E1E1E] px-3 py-1.5 text-[11px] font-medium text-[#B4B4B4] transition hover:bg-[#2A2A2A] hover:text-white"
-                >
-                  Ejemplo Spotify
-                </button>
-                <button
-                  type="button"
-                  onClick={() =>
-                    void startPlaylistImport(
-                      'https://music.youtube.com/playlist?list=PL_URBANO_ES_2026'
-                    )
-                  }
-                  className="rounded-full bg-[#1E1E1E] px-3 py-1.5 text-[11px] font-medium text-[#B4B4B4] transition hover:bg-[#2A2A2A] hover:text-white"
-                >
-                  Ejemplo YouTube Music
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2.5">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-                <input
-                  type="text"
-                  aria-label="Nombre de la playlist importada"
-                  value={csvPlaylistName}
-                  onChange={(e) => setCsvPlaylistName(e.target.value)}
-                  placeholder="Nombre de la playlist..."
-                  className="flex-1 rounded-[12px] bg-[#1E1E1E] px-3.5 py-2.5 text-xs font-semibold text-white placeholder:text-[#767676] focus:outline-none"
-                />
-                <input
-                  ref={csvFileInputRef}
+                  ref={fileInputRef}
                   type="file"
                   accept=".csv,.txt,text/csv,text/plain"
+                  aria-label="Elegir archivo CSV o TXT"
                   className="hidden"
                   onChange={(e) => {
                     const file = e.target.files?.[0];
-                    if (!file) return;
-                    const baseName = file.name
-                      .replace(/\.(csv|txt)$/i, '')
-                      .replace(/[_-]+/g, ' ')
-                      .trim();
-                    if (baseName) setCsvPlaylistName(baseName);
-                    void file.text().then((txt) => setCsvRawText(txt));
+                    e.target.value = '';
+                    if (file) void handleLoadFile(file);
                   }}
                 />
                 <button
                   type="button"
-                  onClick={() => csvFileInputRef.current?.click()}
-                  className="rounded-[12px] bg-[#242424] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[#303030]"
+                  data-testid="import-choose-file-btn"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-[#242424] px-3 py-1.5 text-[11px] font-semibold text-[#D4D4D4] transition hover:bg-[#303030] hover:text-white"
                 >
-                  Elegir archivo
+                  <Upload className="h-3 w-3" />
+                  <span>Subir .csv / .txt</span>
                 </button>
+
+                {detected.kind === 'url' && (
+                  <span
+                    data-testid="import-detected-badge"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#3B82F6]/15 px-2.5 py-1 text-[11px] font-bold text-[#60A5FA]"
+                  >
+                    <Link2 className="h-3 w-3" />
+                    <span>
+                      {detected.platform === 'spotify' ? 'Spotify detectado' : 'YouTube detectado'}
+                    </span>
+                  </span>
+                )}
+                {detected.kind === 'csv' && (
+                  <span
+                    data-testid="import-detected-badge"
+                    className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-300"
+                  >
+                    <FileText className="h-3 w-3" />
+                    <span>
+                      {detected.fromFile
+                        ? `${detected.fromFile} · ${detected.trackCount} temas`
+                        : `${detected.trackCount} ${detected.trackCount === 1 ? 'canción detectada' : 'canciones detectadas'}`}
+                    </span>
+                  </span>
+                )}
               </div>
-              <textarea
-                rows={4}
-                value={csvRawText}
-                onChange={(e) => setCsvRawText(e.target.value)}
-                placeholder={'Track Name,Artist Name(s)\nPERRO NEGRO,"Bad Bunny, Feid"\nó\nLa Pantera, Quevedo - DOGGY'}
-                className="w-full rounded-[12px] bg-[#1E1E1E] p-3 text-xs text-white placeholder:text-[#767676] focus:outline-none"
+
+              {smartInput.trim() && (
+                <button
+                  type="button"
+                  aria-label="Limpiar entrada de importación"
+                  onClick={() => {
+                    setSmartInput('');
+                    setAttachedFileName(null);
+                  }}
+                  className="rounded-full p-1 text-[#8C8C8C] transition hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {detected.kind === 'csv' && (
+            <div className="pm-expand-reveal flex items-center gap-2 rounded-[12px] bg-[#1A1A1A] px-3.5 py-2.5">
+              <input
+                type="text"
+                aria-label="Nombre de la playlist importada"
+                value={playlistName}
+                onChange={(e) => setPlaylistName(e.target.value)}
+                placeholder="Nombre de la playlist…"
+                className="min-w-0 flex-1 bg-transparent text-xs font-semibold text-white placeholder:text-[#767676] focus:outline-none"
               />
-              <button
-                type="button"
-                disabled={!csvRawText.trim()}
-                onClick={() => {
-                  const parsed = parsePlaylistCsvOrText(csvRawText);
-                  if (parsed.length > 0) {
-                    void startRawTracksPlaylistImport(csvPlaylistName, parsed);
-                  }
-                }}
-                className="pm-accent-pill w-full rounded-[12px] py-2.5 text-xs disabled:opacity-45"
-              >
-                Importar lista completa
-              </button>
             </div>
           )}
-        </>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  const demoUrl = 'https://open.spotify.com/playlist/37i9dQZF1DX123456';
+                  setAttachedFileName(null);
+                  setSmartInput(demoUrl);
+                  setImportUrlInput(demoUrl);
+                  void startPlaylistImport(demoUrl);
+                  onImportStarted?.();
+                }}
+                className="rounded-full bg-[#1E1E1E] px-3 py-1.5 text-[11px] font-medium text-[#B4B4B4] transition hover:bg-[#2A2A2A] hover:text-white"
+              >
+                Ejemplo Spotify
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const demoUrl = 'https://music.youtube.com/playlist?list=PL_URBANO_ES_2026';
+                  setAttachedFileName(null);
+                  setSmartInput(demoUrl);
+                  setImportUrlInput(demoUrl);
+                  void startPlaylistImport(demoUrl);
+                  onImportStarted?.();
+                }}
+                className="rounded-full bg-[#1E1E1E] px-3 py-1.5 text-[11px] font-medium text-[#B4B4B4] transition hover:bg-[#2A2A2A] hover:text-white"
+              >
+                Ejemplo YouTube Music
+              </button>
+            </div>
+
+            <button
+              type="button"
+              data-testid="import-smart-submit-btn"
+              disabled={!canSubmit}
+              onClick={handleSmartImport}
+              className="pm-accent-pill pm-pressable shrink-0 rounded-[12px] px-5 py-2.5 text-xs disabled:opacity-40"
+            >
+              Importar
+            </button>
+          </div>
+        </div>
       )}
 
       {isImporting && importProgress && (() => {
@@ -202,9 +312,11 @@ export const PlaylistImportFlow: React.FC<PlaylistImportFlowProps> = ({ onClose 
             <div className="flex items-baseline justify-between gap-2">
               <div className="flex items-baseline gap-2">
                 <span className="tabular-nums text-[28px] font-black leading-none text-white">
-                  {importProgress.total > 1 ? importProgress.total : '…'}
+                  {importProgress.total > 1 ? importProgress.completed : '…'}
                 </span>
-                <span className="text-xs text-[#9E9E9E]">canciones</span>
+                <span className="tabular-nums text-xs text-[#9E9E9E]">
+                  {importProgress.total > 1 ? `/ ${importProgress.total} canciones` : 'canciones'}
+                </span>
               </div>
               <span className="tabular-nums inline-flex items-center gap-1.5 text-xs font-bold text-white">
                 <Loader2 className="h-3.5 w-3.5 animate-spin opacity-80" />
@@ -235,13 +347,26 @@ export const PlaylistImportFlow: React.FC<PlaylistImportFlowProps> = ({ onClose 
               </span>
             </div>
 
-            <button
-              type="button"
-              onClick={() => cancelPlaylistImport()}
-              className="w-full rounded-[10px] bg-[#242424] py-2 text-xs font-bold text-[#E5E5E5] transition hover:bg-[#303030]"
-            >
-              Cancelar importación
-            </button>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="w-full rounded-[10px] bg-[#242424] py-2 text-xs font-bold text-white transition hover:bg-[#303030]"
+                >
+                  Seguir en segundo plano
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => cancelPlaylistImport()}
+                className={`w-full rounded-[10px] bg-[#242424] py-2 text-xs font-bold text-[#E5E5E5] transition hover:bg-rose-500/20 hover:text-rose-200 ${
+                  !onClose ? 'sm:col-span-2' : ''
+                }`}
+              >
+                Cancelar importación
+              </button>
+            </div>
           </div>
         );
       })()}
@@ -282,7 +407,7 @@ export const PlaylistImportFlow: React.FC<PlaylistImportFlowProps> = ({ onClose 
         return (
           <div data-testid="import-review-panel" className="space-y-3.5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 min-w-0">
+              <div className="flex min-w-0 items-center gap-2">
                 <h3 className="truncate text-[15px] font-bold text-white">
                   Revisar importación
                 </h3>
@@ -422,7 +547,7 @@ export const PlaylistImportFlow: React.FC<PlaylistImportFlowProps> = ({ onClose 
                             <img
                               src={item.match.thumbnailUrl}
                               alt=""
-                              className="h-9 w-9 shrink-0 rounded-[7px] object-cover bg-[#181818]"
+                              className="h-9 w-9 shrink-0 rounded-[7px] bg-[#181818] object-cover"
                             />
                             <div className="min-w-0 flex-1">
                               <div className="truncate text-[12px] font-bold text-white">
