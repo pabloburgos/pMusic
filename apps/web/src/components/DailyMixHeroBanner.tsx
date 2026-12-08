@@ -1,9 +1,15 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Check, Clock, Download, Loader2, MoreHorizontal, Music2 } from 'lucide-react';
 import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
+import {
+  bakeDailyMixBannerWall,
+  getCachedDailyMixBannerUrl,
+  getLocalDayKey,
+  loadCachedDailyMixBannerUrl,
+} from '../utils/daily-mix-banner-cache.ts';
 import { optimizeArtworkUrl } from '../utils/image-opt.ts';
-import { PMusicLogo } from './PMusicLogo.tsx';
+import { DAILY_MIX_LOGO_SVGS, type DailyMixLogoKey } from './daily-mix-logo-paths.ts';
 import { RoundedPauseIcon, RoundedPlayIcon } from './TransportIcons.tsx';
 
 export type RgbTriple = [number, number, number];
@@ -36,6 +42,7 @@ interface EmblemWordToken {
 }
 
 interface ParsedMixEmblem {
+  svgKey: DailyMixLogoKey | null;
   tokens: EmblemWordToken[];
   accentHex: string;
   highlightHex: string;
@@ -55,6 +62,7 @@ export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
 
   if (lower.includes('descubre')) {
     return {
+      svgKey: 'descubre',
       tokens: [
         { text: 'Descubre', accent: false, tilt: '-3.5deg', offsetY: '-4px' },
         { text: 'lo nuevo', accent: true, tilt: '2.8deg', offsetY: '4px' },
@@ -67,6 +75,7 @@ export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
 
   if (lower.includes('discover')) {
     return {
+      svgKey: 'discover',
       tokens: [
         { text: 'Daily', accent: false, tilt: '-3.2deg', offsetY: '-4px' },
         { text: 'Discover', accent: true, tilt: '2.6deg', offsetY: '4px' },
@@ -83,6 +92,7 @@ export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
     const padded = String(rawNum).padStart(2, '0');
     const palette = MIX_PALETTES[(Math.max(1, rawNum) - 1) % MIX_PALETTES.length]!;
     return {
+      svgKey: rawNum === 2 ? 'mix02' : rawNum === 1 ? 'mix01' : null,
       tokens: [
         { text: 'Daily', accent: false, tilt: '-3.2deg', offsetY: '-4px' },
         { text: 'Mix', accent: false, tilt: '2.2deg', offsetY: '3px' },
@@ -98,6 +108,7 @@ export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
   if (words.length >= 2) {
     const splitAt = Math.ceil(words.length / 2);
     return {
+      svgKey: null,
       tokens: [
         { text: words.slice(0, splitAt).join(' '), accent: false, tilt: '-3deg', offsetY: '-3px' },
         { text: words.slice(splitAt).join(' '), accent: true, tilt: '2.5deg', offsetY: '4px' },
@@ -106,6 +117,7 @@ export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
     };
   }
   return {
+    svgKey: null,
     tokens: [{ text: title || 'pMusic Mix', accent: true, tilt: '-2deg', offsetY: '0px' }],
     ...palette,
   };
@@ -150,6 +162,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
     onDownloadToggle,
     onMoreClick,
   }) => {
+    const svgGradId = `dm-logo-grad-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
     const [failedUrls, setFailedUrls] = useState<Record<string, boolean>>({});
     const [isInView, setIsInView] = useState(true);
     const [isDocVisible, setIsDocVisible] = useState(() =>
@@ -158,6 +171,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
     const bannerRef = useRef<HTMLElement | null>(null);
     const reduceMotion = usePMusicStore((s) => s.reducedMotionPref);
     const lowPowerMode = usePMusicStore((s) => s.graphicSaverMode);
+    const dayKey = getLocalDayKey();
 
     useEffect(() => {
       if (typeof document !== 'undefined') {
@@ -187,12 +201,12 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
       [playlist.id, playlist.title]
     );
 
-    const workingPool = useMemo(() => {
+    const rawCoverPool = useMemo(() => {
       const seenKeys = new Set<string>();
       const out: string[] = [];
       const push = (raw?: string | null) => {
         const clean = (raw ?? '').trim();
-        if (!clean || failedUrls[clean]) return;
+        if (!clean) return;
         const canon = canonicalizeArtworkKey(clean);
         if (!canon || seenKeys.has(canon)) return;
         seenKeys.add(canon);
@@ -203,7 +217,51 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
       }
       push(playlist.thumbnailUrl);
       return out;
-    }, [tracks, playlist.thumbnailUrl, failedUrls]);
+    }, [tracks, playlist.thumbnailUrl]);
+
+    const [cachedWallUrl, setCachedWallUrl] = useState<string | null>(() =>
+      getCachedDailyMixBannerUrl(playlist.id, dayKey, rawCoverPool)
+    );
+
+    useEffect(() => {
+      let active = true;
+      const syncHit = getCachedDailyMixBannerUrl(playlist.id, dayKey, rawCoverPool);
+      if (syncHit) {
+        setCachedWallUrl(syncHit);
+        return () => {
+          active = false;
+        };
+      }
+      setCachedWallUrl(null);
+      if (rawCoverPool.length === 0) {
+        return () => {
+          active = false;
+        };
+      }
+      void loadCachedDailyMixBannerUrl(playlist.id, dayKey, rawCoverPool).then((hit) => {
+        if (!active) return;
+        if (hit) {
+          setCachedWallUrl(hit);
+          return;
+        }
+        void bakeDailyMixBannerWall({
+          playlistId: playlist.id,
+          dayKey,
+          coverUrls: rawCoverPool,
+          accentHex: emblem.accentHex,
+        }).then((baked) => {
+          if (active && baked) setCachedWallUrl(baked);
+        });
+      });
+      return () => {
+        active = false;
+      };
+    }, [playlist.id, dayKey, rawCoverPool, emblem.accentHex]);
+
+    const workingPool = useMemo(
+      () => rawCoverPool.filter((u) => !failedUrls[u]),
+      [rawCoverPool, failedUrls]
+    );
 
     // Build 50 mosaic tiles (5 rows x 10 cols) guaranteeing no horizontal OR vertical adjacent duplicates
     const mosaicRows = useMemo(() => {
@@ -255,7 +313,17 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
         }
         className="pm-hud-dark relative -mx-2.5 flex min-h-[340px] flex-col justify-end overflow-hidden bg-[#0A0A0D] px-4 pt-[calc(4.6rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[380px] sm:px-5 sm:pt-12 sm:pb-7 md:-mx-5 md:min-h-[410px] xl:-mx-7 xl:px-7"
       >
-        {/* 50-Cover Angled Collage Wall */}
+        {/* Pre-baked Daily Cached Mosaic (0 ms instant render) or 50-Cover Angled Collage Wall */}
+        {cachedWallUrl ? (
+          <img
+            data-testid="daily-mix-cached-mosaic"
+            src={cachedWallUrl}
+            alt=""
+            aria-hidden="true"
+            decoding="sync"
+            className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-80"
+          />
+        ) : (
         <div
           data-testid="daily-mix-50-mosaic"
           aria-hidden="true"
@@ -325,6 +393,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
             </div>
           ))}
         </div>
+        )}
 
         {/* Rich Chromatic Ambient Wash + Stage Fade */}
         <div
@@ -341,105 +410,86 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
           }}
         />
 
-        {/* Subtle Flowing Background Ribbon (Clean Vector Curve) */}
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 1200 420"
-          preserveAspectRatio="xMidYMid slice"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-75"
-        >
-          <path
-            d="M-40 250 C 220 165, 470 278, 760 172 C 940 108, 1095 178, 1240 124 L 1240 144 C 1090 194, 932 132, 750 194 C 460 296, 210 186, -40 264 Z"
-            fill={emblem.accentHex}
-            fillOpacity="0.24"
-          />
-          <circle cx="205" cy="116" r="8" fill={emblem.accentHex} fillOpacity="0.28" />
-          <circle cx="992" cy="226" r="10" fill={emblem.highlightHex} fillOpacity="0.25" />
-        </svg>
-
-        {/* Centerpiece pMusic-Logo-Style Rounded Bubble Wordmark Emblem */}
+        {/* Centerpiece Vectorized pMusic-Style Wordmark SVG Logo (Zero ribbons, dots, pMusic icon, or underline) */}
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center py-5 text-center sm:py-7">
           <div
             data-testid="daily-mix-graffiti-title"
             aria-label={playlist.title}
             className="relative inline-flex flex-col items-center select-none"
-            style={{ transform: 'rotate(-4.5deg)' }}
           >
-            {/* Compact Puffy pMusic Emblem Row */}
-            <div className="relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 sm:gap-x-4">
-              {/* Signature pMusic "p" stamp tucked on the left edge */}
-              <span
-                aria-hidden="true"
-                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] shadow-[0_10px_24px_rgba(0,0,0,0.55),inset_0_2px_4px_rgba(255,255,255,0.45)] sm:h-14 sm:w-14 sm:rounded-[18px]"
-                style={{
-                  background: `linear-gradient(145deg, ${emblem.highlightHex} 0%, ${emblem.accentHex} 58%, ${emblem.deepHex} 100%)`,
-                  transform: 'rotate(-8deg) translateY(-4px)',
-                }}
-              >
-                <PMusicLogo variant="mark" size={26} color="#FFFFFF" />
-              </span>
-
-              {emblem.tokens.map((tok, idx) => {
-                const wrapClass = tok.isNumber
-                  ? 'pm-graffiti-num-wrap text-[54px] sm:text-[74px] md:text-[90px]'
-                  : 'pm-graffiti-word-wrap text-[42px] sm:text-[58px] md:text-[72px]';
-                const shadowClass = tok.isNumber
-                  ? 'pm-graffiti-num-shadow'
-                  : 'pm-graffiti-word-shadow';
-                const fillClass = tok.accent
-                  ? 'pm-graffiti-num-fill'
-                  : 'pm-graffiti-word-fill';
-                return (
-                  <span
-                    key={`${tok.text}-${idx}`}
-                    className={wrapClass}
-                    style={{ transform: `translateY(${tok.offsetY}) rotate(${tok.tilt})` }}
-                  >
-                    <span aria-hidden="true" className={shadowClass}>
-                      {tok.text}
-                    </span>
-                    <span className={`${fillClass} absolute inset-0`}>
-                      {tok.text}
-                    </span>
+            {emblem.svgKey ? (() => {
+              const spec = DAILY_MIX_LOGO_SVGS[emblem.svgKey];
+              const isWide = spec.width / spec.height > 3.1;
+              return (
+                <>
+                  <span className="sr-only">
+                    {emblem.tokens.map((t) => t.text).join(' ')}
                   </span>
-                );
-              })}
-            </div>
-
-            {/* Clean Rounded Cushion Underline Curve */}
-            <svg
-              aria-hidden="true"
-              data-testid="daily-mix-graffiti-swoosh"
-              viewBox="0 0 360 22"
-              className="mt-2 h-4 w-52 overflow-visible sm:h-5 sm:w-72 md:w-80"
-            >
-              <rect
-                x="14"
-                y="6"
-                width="332"
-                height="9"
-                rx="4.5"
-                fill="rgba(7, 7, 10, 0.72)"
-                transform="translate(2, 3)"
-              />
-              <rect
-                x="14"
-                y="6"
-                width="332"
-                height="9"
-                rx="4.5"
-                fill={emblem.accentHex}
-              />
-              <rect
-                x="28"
-                y="7.8"
-                width="196"
-                height="2.8"
-                rx="1.4"
-                fill="#FFFFFF"
-                fillOpacity="0.62"
-              />
-            </svg>
+                  <svg
+                    data-testid={`daily-mix-svg-logo-${emblem.svgKey}`}
+                    viewBox={spec.viewBox}
+                    aria-hidden="true"
+                    className={
+                      isWide
+                        ? 'h-[62px] w-auto max-w-[86vw] drop-shadow-[0_12px_28px_rgba(0,0,0,0.68)] sm:h-[82px] md:h-[96px]'
+                        : 'h-[84px] w-auto max-w-[82vw] drop-shadow-[0_12px_28px_rgba(0,0,0,0.68)] sm:h-[108px] md:h-[124px]'
+                    }
+                  >
+                    <defs>
+                      <linearGradient id={svgGradId} x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stopColor={emblem.highlightHex} />
+                        <stop offset="52%" stopColor={emblem.accentHex} />
+                        <stop offset="100%" stopColor={emblem.deepHex} />
+                      </linearGradient>
+                    </defs>
+                    <path
+                      d={spec.whitePath}
+                      fill="#FFFFFF"
+                      fillRule="evenodd"
+                      transform="translate(2, 3)"
+                      fillOpacity="0.18"
+                    />
+                    <path d={spec.whitePath} fill="#FFFFFF" fillRule="evenodd" />
+                    <path
+                      d={spec.accentPath}
+                      fill={`url(#${svgGradId})`}
+                      fillRule="evenodd"
+                    />
+                  </svg>
+                </>
+              );
+            })() : (
+              <div
+                className="relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 sm:gap-x-4"
+                style={{ transform: 'rotate(-4.5deg)' }}
+              >
+                {emblem.tokens.map((tok, idx) => {
+                  const wrapClass = tok.isNumber
+                    ? 'pm-graffiti-num-wrap text-[54px] sm:text-[74px] md:text-[90px]'
+                    : 'pm-graffiti-word-wrap text-[42px] sm:text-[58px] md:text-[72px]';
+                  const shadowClass = tok.isNumber
+                    ? 'pm-graffiti-num-shadow'
+                    : 'pm-graffiti-word-shadow';
+                  const fillClass = tok.accent
+                    ? 'pm-graffiti-num-fill'
+                    : 'pm-graffiti-word-fill';
+                  return (
+                    <span
+                      key={`${tok.text}-${idx}`}
+                      className={wrapClass}
+                      style={{ transform: `translateY(${tok.offsetY}) rotate(${tok.tilt})` }}
+                    >
+                      <span aria-hidden="true" className={shadowClass}>
+                        {tok.text}
+                      </span>
+                      <span className={`${fillClass} absolute inset-0`}>
+                        {tok.text}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 

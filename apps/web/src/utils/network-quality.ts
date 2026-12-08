@@ -162,6 +162,6 @@ export function getAutoQualityStatusLabel(): string {
           ? 'datos móviles'
           : 'Wi-Fi / 5G rápida';
   const qualityLabel =
-    effective === 'high' ? 'Alta' : effective === 'medium' ? 'Equilibrada' : 'Ligera';
-  return `Auto · ${qualityLabel} (${tierHint})`;
+    effective === 'high' ? 'Carga más rápida (Alta)' : effective === 'medium' ? 'Equilibrada (Media)' : 'Ligera (Ahorro)';
+  return `Automática · ${qualityLabel} · ${tierHint}`;
 }

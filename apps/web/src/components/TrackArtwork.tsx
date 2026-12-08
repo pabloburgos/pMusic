@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { PMusicLogo } from './PMusicLogo.tsx';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import {
@@ -115,7 +116,7 @@ function hashSeed(input: string): number {
   return h >>> 0;
 }
 
-export const TrackArtwork: React.FC<TrackArtworkProps> = ({
+export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
   trackId,
   src,
   alt,
@@ -131,10 +132,12 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
   children,
 }) => {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const isOfflineNetwork = usePMusicStore((s) => s.isOfflineNetwork);
-  const streamQuality = usePMusicStore((s) => s.streamQuality);
-  const isDownloaded = usePMusicStore((s) =>
-    Boolean(trackId && s.offlineDownloads[trackId] === 'downloaded')
+  const { isOfflineNetwork, streamQuality, isDownloaded } = usePMusicStore(
+    useShallow((s) => ({
+      isOfflineNetwork: s.isOfflineNetwork,
+      streamQuality: s.streamQuality,
+      isDownloaded: Boolean(trackId && s.offlineDownloads[trackId] === 'downloaded'),
+    }))
   );
   const [coverRevision, setCoverRevision] = useState(0);
   const isDataSaver = streamQuality === 'low';
@@ -158,13 +161,13 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
   const effectiveLoading = loading ?? (isEagerVariant ? 'eager' : 'lazy');
 
   useEffect(() => {
-    if (!trackId) return;
+    if (!trackId || (!isOfflineNetwork && !isDownloaded)) return;
     return subscribeOfflineCoverSaved((savedId) => {
       if (savedId === trackId) {
         setCoverRevision((n) => n + 1);
       }
     });
-  }, [trackId]);
+  }, [trackId, isOfflineNetwork, isDownloaded]);
   const [resolvedSrc, setResolvedSrc] = useState<string | null>(() => {
     if (cleanSrc.startsWith('data:') || cleanSrc.startsWith('blob:')) return cleanSrc;
     if (!isOfflineNetwork && variant === 'nowplaying' && optimizedSrc) {
@@ -712,4 +715,5 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
       {children}
     </>
   );
-};
+});
+TrackArtwork.displayName = 'TrackArtwork';

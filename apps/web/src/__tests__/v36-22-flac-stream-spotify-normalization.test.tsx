@@ -76,7 +76,7 @@ describe('v0.36.22: FLAC Streaming Setting & Spotify-Grade BS.1770 Anti-Pumping 
     render(<SettingsModal />);
 
     const flacBtn = screen.getByTestId('settings-stream-quality-lossless');
-    expect(flacBtn.textContent).toBe('FLAC');
+    expect(flacBtn.textContent).toBe('Máxima');
     fireEvent.click(flacBtn);
 
     expect(usePMusicStore.getState().streamQuality).toBe('lossless');
@@ -99,7 +99,7 @@ describe('v0.36.22: FLAC Streaming Setting & Spotify-Grade BS.1770 Anti-Pumping 
     render(<AudioQualityBadge quality={null} />);
     fireEvent.click(screen.getByTestId('audio-quality-badge'));
     const popover = screen.getByTestId('audio-quality-tooltip');
-    expect(popover.textContent).toContain('FLAC (Máxima)');
+    expect(popover.textContent).toContain('Máxima (FLAC)');
     fireEvent.click(popover.querySelector('button')!);
     expect(usePMusicStore.getState().streamQuality).toBe('lossless');
   });

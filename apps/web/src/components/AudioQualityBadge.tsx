@@ -20,9 +20,9 @@ const QUALITY_OPTIONS: ReadonlyArray<{
   id: AudioStreamQuality;
   label: string;
 }> = [
-  { id: 'lossless', label: 'FLAC (Máxima)' },
+  { id: 'lossless', label: 'Máxima (FLAC)' },
   { id: 'auto', label: 'Automática' },
-  { id: 'high', label: 'Alta' },
+  { id: 'high', label: 'Alta (YouTube)' },
   { id: 'medium', label: 'Media' },
   { id: 'low', label: 'Ahorro' },
 ];

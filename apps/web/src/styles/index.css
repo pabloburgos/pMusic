@@ -627,14 +627,29 @@ html[data-theme="nordic-light"] .pm-sidebar-shell[data-collapsed="true"] .pm-sid
 .pm-right-panel-shell {
   position: relative;
   transition:
-    width 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    min-width 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
-    transform 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    padding 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    margin-left 360ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-color 240ms var(--ease-out);
-  will-change: width, opacity, transform;
+    width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    min-width 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    padding 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-left 300ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms var(--ease-out);
+  contain: layout style;
+}
+
+@keyframes pmNpTrackSwap {
+  from {
+    opacity: 0.72;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.pm-np-track-swap {
+  animation: pmNpTrackSwap 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
 .pm-right-panel-inner {

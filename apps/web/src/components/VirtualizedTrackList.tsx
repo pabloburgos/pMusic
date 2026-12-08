@@ -13,6 +13,19 @@ export interface VirtualizedTrackListProps<T> {
   testId?: string;
 }
 
+const CHUNK_STEP = 6;
+
+const SLOT_PERF_STYLE: React.CSSProperties = {
+  contain: 'layout style paint',
+};
+
+const VirtualRowSlot = React.memo(
+  ({ node }: { node: React.ReactNode }) => (
+    <div style={SLOT_PERF_STYLE}>{node}</div>
+  ),
+  (prev, next) => prev.node === next.node
+);
+
 function findScrollParent(el: HTMLElement | null): HTMLElement | null {
   let node = el?.parentElement ?? null;
   while (node && node !== document.body && node !== document.documentElement) {
@@ -33,7 +46,7 @@ export function VirtualizedTrackList<T>({
   items,
   listKey,
   rowHeight = 66,
-  overscan = 20,
+  overscan = 10,
   initialChunk = 30,
   scrollContainerRef,
   getKey,
@@ -45,6 +58,9 @@ export function VirtualizedTrackList<T>({
   const rafIdRef = useRef<number | null>(null);
   const needsTrailingMeasureRef = useRef(false);
   const lastScrollTopRef = useRef<number>(0);
+  // Cached container offset relative to scrollParent top=0 so onScroll NEVER triggers layout reflows
+  const cachedContainerDocTopRef = useRef<number | null>(null);
+  const cachedViewportHRef = useRef<number>(0);
 
   const count = items.length;
   const maxIdx = Math.max(0, count - 1);
@@ -56,6 +72,7 @@ export function VirtualizedTrackList<T>({
   });
 
   useEffect(() => {
+    cachedContainerDocTopRef.current = null;
     setWindowState((prev) => {
       const nextMax = Math.max(0, items.length - 1);
       if (items.length === 0) {
@@ -74,14 +91,27 @@ export function VirtualizedTrackList<T>({
     const scrollParent = scrollContainerRef?.current ?? findScrollParent(container);
     lastScrollTopRef.current = scrollParent ? scrollParent.scrollTop : window.scrollY;
 
+    const syncStaticGeometry = () => {
+      const el = containerRef.current;
+      if (!el) return;
+      const curScroll = scrollParent ? scrollParent.scrollTop : window.scrollY;
+      const elRect = el.getBoundingClientRect();
+      const parentTop = scrollParent ? scrollParent.getBoundingClientRect().top : 0;
+      cachedContainerDocTopRef.current = elRect.top - parentTop + curScroll;
+      cachedViewportHRef.current = scrollParent
+        ? scrollParent.clientHeight
+        : window.innerHeight || 0;
+    };
+
     const measure = () => {
       const el = containerRef.current;
       if (!el) return;
 
-      const viewportHeight = scrollParent
-        ? scrollParent.clientHeight
-        : window.innerHeight || 0;
+      if (cachedContainerDocTopRef.current === null || cachedViewportHRef.current <= 0) {
+        syncStaticGeometry();
+      }
 
+      const viewportHeight = cachedViewportHRef.current;
       if (viewportHeight <= 0) {
         const fallbackEnd = Math.min(items.length - 1, Math.max(1, initialChunk) - 1);
         setWindowState((prev) =>
@@ -96,25 +126,23 @@ export function VirtualizedTrackList<T>({
       const delta = curScrollTop - lastScrollTopRef.current;
       lastScrollTopRef.current = curScrollTop;
 
-      // Measure container offset relative to the scroll viewport live on each tick so
-      // collapsible banners or headers above never make the offset stale.
-      const elRect = el.getBoundingClientRect();
-      const parentTop = scrollParent ? scrollParent.getBoundingClientRect().top : 0;
-      const offsetTop = parentTop - elRect.top;
-
-      const visibleStartPx = Math.max(0, offsetTop);
+      // Pure arithmetic O(1) — zero DOM getBoundingClientRect() during scroll!
+      const containerTopInScroll = cachedContainerDocTopRef.current ?? 0;
+      const visibleStartPx = Math.max(0, curScrollTop - containerTopInScroll);
       const visibleEndPx = Math.max(visibleStartPx + viewportHeight, visibleStartPx);
 
-      // Bias overscan in the direction of scroll travel so rapid upward or downward
-      // scrolling stays completely smooth with zero unloaded gaps.
-      const overscanTop = delta < 0 ? overscan + 12 : overscan;
-      const overscanBottom = delta > 0 ? overscan + 12 : overscan;
+      const overscanTop = delta < 0 ? overscan + 6 : overscan;
+      const overscanBottom = delta > 0 ? overscan + 6 : overscan;
 
-      const rawStart = Math.floor(visibleStartPx / rowHeight) - overscanTop;
-      const rawEnd = Math.ceil(visibleEndPx / rowHeight) + overscanBottom;
+      const rawFirstVisible = Math.floor(visibleStartPx / rowHeight);
+      const rawLastVisible = Math.ceil(visibleEndPx / rowHeight);
 
-      const start = Math.max(0, Math.min(items.length - 1, rawStart));
-      const end = Math.max(start, Math.min(items.length - 1, rawEnd));
+      // Quantize window edges to CHUNK_STEP blocks so scrolling only reconciles React every ~6 rows (~400px)
+      const qStart = Math.floor(Math.max(0, rawFirstVisible - overscanTop) / CHUNK_STEP) * CHUNK_STEP;
+      const qEnd = Math.ceil((rawLastVisible + overscanBottom) / CHUNK_STEP) * CHUNK_STEP - 1;
+
+      const start = Math.max(0, Math.min(items.length - 1, qStart));
+      const end = Math.max(start, Math.min(items.length - 1, qEnd));
 
       setWindowState((prev) => {
         if (prev.start === start && prev.end === end) return prev;
@@ -134,7 +162,6 @@ export function VirtualizedTrackList<T>({
 
     const onScroll = () => {
       if (rafIdRef.current === null) {
-        // Leading-edge immediate update eliminates 1-frame empty gaps on fast jumps.
         measure();
         scheduleFrame();
       } else {
@@ -143,10 +170,22 @@ export function VirtualizedTrackList<T>({
     };
 
     const onResize = () => {
+      syncStaticGeometry();
       onScroll();
     };
 
+    syncStaticGeometry();
     measure();
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver === 'function') {
+      ro = new ResizeObserver(() => {
+        syncStaticGeometry();
+      });
+      if (scrollParent) ro.observe(scrollParent);
+      if (container.parentElement) ro.observe(container.parentElement);
+    }
+
     const scrollTarget: HTMLElement | Window = scrollParent ?? window;
     scrollTarget.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize, { passive: true });
@@ -154,6 +193,7 @@ export function VirtualizedTrackList<T>({
     return () => {
       scrollTarget.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
+      ro?.disconnect();
       if (rafIdRef.current !== null) {
         window.cancelAnimationFrame(rafIdRef.current);
         rafIdRef.current = null;
@@ -175,9 +215,7 @@ export function VirtualizedTrackList<T>({
   for (let i = clampedStart; i <= clampedEnd; i++) {
     const item = items[i]!;
     visibleNodes.push(
-      <div key={getKey(item, i)} style={{ contain: 'layout style' }}>
-        {renderRow(item, i)}
-      </div>
+      <VirtualRowSlot key={getKey(item, i)} node={renderRow(item, i)} />
     );
   }
 

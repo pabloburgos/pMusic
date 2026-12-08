@@ -128,9 +128,9 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
   ({
     track,
     realIdx,
-    relIdx,
+    relIdx: _relIdx,
     rowKey,
-    prevRowKey,
+    prevRowKey: _prevRowKey,
     trackLiked,
     djEnabled: _djEnabled,
     bpm: _bpm,
@@ -143,7 +143,7 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
     onPlayAt,
     onCloseSheet,
     onToggleLike,
-    onMoveWithFlip,
+    onMoveWithFlip: _onMoveWithFlip,
     onOpenMenu,
     onRemoveAt,
     onDragOverIdx,
@@ -273,16 +273,24 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
           <LiquidHeartIcon liked={trackLiked} className="h-3.5 w-3.5" />
         </button>
 
-        {relIdx > 0 && (
-          <button
-            type="button"
-            aria-label={`Subir ${track.title} en la cola`}
-            onClick={() => onMoveWithFlip(realIdx, realIdx - 1, rowKey, prevRowKey)}
-            className="pm-pressable rounded-full px-2 py-1 text-xs font-semibold text-[#E5E5EA] opacity-75 transition-colors duration-75 hover:bg-white/[0.14] hover:text-white group-hover:opacity-100"
-          >
-            <span className={isMoved ? 'pm-arrow-grab-up' : ''}>↑</span>
-          </button>
-        )}
+        <button
+          type="button"
+          data-testid="queue-drag-handle"
+          aria-label={`Reordenar ${track.title} en la cola`}
+          style={{ touchAction: 'none' }}
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            onPointerDragHandleDown?.(e, realIdx, rowKey, track, () => {
+              suppressRowClickRef.current = true;
+            });
+          }}
+          className="pm-pressable flex h-7 w-7 cursor-grab active:cursor-grabbing items-center justify-center rounded-full text-white/60 transition-colors duration-75 hover:bg-white/[0.14] hover:text-white group-hover:text-white/90"
+        >
+          <span aria-hidden="true" className="flex flex-col gap-[3.5px]">
+            <span className="block h-[1.5px] w-3.5 rounded-full bg-current" />
+            <span className="block h-[1.5px] w-3.5 rounded-full bg-current" />
+          </span>
+        </button>
 
         <button
           type="button"

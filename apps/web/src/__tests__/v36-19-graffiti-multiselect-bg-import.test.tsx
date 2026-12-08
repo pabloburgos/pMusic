@@ -103,7 +103,8 @@ describe('v0.36.19: Optimized Graffiti Mix Banner, Multi-Select Block Reorder & 
     }
 
     expect(mosaic).toBeDefined();
-    expect(screen.getByTestId('daily-mix-graffiti-swoosh')).toBeDefined();
+    expect(screen.getByTestId('daily-mix-svg-logo-mix01')).toBeDefined();
+    expect(screen.queryByTestId('daily-mix-graffiti-swoosh')).toBeNull();
   });
 
   it('renders 3D stacked drag deck with unclipped multi-track pill, reorders contiguous & non-contiguous selected blocks cleanly, and captures Ctrl/Shift clicks on artist/title links', () => {

@@ -103,10 +103,10 @@ export function subscribeCoverBrightness(
 export function shouldUseDarkInkOnBackdrop(params: {
   perceptualLuma: number;
   brightFraction: number;
-  backdropStyle: 'fluid' | 'paint' | 'pulse' | 'minimal';
+  backdropStyle: 'ambient' | 'fluid' | 'paint' | 'pulse' | 'minimal';
   currentlyLight?: boolean;
 }): boolean {
-  if (params.backdropStyle === 'minimal') return false;
+  if (params.backdropStyle === 'minimal' || params.backdropStyle === 'ambient') return false;
   const h = params.currentlyLight ? 0.05 : 0;
   if (params.backdropStyle === 'fluid') {
     return params.perceptualLuma >= 0.58 - h && params.brightFraction >= 0.48 - h;

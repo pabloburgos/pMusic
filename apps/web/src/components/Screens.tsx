@@ -434,6 +434,17 @@ function getLikedTrackIdSet(likedTracks: ReadonlyArray<{ trackId: string }>): Se
   return cached;
 }
 
+const selectedIdsWeakMap = new WeakMap<readonly string[], Set<string>>();
+
+function getSelectedTrackIdSet(selectedTrackIds: readonly string[]): Set<string> {
+  let cached = selectedIdsWeakMap.get(selectedTrackIds);
+  if (!cached) {
+    cached = new Set(selectedTrackIds);
+    selectedIdsWeakMap.set(selectedTrackIds, cached);
+  }
+  return cached;
+}
+
 export const TrackListRow: React.FC<{
   track: Track;
   index?: number;
@@ -492,7 +503,7 @@ export const TrackListRow: React.FC<{
         isCurrent: cur,
         isPlaying: cur ? s.isPlaying : false,
         isLiked: getLikedTrackIdSet(s.likedTracks).has(track.id),
-        isSelected: s.selectedTrackIds.includes(track.id),
+        isSelected: getSelectedTrackIdSet(s.selectedTrackIds).has(track.id),
         hasAnySelection: s.selectedTrackIds.length > 0,
         dlStatus: s.offlineDownloads[track.id] ?? 'idle',
         isOfflineNetwork: s.isOfflineNetwork,

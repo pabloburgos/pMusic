@@ -212,14 +212,14 @@ describe('v0.36.16: Borderless Spotlight, Dock Polish, Morphing Drag & Collectio
   it('hides dragged source rows completely with opacity: 0 (not 0.2) across playlists and queues', () => {
     const screensSrc = readFileSync(resolve(__dirname, '../components/Screens.tsx'), 'utf-8');
     const npqSrc = readFileSync(resolve(__dirname, '../components/NowPlayingQueuePanel.tsx'), 'utf-8');
-    const appSrc = readFileSync(resolve(__dirname, '../App.tsx'), 'utf-8');
+    const rightPanelSrc = readFileSync(resolve(__dirname, '../components/DesktopRightPanel.tsx'), 'utf-8');
 
     expect(screensSrc).toContain('opacity: 0,');
     expect(screensSrc).not.toContain('opacity: 0.2');
     expect(npqSrc).toContain('opacity: 0,');
     expect(npqSrc).not.toContain('opacity: 0.2');
-    expect(appSrc).toContain('opacity: 0,');
-    expect(appSrc).not.toContain('opacity: 0.2');
+    expect(rightPanelSrc).toContain('opacity: 0,');
+    expect(rightPanelSrc).not.toContain('opacity: 0.2');
   });
 
   it('opens Liner CollectionContextMenu on Daily Mix right-click and supports compact-pill free drag drop into playlists', async () => {

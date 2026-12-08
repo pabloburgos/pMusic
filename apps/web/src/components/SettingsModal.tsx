@@ -1306,7 +1306,7 @@ const SettingsModalInner: React.FC = () => {
                       value={streamQuality}
                       onChange={(q) => setStreamQuality(q)}
                       options={[
-                        { id: 'lossless', label: 'FLAC' },
+                        { id: 'lossless', label: 'Máxima' },
                         { id: 'auto', label: 'Auto' },
                         { id: 'high', label: 'Alta' },
                         { id: 'medium', label: 'Media' },
@@ -1324,9 +1324,18 @@ const SettingsModalInner: React.FC = () => {
                       <span>
                         FLAC prioritario ·{' '}
                         {gdriveIndex.length > 0
-                          ? `${gdriveIndex.length} pistas en Drive`
-                          : 'Respaldo Alta 160k'}
+                          ? `${gdriveIndex.length} pistas en Drive (fallback YouTube Opus)`
+                          : 'Respaldo instantáneo YouTube Opus 160k'}
                       </span>
+                    </div>
+                  )}
+                  {streamQuality === 'high' && (
+                    <div
+                      data-testid="settings-high-quality-status"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pm-bg-input)] px-2.5 py-0.5 text-[11px] font-semibold pm-text-primary"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-sky-400" />
+                      <span>YouTube Opus 160k · Carga directa 0ms sin espera</span>
                     </div>
                   )}
                   {streamQuality === 'auto' && (

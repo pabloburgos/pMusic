@@ -170,7 +170,7 @@ describe('v0.36.18: Reorder Fix, Frameless Tracklists, Update Prompt Modal & Gra
     expect(tiles.length).toBe(50);
 
     const graffitiTitle = screen.getByTestId('daily-mix-graffiti-title');
-    expect(graffitiTitle.style.transform).toContain('rotate(-4.5deg)');
+    expect(screen.getByTestId('daily-mix-svg-logo-mix01')).toBeDefined();
     expect(graffitiTitle.textContent).toMatch(/daily/i);
     expect(graffitiTitle.textContent).toMatch(/mix/i);
     expect(graffitiTitle.textContent).toContain('01');
