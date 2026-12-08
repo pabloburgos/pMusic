@@ -3075,18 +3075,43 @@ export class DeezerCatalog {
         const rawSinglesList = sortNewestFirst(
           filteredReleases.filter((al) => !isAlbumRelease(al))
         ).map((al) => this.mapAlbum(al, a));
+        const trackPoolByAlbumId = new Map<string, Set<string>>();
+        const trackPoolByAlbumTitle = new Map<string, Set<string>>();
+        for (const tr of [...topSongs, ...appearances]) {
+          const tKey = `${tr.id || ''}:${tr.title.trim().toLowerCase()}`;
+          if (tr.album?.id) {
+            const set = trackPoolByAlbumId.get(tr.album.id) ?? new Set<string>();
+            set.add(tKey);
+            trackPoolByAlbumId.set(tr.album.id, set);
+          }
+          if (tr.album?.name) {
+            const normName = normalizeReleaseTitle(
+              tr.album.name.replace(/\s*-\s*(?:single|ep)\s*$/i, '').trim()
+            );
+            if (normName) {
+              const set = trackPoolByAlbumTitle.get(normName) ?? new Set<string>();
+              set.add(tKey);
+              trackPoolByAlbumTitle.set(normName, set);
+            }
+          }
+        }
+
         const filteredSinglesBase = filterWaterfallAlbumSingles(albumsList, rawSinglesList).map((sg) => {
-          if (sg.trackCount && sg.trackCount > 0) return sg;
           const cleanTitle = normalizeReleaseTitle(
             sg.title.replace(/\s*-\s*(?:single|ep)\s*$/i, '').trim()
           );
-          const itCount = itunesTrackCountByTitle.get(cleanTitle);
-          return itCount ? { ...sg, trackCount: itCount } : sg;
+          const poolCount = Math.max(
+            trackPoolByAlbumId.get(sg.id)?.size ?? 0,
+            trackPoolByAlbumTitle.get(cleanTitle)?.size ?? 0
+          );
+          const itCount = itunesTrackCountByTitle.get(cleanTitle) ?? 0;
+          const bestCount = Math.max(sg.trackCount ?? 0, itCount, poolCount);
+          return bestCount > 0 ? { ...sg, trackCount: bestCount } : sg;
         });
 
         const singlesNeedingTrackCount = filteredSinglesBase
-          .filter((sg) => !sg.trackCount && sg.recordType !== 'ep' && !/\bep\b/i.test(sg.title))
-          .slice(0, 12);
+          .filter((sg) => (!sg.trackCount || sg.trackCount <= 1) && sg.recordType !== 'ep' && !/\bep\b/i.test(sg.title))
+          .slice(0, 24);
         const dzTrackCountByAlbumId = new Map<string, number>();
         if (singlesNeedingTrackCount.length > 0 && !reqSig?.aborted) {
           for (let i = 0; i < singlesNeedingTrackCount.length; i += 6) {
@@ -3099,7 +3124,7 @@ export class DeezerCatalog {
                   dzTrackCountByAlbumId.set(sg.id, cachedAlbum.tracks.length);
                   return;
                 }
-                const alJson = await this.get(`/album/${encodeURIComponent(sg.id)}`, reqSig, 650).catch(() => null);
+                const alJson = await this.get(`/album/${encodeURIComponent(sg.id)}`, reqSig, 1200).catch(() => null);
                 const nb = Number(alJson?.nb_tracks ?? alJson?.tracks?.data?.length ?? 0);
                 if (Number.isFinite(nb) && nb > 0) {
                   dzTrackCountByAlbumId.set(sg.id, Math.round(nb));
@@ -3110,7 +3135,8 @@ export class DeezerCatalog {
         }
 
         const singlesList = filteredSinglesBase.map((sg) => {
-          const trackCount = sg.trackCount ?? dzTrackCountByAlbumId.get(sg.id);
+          const dzCount = dzTrackCountByAlbumId.get(sg.id) ?? 0;
+          const trackCount = Math.max(sg.trackCount ?? 0, dzCount) || undefined;
           const isEp =
             (typeof trackCount === 'number' && trackCount > 1) ||
             sg.recordType === 'ep' ||

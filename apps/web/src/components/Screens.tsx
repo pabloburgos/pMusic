@@ -501,6 +501,8 @@ export const TrackListRow: React.FC<{
     recordPlaylistPlay,
     selectTrackExplorer,
     clearTrackSelection,
+    openAlbumDetail,
+    prefetchAlbumDetail,
     showToast,
   } = usePMusicStore(
     useShallow((s) => {
@@ -528,6 +530,8 @@ export const TrackListRow: React.FC<{
         recordPlaylistPlay: s.recordPlaylistPlay,
         selectTrackExplorer: s.selectTrackExplorer,
         clearTrackSelection: s.clearTrackSelection,
+        openAlbumDetail: s.openAlbumDetail,
+        prefetchAlbumDetail: s.prefetchAlbumDetail,
         showToast: s.showToast,
       };
     })
@@ -836,8 +840,34 @@ export const TrackListRow: React.FC<{
               linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
             />
             {track.album && (
-              <span className="hidden min-w-0 flex-1 truncate leading-[1.2] pm-text-tertiary lg:inline">
-                · {track.album.name}
+              <span className="hidden min-w-0 flex-1 truncate leading-[1.2] pm-text-tertiary lg:inline-flex lg:items-center lg:gap-1">
+                <span aria-hidden="true">·</span>
+                <button
+                  type="button"
+                  data-testid="track-row-album-link"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (track.album?.id) {
+                      void openAlbumDetail(track.album.id, {
+                        title: track.album.name,
+                        artist: track.artists[0]?.name,
+                        thumbnailUrl: track.thumbnailHighUrl || track.thumbnailUrl,
+                      });
+                    }
+                  }}
+                  onMouseEnter={() => {
+                    if (track.album?.id) {
+                      void prefetchAlbumDetail(track.album.id, {
+                        title: track.album.name,
+                        artist: track.artists[0]?.name,
+                        thumbnailUrl: track.thumbnailHighUrl || track.thumbnailUrl,
+                      });
+                    }
+                  }}
+                  className="pm-pressable max-w-full truncate text-left transition-colors hover:text-[var(--pm-text-primary)] hover:underline"
+                >
+                  {track.album.name}
+                </button>
               </span>
             )}
           </div>
@@ -1548,10 +1578,12 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     openLocalPlaylistDetail,
     openEditorialMixDetail,
     recordPlaylistPlay,
+    albumTrackCountById,
     showToast,
   } = usePMusicStore(
     useShallow((s) => ({
       activeDetailView: s.activeDetailView,
+      albumTrackCountById: s.albumTrackCountById,
       nowPlayingOpen: s.nowPlayingOpen,
       themeId: s.themeId,
       currentTrack: s.currentTrack,
@@ -2348,13 +2380,46 @@ const activeArtistLatestAppearanceCandidate = (() => {
         return true;
       });
     })();
+    const knownTrackPoolByAlbumId = new Map<string, Set<string>>();
+    const knownTrackPoolByAlbumTitle = new Map<string, Set<string>>();
+    for (const tr of [...topSongs, ...appearances]) {
+      const tKey = `${tr.id || ''}:${tr.title.trim().toLowerCase()}`;
+      if (tr.album?.id) {
+        const set = knownTrackPoolByAlbumId.get(tr.album.id) ?? new Set<string>();
+        set.add(tKey);
+        knownTrackPoolByAlbumId.set(tr.album.id, set);
+      }
+      if (tr.album?.name) {
+        const normName = tr.album.name.trim().toLowerCase();
+        if (normName) {
+          const set = knownTrackPoolByAlbumTitle.get(normName) ?? new Set<string>();
+          set.add(tKey);
+          knownTrackPoolByAlbumTitle.set(normName, set);
+        }
+      }
+    }
+    const getEffectiveTrackCount = (sg: AlbumSummary): number => {
+      const storeCount = albumTrackCountById[sg.id] ?? 0;
+      const idPoolCount = knownTrackPoolByAlbumId.get(sg.id)?.size ?? 0;
+      const titlePoolCount =
+        knownTrackPoolByAlbumTitle.get(sg.title.trim().toLowerCase())?.size ?? 0;
+      return Math.max(sg.trackCount ?? 0, storeCount, idPoolCount, titlePoolCount);
+    };
     const isEpRelease = (sg: AlbumSummary): boolean =>
       sg.recordType === 'ep' ||
-      (typeof sg.trackCount === 'number' && sg.trackCount > 1) ||
+      getEffectiveTrackCount(sg) > 1 ||
       /\bep\b/i.test(sg.title);
     const epsList = dedupedSingles
       .filter(isEpRelease)
-      .map((sg) => ({ ...sg, releaseKind: 'EP' as const }));
+      .map((sg) => {
+        const count = getEffectiveTrackCount(sg);
+        return {
+          ...sg,
+          ...(count > 0 ? { trackCount: count } : {}),
+          recordType: 'ep' as const,
+          releaseKind: 'EP' as const,
+        };
+      });
     const pureSinglesList = dedupedSingles
       .filter((sg) => !isEpRelease(sg))
       .map((sg) => ({ ...sg, releaseKind: 'Sencillo' as const }));
@@ -2866,71 +2931,92 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         { id: 'eps', label: 'EPs', count: epsList.length },
                         { id: 'singles', label: 'Sencillos', count: pureSinglesList.length },
                       ] as const
-                    )
-                      .filter((tab) => tab.id === 'all' || tab.count > 0)
-                      .map((tab) => (
-                        <button
-                          key={tab.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={artistDiscoTab === tab.id}
-                          onClick={() => setArtistDiscoTab(tab.id)}
-                          className="pm-tab-liner pm-pressable shrink-0 text-xs"
-                        >
-                          {tab.label}
-                        </button>
-                      ))}
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={artistDiscoTab === tab.id}
+                        onClick={() => setArtistDiscoTab(tab.id)}
+                        className="pm-tab-liner pm-pressable shrink-0 text-xs"
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
                   </div>
-                  {filteredDiscography.length > 3 && (
+                  <button
+                    type="button"
+                    data-testid="artist-disco-expand-btn"
+                    onClick={() => setArtistDiscoExpanded((prev) => !prev)}
+                    className={`pm-pressable bg-transparent px-1 py-1 text-xs font-semibold transition-colors ${
+                      artistDiscoExpanded
+                        ? 'pm-text-primary'
+                        : 'pm-text-tertiary hover:text-[var(--pm-text-primary)]'
+                    }`}
+                  >
+                    {artistDiscoExpanded ? 'Carrusel' : 'Ver todo'}
+                  </button>
+                  <div className="hidden items-center gap-1 md:flex">
                     <button
                       type="button"
-                      data-testid="artist-disco-expand-btn"
-                      onClick={() => setArtistDiscoExpanded((prev) => !prev)}
-                      className={`pm-pressable bg-transparent px-1 py-1 text-xs font-semibold transition-colors ${
-                        artistDiscoExpanded
-                          ? 'pm-text-primary'
-                          : 'pm-text-tertiary hover:text-[var(--pm-text-primary)]'
-                      }`}
+                      data-testid="artist-disco-scroll-left"
+                      aria-label="Desplazar discografía a la izquierda"
+                      onClick={() => {
+                        if (artistDiscoExpanded) {
+                          setArtistDiscoExpanded(false);
+                          requestAnimationFrame(() => {
+                            const el = artistDiscoRailRef.current;
+                            if (!el) return;
+                            const step = Math.max(360, Math.round(el.clientWidth * 0.75));
+                            el.scrollBy({ left: -step, behavior: 'smooth' });
+                          });
+                          return;
+                        }
+                        const el = artistDiscoRailRef.current;
+                        if (!el) return;
+                        const step = Math.max(360, Math.round(el.clientWidth * 0.75));
+                        el.scrollBy({ left: -step, behavior: 'smooth' });
+                      }}
+                      className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
                     >
-                      {artistDiscoExpanded ? 'Carrusel' : 'Ver todo'}
+                      <ChevronLeft className="h-[18px] w-[18px]" strokeWidth={1.9} />
                     </button>
-                  )}
-                  {!artistDiscoExpanded && (
-                    <div className="hidden items-center gap-1 md:flex">
-                      <button
-                        type="button"
-                        data-testid="artist-disco-scroll-left"
-                        aria-label="Desplazar discografía a la izquierda"
-                        onClick={() => {
-                          const el = artistDiscoRailRef.current;
-                          if (!el) return;
-                          const step = Math.max(360, Math.round(el.clientWidth * 0.75));
-                          el.scrollBy({ left: -step, behavior: 'smooth' });
-                        }}
-                        className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
-                      >
-                        <ChevronLeft className="h-[18px] w-[18px]" strokeWidth={1.9} />
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="artist-disco-scroll-right"
-                        aria-label="Desplazar discografía a la derecha"
-                        onClick={() => {
-                          const el = artistDiscoRailRef.current;
-                          if (!el) return;
-                          const step = Math.max(360, Math.round(el.clientWidth * 0.75));
-                          el.scrollBy({ left: step, behavior: 'smooth' });
-                        }}
-                        className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
-                      >
-                        <ChevronRight className="h-[18px] w-[18px]" strokeWidth={1.9} />
-                      </button>
-                    </div>
-                  )}
+                    <button
+                      type="button"
+                      data-testid="artist-disco-scroll-right"
+                      aria-label="Desplazar discografía a la derecha"
+                      onClick={() => {
+                        if (artistDiscoExpanded) {
+                          setArtistDiscoExpanded(false);
+                          requestAnimationFrame(() => {
+                            const el = artistDiscoRailRef.current;
+                            if (!el) return;
+                            const step = Math.max(360, Math.round(el.clientWidth * 0.75));
+                            el.scrollBy({ left: step, behavior: 'smooth' });
+                          });
+                          return;
+                        }
+                        const el = artistDiscoRailRef.current;
+                        if (!el) return;
+                        const step = Math.max(360, Math.round(el.clientWidth * 0.75));
+                        el.scrollBy({ left: step, behavior: 'smooth' });
+                      }}
+                      className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
+                    >
+                      <ChevronRight className="h-[18px] w-[18px]" strokeWidth={1.9} />
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              {artistDiscoExpanded ? (
+              {filteredDiscography.length === 0 ? (
+                <div
+                  data-testid="artist-disco-empty"
+                  className="rounded-xl border border-[var(--pm-border-subtle)] bg-[var(--pm-bg-elevated)]/45 px-4 py-6 text-center text-xs pm-text-tertiary"
+                >
+                  No hay {artistDiscoTab === 'albums' ? 'álbumes' : artistDiscoTab === 'eps' ? 'EPs' : 'sencillos'} publicados en esta categoría.
+                </div>
+              ) : artistDiscoExpanded ? (
                 <div
                   data-testid="artist-disco-full-grid"
                   className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-4"

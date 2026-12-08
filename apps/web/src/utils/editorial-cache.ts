@@ -13,7 +13,7 @@ const PROTECTED_EDITORIAL_MIX_IDS = new Set([
   'mix_daily_discover',
 ]);
 
-export const ARTIST_DETAIL_PERSIST_KEY = 'pmusic_artist_detail_cache_v1';
+export const ARTIST_DETAIL_PERSIST_KEY = 'pmusic_artist_detail_cache_v2';
 export const ALBUM_DETAIL_PERSIST_KEY = 'pmusic_album_detail_cache_v1';
 export const SYNCED_EDITORIAL_MIXES_KEY = 'pmusic_synced_editorial_mixes_v1';
 export const DETAIL_PERSIST_MAX_ENTRIES = 20;

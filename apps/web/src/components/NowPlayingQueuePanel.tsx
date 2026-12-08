@@ -106,6 +106,7 @@ interface QueueTrackRowProps {
   hasActivePointerDrag?: boolean;
   isMoved: boolean;
   isDisplaced: boolean;
+  showAddedBy?: boolean;
   onPlayAt: (realIdx: number) => void;
   onCloseSheet: () => void;
   onToggleLike: (track: Track) => void;
@@ -140,6 +141,7 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
     hasActivePointerDrag = false,
     isMoved,
     isDisplaced,
+    showAddedBy = false,
     onPlayAt,
     onCloseSheet,
     onToggleLike,
@@ -233,7 +235,7 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
               onBeforeNavigate={onCloseSheet}
               linkClassName="hover:text-white hover:underline"
             />
-            {track.addedBy?.displayName && (
+            {showAddedBy && track.addedBy?.displayName && (
               <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.10] px-1.5 py-0.5 text-[10px] font-semibold text-white/90">
                 <UserAvatar
                   src={track.addedBy.avatarUrl}
@@ -1518,6 +1520,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
                       })()}
                       isMoved={recentlyMovedKey === rowKey}
                       isDisplaced={recentlyDisplacedKey === rowKey}
+                      showAddedBy={isJamActive}
                       onPlayAt={handlePlayAt}
                       onCloseSheet={handleCloseSheet}
                       onToggleLike={handleToggleLike}

@@ -2451,6 +2451,7 @@ export interface PMusicStoreState {
   wrappedSeasonActive: boolean;
   wrappedLocalCount: number;
   artistHeroMetaById: Record<string, { bannerUrl?: string; avatarUrl?: string; subscribersText?: string; topSong?: Track }>;
+  albumTrackCountById: Record<string, number>;
 
   // Actions
   initApp: () => Promise<void>;
@@ -6241,6 +6242,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   wrappedSeasonActive: isWrappedSeason(),
   wrappedLocalCount: loadLocalWrappedEvents().length,
   artistHeroMetaById: {},
+  albumTrackCountById: {},
 
   initApp: async () => {
     ensureAudioEngineBindings();
@@ -8279,12 +8281,22 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       writeClientCache(albumClientCache, normKey, cached);
       set((s) => {
         const nextView: ActiveDetailView = { kind: 'album', data: cached, isLoading: false, transitionKey };
+        const cachedTrackCount = cached.tracks?.length ?? cached.album.trackCount ?? 0;
+        const nextAlbumTrackCounts =
+          cachedTrackCount > 0
+            ? {
+                ...s.albumTrackCountById,
+                [cleanId]: cachedTrackCount,
+                [cached.album.id]: cachedTrackCount,
+              }
+            : s.albumTrackCountById;
         return {
           detailViewHistory:
             prev && !(prev.kind === 'album' && prev.data.album.id === cached.album.id)
               ? [...s.detailViewHistory, prev].slice(-12)
               : s.detailViewHistory,
           activeDetailView: nextView,
+          albumTrackCountById: nextAlbumTrackCounts,
           spotlightOpen: false,
           nowPlayingOpen: false,
           ...buildNavPatch(s, s.activeTab, nextView),
@@ -8300,6 +8312,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           .then((freshData) => {
             writeClientCache(albumClientCache, normKey, freshData);
             writePersistedAlbumCache(normKey, freshData);
+            const freshTrackCount = freshData.tracks?.length ?? freshData.album.trackCount ?? 0;
+            if (freshTrackCount > 0) {
+              set((s) => ({
+                albumTrackCountById: {
+                  ...s.albumTrackCountById,
+                  [cleanId]: freshTrackCount,
+                  [freshData.album.id]: freshTrackCount,
+                },
+              }));
+            }
             if (seq === detailRequestSeq) {
               set((s) =>
                 s.activeDetailView?.kind === 'album' && s.activeDetailView.data.album.id === freshData.album.id
@@ -8362,6 +8384,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const data = await musicProvider.getAlbum(albumId, undefined, hint);
     writeClientCache(albumClientCache, normKey, data);
     writePersistedAlbumCache(normKey, data);
+    const resolvedTrackCount = data.tracks?.length ?? data.album.trackCount ?? 0;
+    if (resolvedTrackCount > 0) {
+      set((s) => ({
+        albumTrackCountById: {
+          ...s.albumTrackCountById,
+          [cleanId]: resolvedTrackCount,
+          [data.album.id]: resolvedTrackCount,
+        },
+      }));
+    }
     if (seq !== detailRequestSeq) return;
     set((s) => {
       if (s.activeDetailView?.kind !== 'album') return {};
@@ -8392,6 +8424,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       .then((data) => {
         writeClientCache(albumClientCache, normKey, data);
         writePersistedAlbumCache(normKey, data);
+        const prefetchedTrackCount = data.tracks?.length ?? data.album.trackCount ?? 0;
+        if (prefetchedTrackCount > 0) {
+          set((s) => ({
+            albumTrackCountById: {
+              ...s.albumTrackCountById,
+              [cleanId]: prefetchedTrackCount,
+              [data.album.id]: prefetchedTrackCount,
+            },
+          }));
+        }
         const cover = optimizeArtworkUrl(
           data.album.thumbnailUrl || data.tracks[0]?.thumbnailHighUrl || data.tracks[0]?.thumbnailUrl,
           'card'
