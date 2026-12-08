@@ -759,7 +759,7 @@ describe('@pmusic/web UI', () => {
     expect(screen.getByTestId('artist-sticky-header')).toBeDefined();
     expect(screen.getByTestId('artist-sticky-play-btn')).toBeDefined();
     expect(screen.getByText('Último lanzamiento')).toBeDefined();
-    fireEvent.click(screen.getByRole('tab', { name: 'Sencillos y EP' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Sencillos' }));
     expect(screen.getAllByText('TÓCATE SOLA').length).toBeGreaterThan(0);
 
     // Artist profile omits "Artista verificado · pMusic" badge

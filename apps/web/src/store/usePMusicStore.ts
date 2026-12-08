@@ -35,7 +35,7 @@ import {
 } from '../utils/daily-mix-banner-cache.ts';
 import { optimizeArtworkUrl, setDataSaverMode, upgradeCoverUrlToHd } from '../utils/image-opt.ts';
 import { pickRandomCollageCovers } from '../utils/playlist-artwork.ts';
-import { findPlaylistDuplicates, getTrackDuplicateKey } from '../utils/playlist-tools.ts';
+import { areTracksDuplicate, findPlaylistDuplicates } from '../utils/playlist-tools.ts';
 import {
   buildInstantLocalSearchBundle,
   buildPersonalSearchSignals,
@@ -43,7 +43,9 @@ import {
   preferExactArtistTopResult,
 } from '../utils/instant-search.ts';
 import {
+  areReleaseNotificationsSameRelease,
   checkArtistNewReleases,
+  dedupeReleaseNotifications,
   extractPriorityArtists,
   loadReleaseNotificationsState,
   saveReleaseNotificationsState,
@@ -2211,6 +2213,15 @@ export interface RemoteDeviceSnapshotItem {
   receivedAtMs?: number;
 }
 
+function sanitizeHeroImgUrl(u?: string | null): string | undefined {
+  const clean = String(u ?? '').trim();
+  if (!clean) return undefined;
+  if (/\/images\/artist\/\/|\/artist\/d41d8cd98f00b204e9800998ecf8427e/i.test(clean)) {
+    return undefined;
+  }
+  return clean;
+}
+
 export interface PMusicStoreState {
   // Navigation & Sheets
   activeTab: MainNavTab;
@@ -2439,7 +2450,7 @@ export interface PMusicStoreState {
   wrappedSoundtrackTracks: Track[];
   wrappedSeasonActive: boolean;
   wrappedLocalCount: number;
-  artistHeroMetaById: Record<string, { bannerUrl?: string; subscribersText?: string; topSong?: Track }>;
+  artistHeroMetaById: Record<string, { bannerUrl?: string; avatarUrl?: string; subscribersText?: string; topSong?: Track }>;
 
   // Actions
   initApp: () => Promise<void>;
@@ -7930,7 +7941,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       writePersistedArtistCache(`artist:${detail.artist.id.toLowerCase()}`, detail);
       writePersistedArtistCache(`artist:${detail.artist.name.trim().toLowerCase()}`, detail);
       const heroMeta = {
-        bannerUrl: detail.bannerUrl ?? detail.artist.thumbnailUrl,
+        bannerUrl: sanitizeHeroImgUrl(detail.bannerUrl) ?? sanitizeHeroImgUrl(detail.artist.thumbnailUrl),
+        avatarUrl: sanitizeHeroImgUrl(detail.artist.thumbnailUrl),
         subscribersText: detail.artist.subscribersText,
         topSong: detail.topSongs[0],
       };
@@ -8171,12 +8183,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         (nameKey ? readClientCache(artistClientCache, nameKey) : null);
       if (mem) {
         const heroMeta = {
-          bannerUrl: mem.bannerUrl ?? mem.artist.thumbnailUrl,
+          bannerUrl: sanitizeHeroImgUrl(mem.bannerUrl) ?? sanitizeHeroImgUrl(mem.artist.thumbnailUrl),
+          avatarUrl: sanitizeHeroImgUrl(mem.artist.thumbnailUrl),
           subscribersText: mem.artist.subscribersText,
           topSong: mem.topSongs[0],
         };
         const existing = get().artistHeroMetaById[cleanId];
-        if (!existing || existing.bannerUrl !== heroMeta.bannerUrl) {
+        if (!existing || existing.bannerUrl !== heroMeta.bannerUrl || existing.avatarUrl !== heroMeta.avatarUrl) {
           set((s) => ({
             artistHeroMetaById: {
               ...s.artistHeroMetaById,
@@ -8194,7 +8207,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (persisted && Date.now() - persisted.at < DETAIL_STALE_REFRESH_MS) {
       const pData = persisted.data;
       const heroMeta = {
-        bannerUrl: pData.bannerUrl ?? pData.artist.thumbnailUrl,
+        bannerUrl: sanitizeHeroImgUrl(pData.bannerUrl) ?? sanitizeHeroImgUrl(pData.artist.thumbnailUrl),
+        avatarUrl: sanitizeHeroImgUrl(pData.artist.thumbnailUrl),
         subscribersText: pData.artist.subscribersText,
         topSong: pData.topSongs[0],
       };
@@ -8226,7 +8240,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         writePersistedArtistCache(`artist:${data.artist.id.toLowerCase()}`, data);
         writePersistedArtistCache(`artist:${data.artist.name.trim().toLowerCase()}`, data);
         const heroMeta = {
-          bannerUrl: data.bannerUrl ?? data.artist.thumbnailUrl,
+          bannerUrl: sanitizeHeroImgUrl(data.bannerUrl) ?? sanitizeHeroImgUrl(data.artist.thumbnailUrl),
+          avatarUrl: sanitizeHeroImgUrl(data.artist.thumbnailUrl),
           subscribersText: data.artist.subscribersText,
           topSong: data.topSongs[0],
         };
@@ -12925,11 +12940,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const stamped = existing?.isCollaborative
       ? stampTrackAddedBy(canonicalizeTrackArtists(track), getOwnAdderIdentity())
       : canonicalizeTrackArtists(track);
-    const dupKey = getTrackDuplicateKey(stamped);
     const alreadyIn = Boolean(
-      existing?.tracks.some(
-        (t) => t.id === stamped.id || (dupKey !== '::' && getTrackDuplicateKey(t) === dupKey)
-      )
+      existing?.tracks.some((t) => areTracksDuplicate(t, stamped))
     );
     if (alreadyIn) {
       if (existing) {
@@ -13142,13 +13154,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (cleanList.length === 0) return 0;
     const existing = get().playlists.find((p) => p.id === playlistId);
     if (!existing) return 0;
-    const existingIds = new Set(existing.tracks.map((t) => t.id));
     const identity = getOwnAdderIdentity();
     const toAppend: Track[] = [];
     for (const raw of cleanList) {
-      if (existingIds.has(raw.id)) continue;
-      existingIds.add(raw.id);
       const canon = canonicalizeTrackArtists(raw);
+      const isDup =
+        existing.tracks.some((t) => areTracksDuplicate(t, canon)) ||
+        toAppend.some((t) => areTracksDuplicate(t, canon));
+      if (isDup) continue;
       toAppend.push(canon.addedBy?.displayName ? canon : stampTrackAddedBy(canon, identity));
     }
     if (toAppend.length === 0) {
@@ -14873,15 +14886,14 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     set({ releaseNotificationsChecking: true });
     try {
       const incoming = await checkArtistNewReleases(priorityArtists, persisted.seenIds);
-      const existingMap = new Map(st.releaseNotifications.map((item) => [item.id, item]));
+      const priorList = dedupeReleaseNotifications(st.releaseNotifications);
       const newlyDiscovered: ReleaseNotificationItem[] = [];
       for (const item of incoming) {
-        if (!existingMap.has(item.id)) {
+        if (!priorList.some((ex) => areReleaseNotificationsSameRelease(ex, item))) {
           newlyDiscovered.push(item);
-          existingMap.set(item.id, item);
         }
       }
-      const mergedList = Array.from(existingMap.values())
+      const mergedList = dedupeReleaseNotifications([...incoming, ...priorList])
         .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))
         .slice(0, 40);
       const nextSeenIds = Array.from(

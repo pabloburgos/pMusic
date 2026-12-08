@@ -1630,7 +1630,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const [recPool, setRecPool] = useState<Track[]>([]);
   const [isLoadingRecs, setIsLoadingRecs] = useState(false);
   const [sessionSkippedIds, setSessionSkippedIds] = useState<string[]>([]);
-  const [artistDiscoTab, setArtistDiscoTab] = useState<'all' | 'albums' | 'singles'>('all');
+  const [artistDiscoTab, setArtistDiscoTab] = useState<'all' | 'albums' | 'eps' | 'singles'>('all');
   const [artistDiscoExpanded, setArtistDiscoExpanded] = useState(false);
   const artistDiscoRailRef = useRef<HTMLDivElement | null>(null);
   const [resolvedAppearanceDates, setResolvedAppearanceDates] = useState<Record<string, string>>({});
@@ -2348,10 +2348,19 @@ const activeArtistLatestAppearanceCandidate = (() => {
         return true;
       });
     })();
-    const allReleases = [
-      ...albums.map((al) => ({ ...al, releaseKind: 'Álbum' as const })),
-      ...dedupedSingles.map((sg) => ({ ...sg, releaseKind: 'Sencillo' as const })),
-    ].sort((a, b) => {
+    const isEpRelease = (sg: AlbumSummary): boolean =>
+      sg.recordType === 'ep' ||
+      (typeof sg.trackCount === 'number' && sg.trackCount > 1) ||
+      /\bep\b/i.test(sg.title);
+    const epsList = dedupedSingles
+      .filter(isEpRelease)
+      .map((sg) => ({ ...sg, releaseKind: 'EP' as const }));
+    const pureSinglesList = dedupedSingles
+      .filter((sg) => !isEpRelease(sg))
+      .map((sg) => ({ ...sg, releaseKind: 'Sencillo' as const }));
+    const albumsMapped = albums.map((al) => ({ ...al, releaseKind: 'Álbum' as const }));
+
+    const allReleases = [...albumsMapped, ...epsList, ...pureSinglesList].sort((a, b) => {
       const da = a.releaseDate ?? `${a.year ?? 0}-01-01`;
       const db = b.releaseDate ?? `${b.year ?? 0}-01-01`;
       return db.localeCompare(da);
@@ -2379,10 +2388,12 @@ const activeArtistLatestAppearanceCandidate = (() => {
     );
     const filteredDiscography =
       artistDiscoTab === 'albums'
-        ? albums.map((al) => ({ ...al, releaseKind: 'Álbum' as const }))
-        : artistDiscoTab === 'singles'
-          ? dedupedSingles.map((sg) => ({ ...sg, releaseKind: 'Sencillo' as const }))
-          : allReleases;
+        ? albumsMapped
+        : artistDiscoTab === 'eps'
+          ? epsList
+          : artistDiscoTab === 'singles'
+            ? pureSinglesList
+            : allReleases;
     const trimmedDesc = (description ?? '').trim();
     const hasBioText =
       Boolean(trimmedDesc) &&
@@ -2851,8 +2862,9 @@ const activeArtistLatestAppearanceCandidate = (() => {
                     {(
                       [
                         { id: 'all', label: 'Todo', count: allReleases.length },
-                        { id: 'albums', label: 'Álbumes', count: albums.length },
-                        { id: 'singles', label: 'Sencillos y EP', count: dedupedSingles.length },
+                        { id: 'albums', label: 'Álbumes', count: albumsMapped.length },
+                        { id: 'eps', label: 'EPs', count: epsList.length },
+                        { id: 'singles', label: 'Sencillos', count: pureSinglesList.length },
                       ] as const
                     )
                       .filter((tab) => tab.id === 'all' || tab.count > 0)
@@ -5404,6 +5416,76 @@ const activeArtistLatestAppearanceCandidate = (() => {
 });
 DetailViewPanel.displayName = 'DetailViewPanel';
 
+const ARTIST_BANNER_PALETTES: readonly [string, string][] = [
+  ['#4C1D95', '#1E1B4B'],
+  ['#1E3A8A', '#0F172A'],
+  ['#831843', '#271024'],
+  ['#115E59', '#092226'],
+  ['#7C2D12', '#1C110C'],
+  ['#3730A3', '#121329'],
+];
+
+function isValidHomeArtistImageUrl(raw?: string | null): raw is string {
+  const u = String(raw ?? '').trim();
+  if (!u) return false;
+  return !/\/images\/artist\/\/|\/artist\/d41d8cd98f00b204e9800998ecf8427e/i.test(u);
+}
+
+const HomeArtistBannerImg: React.FC<{
+  artistName: string;
+  candidates: Array<string | null | undefined>;
+}> = React.memo(({ artistName, candidates }) => {
+  const urls = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const raw of candidates) {
+      if (!isValidHomeArtistImageUrl(raw)) continue;
+      if (!seen.has(raw)) {
+        seen.add(raw);
+        out.push(raw);
+      }
+    }
+    return out;
+  }, [candidates]);
+
+  const signature = urls.join('|');
+  const [idx, setIdx] = useState(0);
+  useEffect(() => {
+    setIdx(0);
+  }, [signature]);
+
+  const activeUrl = urls[idx] ?? null;
+  if (!activeUrl) {
+    let hash = 0;
+    for (let i = 0; i < artistName.length; i++) {
+      hash = (hash * 31 + artistName.charCodeAt(i)) | 0;
+    }
+    const [c1, c2] = ARTIST_BANNER_PALETTES[Math.abs(hash) % ARTIST_BANNER_PALETTES.length]!;
+    return (
+      <div
+        aria-hidden="true"
+        data-testid="home-artist-banner-fallback-bg"
+        className="pointer-events-none absolute inset-0"
+        style={{ background: `linear-gradient(135deg, ${c1} 0%, ${c2} 100%)` }}
+      />
+    );
+  }
+
+  return (
+    <img
+      src={activeUrl}
+      alt=""
+      aria-hidden="true"
+      referrerPolicy="no-referrer"
+      decoding="async"
+      loading="lazy"
+      onError={() => setIdx((i) => i + 1)}
+      className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
+    />
+  );
+});
+HomeArtistBannerImg.displayName = 'HomeArtistBannerImg';
+
 export const HomeScreen: React.FC = React.memo(() => {
   const {
     currentTrack,
@@ -5763,7 +5845,7 @@ export const HomeScreen: React.FC = React.memo(() => {
   const artistHeroPrefetchRef = useRef<Set<string>>(new Set());
   useEffect(() => {
     if (isOfflineNetwork) return;
-    artistCards.slice(0, 8).forEach(({ a, img }) => {
+    artistCards.slice(0, 12).forEach(({ a, img }) => {
       const idOrName = (a.id ?? a.name).trim();
       if (!idOrName) return;
       const nameKey = a.name.trim().toLowerCase();
@@ -6831,7 +6913,6 @@ export const HomeScreen: React.FC = React.memo(() => {
             const heroMeta =
               (a.id ? artistHeroMetaById[a.id] : undefined) ??
               artistHeroMetaById[a.name.trim().toLowerCase()];
-            const bannerImg = heroMeta?.bannerUrl || img;
             const compactListeners = formatCompactArtistListeners(heroMeta?.subscribersText);
             const fallbackTopSong =
               heroMeta?.topSong ??
@@ -6870,14 +6951,21 @@ export const HomeScreen: React.FC = React.memo(() => {
                 }}
                 className="pm-card-lift pm-pressable pm-theme-cream-surface group relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] bg-[#141414] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
               >
-                {bannerImg && (
-                  <img
-                    src={optimizeArtworkUrl(bannerImg, 'banner')}
-                    alt={a.name}
-                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[50%_20%]"
-                    loading="lazy"
-                  />
-                )}
+                <HomeArtistBannerImg
+                  artistName={a.name}
+                  candidates={[
+                    heroMeta?.bannerUrl ? optimizeArtworkUrl(heroMeta.bannerUrl, 'banner') : undefined,
+                    heroMeta?.bannerUrl,
+                    heroMeta?.avatarUrl ? optimizeArtworkUrl(heroMeta.avatarUrl, 'card') : undefined,
+                    heroMeta?.avatarUrl,
+                    img ? optimizeArtworkUrl(img, 'card') : undefined,
+                    img,
+                    fallbackTopSong?.thumbnailHighUrl || fallbackTopSong?.thumbnailUrl
+                      ? optimizeArtworkUrl(fallbackTopSong.thumbnailHighUrl || fallbackTopSong.thumbnailUrl, 'card')
+                      : undefined,
+                    fallbackTopSong?.thumbnailHighUrl || fallbackTopSong?.thumbnailUrl,
+                  ]}
+                />
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/92 via-black/40 to-black/15"

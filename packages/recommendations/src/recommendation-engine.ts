@@ -1492,6 +1492,15 @@ export class RecommendationEngine implements IRecommendationEngine {
       }
     };
 
+    const heardIds = new Set(this.history.map((h) => h.trackId));
+    const heardKeys = new Set(this.history.map((h) => makeTrackKey(h.track)));
+    const isUnheard = (t: Track): boolean => {
+      if (heardIds.has(t.id)) return false;
+      return !heardKeys.has(makeTrackKey(t));
+    };
+    const isInUserLibrary = (t: Track): boolean =>
+      userOwnedTracksMap.has(t.id) || userOwnedKeys.has(makeTrackKey(t));
+
     if (this.musicProvider) {
       const withTimeout = <T,>(promise: Promise<T>, ms: number): Promise<T | null> =>
         Promise.race([
@@ -2151,16 +2160,24 @@ export class RecommendationEngine implements IRecommendationEngine {
         }
       }
 
-      // Wave 3: Only fetch deeper discovery graph if catalog is still under 120 tracks (bounded 1.8s)
+      const countUnheardFresh = () => {
+        let count = 0;
+        for (const t of collectedTrackMap.values()) {
+          if (!isInUserLibrary(t) && isUnheard(t)) count++;
+        }
+        return count;
+      };
+
+      // Wave 3: Fetch deeper discovery graph if catalog is under 120 OR heavy-library user has < 140 fresh unheard candidates
+      const needDeepWave3 = collectedTrackMap.size < 120 || countUnheardFresh() < 140;
       const wave3AlbumBatch =
-        collectedTrackMap.size < 120 && typeof this.musicProvider.getAlbum === 'function'
+        needDeepWave3 && typeof this.musicProvider.getAlbum === 'function'
           ? emergingWeeklyAlbums.slice(0, 4)
           : [];
-      const wave3RelatedSeeds = collectedTrackMap.size < 120 ? secondWaveSeeds.slice(0, 4) : [];
-      const wave3SecondDegArtists =
-        collectedTrackMap.size < 120
-          ? seededShuffle(Array.from(secondDegreeEmerging.values()), `deg2:${dailyKey}`).slice(0, 4)
-          : [];
+      const wave3RelatedSeeds = needDeepWave3 ? secondWaveSeeds.slice(0, 6) : [];
+      const wave3SecondDegArtists = needDeepWave3
+        ? seededShuffle(Array.from(secondDegreeEmerging.values()), `deg2:${dailyKey}`).slice(0, 8)
+        : [];
 
       if (wave3AlbumBatch.length > 0 || wave3RelatedSeeds.length > 0 || wave3SecondDegArtists.length > 0) {
         const [emgAlbumRes, relSeedRes, deg2Res] = await Promise.all([
@@ -2218,6 +2235,49 @@ export class RecommendationEngine implements IRecommendationEngine {
         }
       }
 
+      // Wave 3b (Heavy-Library Expansion): when user owns 300-2000+ songs leaving too few unheard tracks,
+      // expand from charts/HomeFeed & additional second-degree artists bypassing taste gate.
+      if (countUnheardFresh() < 60 && !signal?.aborted) {
+        const extraDeg2 = seededShuffle(Array.from(secondDegreeEmerging.values()), `deg2b:${dailyKey}`)
+          .slice(8, 12);
+        const [extraFeedRes, extraArtistSearchRes] = await Promise.all([
+          typeof this.musicProvider.getHomeFeed === 'function'
+            ? withTimeout(this.musicProvider.getHomeFeed(undefined, signal).catch(() => null), 1600)
+            : Promise.resolve(null),
+          extraDeg2.length > 0
+            ? withTimeout(
+                Promise.allSettled(
+                  extraDeg2.map((a) =>
+                    typeof this.musicProvider!.getArtist === 'function'
+                      ? this.musicProvider!.getArtist!(a.id || a.name, signal, { name: a.name })
+                      : this.musicProvider!.search(a.name, 'song', signal)
+                  )
+                ),
+                1600
+              ).then((r) => r ?? [])
+            : Promise.resolve([] as PromiseSettledResult<any>[]),
+        ]);
+        for (const shelf of extraFeedRes?.shelves ?? []) {
+          for (const item of shelf.items ?? []) {
+            if (item && typeof item === 'object' && 'durationSec' in item && 'title' in item) {
+              pushTrack(item as Track, true);
+            }
+          }
+        }
+        for (const r of extraArtistSearchRes) {
+          if (r.status !== 'fulfilled' || !r.value) continue;
+          const val = r.value as any;
+          const songs: Track[] = Array.isArray(val.topSongs)
+            ? val.topSongs
+            : Array.isArray(val.songs)
+              ? val.songs
+              : [];
+          for (const t of songs) {
+            pushTrack(t, true);
+          }
+        }
+      }
+
       // Offline / jsdom cold-start safety net: only when library has no taste or live artist lookup yielded 0 tracks
       const isTotallyOffline = collectedTrackMap.size === 0;
       if (isTotallyOffline || (!hasRealUserTaste && collectedTrackMap.size < 8)) {
@@ -2242,7 +2302,7 @@ export class RecommendationEngine implements IRecommendationEngine {
 
     const catalogSongs = this.rerankTracks(Array.from(collectedTrackMap.values()), {
       maxPerArtistInWindow: 3,
-      limit: 460,
+      limit: userOwnedTracksMap.size >= 300 ? 700 : 460,
     });
     const catalogAlbums = collectedAlbums
       .sort((a, b) => {
@@ -2251,15 +2311,6 @@ export class RecommendationEngine implements IRecommendationEngine {
         return db.localeCompare(da);
       })
       .slice(0, 14);
-
-    const heardIds = new Set(this.history.map((h) => h.trackId));
-    const heardKeys = new Set(this.history.map((h) => makeTrackKey(h.track)));
-    const isUnheard = (t: Track): boolean => {
-      if (heardIds.has(t.id)) return false;
-      return !heardKeys.has(makeTrackKey(t));
-    };
-    const isInUserLibrary = (t: Track): boolean =>
-      userOwnedTracksMap.has(t.id) || userOwnedKeys.has(makeTrackKey(t));
 
     // Escuchar de nuevo
     const listenAgainTracks: Track[] = [];
@@ -2517,6 +2568,39 @@ export class RecommendationEngine implements IRecommendationEngine {
       usedDailyMixKeys,
       3
     );
+
+    if (dailyDiscoverTracks.length < 25) {
+      const haveIds = new Set(dailyDiscoverTracks.map((t) => t.id));
+      const haveKeys = new Set(dailyDiscoverTracks.map((t) => makeTrackKey(t)));
+      const appendUniquePool = (pool: readonly Track[]) => {
+        for (const t of pool) {
+          if (!t?.id || isBrokenOrSyntheticTrack(t) || isInUserLibrary(t)) continue;
+          const k = makeTrackKey(t);
+          if (haveIds.has(t.id) || (k !== '::' && haveKeys.has(k))) continue;
+          haveIds.add(t.id);
+          if (k !== '::') haveKeys.add(k);
+          dailyDiscoverTracks.push(t);
+          if (dailyDiscoverTracks.length >= DAILY_TARGET) return;
+        }
+      };
+
+      const unheardNonLibraryFallback = [
+        ...catalogSongs,
+        ...Array.from(collectedTrackMap.values()),
+        ...Array.from(recentReleasesMap.values()),
+        ...Array.from(offGenreFallbackTracks.values()),
+      ].filter((t) => !isBrokenOrSyntheticTrack(t) && !isInUserLibrary(t) && isUnheard(t));
+      appendUniquePool(unheardNonLibraryFallback);
+
+      if (dailyDiscoverTracks.length < 25) {
+        const nonLibraryAnyPool = [
+          ...catalogSongs,
+          ...Array.from(collectedTrackMap.values()),
+          ...Array.from(offGenreFallbackTracks.values()),
+        ].filter((t) => !isBrokenOrSyntheticTrack(t) && !isInUserLibrary(t));
+        appendUniquePool(nonLibraryAnyPool);
+      }
+    }
 
     const mixes: HomeEditorialMix[] = [
       {

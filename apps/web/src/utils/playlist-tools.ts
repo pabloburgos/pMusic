@@ -12,22 +12,27 @@ function stripDiacritics(input: string): string {
 }
 
 const DUP_VERSION_PATTERNS: ReadonlyArray<[string, RegExp]> = [
-  ['remix', /\b(remix|rmx|rework)\b/i],
+  ['remix', /\b(remix|rmx|re-?mix|rework|flip|bootleg|mashup)\b/i],
   ['live', /\b(live|en vivo|directo)\b/i],
-  ['acoustic', /\b(acoustic|ac[uú]stico|unplugged)\b/i],
-  ['sped_up', /\b(sped\s*up|nightcore)\b/i],
+  ['acoustic', /\b(acoustic|ac[uú]stico|unplugged|stripped)\b/i],
+  ['sped_up', /\b(sped\s*up|speed\s*up|nightcore)\b/i],
   ['slowed', /\b(slowed|reverb)\b/i],
   ['instrumental', /\b(instrumental)\b/i],
   ['karaoke', /\b(karaoke)\b/i],
-  ['vip', /\b(vip\s*mix|vip)\b/i],
-  ['extended', /\b(extended\s*mix|extended)\b/i],
+  ['vip', /\b(vip(?:\s*mix)?)\b/i],
+  ['extended', /\b(extended(?:\s*mix)?)\b/i],
   ['radio_edit', /\b(radio\s*edit)\b/i],
+  ['demo', /\b(demo)\b/i],
+  ['sessions', /\b(sessions?)\b/i],
+  ['deluxe', /\b(deluxe)\b/i],
+  ['part2', /\b(pt\.?\s*2|part\s*2|parte\s*2|2\.0|v2)\b/i],
+  ['version', /\b(version|versi[oó]n|edit|mix|cover)\b/i],
 ];
 
-function extractDuplicateVersionTag(title: string): string {
+function extractDuplicateVersionTag(text: string): string {
   const tags: string[] = [];
   for (const [label, re] of DUP_VERSION_PATTERNS) {
-    if (re.test(title)) tags.push(label);
+    if (re.test(text)) tags.push(label);
   }
   return tags.join('+');
 }
@@ -35,9 +40,32 @@ function extractDuplicateVersionTag(title: string): string {
 export function getTrackDuplicateKey(track: Track): string {
   const rawTitle = track.title ?? '';
   const titleKey = stripDiacritics(rawTitle);
-  const versionTag = extractDuplicateVersionTag(rawTitle);
+  const versionTag = extractDuplicateVersionTag(`${rawTitle} ${track.album?.name ?? ''}`);
   const artistKey = stripDiacritics(track.artists[0]?.name ?? '');
   return `${titleKey}::${versionTag}::${artistKey}`;
+}
+
+export function areTracksDuplicate(a: Track, b: Track): boolean {
+  if (!a?.id || !b?.id) return false;
+  if (a.id === b.id) return true;
+  const keyA = getTrackDuplicateKey(a);
+  const keyB = getTrackDuplicateKey(b);
+  if (!keyA || keyA === '::::' || keyA !== keyB) return false;
+  if (
+    typeof a.durationSec === 'number' &&
+    a.durationSec > 0 &&
+    typeof b.durationSec === 'number' &&
+    b.durationSec > 0 &&
+    Math.abs(a.durationSec - b.durationSec) > 8
+  ) {
+    return false;
+  }
+  const lenA = a.artists?.length ?? 0;
+  const lenB = b.artists?.length ?? 0;
+  if (Math.abs(lenA - lenB) >= 2) {
+    return false;
+  }
+  return true;
 }
 
 export interface DuplicateOccurrence {
@@ -60,11 +88,11 @@ export function findPlaylistDuplicates(tracks: readonly Track[]): {
   uniqueTracks: Track[];
   duplicateGroups: DuplicateTrackGroup[];
 } {
-  const seenIds = new Set<string>();
-  const seenKeys = new Set<string>();
-  const duplicateIds = new Set<string>();
   const uniqueTracks: Track[] = [];
-  const groupCounts = new Map<string, DuplicateTrackGroup>();
+  const duplicateIds = new Set<string>();
+  const bucketsByKey = new Map<string, DuplicateTrackGroup[]>();
+  const bucketsById = new Map<string, DuplicateTrackGroup>();
+  const allGroups: DuplicateTrackGroup[] = [];
   let duplicateCount = 0;
 
   for (let index = 0; index < tracks.length; index++) {
@@ -72,33 +100,42 @@ export function findPlaylistDuplicates(tracks: readonly Track[]): {
     if (!track?.id) continue;
     const key = getTrackDuplicateKey(track);
     const groupKey = key !== '::::' ? key : `id::${track.id}`;
-    const isDuplicate = seenIds.has(track.id) || (key !== '::::' && seenKeys.has(key));
 
-    const existingGroup = groupCounts.get(groupKey);
-    if (existingGroup) {
-      existingGroup.count++;
-      existingGroup.occurrences.push({ index, track, isFirst: false });
-    } else {
-      groupCounts.set(groupKey, {
-        key: groupKey,
-        title: track.title || 'Sin título',
-        artist: track.artists.map((a) => a.name).filter(Boolean).join(', ') || 'Artista',
-        count: 1,
-        occurrences: [{ index, track, isFirst: true }],
+    let matchedGroup = bucketsById.get(track.id);
+    if (!matchedGroup && key !== '::::') {
+      const candidates = bucketsByKey.get(groupKey) ?? [];
+      matchedGroup = candidates.find((g) => {
+        const anchor = g.occurrences[0]?.track;
+        return anchor ? areTracksDuplicate(anchor, track) : false;
       });
     }
 
-    if (isDuplicate) {
+    if (matchedGroup) {
+      matchedGroup.count++;
+      matchedGroup.occurrences.push({ index, track, isFirst: false });
       duplicateCount++;
       duplicateIds.add(track.id);
       continue;
     }
-    seenIds.add(track.id);
-    if (key !== '::::') seenKeys.add(key);
+
+    const newGroup: DuplicateTrackGroup = {
+      key: `${groupKey}#${allGroups.length}`,
+      title: track.title || 'Sin título',
+      artist: track.artists.map((a) => a.name).filter(Boolean).join(', ') || 'Artista',
+      count: 1,
+      occurrences: [{ index, track, isFirst: true }],
+    };
+    allGroups.push(newGroup);
+    bucketsById.set(track.id, newGroup);
+    if (key !== '::::') {
+      const list = bucketsByKey.get(groupKey) ?? [];
+      list.push(newGroup);
+      bucketsByKey.set(groupKey, list);
+    }
     uniqueTracks.push(track);
   }
 
-  const duplicateGroups = Array.from(groupCounts.values()).filter((g) => g.count > 1);
+  const duplicateGroups = allGroups.filter((g) => g.count > 1);
   return { duplicateCount, duplicateIds, uniqueTracks, duplicateGroups };
 }
 

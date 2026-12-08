@@ -126,7 +126,7 @@ describe('v0.36.28: Dark volume slider, Modo Rápido race protection, Now Playin
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     ) as { version: string };
-    expect(APP_VERSION).toBe('0.36.30');
-    expect(rootPkg.version).toBe('0.36.30');
+    expect(APP_VERSION).toBe('0.36.31');
+    expect(rootPkg.version).toBe('0.36.31');
   });
 });

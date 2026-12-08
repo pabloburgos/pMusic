@@ -146,8 +146,8 @@ describe('v0.36.29: Drive FLAC matching, cold-start readiness, post-load flash g
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(APP_VERSION).toBe('0.36.30');
-    expect(buildApkSrc).toContain('android:versionCode="133"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.30"');
+    expect(APP_VERSION).toBe('0.36.31');
+    expect(buildApkSrc).toContain('android:versionCode="134"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.31"');
   });
 });

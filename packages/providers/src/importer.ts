@@ -707,7 +707,7 @@ export function scoreTrackCandidateMatch(source: ImportedSourceTrack, candidate:
 
   // Penalize version mismatches (e.g. "Song - REMIX" must not match the non-remix original)
   const srcTags = extractVersionQualifiers(source.title);
-  const candTags = extractVersionQualifiers(candidate.title);
+  const candTags = extractVersionQualifiers(`${candidate.title} ${candidate.album?.name ?? ''}`);
   let hasVersionMismatch = false;
   for (const tag of srcTags) {
     if (!candTags.has(tag)) {
@@ -724,7 +724,15 @@ export function scoreTrackCandidateMatch(source: ImportedSourceTrack, candidate:
     }
   }
   if (hasVersionMismatch) {
-    raw -= 0.42;
+    raw -= 0.55;
+    if (
+      source.durationSec &&
+      source.durationSec > 0 &&
+      candidate.durationSec > 0 &&
+      Math.abs(source.durationSec - candidate.durationSec) > 25
+    ) {
+      raw -= 0.25;
+    }
   }
 
   return Math.max(0, Math.min(1, Number(raw.toFixed(3))));

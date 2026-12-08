@@ -1,6 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import { Bell, CheckCheck, Disc3, Loader2, Play, Radio, RefreshCw, X } from 'lucide-react';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
+import { dedupeReleaseNotifications } from '../utils/release-notifications.ts';
 import { PMusicSwitch } from './PMusicSwitch.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 
@@ -46,10 +47,14 @@ const ReleaseNotificationsModalInner: React.FC = () => {
     void refreshGlobalActiveJams();
   }, [refreshGlobalActiveJams]);
 
+  const visibleReleaseNotifications = useMemo(
+    () => dedupeReleaseNotifications(releaseNotifications),
+    [releaseNotifications]
+  );
   const joinableJams = globalActiveJams.filter(
     (j) => j.active && j.code !== activeJamSession?.code && j.hostUserId !== authState.userId
   );
-  const unreadCount = releaseNotifications.filter((n) => !n.read).length;
+  const unreadCount = visibleReleaseNotifications.filter((n) => !n.read).length;
 
   return (
     <div className="fixed inset-0 z-[74] flex items-center justify-center p-4">
@@ -197,7 +202,7 @@ const ReleaseNotificationsModalInner: React.FC = () => {
             </section>
           )}
 
-          {releaseNotifications.length === 0 && joinableJams.length === 0 ? (
+          {visibleReleaseNotifications.length === 0 && joinableJams.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-3 py-12 text-center">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/[0.07] text-white/60">
                 <Disc3 className="h-6 w-6" />
@@ -212,7 +217,7 @@ const ReleaseNotificationsModalInner: React.FC = () => {
               </div>
             </div>
           ) : (
-            releaseNotifications.map((item) => (
+            visibleReleaseNotifications.map((item) => (
               <div
                 key={item.id}
                 onClick={() => markReleaseNotificationRead(item.id)}

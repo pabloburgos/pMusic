@@ -1279,6 +1279,20 @@ export function createPlatformBridge(): IPlatformBridge {
       if (desktopBridge?.updateMediaSession) {
         await desktopBridge.updateMediaSession(state);
       }
+      const tauriInvoke = getTauriInvoke();
+      if (tauriInvoke) {
+        void tauriInvoke('update_media_session', {
+          payload: {
+            title: state.track?.title ?? '',
+            artist: state.track?.artists.map((a) => a.name).join(', ') ?? '',
+            album: state.track?.album?.name ?? 'pMusic',
+            coverUrl: state.track?.thumbnailHighUrl ?? state.track?.thumbnailUrl ?? '',
+            isPlaying: state.isPlaying,
+            positionSec: Math.max(0, Number(state.positionSec) || 0),
+            durationSec: Math.max(0, Number(state.durationSec) || 0),
+          },
+        }).catch(() => {});
+      }
       if (typeof window !== 'undefined') {
         const androidNative = (window as unknown as {
           PMusicNative?: { updateMediaSession?: (json: string) => void };

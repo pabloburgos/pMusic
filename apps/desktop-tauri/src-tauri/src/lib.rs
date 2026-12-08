@@ -12,6 +12,10 @@ use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, Window, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+use souvlaki::{
+    MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig,
+};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -46,6 +50,19 @@ struct AppState {
     last_maximized: Arc<AtomicBool>,
     pending_auth_callback: Arc<Mutex<Option<String>>>,
     vault_cache: Arc<Mutex<Option<HashMap<String, String>>>>,
+    media_controls: Arc<Mutex<Option<MediaControls>>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeMediaSessionPayload {
+    title: String,
+    artist: String,
+    album: String,
+    cover_url: String,
+    is_playing: bool,
+    position_sec: f64,
+    duration_sec: f64,
 }
 
 fn show_and_focus_main_window(app: &AppHandle) {
@@ -548,6 +565,62 @@ fn set_desktop_tray_prefs(app: AppHandle, patch: DesktopTrayPrefsPatch) -> Deskt
     write_tray_prefs(&app, patch)
 }
 
+#[tauri::command]
+fn update_media_session(state: State<'_, AppState>, payload: NativeMediaSessionPayload) {
+    let Ok(mut guard) = state.media_controls.lock() else {
+        return;
+    };
+    let Some(controls) = guard.as_mut() else {
+        return;
+    };
+
+    if payload.title.trim().is_empty() {
+        let _ = controls.set_playback(MediaPlayback::Stopped);
+        return;
+    }
+
+    let artist_opt = if payload.artist.trim().is_empty() {
+        None
+    } else {
+        Some(payload.artist.as_str())
+    };
+    let album_opt = if payload.album.trim().is_empty() {
+        None
+    } else {
+        Some(payload.album.as_str())
+    };
+    let cover_opt = if payload.cover_url.trim().is_empty() {
+        None
+    } else {
+        Some(payload.cover_url.as_str())
+    };
+    let duration_opt = if payload.duration_sec.is_finite() && payload.duration_sec > 0.0 {
+        Some(Duration::from_secs_f64(payload.duration_sec))
+    } else {
+        None
+    };
+
+    let _ = controls.set_metadata(MediaMetadata {
+        title: Some(payload.title.as_str()),
+        artist: artist_opt,
+        album: album_opt,
+        cover_url: cover_opt,
+        duration: duration_opt,
+    });
+
+    let progress = if payload.position_sec.is_finite() && payload.position_sec >= 0.0 {
+        Some(MediaPosition(Duration::from_secs_f64(payload.position_sec)))
+    } else {
+        None
+    };
+    let playback = if payload.is_playing {
+        MediaPlayback::Playing { progress }
+    } else {
+        MediaPlayback::Paused { progress }
+    };
+    let _ = controls.set_playback(playback);
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app_state = AppState {
@@ -557,6 +630,7 @@ pub fn run() {
         last_maximized: Arc::new(AtomicBool::new(false)),
         pending_auth_callback: Arc::new(Mutex::new(None)),
         vault_cache: Arc::new(Mutex::new(None)),
+        media_controls: Arc::new(Mutex::new(None)),
     };
 
     let sidecar_for_exit = Arc::clone(&app_state.sidecar_child);
@@ -574,6 +648,65 @@ pub fn run() {
             let state = app.state::<AppState>();
             spawn_api_sidecar(handle, &state);
             show_and_focus_main_window(handle);
+
+            #[cfg(target_os = "windows")]
+            let hwnd = app.get_webview_window("main").and_then(|win| {
+                win.window_handle().ok().and_then(|win_handle| match win_handle.as_raw() {
+                    RawWindowHandle::Win32(h) => Some(h.hwnd.get() as *mut std::ffi::c_void),
+                    _ => None,
+                })
+            });
+            #[cfg(not(target_os = "windows"))]
+            let hwnd = None;
+
+            if let Ok(mut controls) = MediaControls::new(PlatformConfig {
+                dbus_name: "es.pmusic.desktop",
+                display_name: "pMusic",
+                hwnd,
+            }) {
+                let app_handle_for_media = handle.clone();
+                if controls
+                    .attach(move |event: MediaControlEvent| {
+                        let js_call = match event {
+                            MediaControlEvent::Play => {
+                                Some("window.__pmusicNativeMediaAction&&window.__pmusicNativeMediaAction('play')".to_string())
+                            }
+                            MediaControlEvent::Pause => {
+                                Some("window.__pmusicNativeMediaAction&&window.__pmusicNativeMediaAction('pause')".to_string())
+                            }
+                            MediaControlEvent::Toggle => {
+                                Some("window.__pmusicNativeMediaAction&&window.__pmusicNativeMediaAction('toggle')".to_string())
+                            }
+                            MediaControlEvent::Next => {
+                                Some("window.__pmusicNativeMediaAction&&window.__pmusicNativeMediaAction('nexttrack')".to_string())
+                            }
+                            MediaControlEvent::Previous => {
+                                Some("window.__pmusicNativeMediaAction&&window.__pmusicNativeMediaAction('previoustrack')".to_string())
+                            }
+                            MediaControlEvent::Stop => {
+                                Some("window.__pmusicNativeMediaAction&&window.__pmusicNativeMediaAction('stop')".to_string())
+                            }
+                            MediaControlEvent::SetPosition(MediaPosition(pos)) => {
+                                Some(format!(
+                                    "window.__pmusicNativeMediaAction&&window.__pmusicNativeMediaAction('seekto',{:.3})",
+                                    pos.as_secs_f64()
+                                ))
+                            }
+                            _ => None,
+                        };
+                        if let Some(call) = js_call {
+                            if let Some(win) = app_handle_for_media.get_webview_window("main") {
+                                let _ = win.eval(&format!("try{{{call}}}catch(e){{}}"));
+                            }
+                        }
+                    })
+                    .is_ok()
+                {
+                    if let Ok(mut guard) = state.media_controls.lock() {
+                        *guard = Some(controls);
+                    }
+                }
+            }
 
             if let Ok(open_item) = MenuItem::with_id(app, "open", "Abrir pMusic", true, None::<&str>) {
                 if let Ok(quit_item) =
@@ -659,6 +792,7 @@ pub fn run() {
             clear_auth_state,
             get_desktop_tray_prefs,
             set_desktop_tray_prefs,
+            update_media_session,
             launch_installer_and_exit,
         ])
         .build(tauri::generate_context!())

@@ -23,7 +23,7 @@ import {
   getFallbackRelated,
   searchFallbackCatalog,
 } from './catalog-fallback.ts';
-import { DeezerCatalog, SwrLruCache, isDeezerTrackId } from './deezer-catalog.ts';
+import { DeezerCatalog, SwrLruCache, isDeezerTrackId, scoreTrackForQuery } from './deezer-catalog.ts';
 import { getLargeHeaderFetch } from './large-header-fetch.ts';
 import { fetchExternalReleaseRadar, getMostRecentFridayIso } from './release-radar.ts';
 
@@ -149,51 +149,106 @@ export class YouTubeMusicProvider implements IMusicProvider {
       cacheKey,
       async (isBg) => {
         const reqSig = isBg ? undefined : _signal;
+        let catalogBundle: SearchResultBundle | null = null;
         if (this.catalog) {
           try {
-            const b = await this.catalog.search(query, filter, reqSig);
-            if (b.songs.length || b.artists.length || b.albums.length) return b;
+            catalogBundle = await this.catalog.search(query, filter, reqSig);
           } catch {
-            // fallback
+            // fallback to Innertube / local catalog
           }
+        }
+        const wantSongs = filter === 'all' || filter === 'song' || filter === 'video';
+        const bestCatalogScore = catalogBundle?.songs?.[0]
+          ? scoreTrackForQuery(catalogBundle.songs[0], query)
+          : 0;
+        if (
+          catalogBundle &&
+          (catalogBundle.songs.length || catalogBundle.artists.length || catalogBundle.albums.length) &&
+          (!wantSongs || (catalogBundle.songs.length >= 4 && bestCatalogScore >= 220))
+        ) {
+          return catalogBundle;
         }
         const yt = await this.getInnertube();
         if (yt && !reqSig?.aborted) {
           try {
+            const parseYtSongs = (res: any): Track[] => {
+              const out: Track[] = [];
+              const sections = res?.contents ?? res?.results ?? [];
+              for (const sec of Array.isArray(sections) ? sections : [res]) {
+                const items = sec?.contents ?? (sec?.id || sec?.video_id ? [sec] : []);
+                for (const item of items) {
+                  const id = item?.id ?? item?.video_id;
+                  const title = item?.title?.text ?? item?.title ?? item?.name;
+                  if (typeof id === 'string' && typeof title === 'string' && id && title) {
+                    const rawArtists = item?.artists ?? item?.authors ?? (item?.author ? [item.author] : []);
+                    const artists =
+                      Array.isArray(rawArtists) && rawArtists.length > 0
+                        ? rawArtists.map((a: any) => ({
+                            id: a?.channel_id ?? a?.id,
+                            name: String(a?.name ?? 'Artista'),
+                          }))
+                        : [{ name: 'Artista' }];
+                    out.push({
+                      id,
+                      title,
+                      artists,
+                      durationSec: Number(item?.duration?.seconds ?? 195),
+                      thumbnailUrl:
+                        item?.thumbnails?.[0]?.url ?? FALLBACK_TRACKS[0]!.thumbnailUrl,
+                      source: 'ytmusic',
+                    });
+                  }
+                }
+              }
+              return out;
+            };
+
             const res = await raceWithTimeout<any>(
-              yt.music.search(query, { type: filter === 'all' ? undefined : filter }),
+              yt.music.search(query, { type: filter === 'all' ? 'song' : filter }),
               1400,
               null
             );
-            const songs: Track[] = [];
-            const sections = res?.contents ?? [];
-            for (const sec of sections) {
-              const items = sec?.contents ?? [];
-              for (const item of items) {
-                const id = item?.id ?? item?.video_id;
-                const title = item?.title ?? item?.name;
-                if (typeof id === 'string' && typeof title === 'string') {
-                  const rawArtists = item?.artists ?? item?.authors ?? [];
-                  const artists =
-                    Array.isArray(rawArtists) && rawArtists.length > 0
-                      ? rawArtists.map((a: any) => ({
-                          id: a?.channel_id ?? a?.id,
-                          name: String(a?.name ?? 'Artista'),
-                        }))
-                      : [{ name: 'Artista' }];
-                  songs.push({
-                    id,
-                    title,
-                    artists,
-                    durationSec: Number(item?.duration?.seconds ?? 195),
-                    thumbnailUrl:
-                      item?.thumbnails?.[0]?.url ?? FALLBACK_TRACKS[0]!.thumbnailUrl,
-                    source: 'ytmusic',
-                  });
-                }
-              }
+            let songs = parseYtSongs(res);
+            if (songs.length === 0 && typeof yt.search === 'function' && !reqSig?.aborted) {
+              const genRes = await raceWithTimeout<any>(
+                yt.search(`${query} audio`, { type: 'video' }),
+                1200,
+                null
+              ).catch(() => null);
+              songs = parseYtSongs(genRes);
             }
             if (songs.length > 0) {
+              if (catalogBundle) {
+                const seenIds = new Set(catalogBundle.songs.map((s) => s.id));
+                const seenKeys = new Set(
+                  catalogBundle.songs.map(
+                    (s) => `${s.title.trim().toLowerCase()}::${(s.artists[0]?.name ?? '').trim().toLowerCase()}`
+                  )
+                );
+                const mergedSongs = [...catalogBundle.songs];
+                for (const ys of songs) {
+                  const k = `${ys.title.trim().toLowerCase()}::${(ys.artists[0]?.name ?? '').trim().toLowerCase()}`;
+                  if (seenIds.has(ys.id) || (k !== '::' && seenKeys.has(k))) continue;
+                  seenIds.add(ys.id);
+                  if (k !== '::') seenKeys.add(k);
+                  mergedSongs.push(ys);
+                }
+                mergedSongs.sort((a, b) => scoreTrackForQuery(b, query) - scoreTrackForQuery(a, query));
+                const upgradedTop =
+                  mergedSongs[0] &&
+                  scoreTrackForQuery(mergedSongs[0], query) > bestCatalogScore
+                    ? ({ kind: 'song', item: mergedSongs[0] } as const)
+                    : catalogBundle.topResult;
+                return {
+                  ...catalogBundle,
+                  topResult: upgradedTop,
+                  songs: filter === 'all' || filter === 'song' ? mergedSongs : catalogBundle.songs,
+                  videos:
+                    filter === 'all' || filter === 'video'
+                      ? (catalogBundle.videos.length > 0 ? catalogBundle.videos : mergedSongs.slice(0, 4))
+                      : [],
+                };
+              }
               return {
                 query,
                 topResult: { kind: 'song', item: songs[0]! },
@@ -205,8 +260,14 @@ export class YouTubeMusicProvider implements IMusicProvider {
               };
             }
           } catch {
-            // Fallback to curated Spanish urban catalog
+            // Fallback to curated Spanish urban catalog or catalogBundle
           }
+        }
+        if (
+          catalogBundle &&
+          (catalogBundle.songs.length || catalogBundle.artists.length || catalogBundle.albums.length)
+        ) {
+          return catalogBundle;
         }
         return searchFallbackCatalog(query, filter);
       },

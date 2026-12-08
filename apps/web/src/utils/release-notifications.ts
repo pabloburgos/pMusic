@@ -101,6 +101,120 @@ export function extractPriorityArtists(
     .slice(0, maxArtists);
 }
 
+export function normalizeReleaseTitleForDedup(raw?: string | null): string {
+  return String(raw ?? '')
+    .replace(/\s*\([^)]*(?:feat\.?|ft\.?|with|con)[^)]*\)/gi, '')
+    .replace(/\s*\[[^\]]*(?:feat\.?|ft\.?|with|con|official|video|audio|visualizer|lyric)[^\]]*\]/gi, '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getReleaseDedupCoverHash(coverUrl?: string): string {
+  const m = String(coverUrl ?? '').match(/\/images\/cover\/([a-f0-9]{16,})\//i);
+  return m?.[1] ? m[1].toLowerCase() : '';
+}
+
+function splitDistinctArtists(raw: string): string[] {
+  return String(raw ?? '')
+    .split(/\s*,\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function mergeArtistNames(existing: string, incoming: string): string {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const part of [...splitDistinctArtists(existing), ...splitDistinctArtists(incoming)]) {
+    const k = normArtistKey(part);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(part);
+  }
+  return out.join(', ') || existing || incoming;
+}
+
+function getReleaseIdentityKey(item: ReleaseNotificationItem): string {
+  if (item.albumId && item.albumId.trim()) return `al:${item.albumId.trim()}`;
+  if (item.trackId && item.trackId.trim()) return `tr:${item.trackId.trim()}`;
+  const coverHash = getReleaseDedupCoverHash(item.coverUrl);
+  if (coverHash) return `cov:${coverHash}`;
+  const normTitle = normalizeReleaseTitleForDedup(item.title);
+  if (normTitle) return `tit:${normTitle}`;
+  return `id:${item.id}`;
+}
+
+export function releaseDatesClose(aIso?: string, bIso?: string, maxDays = 3): boolean {
+  const a = String(aIso ?? '').slice(0, 10);
+  const b = String(bIso ?? '').slice(0, 10);
+  if (!a || !b) return true;
+  if (a === b) return true;
+  const msA = Date.parse(`${a}T00:00:00Z`);
+  const msB = Date.parse(`${b}T00:00:00Z`);
+  if (!Number.isFinite(msA) || !Number.isFinite(msB)) return a === b;
+  return Math.abs(msA - msB) <= maxDays * 86_400_000;
+}
+
+export function areReleaseNotificationsSameRelease(
+  a: ReleaseNotificationItem,
+  b: ReleaseNotificationItem
+): boolean {
+  if (a.id === b.id) return true;
+  if (a.albumId && b.albumId && a.albumId === b.albumId) return true;
+  if (a.trackId && b.trackId && a.trackId === b.trackId) return true;
+  const hashA = getReleaseDedupCoverHash(a.coverUrl);
+  const hashB = getReleaseDedupCoverHash(b.coverUrl);
+  const normA = normalizeReleaseTitleForDedup(a.title);
+  const normB = normalizeReleaseTitleForDedup(b.title);
+  if (hashA && hashB && hashA === hashB && (!normA || !normB || normA === normB)) {
+    return true;
+  }
+  if (normA && normB && normA === normB && releaseDatesClose(a.releaseDate, b.releaseDate, 3)) {
+    return true;
+  }
+  return false;
+}
+
+export function dedupeReleaseNotifications(
+  items: readonly ReleaseNotificationItem[]
+): ReleaseNotificationItem[] {
+  const deduped: ReleaseNotificationItem[] = [];
+  for (const item of items) {
+    if (!item?.id || !item?.title) continue;
+    const matchIdx = deduped.findIndex((existing) => areReleaseNotificationsSameRelease(existing, item));
+    if (matchIdx === -1) {
+      deduped.push(item);
+      continue;
+    }
+    const existing = deduped[matchIdx]!;
+    const mergedDate =
+      item.releaseDate && (!existing.releaseDate || item.releaseDate > existing.releaseDate)
+        ? item.releaseDate
+        : existing.releaseDate;
+    deduped[matchIdx] = {
+      ...existing,
+      artistName: mergeArtistNames(existing.artistName, item.artistName),
+      artistId: existing.artistId || item.artistId,
+      albumId: existing.albumId || item.albumId,
+      trackId: existing.trackId || item.trackId,
+      coverUrl: existing.coverUrl || item.coverUrl,
+      track: existing.track ?? item.track,
+      releaseDate: mergedDate,
+      recordType:
+        existing.recordType === 'album' || item.recordType === 'album'
+          ? 'album'
+          : existing.recordType === 'ep' || item.recordType === 'ep'
+            ? 'ep'
+            : existing.recordType,
+      read: existing.read || item.read,
+    };
+  }
+  return deduped;
+}
+
 export function loadReleaseNotificationsState(): ReleaseNotificationsPersistedState {
   const defaults: ReleaseNotificationsPersistedState = {
     enabled: true,
@@ -113,11 +227,12 @@ export function loadReleaseNotificationsState(): ReleaseNotificationsPersistedSt
     const raw = window.localStorage.getItem(RELEASE_NOTIFICATIONS_STORAGE_KEY);
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<ReleaseNotificationsPersistedState>;
+    const rawItems = Array.isArray(parsed.items) ? (parsed.items as ReleaseNotificationItem[]) : [];
     return {
       enabled: parsed.enabled !== false,
       lastCheckedAt: typeof parsed.lastCheckedAt === 'number' ? parsed.lastCheckedAt : 0,
       seenIds: Array.isArray(parsed.seenIds) ? parsed.seenIds.filter((x): x is string => typeof x === 'string') : [],
-      items: Array.isArray(parsed.items) ? (parsed.items as ReleaseNotificationItem[]).slice(0, MAX_STORED_NOTIFICATIONS) : [],
+      items: dedupeReleaseNotifications(rawItems).slice(0, MAX_STORED_NOTIFICATIONS),
     };
   } catch {
     return defaults;
@@ -131,7 +246,7 @@ export function saveReleaseNotificationsState(state: ReleaseNotificationsPersist
       enabled: state.enabled !== false,
       lastCheckedAt: state.lastCheckedAt || 0,
       seenIds: state.seenIds.slice(-MAX_SEEN_IDS),
-      items: state.items.slice(0, MAX_STORED_NOTIFICATIONS),
+      items: dedupeReleaseNotifications(state.items).slice(0, MAX_STORED_NOTIFICATIONS),
     };
     window.localStorage.setItem(RELEASE_NOTIFICATIONS_STORAGE_KEY, JSON.stringify(payload));
   } catch {
@@ -210,13 +325,19 @@ export async function checkArtistNewReleases(
     artistMap.set(ar.normName, ar);
   }
 
-  const candidateMap = new Map<string, ReleaseNotificationItem>();
+  const candidatesList: ReleaseNotificationItem[] = [];
   const detectedAtIso = now.toISOString();
 
   const pushCandidate = (item: ReleaseNotificationItem) => {
-    const key = `${normArtistKey(item.artistName)}::${normArtistKey(item.title)}`;
-    if (!key || key === '::' || seenSet.has(item.id) || candidateMap.has(key)) return;
-    candidateMap.set(key, item);
+    const relKey = getReleaseIdentityKey(item);
+    if (!item.title.trim() || seenSet.has(item.id) || seenSet.has(relKey)) return;
+    const existingIdx = candidatesList.findIndex((ex) => areReleaseNotificationsSameRelease(ex, item));
+    if (existingIdx !== -1) {
+      const merged = dedupeReleaseNotifications([candidatesList[existingIdx]!, item])[0];
+      if (merged) candidatesList[existingIdx] = merged;
+      return;
+    }
+    candidatesList.push(item);
   };
 
   // 1. Cross-check curated Release Radar against user's priority artists
@@ -321,7 +442,7 @@ export async function checkArtistNewReleases(
     await Promise.allSettled(topTargets.slice(i, i + 3).map(processArtist));
   }
 
-  return Array.from(candidateMap.values()).sort((a, b) =>
+  return dedupeReleaseNotifications(candidatesList).sort((a, b) =>
     b.releaseDate.localeCompare(a.releaseDate)
   );
 }
