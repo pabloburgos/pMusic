@@ -76,7 +76,7 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
       setSystemBarsAppearance: setBarsSpy,
     };
     syncNativeSystemBars({ nowPlayingOpen: false, isLightBackdrop: false, themeId: 'obsidian' });
-    expect(setBarsSpy).toHaveBeenCalledWith(false, '#000000', '#000000');
+    expect(setBarsSpy).toHaveBeenCalledWith(false, '#000000', '#141416');
   });
 
   it('renders Lo más escuchado with frequent playlists first, responsive 2-col vs large covers, no duplicate Escuchar de nuevo, and Thematic Artist Banners', () => {
@@ -288,9 +288,9 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
       'utf-8'
     );
 
-    expect(buildApkSrc).toContain('android:versionCode="122"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.19"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.19"');
+    expect(buildApkSrc).toContain('android:versionCode="123"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.20"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.20"');
     expect(buildApkSrc).toContain('"/api/stream/prefetch/"');
     expect(buildApkSrc).toContain('"/api/drive-prefetch/"');
     expect(buildApkSrc).toContain('videoIdByMetaCache');

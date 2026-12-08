@@ -125,9 +125,9 @@ describe('v0.36.8 Liner-inspired Home redesign & halftone Daily Mixes with pMusi
     // Filter chips must be completely removed
     expect(screen.queryByRole('tablist', { name: /Filtros de inicio/i })).toBeNull();
 
-    // Two-weight Liner editorial headings must render
+    // Two-weight Liner editorial headings must render (greeting removed in v0.36.20)
     const headings = Array.from(document.querySelectorAll('h1.pm-liner-heading, h2.pm-liner-heading'));
-    expect(headings.length).toBeGreaterThanOrEqual(3);
+    expect(headings.length).toBeGreaterThanOrEqual(2);
     expect(headings.some((h) => /Mixes\s+diarios/i.test(h.textContent ?? ''))).toBe(true);
     expect(headings.some((h) => /Álbumes\s+destacados/i.test(h.textContent ?? ''))).toBe(true);
 

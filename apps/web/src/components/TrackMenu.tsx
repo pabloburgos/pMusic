@@ -248,7 +248,7 @@ const TrackContextMenuInner: React.FC = () => {
         <div
           aria-hidden="true"
           onClick={() => closeTrackMenu()}
-          className="fixed inset-0 z-[9998] bg-black/60"
+          className="pm-backdrop-fade-in fixed inset-0 z-[9998] bg-black/60"
         />
       )}
       <div
@@ -259,7 +259,7 @@ const TrackContextMenuInner: React.FC = () => {
         style={isMobileSheet ? undefined : { left, top }}
         className={
           isMobileSheet
-            ? 'pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[26px] border-t border-white/15 bg-[#0e0e13]/96 px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl pm-no-scrollbar'
+            ? 'pm-hud-dark pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[24px] bg-[#161616] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.88)] pm-no-scrollbar'
             : 'pm-liner-menu pm-menu-pop fixed z-[9999] w-[240px] max-h-[82vh] overflow-y-auto p-1.5 pm-no-scrollbar'
         }
       >

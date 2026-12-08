@@ -235,7 +235,7 @@ const CollectionContextMenuInner: React.FC = () => {
         <div
           aria-hidden="true"
           onClick={() => closeCollectionMenu()}
-          className="fixed inset-0 z-[9998] bg-black/60"
+          className="pm-backdrop-fade-in fixed inset-0 z-[9998] bg-black/60"
         />
       )}
       <div
@@ -246,7 +246,7 @@ const CollectionContextMenuInner: React.FC = () => {
         style={isMobileSheet ? undefined : { left, top }}
         className={
           isMobileSheet
-            ? 'pm-liner-menu pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[24px] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
+            ? 'pm-liner-menu pm-hud-dark pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[24px] bg-[#161616] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.88)] pm-no-scrollbar'
             : 'pm-liner-menu pm-menu-pop fixed z-[9999] w-[240px] max-h-[82vh] overflow-y-auto p-1.5 pm-no-scrollbar'
         }
       >

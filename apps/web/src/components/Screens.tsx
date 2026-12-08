@@ -62,7 +62,6 @@ import {
 } from '../services/social-service.ts';
 import { UserAvatar } from './UserAvatar.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
-import { Recap2026Logo } from './recap/Recap2026Logo.tsx';
 import {
   formatPlaylistDuration,
   generatePlaylistBannerDataUrl,
@@ -281,13 +280,6 @@ export const PlaylistSortControl: React.FC<{
     </div>
   );
 };
-
-function splitSpanishGreeting(): { lead: string; accent: string } {
-  const hour = new Date().getHours();
-  if (hour >= 6 && hour < 13) return { lead: 'Buenos', accent: 'días' };
-  if (hour >= 13 && hour < 21) return { lead: 'Buenas', accent: 'tardes' };
-  return { lead: 'Buenas', accent: 'noches' };
-}
 
 const LINER_MIX_PALETTES = [
   '#10B981',
@@ -5210,7 +5202,6 @@ export const HomeScreen: React.FC = React.memo(() => {
     recordPlaylistPlay,
     openTrackMenu,
     refreshHomeRecommendations,
-    openRecapModal,
   } = usePMusicStore(
     useShallow((s) => ({
       currentTrack: s.currentTrack,
@@ -5248,7 +5239,6 @@ export const HomeScreen: React.FC = React.memo(() => {
       recordPlaylistPlay: s.recordPlaylistPlay,
       openTrackMenu: s.openTrackMenu,
       refreshHomeRecommendations: s.refreshHomeRecommendations,
-      openRecapModal: s.openRecapModal,
     }))
   );
   const [isRefreshingHome, setIsRefreshingHome] = useState(false);
@@ -5791,8 +5781,6 @@ export const HomeScreen: React.FC = React.memo(() => {
     [releases?.albums]
   );
 
-  const greeting = splitSpanishGreeting();
-
   return (
     <div ref={homeRootRef} className="pm-page-enter relative isolate space-y-6 sm:space-y-8">
       <div
@@ -5802,26 +5790,8 @@ export const HomeScreen: React.FC = React.memo(() => {
       >
         <div className="pm-home-thematic-aurora" />
       </div>
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="pm-liner-heading text-[26px] sm:text-[30px] md:text-[34px]">
-          {greeting.lead}{' '}
-          <span className="pm-liner-heading-accent">{greeting.accent}</span>
-        </h1>
-        <div className="flex shrink-0 items-center gap-3">
-          <button
-            type="button"
-            data-testid="home-header-recap-btn"
-            aria-label="Abrir Tu Recap"
-            onClick={() => void openRecapModal({ mode: 'year', year: new Date().getFullYear() })}
-            className="pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 bg-transparent px-1 text-xs font-bold pm-text-primary opacity-80 transition-all hover:scale-[1.03] hover:opacity-100"
-          >
-            <Recap2026Logo
-              variant="pill"
-              yearLabel={String(new Date().getFullYear())}
-              color="currentColor"
-              accentColor="var(--pm-text-secondary)"
-            />
-          </button>
+      {mostListenedData.entries.length === 0 && (
+        <div className="flex justify-end">
           <button
             type="button"
             data-testid="reset-home-recommendations-btn"
@@ -5838,7 +5808,7 @@ export const HomeScreen: React.FC = React.memo(() => {
             <span className="hidden sm:inline">Reiniciar inicio</span>
           </button>
         </div>
-      </div>
+      )}
 
       {isOfflineNetwork && (
         <div className="space-y-4">
@@ -6007,7 +5977,7 @@ export const HomeScreen: React.FC = React.memo(() => {
           data-layout={hasRoomForTwoCols ? 'two-col' : 'large-covers'}
           className="space-y-3"
         >
-          <div className="flex items-end justify-between gap-3">
+          <div className="flex items-center justify-between gap-3">
             <div>
               <h2 className="pm-liner-heading text-[20px] sm:text-[23px] md:text-[25px]">
                 Lo más <span className="pm-liner-heading-accent">escuchado</span>
@@ -6016,6 +5986,21 @@ export const HomeScreen: React.FC = React.memo(() => {
                 Tus playlists frecuentes y temas favoritos
               </p>
             </div>
+            <button
+              type="button"
+              data-testid="reset-home-recommendations-btn"
+              aria-label="Reiniciar escuchar de nuevo y recomendaciones"
+              disabled={isRefreshingHome}
+              onClick={async () => {
+                setIsRefreshingHome(true);
+                await refreshHomeRecommendations(true);
+                setIsRefreshingHome(false);
+              }}
+              className="pm-icon-btn pm-pressable inline-flex h-9 shrink-0 items-center justify-center gap-1.5 px-1 text-xs font-semibold disabled:opacity-35"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${isRefreshingHome ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Reiniciar inicio</span>
+            </button>
           </div>
 
           {hasRoomForTwoCols ? (

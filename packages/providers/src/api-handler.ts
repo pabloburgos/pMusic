@@ -465,6 +465,17 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
     return { syncedLyrics: null, plainLyrics: fallbackPlain };
   }
 
+  // Pre-warm InnerTube decryptor on server boot so first song click starts immediately
+  if (typeof queueMicrotask === 'function') {
+    queueMicrotask(() => {
+      try {
+        (streamResolver as unknown as { warmup?: () => void }).warmup?.();
+      } catch {
+        // ignore warmup failure in restricted runtimes
+      }
+    });
+  }
+
   return async function handleApiRequest(
     req: IncomingMessage,
     res: ServerResponse,
@@ -499,6 +510,19 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
     try {
       if (pathname === '/api/health') {
         sendJson(res, 200, { ok: true, status: 'ok', region: 'ES', lang: 'es' });
+        return true;
+      }
+
+      if (pathname === '/api/warmup') {
+        try {
+          (streamResolver as unknown as { warmup?: () => void }).warmup?.();
+        } catch {
+          // ignore
+        }
+        setCorsHeaders(res);
+        res.statusCode = 204;
+        res.setHeader('Cache-Control', 'no-store');
+        res.end();
         return true;
       }
 

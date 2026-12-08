@@ -794,8 +794,14 @@ let currentDownloadQualityPref: AudioDownloadQuality = readDownloadQualityPref()
 let currentGdriveConfigPref: GDriveFlacConfigStored = readGdriveConfigPref();
 let currentGdriveIndex: DriveFlacEntry[] = readGdriveIndexCache();
 let currentGdriveAccessToken: string | null = null;
+let gdriveIndexSyncPromise: Promise<number> | null = null;
 let offlineQualityMapCache: Record<string, AudioPlaybackQualityInfo> = readOfflineQualityMap();
 const resolvedTrackQualityById = new Map<string, AudioPlaybackQualityInfo>();
+
+function isFlacQualityInfo(q?: AudioPlaybackQualityInfo | null): boolean {
+  if (!q) return false;
+  return q.codec === 'FLAC' || q.tier === 'lossless' || q.tier === 'hires';
+}
 
 function standardQualityInfoForPref(
   quality: ConcreteStreamQuality,
@@ -836,7 +842,14 @@ function recordResolvedTrackQuality(trackId: string, info: AudioPlaybackQualityI
   try {
     const st = usePMusicStore.getState();
     if (st.currentTrack?.id === trackId) {
+      const flacFlag = isFlacQualityInfo(info);
       usePMusicStore.setState({ currentAudioQuality: info });
+      audioEngine.setNormalization(
+        st.audioNormalization,
+        normTargetToDb(st.normalizationTarget),
+        st.trackAnalyses[trackId]?.loudnessDb,
+        { isFlac: flacFlag }
+      );
     }
   } catch {
     // Store may still be initializing
@@ -918,7 +931,7 @@ export async function resolveTrackStreamUrl(
   const activeDownloadPref = storeSnap?.downloadQuality ?? currentDownloadQualityPref;
   const activeOfflineQualityMap = storeSnap?.offlineTrackQualityMap ?? offlineQualityMapCache;
   const activeGdriveEnabled = storeSnap?.gdriveFlacEnabled ?? currentGdriveConfigPref.enabled;
-  const activeGdriveIndex = storeSnap?.gdriveIndex ?? currentGdriveIndex;
+  let activeGdriveIndex = storeSnap?.gdriveIndex ?? currentGdriveIndex;
   const activeGdriveApiKey = storeSnap?.gdriveApiKey ?? currentGdriveConfigPref.apiKey;
 
   const offlineNow = typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -969,19 +982,37 @@ export async function resolveTrackStreamUrl(
     : !overrideQuality &&
       (activeStreamPref === 'high' || activeStreamPref === 'auto');
 
-  if (
-    !options?.skipDrive &&
-    wantLossless &&
-    activeGdriveEnabled &&
-    activeGdriveIndex.length > 0
-  ) {
-    const match = matchTrackToDriveFlac(track, activeGdriveIndex);
+  if (!options?.skipDrive && wantLossless && activeGdriveEnabled) {
+    // On cold boot, give an active/configured GDrive FLAC index sync up to 1200ms before falling back to ALTA
+    if (activeGdriveIndex.length === 0 && (gdriveIndexSyncPromise || storeSnap?.gdriveFolderId)) {
+      const syncTask =
+        gdriveIndexSyncPromise ??
+        storeSnap?.syncGoogleDriveFlacIndex?.({ silent: true }) ??
+        null;
+      if (syncTask) {
+        await Promise.race([
+          syncTask.catch(() => 0),
+          new Promise<void>((r) => setTimeout(r, 1200)),
+        ]);
+        try {
+          activeGdriveIndex = usePMusicStore.getState().gdriveIndex;
+        } catch {
+          activeGdriveIndex = currentGdriveIndex;
+        }
+      }
+    }
+    const match = activeGdriveIndex.length > 0 ? matchTrackToDriveFlac(track, activeGdriveIndex) : null;
     if (match) {
       if (!currentGdriveAccessToken && !activeGdriveApiKey) {
-        // Non-blocking fallback check in background; public shared folders work without token
-        void syncEngine.getGoogleProviderToken().then((tok) => {
-          if (tok?.accessToken) currentGdriveAccessToken = tok.accessToken;
-        }).catch(() => {});
+        await Promise.race([
+          syncEngine
+            .getGoogleProviderToken()
+            .then((tok) => {
+              if (tok?.accessToken) currentGdriveAccessToken = tok.accessToken;
+            })
+            .catch(() => {}),
+          new Promise<void>((r) => setTimeout(r, 450)),
+        ]);
       }
       const driveUrl = await buildDriveProxyStreamUrl(
         match.fileId,
@@ -1056,11 +1087,22 @@ const audioEngine = new DualDeckAudioEngine({
   onStreamTelemetry: (durationMs, failed) => {
     recordStreamLoadTelemetry(durationMs, failed);
   },
-  resolveFallbackStreamUrl: async (track, failedSrc) => {
+  resolveFallbackStreamUrl: async (track, failedSrc, attempt = 1) => {
     if (failedSrc.includes('/api/drive-stream/')) {
+      if (attempt === 1) {
+        const tok = await syncEngine.getGoogleProviderToken().catch(() => null);
+        if (tok?.accessToken) {
+          currentGdriveAccessToken = tok.accessToken;
+        }
+        return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: false });
+      }
       return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true });
     }
     if (failedSrc.includes('/api/stream/')) {
+      if (attempt === 1) {
+        // First retry preserves current requested quality before stepping down
+        return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true });
+      }
       if (!failedSrc.includes('quality=medium') && !failedSrc.includes('quality=low')) {
         return resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true });
       }
@@ -6520,13 +6562,23 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           }
         });
       }
-      if (liveStartup && get().currentTrack?.id) {
-        setTimeout(() => {
-          const bootTrack = get().currentTrack;
-          if (bootTrack?.id && !get().isPlaying) {
-            get().prefetchTrackStream(bootTrack, true);
+      if (liveStartup) {
+        // Warm local API resolver + pre-cache current track & first Home recommendations immediately
+        void Promise.all([
+          defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
+          defaultPlatformBridge.getAuthHeaders().catch(() => ({} as Record<string, string>)),
+        ]).then(([base, authHeaders]) => {
+          if (base && typeof fetch === 'function') {
+            void fetch(`${base.replace(/\/+$/, '')}/api/warmup`, {
+              method: 'GET',
+              headers: authHeaders,
+            }).catch(() => {});
           }
-        }, 350);
+        }).catch(() => {});
+        const bootTrack = get().currentTrack;
+        if (bootTrack?.id && !get().isPlaying) {
+          get().prefetchTrackStream(bootTrack, true);
+        }
       }
     }
 
@@ -8633,8 +8685,6 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         currentAudioQuality: (() => {
           const offlineMeta = offlineQualityMapCache[track.id];
           if (offlineMeta) return offlineMeta;
-          const cachedQual = resolvedTrackQualityById.get(track.id);
-          if (cachedQual) return cachedQual;
           if (
             !offlineNow &&
             currentGdriveConfigPref.enabled &&
@@ -8648,6 +8698,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               return flacInfo;
             }
           }
+          const cachedQual = resolvedTrackQualityById.get(track.id);
+          if (cachedQual) return cachedQual;
           return standardQualityInfoForPref(resolveEffectiveStreamQuality(currentStreamQualityPref), false);
         })(),
       });
@@ -8670,10 +8722,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       void get().loadLyricsForTrack(track);
       audioEngine.setPlaybackRate(get().playbackRate, get().preservesPitch);
       const loadPlayPromise = audioEngine.loadAndPlay(track, effectiveStartSec);
+      const isInitFlac = isFlacQualityInfo(get().currentAudioQuality);
       audioEngine.setNormalization(
         get().audioNormalization,
         normTargetToDb(get().normalizationTarget),
-        analysis?.loudnessDb
+        analysis?.loudnessDb,
+        { isFlac: isInitFlac }
       );
       if (!analysis) {
         void djPlanner
@@ -8682,11 +8736,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             set((prev) => ({
               trackAnalyses: { ...prev.trackAnalyses, [track.id]: ana },
             }));
-            if (get().currentTrack?.id === track.id) {
+            const curSt = get();
+            if (curSt.currentTrack?.id === track.id) {
               audioEngine.setNormalization(
-                get().audioNormalization,
-                normTargetToDb(get().normalizationTarget),
-                ana.loudnessDb
+                curSt.audioNormalization,
+                normTargetToDb(curSt.normalizationTarget),
+                ana.loudnessDb,
+                { isFlac: isFlacQualityInfo(curSt.currentAudioQuality) }
               );
             }
           })
@@ -11914,6 +11970,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         ? 'Historial y recomendaciones de inicio reiniciados'
         : 'Recomendaciones de inicio actualizadas'
     );
+    if (isLiveRuntime()) {
+      for (const hotTrack of allRealTracks.slice(0, 2)) {
+        get().prefetchTrackStream(hotTrack, true);
+      }
+    }
   },
 
   setLibraryCategory: (cat) => set({ libraryCategory: cat }),
@@ -14700,7 +14761,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     audioEngine.setNormalization(
       enabled,
       normTargetToDb(st.normalizationTarget),
-      curAna?.loudnessDb
+      curAna?.loudnessDb,
+      { isFlac: isFlacQualityInfo(st.currentAudioQuality) }
     );
     set({ audioNormalization: enabled });
     persistPrefsFromStore(true);
@@ -14712,7 +14774,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     audioEngine.setNormalization(
       st.audioNormalization,
       normTargetToDb(target),
-      curAna?.loudnessDb
+      curAna?.loudnessDb,
+      { isFlac: isFlacQualityInfo(st.currentAudioQuality) }
     );
     set({ normalizationTarget: target });
     persistPrefsFromStore(true);
@@ -14735,6 +14798,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     currentStreamQualityPref = quality;
     djPreloadedKey = '';
     resolvedTrackQualityById.clear();
+    prefetchedStreamMap.clear();
+    audioEngine.clearPreloadedNextDeck();
     setDataSaverMode(quality === 'low');
     set({ streamQuality: quality });
     persistPrefsFromStore(true);
@@ -14869,6 +14934,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   syncGoogleDriveFlacIndex: async (opts) => {
+    if (gdriveIndexSyncPromise) return gdriveIndexSyncPromise;
+    const runSync = async (): Promise<number> => {
     const st = get();
     const folderId =
       extractGoogleDriveFolderId(st.gdriveFolderId) ?? st.gdriveFolderId.trim();
@@ -14920,6 +14987,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       });
       currentGdriveIndex = merged;
       writeGdriveIndexCache(merged);
+      resolvedTrackQualityById.clear();
+      audioEngine.clearPreloadedNextDeck();
 
       set({
         gdriveIndex: merged,
@@ -15001,6 +15070,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       if (!opts?.silent) st.showToast(friendly);
       return 0;
     }
+    };
+    gdriveIndexSyncPromise = runSync().finally(() => {
+      gdriveIndexSyncPromise = null;
+    });
+    return gdriveIndexSyncPromise;
   },
 
   disconnectGoogleDriveFlac: async () => {

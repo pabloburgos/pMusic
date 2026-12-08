@@ -7,6 +7,15 @@ export const THEME_SOLID_BG: Record<string, string> = {
   'crimson-rose': '#13070B',
 };
 
+export const THEME_MOBILE_NAV_BG: Record<string, string> = {
+  obsidian: '#141416',
+  'nordic-light': '#F5F2EB',
+  'vinyl-amber': '#141416',
+  'cyber-indigo': '#141416',
+  'emerald-forest': '#141416',
+  'crimson-rose': '#141416',
+};
+
 export interface NativeSystemBarOptions {
   nowPlayingOpen: boolean;
   isLightBackdrop: boolean;
@@ -17,12 +26,14 @@ export interface NativeSystemBarOptions {
 
 /**
  * Keeps Android status & navigation bar backgrounds and icon luminance synchronized
- * with the active solid app theme, transparent full-bleed hero banners, or fullscreen Now Playing.
+ * with the docked mobile grey navigation bar (#141416), active app theme,
+ * transparent full-bleed hero banners, or fullscreen Now Playing.
  */
 export function syncNativeSystemBars(opts: NativeSystemBarOptions): void {
   if (typeof window === 'undefined') return;
   try {
     const bg = THEME_SOLID_BG[opts.themeId] ?? '#000000';
+    const navBg = THEME_MOBILE_NAV_BG[opts.themeId] ?? '#141416';
     const isLightTheme = opts.themeId === 'nordic-light';
     const darkStatusIcons = opts.nowPlayingOpen
       ? Boolean(opts.isLightBackdrop)
@@ -70,14 +81,18 @@ export function syncNativeSystemBars(opts: NativeSystemBarOptions): void {
 
     if (opts.transparentStatusBar) {
       if (typeof nativeBridge.setSystemBarsSplitAppearance === 'function') {
-        nativeBridge.setSystemBarsSplitAppearance(darkStatusIcons, isLightTheme, 'transparent', bg);
+        nativeBridge.setSystemBarsSplitAppearance(darkStatusIcons, isLightTheme, 'transparent', navBg);
       } else {
-        nativeBridge.setSystemBarsAppearance?.(darkStatusIcons, 'transparent', bg);
+        nativeBridge.setSystemBarsAppearance?.(darkStatusIcons, 'transparent', navBg);
       }
       return;
     }
 
-    nativeBridge.setSystemBarsAppearance?.(isLightTheme, bg, bg);
+    if (typeof nativeBridge.setSystemBarsSplitAppearance === 'function') {
+      nativeBridge.setSystemBarsSplitAppearance(isLightTheme, isLightTheme, bg, navBg);
+    } else {
+      nativeBridge.setSystemBarsAppearance?.(isLightTheme, bg, navBg);
+    }
   } catch {
     // ignore non-Android environments
   }

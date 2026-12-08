@@ -17,7 +17,11 @@ import {
 
 export interface DualDeckAudioEngineOptions {
   resolveStreamUrl?: (track: Track) => Promise<string>;
-  resolveFallbackStreamUrl?: (track: Track, failedSrc: string) => Promise<string | null>;
+  resolveFallbackStreamUrl?: (
+    track: Track,
+    failedSrc: string,
+    attempt?: number
+  ) => Promise<string | null>;
   onStreamTelemetry?: (durationMs: number, failed: boolean) => void;
 }
 
@@ -290,7 +294,8 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private readonly resolveStreamUrlFn: (track: Track) => Promise<string>;
   private readonly resolveFallbackStreamUrlFn?: (
     track: Track,
-    failedSrc: string
+    failedSrc: string,
+    attempt?: number
   ) => Promise<string | null>;
   private readonly onStreamTelemetryFn?: (durationMs: number, failed: boolean) => void;
   private readonly loadStartWallByDeck = new Map<DeckId, number>();
@@ -319,6 +324,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private normalizationEnabled = true;
   private normalizationTargetDb = -14;
   private normalizationMode: VolumeNormalizationMode = 'normal';
+  private activeTrackIsFlac = false;
   private measuredRawDbByTrackId = new Map<string, number>();
   private loudnessAccumByTrackId = new Map<string, { sumSq: number; count: number }>();
   private hintLoudnessDbByTrackId = new Map<string, number>();
@@ -546,7 +552,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     if (!this.loudnessTimer && this.preMasterAnalyserNode) {
       this.loudnessTimer = setInterval(() => {
         this.tickLoudnessLeveler();
-      }, 250);
+      }, 150);
     }
 
     if (!this.watchdogTimer) {
@@ -850,13 +856,22 @@ export class DualDeckAudioEngine implements IAudioEngine {
           const activeTrack = id === 'A' ? this.deckA?.track : this.deckB?.track;
           const retryKey = activeTrack?.id ?? audio.src;
           const retries = this.streamRetryCount.get(retryKey) ?? 0;
-          if (retries < 2) {
-            this.streamRetryCount.set(retryKey, retries + 1);
+          if (retries < 3) {
+            const nextAttempt = retries + 1;
+            const retryGen = this.loadGeneration;
+            const backoffMs = nextAttempt === 1 ? 240 : nextAttempt === 2 ? 650 : 1150;
+            this.streamRetryCount.set(retryKey, nextAttempt);
             this.isBuffering = true;
             this.emitState();
             const failedSrc = audio.src;
             const applyRetrySrc = (nextSrc: string) => {
-              if (this.activeDeck !== id || !this.isPlaying) return;
+              if (
+                this.loadGeneration !== retryGen ||
+                this.activeDeck !== id ||
+                !this.isPlaying
+              ) {
+                return;
+              }
               this.loadStartWallByDeck.set(id, Date.now());
               audio.crossOrigin = 'anonymous';
               audio.src = nextSrc;
@@ -882,27 +897,31 @@ export class DualDeckAudioEngine implements IAudioEngine {
               }
               void audio.play()?.catch?.(() => undefined);
             };
-            if (activeTrack && this.resolveFallbackStreamUrlFn) {
-              void this.resolveFallbackStreamUrlFn(activeTrack, failedSrc)
-                .then((fallbackUrl) => {
-                  const cleanBase = (fallbackUrl || failedSrc).replace(
-                    /([?&])fresh=\d+(&|$)/g,
-                    (_, sep, tail) => (tail === '&' ? sep : '')
-                  );
-                  applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
-                })
-                .catch(() => {
-                  const cleanBase = failedSrc.replace(/([?&])fresh=\d+(&|$)/g, (_, sep, tail) =>
-                    tail === '&' ? sep : ''
-                  );
-                  applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
-                });
-              return;
-            }
-            const cleanBase = failedSrc.replace(/([?&])fresh=\d+(&|$)/g, (_, sep, tail) =>
-              tail === '&' ? sep : ''
-            );
-            applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
+            const stripFresh = (u: string) =>
+              u.replace(/([?&])fresh=\d+(&|$)/g, (_, sep, tail) => (tail === '&' ? sep : ''));
+            setTimeout(() => {
+              if (
+                this.loadGeneration !== retryGen ||
+                this.activeDeck !== id ||
+                !this.isPlaying
+              ) {
+                return;
+              }
+              if (activeTrack && this.resolveFallbackStreamUrlFn) {
+                void this.resolveFallbackStreamUrlFn(activeTrack, failedSrc, nextAttempt)
+                  .then((fallbackUrl) => {
+                    const cleanBase = stripFresh(fallbackUrl || failedSrc);
+                    applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
+                  })
+                  .catch(() => {
+                    const cleanBase = stripFresh(failedSrc);
+                    applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
+                  });
+                return;
+              }
+              const cleanBase = stripFresh(failedSrc);
+              applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
+            }, backoffMs);
             return;
           }
         }
@@ -1170,6 +1189,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
         deck.audio.crossOrigin = 'anonymous';
       }
       deck.audio.src = streamUrl;
+      this.applyActiveTrackNormalization();
       const startedAtWall = this.loadStartWallByDeck.get(this.activeDeck) ?? Date.now();
       deck.audio.addEventListener(
         'canplay',
@@ -1364,9 +1384,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
         // ignore
       }
 
-      // Preserve current loudness normalization BEFORE raising incoming deck gain so volume never jumps
-      const prevTrimGain = oldDeck.trimGainNode?.gain.value ?? 1.0;
-      resetAudioParam(newDeck.trimGainNode?.gain, this.audioCtx, prevTrimGain);
+      // Apply target deck normalization accurately before ramping incoming deck gain up
+      const incomingTrimLinear = this.computeDeckTargetTrimLinear(newDeck);
+      resetAudioParam(newDeck.trimGainNode?.gain, this.audioCtx, incomingTrimLinear);
 
       if (resumePlaying) {
         try {
@@ -1423,6 +1443,29 @@ export class DualDeckAudioEngine implements IAudioEngine {
       if (loadGen === this.loadGeneration) {
         this.isLoadingTrack = false;
       }
+    }
+  }
+
+  public clearPreloadedNextDeck(): void {
+    this.preloadInflight = null;
+    if (!this.deckA || !this.deckB) return;
+    const inactive = this.getDeck(this.getInactiveDeckId());
+    try {
+      inactive.audio.pause();
+    } catch {
+      // ignore
+    }
+    inactive.track = null;
+    this.resetDeckDsp(inactive, 0);
+    if (typeof inactive.audio.removeAttribute === 'function') {
+      inactive.audio.removeAttribute('src');
+    } else {
+      inactive.audio.src = '';
+    }
+    try {
+      inactive.audio.load();
+    } catch {
+      // ignore
     }
   }
 
@@ -1584,6 +1627,38 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.limiterNode.release.value = 0.08;
   }
 
+  private isDeckFlacSource(deck: DeckChannelNodes | null): boolean {
+    if (!deck) return false;
+    const src = deck.audio.src || '';
+    if (src.includes('/api/drive-stream/')) return true;
+    return deck.id === this.activeDeck && this.activeTrackIsFlac;
+  }
+
+  private getDeckNormKey(deck: DeckChannelNodes | null): string {
+    const id = deck?.track?.id ?? '';
+    if (!id) return '';
+    return `${id}::${this.isDeckFlacSource(deck) ? 'flac' : 'std'}`;
+  }
+
+  private computeDeckTargetDeltaDb(deck: DeckChannelNodes | null): number {
+    if (!this.normalizationEnabled || !deck) return 0;
+    const isFlac = this.isDeckFlacSource(deck);
+    const normKey = this.getDeckNormKey(deck);
+    const priorDb = isFlac ? -7.5 : -13.5;
+    const estRawDb = normKey
+      ? this.measuredRawDbByTrackId.get(normKey) ??
+        this.measuredRawDbByTrackId.get(deck.track?.id ?? '') ??
+        (isFlac ? undefined : this.hintLoudnessDbByTrackId.get(normKey) ?? this.hintLoudnessDbByTrackId.get(deck.track?.id ?? '')) ??
+        priorDb
+      : priorDb;
+    return Math.max(-18, Math.min(5.5, this.normalizationTargetDb - estRawDb));
+  }
+
+  private computeDeckTargetTrimLinear(deck: DeckChannelNodes | null): number {
+    if (!this.normalizationEnabled) return 1.0;
+    return Math.pow(10, this.computeDeckTargetDeltaDb(deck) / 20);
+  }
+
   private applyMasterGain(): void {
     const gain = volumeToPerceptualGain(this.volume, this.getEffectiveNormalizationMode());
     if (this.masterGainNode) {
@@ -1593,11 +1668,16 @@ export class DualDeckAudioEngine implements IAudioEngine {
         this.masterGainNode.gain.value = gain;
       }
     }
+    const trimLinear = this.normalizationEnabled
+      ? Math.pow(10, this.currentAppliedTrimDb / 20)
+      : 1.0;
     if (this.deckA && (!this.audioCtx || !this.deckA.sourceNode)) {
-      this.deckA.audio.volume = Math.min(1, gain);
+      const aGain = this.activeDeck === 'A' ? gain * Math.min(1.0, trimLinear) : 0;
+      this.deckA.audio.volume = Math.max(0, Math.min(1, aGain));
     }
     if (this.deckB && (!this.audioCtx || !this.deckB.sourceNode)) {
-      this.deckB.audio.volume = Math.min(1, gain);
+      const bGain = this.activeDeck === 'B' ? gain * Math.min(1.0, trimLinear) : 0;
+      this.deckB.audio.volume = Math.max(0, Math.min(1, bGain));
     }
   }
 
@@ -1607,24 +1687,23 @@ export class DualDeckAudioEngine implements IAudioEngine {
     if (!this.normalizationEnabled) {
       this.currentAppliedTrimDb = 0;
       setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, 1.0, 0.08);
+      if (!this.audioCtx || !active.sourceNode) {
+        this.applyMasterGain();
+      }
       return;
     }
-    const trackId = active.track?.id;
-    const estRawDb = trackId
-      ? this.measuredRawDbByTrackId.get(trackId) ??
-        this.hintLoudnessDbByTrackId.get(trackId) ??
-        -11.5
-      : -11.5;
-    // Static per-track trim only (+4.5 dB upward cap prevents pushing peaks into the limiter)
-    const deltaDb = Math.max(-14, Math.min(4.5, this.normalizationTargetDb - estRawDb));
+    const deltaDb = this.computeDeckTargetDeltaDb(active);
     this.currentAppliedTrimDb = deltaDb;
     const linear = Math.pow(10, deltaDb / 20);
     setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, linear, 0.08);
+    if (!this.audioCtx || !active.sourceNode) {
+      this.applyMasterGain();
+    }
   }
 
   /**
-   * Passive background integrated-loudness meter.
-   * Records track loudness for future plays without ever varying gain mid-song.
+   * Background integrated-loudness meter + smooth early-track trim convergence.
+   * Normalizes both FLAC masters and YouTube streams to the same target loudness without pumping.
    */
   private tickLoudnessLeveler(): void {
     if (
@@ -1638,9 +1717,10 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
     const active = this.getDeck(this.activeDeck);
     const trackId = active.track?.id;
-    if (!trackId) return;
+    const normKey = this.getDeckNormKey(active);
+    if (!trackId || !normKey) return;
 
-    const existing = this.loudnessAccumByTrackId.get(trackId);
+    const existing = this.loudnessAccumByTrackId.get(normKey);
     if (existing && existing.count >= 400) {
       return;
     }
@@ -1683,20 +1763,32 @@ export class DualDeckAudioEngine implements IAudioEngine {
     const acc = existing ?? { sumSq: 0, count: 0 };
     acc.sumSq += rawSq;
     acc.count += 1;
-    this.loudnessAccumByTrackId.set(trackId, acc);
+    this.loudnessAccumByTrackId.set(normKey, acc);
     if (this.loudnessAccumByTrackId.size > 64) {
       const oldestAcc = this.loudnessAccumByTrackId.keys().next().value;
-      if (oldestAcc !== undefined && oldestAcc !== trackId) {
+      if (oldestAcc !== undefined && oldestAcc !== normKey) {
         this.loudnessAccumByTrackId.delete(oldestAcc);
       }
     }
 
-    if (acc.count >= 12) {
+    if (acc.count >= 6) {
       const integratedDb = Math.max(-36, Math.min(-2, 10 * Math.log10(acc.sumSq / acc.count)));
-      this.measuredRawDbByTrackId.set(trackId, integratedDb);
+      this.measuredRawDbByTrackId.set(normKey, integratedDb);
       if (this.measuredRawDbByTrackId.size > 300) {
         const oldest = this.measuredRawDbByTrackId.keys().next().value;
         if (oldest !== undefined) this.measuredRawDbByTrackId.delete(oldest);
+      }
+      // Smoothly converge live trim early in playback so FLAC/high quality switches match target volume right away
+      if (this.normalizationEnabled && acc.count <= 45) {
+        const desiredDeltaDb = Math.max(-18, Math.min(5.5, this.normalizationTargetDb - integratedDb));
+        if (Math.abs(desiredDeltaDb - this.currentAppliedTrimDb) > 0.6) {
+          this.currentAppliedTrimDb = desiredDeltaDb;
+          const desiredLinear = Math.pow(10, desiredDeltaDb / 20);
+          setAudioParamSmooth(active.trimGainNode?.gain, this.audioCtx, desiredLinear, 0.45);
+          if (!this.audioCtx || !active.sourceNode) {
+            this.applyMasterGain();
+          }
+        }
       }
       this.persistCachedTrackLoudnessThrottled();
     }
@@ -1743,13 +1835,29 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
   }
 
-  public setNormalization(enabled: boolean, targetDb = -14, trackLoudnessDb?: number): void {
+  public setNormalization(
+    enabled: boolean,
+    targetDb = -14,
+    trackLoudnessDb?: number,
+    opts?: { isFlac?: boolean }
+  ): void {
     this.normalizationEnabled = Boolean(enabled);
     this.normalizationTargetDb = Math.max(-24, Math.min(-6, targetDb));
     this.normalizationMode = targetDbToNormalizationMode(this.normalizationTargetDb);
+    if (typeof opts?.isFlac === 'boolean') {
+      this.activeTrackIsFlac = opts.isFlac;
+    }
     const active = this.deckA && this.deckB ? this.getDeck(this.activeDeck) : null;
-    if (typeof trackLoudnessDb === 'number' && Number.isFinite(trackLoudnessDb) && active?.track?.id) {
-      this.hintLoudnessDbByTrackId.set(active.track.id, trackLoudnessDb);
+    const activeIsFlac = Boolean(
+      opts?.isFlac ?? (active ? this.isDeckFlacSource(active) : this.activeTrackIsFlac)
+    );
+    if (
+      typeof trackLoudnessDb === 'number' &&
+      Number.isFinite(trackLoudnessDb) &&
+      active?.track?.id &&
+      !activeIsFlac
+    ) {
+      this.hintLoudnessDbByTrackId.set(`${active.track.id}::std`, trackLoudnessDb);
     }
     this.applyLimiterProfile();
     this.applyMasterGain();

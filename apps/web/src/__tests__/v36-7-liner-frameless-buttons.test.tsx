@@ -56,7 +56,6 @@ describe('v0.36.7 Liner-style frameless embedded buttons across pMusic', () => {
     const notifBtn = screen.getByTestId('desktop-notifications-btn');
     const eqBtn = screen.getByTestId('dock-eq-btn');
     const volBtn = screen.getByTestId('dock-volume-btn');
-    const recapBtn = screen.getByTestId('home-header-recap-btn');
     const resetBtn = screen.getByTestId('reset-home-recommendations-btn');
 
     for (const btn of [backBtn, fwdBtn, notifBtn, eqBtn, volBtn, resetBtn]) {
@@ -66,9 +65,7 @@ describe('v0.36.7 Liner-style frameless embedded buttons across pMusic', () => {
       expect(btn.className).not.toContain('border-white/');
     }
 
-    expect(recapBtn.className).toContain('bg-transparent');
-    expect(recapBtn.className).not.toContain('border-white/14');
-    expect(recapBtn.className).not.toContain('bg-white/[0.06]');
+    expect(screen.queryByTestId('home-header-recap-btn')).toBeNull();
 
     expect(screen.queryByRole('tablist', { name: /Filtros de inicio/i })).toBeNull();
 

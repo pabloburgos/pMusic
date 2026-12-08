@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="122"
-    android:versionName="0.36.19">
+    android:versionCode="123"
+    android:versionName="0.36.20">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.19";
+    private static final String NATIVE_APP_VERSION = "0.36.20";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3740,6 +3740,11 @@ public class MainActivity extends Activity {
                         }
                         byte[] errImg = "{}".getBytes(StandardCharsets.UTF_8);
                         return new WebResourceResponse("application/json", "UTF-8", 502, "Bad Gateway", corsHeaders, new ByteArrayInputStream(errImg));
+                    }
+
+                    if (path.equals("/api/warmup")) {
+                        byte[] okBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
+                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(okBytes));
                     }
 
                     if (path.startsWith("/api/stream/prefetch/")) {

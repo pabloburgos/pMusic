@@ -240,7 +240,7 @@ const PlaylistOptionsMenuInner: React.FC = () => {
           e.preventDefault();
           closePlaylistContextMenu();
         }}
-        className={`fixed inset-0 z-[9998] ${isMobileTouch ? 'bg-black/60' : ''}`}
+        className={`fixed inset-0 z-[9998] ${isMobileTouch ? 'pm-backdrop-fade-in bg-black/60' : ''}`}
       />
       <div
         role="menu"
@@ -258,7 +258,7 @@ const PlaylistOptionsMenuInner: React.FC = () => {
         }
         className={
           isMobileTouch
-            ? 'pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[22px] bg-[#181818] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.88)] pm-no-scrollbar'
+            ? 'pm-hud-dark pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] overflow-y-auto rounded-t-[24px] bg-[#161616] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.88)] pm-no-scrollbar'
             : 'pm-liner-menu pm-hud-dark pm-menu-pop fixed z-[9999] overflow-y-auto p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.84)]'
         }
       >

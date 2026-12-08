@@ -4928,15 +4928,16 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
         </footer>
       )}
 
-      {/* Mobile Floating Mini-Player + Floating Tab Glass Capsule (< 768px) */}
+      {/* Mobile Floating Mini-Player + Docked Navigation Bar Matching Android Gesture Bar (< 768px) */}
       {isMobileViewport && (
         <>
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-40 bg-gradient-to-t from-[#070709] via-[#070709]/85 to-transparent"
+            className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-36 bg-gradient-to-t from-[#141416] via-[#070709]/80 to-transparent"
           />
           <div
             data-testid="mobile-mini-player"
+            data-thematic-color="true"
             onTouchStart={(e) => {
               const t = e.touches[0];
               if (t) handleMiniPlayerSwipeStart(t.clientX);
@@ -4947,7 +4948,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             }}
             onPointerDown={(e) => handleMiniPlayerSwipeStart(e.clientX)}
             onPointerUp={(e) => handleMiniPlayerSwipeEnd(e.clientX)}
-            className={`pm-glass-regular fixed inset-x-3 bottom-[calc(5.25rem+var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 overflow-hidden rounded-[18px] px-3 py-2 ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
+            style={{
+              background:
+                'linear-gradient(135deg, color-mix(in srgb, var(--pm-ambient-1, #27272f) 62%, #121216) 0%, color-mix(in srgb, var(--pm-ambient-2, #1a1a22) 54%, #0d0d11) 100%)',
+            }}
+            className={`pm-hud-dark fixed inset-x-3 bottom-[calc(4.4rem+var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 overflow-hidden rounded-[16px] px-3 py-2 text-white shadow-[0_14px_38px_rgba(0,0,0,0.68)] transition-[background] duration-500 ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
             {remoteControlledDeviceId && (
               <button
@@ -5166,7 +5171,11 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             role="tablist"
             aria-label="Navegación móvil"
             data-testid="mobile-tab-bar"
-            className={`pm-glass-regular fixed inset-x-3 bottom-[max(0.75rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 grid grid-cols-4 gap-1 rounded-[22px] p-1.5 ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
+            className={`fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 gap-1 px-2 pt-2 pb-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] ${
+              themeId === 'nordic-light'
+                ? 'bg-[#F5F2EB] text-[#111111]'
+                : 'bg-[#141416] text-white'
+            } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
             {mobileNavTabs.map((item) => {
               const active = activeTab === item.id;
@@ -5177,10 +5186,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(item.id)}
-                  className={`pm-pressable relative flex flex-col items-center justify-center bg-transparent py-1.5 text-xs font-bold transition-all duration-200 ${
+                  className={`pm-pressable relative flex flex-col items-center justify-center bg-transparent py-1 text-xs transition-colors duration-200 ${
                     active
-                      ? 'pm-text-primary'
-                      : 'pm-text-tertiary hover:text-[var(--pm-text-primary)]'
+                      ? themeId === 'nordic-light'
+                        ? 'font-extrabold text-[#111111]'
+                        : 'font-extrabold text-white drop-shadow-[0_0_10px_rgba(255,255,255,0.28)]'
+                      : themeId === 'nordic-light'
+                        ? 'font-semibold text-[#111111]/45 hover:text-[#111111]'
+                        : 'font-semibold text-[#7A7A7E] hover:text-white'
                   }`}
                 >
                   <span className="relative inline-flex items-center justify-center">
@@ -5200,13 +5213,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       )}
                   </span>
                   <span className="mt-0.5 text-[11px]">{item.label}</span>
-                  {active && (
-                    <span
-                      aria-hidden="true"
-                      className="mt-0.5 h-[3px] w-[3px] rounded-full"
-                      style={{ backgroundColor: 'var(--pm-accent-primary)' }}
-                    />
-                  )}
                 </button>
               );
             })}

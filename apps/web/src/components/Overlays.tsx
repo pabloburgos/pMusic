@@ -1,9 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
+  ArrowDown,
   ArrowLeft,
+  ArrowUp,
   Check,
   ChevronDown,
+  ChevronUp,
   Clock,
   Copy,
   Disc3,
@@ -323,6 +326,10 @@ const NowPlayingSheetInner: React.FC = () => {
     activeJamSession,
     activeJamRole,
     streamQuality,
+    queue,
+    queueIndex,
+    playTrack,
+    moveQueueItem,
   } = usePMusicStore(
     useShallow((s) => {
       const nextTrackCand = s.queue[s.queueIndex + 1] ?? s.recommendedQueue[0] ?? null;
@@ -393,6 +400,10 @@ const NowPlayingSheetInner: React.FC = () => {
         openAlbumDetail: s.openAlbumDetail,
         activeJamSession: s.activeJamSession,
         activeJamRole: s.activeJamRole,
+        queue: s.queue,
+        queueIndex: s.queueIndex,
+        playTrack: s.playTrack,
+        moveQueueItem: s.moveQueueItem,
       };
     })
   );
@@ -437,6 +448,8 @@ const NowPlayingSheetInner: React.FC = () => {
   isPlayingRef.current = isPlaying;
   const coverSwipeStartRef = useRef<{ x: number; y: number } | null>(null);
   const sheetSwipeDownRef = useRef<{ y: number; x: number } | null>(null);
+  const mobileStageSwipeRef = useRef<{ x: number; y: number } | null>(null);
+  const mobilePeekSwipeRef = useRef<{ x: number; y: number } | null>(null);
   const lastWholeSecRef = useRef<number>(Math.floor(initialPosSec));
   const lastLyricStateSyncMsRef = useRef<number>(0);
   const lastRenderedLyricIdxRef = useRef<number>(-1);
@@ -452,8 +465,13 @@ const NowPlayingSheetInner: React.FC = () => {
   const [sheetDisplayDurSec, setSheetDisplayDurSec] = useState(durationSec);
   const [isRealFullscreen, setIsRealFullscreen] = useState(false);
   const [coverControlsPinned, setCoverControlsPinned] = useState(false);
+  const [mobileQueuePeek, setMobileQueuePeek] = useState(false);
   const handleCloseNowPlaying = () => {
     setCoverControlsPinned(false);
+    setMobileQueuePeek(false);
+    if (typeof window !== 'undefined' && window.innerWidth < 768) {
+      setNowPlayingMusicOnlyMode(false);
+    }
     if (isRealFullscreen) setIsRealFullscreen(false);
     void exitRealFullscreen();
     setNowPlayingOpen(false);
@@ -461,6 +479,10 @@ const NowPlayingSheetInner: React.FC = () => {
   useEffect(() => {
     if (!nowPlayingOpen) {
       setCoverControlsPinned(false);
+      setMobileQueuePeek(false);
+      if (typeof window !== 'undefined' && window.innerWidth < 768 && nowPlayingCleanPrefs.musicOnlyMode) {
+        setNowPlayingMusicOnlyMode(false);
+      }
     }
   }, [nowPlayingOpen]);
   useEffect(() => {
@@ -1827,7 +1849,7 @@ const NowPlayingSheetInner: React.FC = () => {
                     e.currentTarget.blur();
                     setNowPlayingMusicOnlyMode(false);
                   }}
-                  className="pm-pressable flex h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
+                  className="pm-pressable hidden h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)] md:flex"
                 >
                   <EyeOff className="h-4.5 w-4.5" />
                 </button>
@@ -2635,7 +2657,7 @@ const NowPlayingSheetInner: React.FC = () => {
               : 'opacity-100'
           }`}
         >
-        {/* Mobile Portada: clean centered top grabber capsule + borderless icons */}
+        {/* Mobile Portada: pure gesture header grabber (swipe up/down switches modes; no icon clutter) */}
         {nowPlayingTab === 'Portada' ? (
           <div className="relative flex w-full items-center justify-center py-1 md:hidden">
             <button
@@ -2646,37 +2668,6 @@ const NowPlayingSheetInner: React.FC = () => {
             >
               <span className="pm-indicator-dot h-1 w-10 rounded-full opacity-40" />
             </button>
-            <div className="pm-no-drag absolute right-0 top-1/2 flex -translate-y-1/2 items-center gap-2">
-              <button
-                type="button"
-                data-testid="np-clean-mode-btn-mobile"
-                aria-label={musicOnlyActive ? 'Salir de modo solo música' : 'Modo solo música'}
-                aria-pressed={musicOnlyActive}
-                onClick={(e) => {
-                  e.currentTarget.blur();
-                  setNowPlayingMusicOnlyMode(!musicOnlyActive);
-                }}
-                className={`relative flex h-8 w-8 items-center justify-center bg-transparent transition-transform active:scale-90 ${
-                  musicOnlyActive ? 'opacity-100' : 'opacity-80 hover:opacity-100'
-                }`}
-              >
-                {musicOnlyActive ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
-                {musicOnlyActive && (
-                  <span
-                    aria-hidden="true"
-                    className="pm-indicator-dot absolute -bottom-0.5 h-1 w-1 rounded-full"
-                  />
-                )}
-              </button>
-              <button
-                type="button"
-                aria-label={isRealFullscreen ? 'Salir de pantalla completa' : 'Pantalla completa'}
-                onClick={() => void toggleRealFullscreen().then(setIsRealFullscreen)}
-                className="flex h-8 w-8 items-center justify-center bg-transparent opacity-80 transition-transform hover:opacity-100 active:scale-90"
-              >
-                {isRealFullscreen ? <Minimize className="h-4.5 w-4.5" /> : <Maximize className="h-4.5 w-4.5" />}
-              </button>
-            </div>
           </div>
         ) : (
           /* Mobile Letras / Cola: compact top mini-track header matching Apple Music style */
@@ -2714,19 +2705,6 @@ const NowPlayingSheetInner: React.FC = () => {
                   <span>{currentTrack.artists.map((a) => a.name).join(', ')}</span>
                 </MarqueeText>
               </div>
-            </button>
-            <button
-              type="button"
-              data-testid="np-clean-mode-btn-mobile"
-              aria-label={musicOnlyActive ? 'Salir de modo solo música' : 'Modo solo música'}
-              aria-pressed={musicOnlyActive}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                setNowPlayingMusicOnlyMode(!musicOnlyActive);
-              }}
-              className="relative flex h-8 w-8 shrink-0 items-center justify-center bg-transparent opacity-85 hover:opacity-100"
-            >
-              {musicOnlyActive ? <EyeOff className="h-4.5 w-4.5" /> : <Eye className="h-4.5 w-4.5" />}
             </button>
             <button
               type="button"
@@ -2936,10 +2914,194 @@ const NowPlayingSheetInner: React.FC = () => {
         }`}
       >
         {nowPlayingTab === 'Portada' && (
-          <div key="np-portada" className="pm-view-transition flex h-full min-h-full items-center justify-center">
+          <div
+            key="np-portada"
+            data-testid="np-mobile-gesture-stage"
+            onTouchStart={(e) => {
+              const target = e.target as HTMLElement | null;
+              if (target?.closest('input, [role="slider"], [data-testid="np-mobile-queue-peek-scroll"]')) {
+                mobileStageSwipeRef.current = null;
+                return;
+              }
+              const t = e.touches[0];
+              if (t) mobileStageSwipeRef.current = { x: t.clientX, y: t.clientY };
+            }}
+            onTouchEnd={(e) => {
+              const start = mobileStageSwipeRef.current;
+              mobileStageSwipeRef.current = null;
+              const t = e.changedTouches[0];
+              const isMob =
+                isMobileBackdrop || (typeof window !== 'undefined' && window.innerWidth < 768);
+              if (!isMob || !start || !t) return;
+              const dx = t.clientX - start.x;
+              const dy = t.clientY - start.y;
+              if (Math.abs(dy) >= 48 && Math.abs(dy) > Math.abs(dx) * 1.15) {
+                if (dy > 0) {
+                  // Swipe DOWN: close 1/3 queue peek first, otherwise enter Solo música
+                  if (mobileQueuePeek) {
+                    setMobileQueuePeek(false);
+                  } else if (!musicOnlyActive) {
+                    setNowPlayingMusicOnlyMode(true);
+                  }
+                } else {
+                  // Swipe UP: exit Solo música -> Normal -> open YT Music 1/3 queue
+                  if (musicOnlyActive) {
+                    setNowPlayingMusicOnlyMode(false);
+                  } else if (!mobileQueuePeek) {
+                    setMobileQueuePeek(true);
+                  }
+                }
+              }
+            }}
+            className={`pm-view-transition flex h-full min-h-full items-center justify-center transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isMobileBackdrop && mobileQueuePeek && !musicOnlyActive ? 'pb-[36dvh] scale-[0.94]' : ''
+            }`}
+          >
             {PlayerDeckColumn(false)}
           </div>
         )}
+
+        {/* Mobile YouTube Music-Style 1/3 Bottom Queue Drawer (opened by swipe up from Normal mode) */}
+        {(isMobileBackdrop || (typeof window !== 'undefined' && window.innerWidth < 768)) &&
+          nowPlayingTab === 'Portada' &&
+          mobileQueuePeek &&
+          !musicOnlyActive && (() => {
+          const upcomingPeekTracks = queue.slice(queueIndex + 1);
+          return (
+            <section
+              data-testid="np-mobile-queue-peek"
+              aria-label="Cola rápida"
+              onTouchStart={(e) => {
+                const target = e.target as HTMLElement | null;
+                if (target?.closest('[data-testid="np-mobile-queue-peek-scroll"]')) {
+                  mobilePeekSwipeRef.current = null;
+                  return;
+                }
+                const t = e.touches[0];
+                if (t) mobilePeekSwipeRef.current = { x: t.clientX, y: t.clientY };
+              }}
+              onTouchEnd={(e) => {
+                const start = mobilePeekSwipeRef.current;
+                mobilePeekSwipeRef.current = null;
+                const t = e.changedTouches[0];
+                if (!start || !t) return;
+                const dx = t.clientX - start.x;
+                const dy = t.clientY - start.y;
+                if (dy > 44 && Math.abs(dy) > Math.abs(dx)) {
+                  setMobileQueuePeek(false);
+                }
+              }}
+              className="pm-hud-dark pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-40 flex h-[38dvh] min-h-[240px] max-h-[45dvh] flex-col rounded-t-[24px] bg-[#141418]/96 px-4 pt-2.5 pb-[max(0.9rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] text-white shadow-[0_-18px_56px_rgba(0,0,0,0.86)] backdrop-blur-2xl md:hidden"
+            >
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  aria-label="Cerrar cola rápida"
+                  onClick={() => setMobileQueuePeek(false)}
+                  className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left"
+                >
+                  <span className="h-1 w-9 shrink-0 rounded-full bg-white/30" />
+                  <span className="truncate text-[13px] font-bold text-white">
+                    A continuación
+                  </span>
+                  <span className="tabular-nums text-[11px] font-semibold text-white/55">
+                    ({upcomingPeekTracks.length})
+                  </span>
+                </button>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileQueuePeek(false);
+                      setNowPlayingTab('Cola');
+                    }}
+                    className="rounded-full bg-white/[0.1] px-2.5 py-1 text-[11px] font-bold text-white/90 hover:bg-white/[0.18]"
+                  >
+                    Expandir
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Cerrar cola rápida"
+                    onClick={() => setMobileQueuePeek(false)}
+                    className="flex h-7 w-7 items-center justify-center rounded-full text-white/65 hover:bg-white/[0.1] hover:text-white"
+                  >
+                    <ChevronDown className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              <div
+                data-testid="np-mobile-queue-peek-scroll"
+                className="min-h-0 flex-1 space-y-1 overflow-y-auto pr-0.5 pm-no-scrollbar"
+              >
+                {upcomingPeekTracks.length === 0 ? (
+                  <div className="flex h-full items-center justify-center text-xs text-white/55">
+                    No hay más canciones en la cola
+                  </div>
+                ) : (
+                  upcomingPeekTracks.slice(0, 30).map((qTrack, relIdx) => {
+                    const actualIdx = queueIndex + 1 + relIdx;
+                    return (
+                      <div
+                        key={`peek-${qTrack.id}-${actualIdx}`}
+                        className="flex items-center justify-between gap-2 rounded-[12px] px-2 py-1.5 transition-colors hover:bg-white/[0.08]"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => void playTrack(qTrack, queue)}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          <div className="h-10 w-10 shrink-0 overflow-hidden rounded-[7px] bg-[#1E1E24]">
+                            <TrackArtwork
+                              trackId={qTrack.id}
+                              src={qTrack.thumbnailUrl}
+                              title={qTrack.title}
+                              artistName={qTrack.artists[0]?.name}
+                              artistId={qTrack.artists[0]?.id}
+                              alt={qTrack.title}
+                              variant="mini"
+                              imgClassName="h-full w-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[13px] font-semibold text-white">
+                              {qTrack.title}
+                            </div>
+                            <div className="truncate text-[11px] text-white/60">
+                              {qTrack.artists.map((a) => a.name).join(', ')}
+                            </div>
+                          </div>
+                        </button>
+                        {!isGuestInJam && (
+                          <div className="flex shrink-0 items-center gap-0.5">
+                            <button
+                              type="button"
+                              aria-label={`Subir ${qTrack.title}`}
+                              disabled={relIdx === 0}
+                              onClick={() => moveQueueItem(actualIdx, actualIdx - 1)}
+                              className="flex h-7 w-7 items-center justify-center rounded-full text-white/70 hover:bg-white/[0.1] hover:text-white disabled:opacity-25"
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Bajar ${qTrack.title}`}
+                              disabled={actualIdx >= queue.length - 1}
+                              onClick={() => moveQueueItem(actualIdx, actualIdx + 1)}
+                              className="flex h-7 w-7 items-center justify-center rounded-full text-white/70 hover:bg-white/[0.1] hover:text-white disabled:opacity-25"
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </section>
+          );
+        })()}
 
         {nowPlayingTab === 'Letras' && (
           <div
@@ -3512,7 +3674,7 @@ const NowPlayingSheetInner: React.FC = () => {
         } flex items-center justify-center bg-transparent px-6 pb-[max(0.95rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5`}
       >
         <div
-          className={`flex w-full max-w-[300px] items-center justify-around transition-all duration-300 md:w-auto md:max-w-none md:justify-center md:gap-5 ${
+          className={`flex w-full max-w-[300px] items-center justify-around transition-all duration-300 md:w-auto md:max-w-none md:justify-center md:gap-2 ${
             cleanBottomBarActive && !(djPopoverOpen || eqSheetOpen)
               ? 'translate-y-2 opacity-0 group-hover/npbottom:translate-y-0 group-hover/npbottom:opacity-100 has-[:focus-visible]:translate-y-0 has-[:focus-visible]:opacity-100'
               : 'translate-y-0 opacity-100'
@@ -3523,20 +3685,14 @@ const NowPlayingSheetInner: React.FC = () => {
             aria-label="Portada"
             aria-pressed={nowPlayingTab === 'Portada'}
             onClick={() => setNowPlayingTab('Portada')}
-            className={`pm-pressable relative hidden h-9 items-center gap-1.5 bg-transparent px-1 text-xs font-semibold transition-all md:inline-flex ${
+            className={`pm-pressable relative hidden h-9 items-center gap-1.5 rounded-full px-3 text-xs font-semibold transition-all md:inline-flex ${
               nowPlayingTab === 'Portada'
-                ? 'opacity-100'
-                : 'opacity-65 hover:opacity-100'
+                ? 'bg-white/[0.14] text-white opacity-100'
+                : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
             <ImageIcon className="h-3.5 w-3.5" />
             <span>Portada</span>
-            {nowPlayingTab === 'Portada' && (
-              <span
-                aria-hidden="true"
-                className="pm-indicator-dot absolute -bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full"
-              />
-            )}
           </button>
 
           <button
@@ -3554,20 +3710,14 @@ const NowPlayingSheetInner: React.FC = () => {
                 setNowPlayingTab('Letras');
               }
             }}
-            className={`pm-pressable relative inline-flex h-10 w-10 items-center justify-center gap-1.5 bg-transparent transition-all md:h-9 md:w-auto md:px-1 md:text-xs md:font-semibold ${
+            className={`pm-pressable relative inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-full transition-all md:h-9 md:w-auto md:px-3 md:text-xs md:font-semibold ${
               nowPlayingTab === 'Letras'
-                ? 'opacity-100'
-                : 'opacity-65 hover:opacity-100'
+                ? 'bg-white/[0.14] text-white opacity-100'
+                : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
             <MessageSquareQuote className="h-5 w-5 md:h-3.5 md:w-3.5" />
             <span className="hidden md:inline">Letras</span>
-            {nowPlayingTab === 'Letras' && (
-              <span
-                aria-hidden="true"
-                className="pm-indicator-dot absolute -bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full"
-              />
-            )}
           </button>
 
           <button
@@ -3577,20 +3727,14 @@ const NowPlayingSheetInner: React.FC = () => {
             onClick={() =>
               setNowPlayingTab(nowPlayingTab === 'Cola' ? 'Portada' : 'Cola')
             }
-            className={`pm-pressable relative inline-flex h-10 w-10 items-center justify-center gap-1.5 bg-transparent transition-all md:h-9 md:w-auto md:px-1 md:text-xs md:font-semibold ${
+            className={`pm-pressable relative inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-full transition-all md:h-9 md:w-auto md:px-3 md:text-xs md:font-semibold ${
               nowPlayingTab === 'Cola'
-                ? 'opacity-100'
-                : 'opacity-65 hover:opacity-100'
+                ? 'bg-white/[0.14] text-white opacity-100'
+                : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
             <ListMusic className="h-5 w-5 md:h-3.5 md:w-3.5" />
             <span className="hidden md:inline">Cola</span>
-            {nowPlayingTab === 'Cola' && (
-              <span
-                aria-hidden="true"
-                className="pm-indicator-dot absolute -bottom-0.5 left-1/2 h-1 w-1 -translate-x-1/2 rounded-full"
-              />
-            )}
           </button>
 
           <button
@@ -3610,10 +3754,10 @@ const NowPlayingSheetInner: React.FC = () => {
                 setEqSheetOpen(true);
               }
             }}
-            className={`pm-pressable relative inline-flex h-10 w-10 items-center justify-center gap-1.5 bg-transparent transition-all md:h-9 md:w-auto md:px-1 md:text-xs md:font-semibold ${
+            className={`pm-pressable relative inline-flex h-10 w-10 items-center justify-center gap-1.5 rounded-full transition-all md:h-9 md:w-auto md:px-3 md:text-xs md:font-semibold ${
               djPopoverOpen || eqSheetOpen
-                ? 'opacity-100'
-                : 'opacity-65 hover:opacity-100'
+                ? 'bg-white/[0.14] text-white opacity-100'
+                : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
             <SlidersHorizontal className="h-5 w-5 md:h-3.5 md:w-3.5" />

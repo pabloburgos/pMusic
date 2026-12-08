@@ -453,13 +453,19 @@ export function scoreAudioCandidate(
  */
 export class AudioStreamResolver {
   private static readonly MAX_CACHE_ENTRIES = 80;
-  private static readonly MAX_VIDEO_ID_CACHE_ENTRIES = 500;
+  private static readonly MAX_HEAD_CACHE_ENTRIES = 24;
+  private static readonly STREAM_HEAD_CHUNK_BYTES = 262_144;
   private static readonly VIDEO_ID_TTL_MS = 24 * 60 * 60_000;
   private static readonly FAILED_VIDEO_ID_TTL_MS = 10 * 60_000;
 
   private ytPromise: Promise<any> | null = null;
   private ytCreatedAtMs = 0;
   private readonly cache = new Map<string, Resolved>();
+  private readonly streamHeadCache = new Map<
+    string,
+    { chunk: Uint8Array; totalSize: number; contentType: string; expiresAt: number }
+  >();
+  private readonly headPrefetchInflight = new Set<string>();
   private readonly videoIdCache = new Map<string, { videoId: string; cachedAtMs: number }>();
   private readonly metaVideoIdCache = new Map<string, { videoId: string; cachedAtMs: number }>();
   private readonly failedVideoIdsByKey = new Map<string, { ids: Set<string>; expiresAt: number }>();
@@ -526,17 +532,108 @@ export class AudioStreamResolver {
     void this.yt().catch(() => {});
   }
 
+  private static readonly MAX_VIDEO_ID_CACHE_ENTRIES = 500;
+
+  private async captureHeadChunk(cacheKey: string, item: Resolved): Promise<void> {
+    if (this.headPrefetchInflight.has(cacheKey)) return;
+    const existing = this.streamHeadCache.get(cacheKey);
+    if (existing && existing.expiresAt > Date.now()) return;
+    this.headPrefetchInflight.add(cacheKey);
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), 3800);
+    try {
+      const fetchImpl = getLargeHeaderFetch();
+      const headers: Record<string, string> = {
+        Range: `bytes=0-${AudioStreamResolver.STREAM_HEAD_CHUNK_BYTES - 1}`,
+      };
+      if (item.userAgent) headers['User-Agent'] = item.userAgent;
+      const res = await fetchImpl(item.url, { headers, signal: ac.signal });
+      if (!res.ok && res.status !== 206) {
+        void res.body?.cancel().catch(() => {});
+        return;
+      }
+      let totalSize = 0;
+      const cr = res.headers.get('content-range');
+      if (cr) {
+        const m = /\/(\d+)$/.exec(cr);
+        if (m?.[1]) totalSize = Number(m[1]) || 0;
+      }
+      if (!totalSize) {
+        totalSize = Number(res.headers.get('content-length') ?? 0) || 0;
+      }
+      const reader = res.body?.getReader();
+      if (!reader) return;
+      const parts: Uint8Array[] = [];
+      let received = 0;
+      try {
+        while (received < AudioStreamResolver.STREAM_HEAD_CHUNK_BYTES) {
+          const { done, value } = await reader.read();
+          if (done || !value) break;
+          const remaining = AudioStreamResolver.STREAM_HEAD_CHUNK_BYTES - received;
+          const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
+          parts.push(slice);
+          received += slice.byteLength;
+          if (value.byteLength >= remaining) break;
+        }
+      } finally {
+        void reader.cancel().catch(() => {});
+      }
+      if (received <= 0) return;
+      const merged = new Uint8Array(received);
+      let off = 0;
+      for (const p of parts) {
+        merged.set(p, off);
+        off += p.byteLength;
+      }
+      this.streamHeadCache.delete(cacheKey);
+      if (this.streamHeadCache.size >= AudioStreamResolver.MAX_HEAD_CACHE_ENTRIES) {
+        const oldest = this.streamHeadCache.keys().next().value;
+        if (oldest !== undefined) this.streamHeadCache.delete(oldest);
+      }
+      this.streamHeadCache.set(cacheKey, {
+        chunk: merged,
+        totalSize,
+        contentType: item.mime || 'audio/mp4',
+        expiresAt: item.expiresAt,
+      });
+    } catch {
+      // ignore background head cache error
+    } finally {
+      clearTimeout(timer);
+      this.headPrefetchInflight.delete(cacheKey);
+    }
+  }
+
   /**
-   * Fire-and-forget pre-resolution of a track's stream URL, deduplicated via `inflight` & `cache`.
+   * Pre-warms InnerTube client & player decryptor on startup so first track click is fast.
+   */
+  public warmup(): void {
+    void this.yt().catch(() => {});
+  }
+
+  /**
+   * Fire-and-forget pre-resolution + 256 KB head-chunk caching for near-0ms track startup.
    */
   public prefetch(trackId: string, meta?: AudioStreamMeta): void {
     if (!this.canAttemptResolve(trackId, meta)) return;
     const quality: AudioStreamQuality = meta?.quality ?? 'high';
     const cacheKey = `${trackId}::${meta?.title ?? ''}::${quality}`;
     const hit = this.cache.get(cacheKey);
-    if (hit && hit.expiresAt > Date.now()) return;
+    if (hit && hit.expiresAt > Date.now()) {
+      const headHit = this.streamHeadCache.get(cacheKey);
+      if (!headHit || headHit.expiresAt <= Date.now()) {
+        void this.captureHeadChunk(cacheKey, hit);
+      }
+      return;
+    }
     if (this.inflight.has(cacheKey)) return;
-    void this.resolve(trackId, meta).catch(() => {});
+    void this.resolveInternal(trackId, meta)
+      .then((res) => {
+        if (res) {
+          void this.captureHeadChunk(cacheKey, res);
+        }
+      })
+      .catch(() => {});
   }
 
   private getCachedVideoId(trackId: string, metaKey = ''): string | null {
@@ -626,7 +723,7 @@ export class AudioStreamResolver {
   private async probeStreamableOpenRange(
     url: string,
     userAgent?: string,
-    timeoutMs = 1200,
+    timeoutMs = 2600,
     parentSignal?: AbortSignal,
     retainResponse = false
   ): Promise<{ ok: boolean; response?: Response; controller: AbortController }> {
@@ -669,7 +766,7 @@ export class AudioStreamResolver {
     }
   }
 
-  private async isStreamableOpenRange(url: string, userAgent?: string, timeoutMs = 1200): Promise<boolean> {
+  private async isStreamableOpenRange(url: string, userAgent?: string, timeoutMs = 2600): Promise<boolean> {
     const res = await this.probeStreamableOpenRange(url, userAgent, timeoutMs, undefined, false);
     return res.ok;
   }
@@ -828,7 +925,7 @@ export class AudioStreamResolver {
       cfg: (typeof DIRECT_MOBILE_PLAYER_CLIENTS)[number],
       clientAc: AbortController
     ): Promise<Resolved> => {
-      const timer = setTimeout(() => clientAc.abort(), 2200);
+      const timer = setTimeout(() => clientAc.abort(), 4200);
       try {
         const res = await fetchImpl('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
           method: 'POST',
@@ -975,7 +1072,7 @@ export class AudioStreamResolver {
           });
       };
 
-      staggerTimer = setTimeout(startSecondary, 300);
+      staggerTimer = setTimeout(startSecondary, 180);
       (staggerTimer as { unref?: () => void }).unref?.();
 
       void tryClient(orderedClients[0], ac0)
@@ -1708,6 +1805,140 @@ export class AudioStreamResolver {
     let resolved = await this.resolveInternal(trackId, meta, retainForRange);
     if (!resolved || clientClosed) {
       return abortAndCleanup(resolved);
+    }
+
+    // Serve instantly from 256 KB in-memory head chunk when request starts at byte 0 (< 1 ms startup!)
+    const cachedHead = this.streamHeadCache.get(cacheKey);
+    if (
+      req.method !== 'HEAD' &&
+      cachedHead &&
+      cachedHead.expiresAt > Date.now() &&
+      cachedHead.chunk.byteLength > 0
+    ) {
+      const rangeMatch = /^bytes=(\d*)-(\d*)$/i.exec(range);
+      const reqStart = rangeMatch?.[1] ? Math.max(0, parseInt(rangeMatch[1], 10)) : 0;
+      const reqEnd = rangeMatch?.[2] ? Math.max(reqStart, parseInt(rangeMatch[2], 10)) : undefined;
+      if (reqStart < cachedHead.chunk.byteLength) {
+        if (resolved.preopened) {
+          discardPreopened(resolved.preopened);
+          resolved.preopened = undefined;
+        }
+        const headEnd =
+          reqEnd !== undefined
+            ? Math.min(cachedHead.chunk.byteLength - 1, reqEnd)
+            : cachedHead.chunk.byteLength - 1;
+        const headSlice = cachedHead.chunk.subarray(reqStart, headEnd + 1);
+        const totalSize = cachedHead.totalSize;
+        const targetEnd =
+          reqEnd !== undefined
+            ? totalSize > 0
+              ? Math.min(totalSize - 1, reqEnd)
+              : reqEnd
+            : totalSize > 0
+              ? totalSize - 1
+              : undefined;
+        const needTail =
+          (targetEnd === undefined &&
+            (totalSize <= 0 || cachedHead.chunk.byteLength < totalSize)) ||
+          (targetEnd !== undefined && targetEnd >= cachedHead.chunk.byteLength);
+
+        res.setHeader('Content-Type', resolved.mime || cachedHead.contentType);
+        res.setHeader('Accept-Ranges', 'bytes');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('X-PMusic-Stream-Source', resolved.source);
+        res.setHeader('X-PMusic-Stream-Quality', quality);
+        if (resolved.codec) res.setHeader('X-PMusic-Stream-Codec', resolved.codec);
+        if (resolved.bitrate) res.setHeader('X-PMusic-Stream-Bitrate', String(resolved.bitrate));
+        if (resolved.sampleRate) res.setHeader('X-PMusic-Stream-SampleRate', String(resolved.sampleRate));
+
+        if (!hasClientRange && totalSize > 0) {
+          res.statusCode = 200;
+          res.setHeader('content-length', String(totalSize));
+        } else if (hasClientRange && totalSize > 0 && targetEnd !== undefined) {
+          res.statusCode = 206;
+          res.setHeader('content-range', `bytes ${reqStart}-${targetEnd}/${totalSize}`);
+          res.setHeader('content-length', String(targetEnd - reqStart + 1));
+        } else {
+          res.statusCode = 200;
+        }
+        res.write(headSlice);
+
+        if (!needTail) {
+          req.off?.('close', onClientClose);
+          res.off?.('close', onClientClose);
+          if (!res.writableEnded && !res.destroyed) res.end();
+          return true;
+        }
+
+        const tailStart = cachedHead.chunk.byteLength;
+        const tailRange =
+          targetEnd !== undefined ? `bytes=${tailStart}-${targetEnd}` : `bytes=${tailStart}-`;
+        let tailUpstream = await fetchImpl(resolved.url, {
+          headers: {
+            Range: tailRange,
+            ...(resolved.userAgent ? { 'User-Agent': resolved.userAgent } : {}),
+          },
+          signal: ac.signal,
+        }).catch(() => null);
+
+        if (!clientClosed && (!tailUpstream || (!tailUpstream.ok && tailUpstream.status !== 206))) {
+          this.cache.delete(cacheKey);
+          const refreshed = await this.resolveInternal(trackId, meta);
+          if (refreshed && !clientClosed) {
+            resolved = refreshed;
+            tailUpstream = await fetchImpl(resolved.url, {
+              headers: {
+                Range: tailRange,
+                ...(resolved.userAgent ? { 'User-Agent': resolved.userAgent } : {}),
+              },
+              signal: ac.signal,
+            }).catch(() => null);
+          }
+        }
+
+        if (clientClosed || !tailUpstream || (!tailUpstream.ok && tailUpstream.status !== 206) || !tailUpstream.body) {
+          req.off?.('close', onClientClose);
+          res.off?.('close', onClientClose);
+          if (!res.writableEnded && !res.destroyed) res.end();
+          return true;
+        }
+
+        const tailReader = tailUpstream.body.getReader();
+        try {
+          for (;;) {
+            if (clientClosed || res.destroyed || res.writableEnded) break;
+            const { done, value } = await tailReader.read();
+            if (done || clientClosed || res.destroyed || res.writableEnded) break;
+            if (!res.write(value)) {
+              await new Promise<void>((r) => {
+                if (clientClosed || res.destroyed || res.writableEnded) {
+                  r();
+                  return;
+                }
+                resolveDrain = r;
+                const onDrain = () => {
+                  if (resolveDrain === r) resolveDrain = null;
+                  r();
+                };
+                res.once?.('drain', onDrain);
+              });
+            }
+          }
+        } catch {
+          // ignore abort
+        } finally {
+          req.off?.('close', onClientClose);
+          res.off?.('close', onClientClose);
+          resolveDrain = null;
+          try {
+            tailReader.releaseLock();
+          } catch {
+            // ignore
+          }
+          if (!res.writableEnded && !res.destroyed) res.end();
+        }
+        return true;
+      }
     }
 
     let upstream = await takeOrFetchUpstream(resolved);
