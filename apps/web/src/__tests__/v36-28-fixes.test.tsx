@@ -45,7 +45,10 @@ describe('v0.36.28: Dark volume slider, Modo Rápido race protection, Now Playin
     const cssSrc = readFileSync(resolve(__dirname, '../styles/index.css'), 'utf-8');
     expect(cssSrc).toContain('input[type="range"].pm-range-liner-volume');
     expect(cssSrc).toContain('html[data-theme="nordic-light"] input[type="range"].pm-range-liner-volume');
+    expect(cssSrc).toContain('#FFFFFF var(--pm-fill, 80%)');
     expect(cssSrc).toContain('rgba(255, 255, 255, 0.22) var(--pm-fill, 80%)');
+    expect(cssSrc).toContain('#1C1915 var(--pm-fill, 80%)');
+    expect(cssSrc).toContain('rgba(28, 25, 21, 0.18) var(--pm-fill, 80%)');
 
     const t1 = makeTrack('t1', 'Track Alpha', 'Cruz Cafuné');
     const t2 = makeTrack('t2', 'Track Beta', 'Quevedo');
@@ -123,7 +126,7 @@ describe('v0.36.28: Dark volume slider, Modo Rápido race protection, Now Playin
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     ) as { version: string };
-    expect(APP_VERSION).toBe('0.36.29');
-    expect(rootPkg.version).toBe('0.36.29');
+    expect(APP_VERSION).toBe('0.36.30');
+    expect(rootPkg.version).toBe('0.36.30');
   });
 });

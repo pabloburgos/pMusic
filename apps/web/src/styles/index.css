@@ -826,7 +826,7 @@ input[type="range"].pm-range-liner-volume {
   border-radius: 9999px;
   background: linear-gradient(
     90deg,
-    var(--pm-liner-heading-accent) var(--pm-fill, 80%),
+    #FFFFFF var(--pm-fill, 80%),
     rgba(255, 255, 255, 0.22) var(--pm-fill, 80%)
   ) !important;
   cursor: pointer;
@@ -875,12 +875,17 @@ input[type="range"].pm-range-liner-volume {
 html[data-theme="nordic-light"] input[type="range"].pm-range-liner-volume {
   background: linear-gradient(
     90deg,
-    var(--pm-liner-heading-accent) var(--pm-fill, 80%),
-    #D4CBB9 var(--pm-fill, 80%)
+    #1C1915 var(--pm-fill, 80%),
+    rgba(28, 25, 21, 0.18) var(--pm-fill, 80%)
   ) !important;
 }
 
 html[data-theme="nordic-light"] .pm-range-liner-volume::-webkit-slider-thumb {
+  background: #1C1915;
+  box-shadow: 0 2px 6px rgba(28, 25, 21, 0.22);
+}
+
+html[data-theme="nordic-light"] .pm-range-liner-volume::-moz-range-thumb {
   background: #1C1915;
   box-shadow: 0 2px 6px rgba(28, 25, 21, 0.22);
 }

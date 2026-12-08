@@ -139,12 +139,15 @@ describe('v0.36.29: Drive FLAC matching, cold-start readiness, post-load flash g
     expect(storeSrc).toContain('firstTrackColdRetryId');
     expect(storeSrc).toContain("if (failedSrc.includes('quality=low'))");
 
+    const appSrc = readFileSync(resolve(__dirname, '../App.tsx'), 'utf-8');
+    expect(appSrc).toContain("themeId === 'nordic-light' ? '#1C1915' : '#FFFFFF'");
+
     const buildApkSrc = readFileSync(
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(APP_VERSION).toBe('0.36.29');
-    expect(buildApkSrc).toContain('android:versionCode="132"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.29"');
+    expect(APP_VERSION).toBe('0.36.30');
+    expect(buildApkSrc).toContain('android:versionCode="133"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.30"');
   });
 });

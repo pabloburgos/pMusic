@@ -3218,17 +3218,14 @@ const PMusicMainApp: React.FC<{
             {playerBarStyle === 'floating-island' && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-7 bottom-0 z-10 h-[3px] overflow-hidden rounded-full bg-white/12"
+                className="pointer-events-none absolute inset-x-7 bottom-0 z-10 h-[3px] overflow-hidden rounded-full bg-[var(--pm-slider-track)]"
               >
                 <div
                   ref={islandFillRef}
                   className="h-full w-full rounded-full will-change-transform"
                   style={{
                     transform: `translate3d(${(activeFillPct - 100).toFixed(4)}%, 0, 0)`,
-                    background:
-                      'linear-gradient(90deg, color-mix(in srgb, var(--pm-ambient-1) 80%, var(--pm-accent-primary)) 0%, var(--pm-accent-primary) 100%)',
-                    boxShadow:
-                      '0 0 12px color-mix(in srgb, var(--pm-ambient-1) 70%, transparent)',
+                    backgroundColor: themeId === 'nordic-light' ? '#1C1915' : '#FFFFFF',
                   }}
                 />
               </div>
@@ -3238,17 +3235,14 @@ const PMusicMainApp: React.FC<{
             {playerBarStyle === 'minimal-wave' && (
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[3px] overflow-hidden bg-white/10"
+                className="pointer-events-none absolute inset-x-0 top-0 z-10 h-[3px] overflow-hidden bg-[var(--pm-slider-track)]"
               >
                 <div
                   ref={waveFillRef}
                   className="h-full w-full rounded-r-full will-change-transform"
                   style={{
                     transform: `translate3d(${(activeFillPct - 100).toFixed(4)}%, 0, 0)`,
-                    background:
-                      'linear-gradient(90deg, color-mix(in srgb, var(--pm-ambient-2) 70%, var(--pm-accent-primary)) 0%, color-mix(in srgb, var(--pm-ambient-1) 85%, white) 100%)',
-                    boxShadow:
-                      '0 0 16px color-mix(in srgb, var(--pm-ambient-1) 65%, transparent)',
+                    backgroundColor: themeId === 'nordic-light' ? '#1C1915' : '#FFFFFF',
                   }}
                 />
               </div>
@@ -3347,7 +3341,9 @@ const PMusicMainApp: React.FC<{
               <div
                 ref={dockHoverHairlineRef}
                 data-testid="dock-hover-hairline"
-                className="pointer-events-none absolute bottom-0 left-0 top-0 z-10 w-[1px] bg-white/40 will-change-transform"
+                className={`pointer-events-none absolute bottom-0 left-0 top-0 z-10 w-[1px] will-change-transform ${
+                  themeId === 'nordic-light' ? 'bg-[#1C1915]/40' : 'bg-white/40'
+                }`}
               />
               <span
                 ref={dockHoverPillRef}
@@ -3787,8 +3783,7 @@ const PMusicMainApp: React.FC<{
                       className="h-full w-full rounded-full will-change-transform"
                       style={{
                         transform: `translate3d(${(activeFillPct - 100).toFixed(4)}%, 0, 0)`,
-                        backgroundColor:
-                          'color-mix(in srgb, var(--pm-ambient-1) 62%, var(--pm-accent-primary))',
+                        backgroundColor: themeId === 'nordic-light' ? '#1C1915' : '#FFFFFF',
                       }}
                     />
                   </div>

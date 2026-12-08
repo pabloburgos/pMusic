@@ -196,7 +196,7 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
                   <div
                     aria-hidden="true"
                     data-testid="volume-hover-fill"
-                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-[#E5E5EA] transition-[height] duration-75"
+                    className="pointer-events-none absolute inset-x-0 bottom-0 bg-white transition-[height] duration-75"
                     style={{ height: `${volumePct}%` }}
                   />
 
