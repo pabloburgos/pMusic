@@ -1117,7 +1117,7 @@ const CoverCard: React.FC<{
               loading="lazy"
               decoding="async"
               fetchPriority="low"
-              className={`pm-skeleton-shimmer h-full w-full object-cover ${
+              className={`h-full w-full bg-[var(--pm-bg-elevated)] object-cover ${
                 round ? 'object-[50%_20%]' : ''
               }`}
             />
@@ -1239,15 +1239,35 @@ interface HeroMoreMenuState {
 
 const HeroMorePortalMenu: React.FC<{
   menu: HeroMoreMenuState | null;
+  playlists: ReadonlyArray<{ id: string; name: string; tracks: Track[] }>;
   onClose: () => void;
   onShufflePlay: (tracks: Track[]) => void;
+  onPlayNext: (tracks: Track[]) => void;
   onAddToQueue: (tracks: Track[]) => void;
+  onAddToExistingPlaylist: (playlistId: string, playlistName: string, tracks: Track[]) => void;
   onSaveAsPlaylist: (title: string, tracks: Track[]) => void;
+  onLikeAll: (tracks: Track[]) => void;
   onDownloadAll: (playlistId: string, tracks: Track[], title: string) => void;
-}> = ({ menu, onClose, onShufflePlay, onAddToQueue, onSaveAsPlaylist, onDownloadAll }) => {
+}> = ({
+  menu,
+  playlists,
+  onClose,
+  onShufflePlay,
+  onPlayNext,
+  onAddToQueue,
+  onAddToExistingPlaylist,
+  onSaveAsPlaylist,
+  onLikeAll,
+  onDownloadAll,
+}) => {
   const [isMobileSheet, setIsMobileSheet] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [playlistPickerOpen, setPlaylistPickerOpen] = useState(false);
+
+  useEffect(() => {
+    setPlaylistPickerOpen(false);
+  }, [menu?.id]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -1267,6 +1287,10 @@ const HeroMorePortalMenu: React.FC<{
 
   if (!menu || typeof document === 'undefined') return null;
 
+  const itemBtnCls = isMobileSheet
+    ? 'pm-liner-menu-item flex w-full items-center gap-3 px-3 py-3 text-left text-[14px] font-medium'
+    : 'pm-liner-menu-item flex w-full items-center gap-2.5 px-3 py-2 text-left text-[13px] font-medium';
+
   return createPortal(
     <>
       <div
@@ -1280,6 +1304,7 @@ const HeroMorePortalMenu: React.FC<{
       />
       <div
         role="menu"
+        data-testid="hero-more-portal-menu"
         aria-label={`Opciones de ${menu.title}`}
         style={
           isMobileSheet
@@ -1287,37 +1312,104 @@ const HeroMorePortalMenu: React.FC<{
             : {
                 top: menu.top,
                 right: menu.right,
-                width: 248,
-                background: 'color-mix(in srgb, var(--pm-bg-surface) 96%, transparent)',
+                width: 268,
               }
         }
         className={
           isMobileSheet
-            ? 'pm-glass-frosted-neutral pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[9999] space-y-1 rounded-t-[26px] border-t border-white/15 bg-[#0e0e13]/96 px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl'
-            : 'pm-glass-frosted-neutral pm-hud-dark pm-menu-pop fixed z-[9999] space-y-0.5 rounded-[16px] border border-white/15 p-1.5 shadow-[0_24px_64px_rgba(0,0,0,0.75)]'
+            ? 'pm-liner-menu pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-[9999] max-h-[84dvh] space-y-1 overflow-y-auto !rounded-b-none !rounded-t-[24px] px-4 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
+            : 'pm-liner-menu pm-menu-pop fixed z-[9999] max-h-[80dvh] space-y-0.5 overflow-y-auto p-1.5 pm-no-scrollbar'
         }
       >
         {isMobileSheet && (
           <>
-            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-white/30" />
-            <div className="mb-1.5 truncate border-b border-white/10 px-2 pb-2.5 text-sm font-bold text-white">
+            <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-[var(--pm-text-tertiary)] opacity-45" />
+            <div className="mb-1.5 truncate px-2 pb-2 text-sm font-bold pm-text-primary">
               {menu.title}
             </div>
           </>
         )}
+
         <button
           type="button"
           role="menuitem"
+          data-testid="hero-more-add-to-playlist"
+          onClick={() => setPlaylistPickerOpen((v) => !v)}
+          className={`${itemBtnCls} justify-between`}
+        >
+          <span className="flex items-center gap-2.5">
+            <ListPlus className="h-4 w-4 opacity-75" />
+            <span>Añadir a playlist</span>
+          </span>
+          <ChevronRight
+            className={`h-3.5 w-3.5 opacity-60 transition-transform ${
+              playlistPickerOpen ? 'rotate-90' : ''
+            }`}
+          />
+        </button>
+
+        {playlistPickerOpen && (
+          <div className="mx-1.5 mb-1 max-h-48 space-y-0.5 overflow-y-auto rounded-[10px] bg-[var(--pm-bg-input)] p-1 pm-no-scrollbar">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                if (menu.tracks.length > 0) onSaveAsPlaylist(menu.title, menu.tracks);
+              }}
+              className="pm-liner-menu-item flex w-full items-center gap-2 px-2.5 py-2 text-left text-xs font-semibold"
+            >
+              <Plus className="h-3.5 w-3.5 text-emerald-500" />
+              <span>Crear nueva playlist</span>
+            </button>
+            {playlists.map((pl) => (
+              <button
+                key={pl.id}
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  onClose();
+                  if (menu.tracks.length > 0) {
+                    onAddToExistingPlaylist(pl.id, pl.name, menu.tracks);
+                  }
+                }}
+                className="pm-liner-menu-item flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs font-medium"
+              >
+                <span className="truncate">{pl.name}</span>
+                <span className="tabular-nums shrink-0 text-[10.5px] pm-text-tertiary">
+                  {pl.tracks.length}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="hero-more-play-next"
           onClick={() => {
             onClose();
-            if (menu.tracks.length > 0) onShufflePlay(menu.tracks);
+            if (menu.tracks.length > 0) onPlayNext(menu.tracks);
           }}
-          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
-            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
-          }`}
+          className={itemBtnCls}
         >
-          <Shuffle className="h-4 w-4 text-white/75" />
-          <span>Reproducir en aleatorio</span>
+          <ListOrdered className="h-4 w-4 opacity-75" />
+          <span>Reproducir a continuación</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="hero-more-add-queue"
+          onClick={() => {
+            onClose();
+            if (menu.tracks.length > 0) onAddToQueue(menu.tracks);
+          }}
+          className={itemBtnCls}
+        >
+          <ListMusic className="h-4 w-4 opacity-75" />
+          <span>Añadir a la cola</span>
         </button>
 
         <button
@@ -1325,14 +1417,26 @@ const HeroMorePortalMenu: React.FC<{
           role="menuitem"
           onClick={() => {
             onClose();
-            if (menu.tracks.length > 0) onAddToQueue(menu.tracks);
+            if (menu.tracks.length > 0) onShufflePlay(menu.tracks);
           }}
-          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
-            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
-          }`}
+          className={itemBtnCls}
         >
-          <ListPlus className="h-4 w-4 text-white/75" />
-          <span>Añadir a la cola</span>
+          <Shuffle className="h-4 w-4 opacity-75" />
+          <span>Reproducir en aleatorio</span>
+        </button>
+
+        <button
+          type="button"
+          role="menuitem"
+          data-testid="hero-more-like-all"
+          onClick={() => {
+            onClose();
+            if (menu.tracks.length > 0) onLikeAll(menu.tracks);
+          }}
+          className={itemBtnCls}
+        >
+          <Heart className="h-4 w-4 text-rose-400" />
+          <span>Guardar todas en Me gusta</span>
         </button>
 
         <button
@@ -1342,9 +1446,7 @@ const HeroMorePortalMenu: React.FC<{
             onClose();
             if (menu.tracks.length > 0) onSaveAsPlaylist(menu.title, menu.tracks);
           }}
-          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
-            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
-          }`}
+          className={itemBtnCls}
         >
           <Plus className="h-4 w-4 text-emerald-400" />
           <span>Guardar como playlist propia</span>
@@ -1357,11 +1459,9 @@ const HeroMorePortalMenu: React.FC<{
             onClose();
             if (menu.tracks.length > 0) onDownloadAll(menu.playlistId, menu.tracks, menu.title);
           }}
-          className={`pm-hover flex w-full items-center gap-3 rounded-[12px] text-left font-medium text-white ${
-            isMobileSheet ? 'px-3 py-3 text-[14px]' : 'px-3 py-2 text-xs'
-          }`}
+          className={itemBtnCls}
         >
-          <Download className="h-4 w-4 text-white/75" />
+          <Download className="h-4 w-4 opacity-75" />
           <span>Descargar offline</span>
         </button>
       </div>
@@ -1412,7 +1512,10 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     createPlaylist,
     addTrackToPlaylist,
     addTracksToPlaylistBatch,
+    likeTrackIfNeeded,
     addToQueue,
+    insertTracksIntoQueueAt,
+    queueIndex,
     removePlaylistDuplicates,
     removePlaylistTrackIndices,
     reorderPlaylistTrack,
@@ -1472,6 +1575,8 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
       likeTrackIfNeeded: s.likeTrackIfNeeded,
       addToQueue: s.addToQueue,
+      insertTracksIntoQueueAt: s.insertTracksIntoQueueAt,
+      queueIndex: s.queueIndex,
       removePlaylistDuplicates: s.removePlaylistDuplicates,
       removePlaylistTrackIndices: s.removePlaylistTrackIndices,
       reorderPlaylistTrack: s.reorderPlaylistTrack,
@@ -1514,6 +1619,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
   const [showAllPopular, setShowAllPopular] = useState(false);
   const [duplicatesModalOpen, setDuplicatesModalOpen] = useState(false);
   const [dupRemoveIndices, setDupRemoveIndices] = useState<number[]>([]);
+  const dupScrollRef = useRef<HTMLDivElement | null>(null);
   const heroSectionRef = useRef<HTMLElement | null>(null);
   const [artistStickyVisible, setArtistStickyVisible] = useState(false);
   const [artistHeaderRgb, setArtistHeaderRgb] = useState<RgbTriple | null>(null);
@@ -3162,15 +3268,30 @@ const activeArtistLatestAppearanceCandidate = (() => {
         )}
         <HeroMorePortalMenu
           menu={heroMoreMenu}
+          playlists={playlists}
           onClose={() => setHeroMoreMenu(null)}
           onShufflePlay={(tr) => void playCollection(tr, { isPlaylist: true, forceShuffle: true })}
+          onPlayNext={(tr) => {
+            insertTracksIntoQueueAt(tr, queueIndex + 1);
+            showToast(`${tr.length} canciones añadidas a continuación`);
+          }}
           onAddToQueue={(tr) => {
             tr.forEach((t) => addToQueue(t));
             showToast(`${tr.length} canciones añadidas a la cola`);
           }}
+          onAddToExistingPlaylist={(plId, plName, tr) => {
+            void addTracksToPlaylistBatch(plId, tr).then((added) =>
+              showToast(`${added > 0 ? added : tr.length} canciones añadidas a «${plName}»`)
+            );
+          }}
           onSaveAsPlaylist={(title, tr) => {
             void createPlaylist(title, 'Guardada desde pMusic', tr).then((pl) =>
               showToast(`Playlist «${pl.name}» guardada`)
+            );
+          }}
+          onLikeAll={(tr) => {
+            void Promise.all(tr.map((t) => likeTrackIfNeeded(t))).then(() =>
+              showToast(`${tr.length} canciones guardadas en Me gusta`)
             );
           }}
           onDownloadAll={(pid, tr, title) => void downloadPlaylistOffline(pid, tr, title)}
@@ -3409,15 +3530,30 @@ const activeArtistLatestAppearanceCandidate = (() => {
         )}
         <HeroMorePortalMenu
           menu={heroMoreMenu}
+          playlists={playlists}
           onClose={() => setHeroMoreMenu(null)}
           onShufflePlay={(tr) => void playCollection(tr, { isPlaylist: true, forceShuffle: true })}
+          onPlayNext={(tr) => {
+            insertTracksIntoQueueAt(tr, queueIndex + 1);
+            showToast(`${tr.length} canciones añadidas a continuación`);
+          }}
           onAddToQueue={(tr) => {
             tr.forEach((t) => addToQueue(t));
             showToast(`${tr.length} canciones añadidas a la cola`);
           }}
+          onAddToExistingPlaylist={(plId, plName, tr) => {
+            void addTracksToPlaylistBatch(plId, tr).then((added) =>
+              showToast(`${added > 0 ? added : tr.length} canciones añadidas a «${plName}»`)
+            );
+          }}
           onSaveAsPlaylist={(title, tr) => {
             void createPlaylist(title, 'Guardada desde pMusic', tr).then((pl) =>
               showToast(`Playlist «${pl.name}» guardada`)
+            );
+          }}
+          onLikeAll={(tr) => {
+            void Promise.all(tr.map((t) => likeTrackIfNeeded(t))).then(() =>
+              showToast(`${tr.length} canciones guardadas en Me gusta`)
             );
           }}
           onDownloadAll={(pid, tr, title) => void downloadPlaylistOffline(pid, tr, title)}
@@ -4631,14 +4767,17 @@ const activeArtistLatestAppearanceCandidate = (() => {
             {dupInfo.duplicateCount > 0 && (
               <div
                 data-testid="playlist-duplicates-banner"
-                className="flex flex-col gap-2 rounded-[14px] border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200"
+                className="flex flex-col gap-2 rounded-[14px] bg-[var(--pm-bg-input)] px-3.5 py-2.5 text-xs pm-text-primary"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-semibold">
-                    {dupInfo.duplicateCount === 1
-                      ? 'Hay 1 canción duplicada en esta playlist'
-                      : `Hay ${dupInfo.duplicateCount} canciones duplicadas en esta playlist`}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="h-2 w-2 shrink-0 rounded-full bg-amber-400" />
+                    <span className="font-semibold">
+                      {dupInfo.duplicateCount === 1
+                        ? 'Hay 1 canción duplicada en esta playlist'
+                        : `Hay ${dupInfo.duplicateCount} canciones duplicadas en esta playlist`}
+                    </span>
+                  </div>
                   <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                     <button
                       type="button"
@@ -4653,7 +4792,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                         setDupRemoveIndices(defaultToRemove);
                         setDuplicatesModalOpen(true);
                       }}
-                      className="rounded-full bg-white/15 px-3 py-1 text-[11px] font-bold text-white hover:bg-white/25"
+                      className="rounded-full bg-[var(--pm-bg-hover)] px-3 py-1 text-[11px] font-bold pm-text-primary transition hover:brightness-110"
                     >
                       Revisar repetidas ({dupInfo.duplicateGroups.length})
                     </button>
@@ -4661,22 +4800,22 @@ const activeArtistLatestAppearanceCandidate = (() => {
                       type="button"
                       data-testid="playlist-clean-duplicates-btn"
                       onClick={() => void removePlaylistDuplicates(localPl.id)}
-                      className="rounded-full bg-amber-400/25 px-3 py-1 text-[11px] font-bold text-amber-100 hover:bg-amber-400/35"
+                      className="rounded-full bg-amber-500/20 px-3 py-1 text-[11px] font-bold text-amber-500 transition hover:bg-amber-500/30"
                     >
                       Quitar todas
                     </button>
                   </div>
                 </div>
                 {dupInfo.duplicateGroups.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 text-[11px] text-amber-100/85">
+                  <div className="flex flex-wrap gap-1.5 text-[11px] pm-text-secondary">
                     {dupInfo.duplicateGroups.slice(0, 6).map((g) => (
                       <span
                         key={g.key}
-                        className="inline-flex max-w-full items-center gap-1 rounded-full bg-amber-400/15 px-2.5 py-0.5"
+                        className="inline-flex max-w-full items-center gap-1 rounded-full bg-[var(--pm-bg-surface)] px-2.5 py-0.5"
                       >
-                        <span className="truncate font-semibold">{g.title}</span>
+                        <span className="truncate font-semibold pm-text-primary">{g.title}</span>
                         <span className="truncate opacity-75">— {g.artist}</span>
-                        <span className="shrink-0 font-bold text-amber-300">×{g.count}</span>
+                        <span className="shrink-0 font-bold text-amber-500">×{g.count}</span>
                       </span>
                     ))}
                     {dupInfo.duplicateGroups.length > 6 && (
@@ -4692,7 +4831,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                           setDupRemoveIndices(defaultToRemove);
                           setDuplicatesModalOpen(true);
                         }}
-                        className="inline-flex items-center rounded-full bg-amber-400/20 px-2.5 py-0.5 font-semibold text-amber-100 underline-offset-2 hover:underline"
+                        className="inline-flex items-center rounded-full bg-[var(--pm-bg-surface)] px-2.5 py-0.5 font-semibold text-amber-500 underline-offset-2 hover:underline"
                       >
                         Ver las {dupInfo.duplicateGroups.length} repetidas…
                       </button>
@@ -4702,39 +4841,47 @@ const activeArtistLatestAppearanceCandidate = (() => {
               </div>
             )}
 
-            {duplicatesModalOpen && dupInfo.duplicateCount > 0 && (
-              <div className="fixed inset-0 z-[75] flex items-center justify-center p-4">
+            {duplicatesModalOpen && dupInfo.duplicateCount > 0 && typeof document !== 'undefined' && createPortal(
+              <div className="fixed inset-0 z-[9999] flex items-end justify-center p-0 sm:items-center sm:p-4">
                 <div
                   aria-hidden="true"
                   onClick={() => setDuplicatesModalOpen(false)}
-                  className="pm-spotlight-backdrop absolute inset-0 bg-black/70"
+                  className="pm-spotlight-backdrop absolute inset-0 bg-black/75 backdrop-blur-sm"
                 />
                 <div
                   role="dialog"
                   aria-modal="true"
                   aria-label="Revisar canciones repetidas"
                   data-testid="playlist-duplicates-modal"
-                  className="pm-glass-regular pm-modal-pop relative z-10 flex max-h-[84dvh] w-full max-w-2xl flex-col overflow-hidden rounded-[22px] p-5 pm-text-primary"
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setDuplicatesModalOpen(false);
+                  }}
+                  className="pm-modal-pop relative z-10 flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[24px] bg-[var(--pm-bg-surface)] p-5 shadow-[0_28px_80px_rgba(0,0,0,0.85)] sm:rounded-[22px] pm-text-primary"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pm-border pb-3.5">
-                    <div>
-                      <h3 className="text-base font-bold pm-text-primary">
+                  <div className="flex items-start justify-between gap-3 pb-3.5">
+                    <div className="min-w-0">
+                      <h3 className="truncate text-[17px] font-black leading-tight pm-text-primary">
                         Canciones repetidas en «{localPl.name}»
                       </h3>
-                      <p className="text-xs pm-text-secondary">
-                        Marca las copias que quieras borrar o quita todas de una vez.
+                      <p className="mt-1 text-xs pm-text-secondary">
+                        {dupInfo.duplicateGroups.length}{' '}
+                        {dupInfo.duplicateGroups.length === 1 ? 'tema repetido' : 'temas repetidos'} ·{' '}
+                        <span className="font-semibold pm-text-primary">
+                          {dupRemoveIndices.length} copias marcadas para eliminar
+                        </span>
                       </p>
                     </div>
                     <button
                       type="button"
+                      aria-label="Cerrar modal de repetidas"
                       onClick={() => setDuplicatesModalOpen(false)}
-                      className="pm-btn-secondary rounded-full px-3 py-1 text-xs font-semibold"
+                      className="pm-pressable flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--pm-bg-input)] pm-text-secondary transition hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary"
                     >
-                      Cerrar
+                      <X className="h-4 w-4" />
                     </button>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 pb-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
                     <div className="flex flex-wrap gap-1.5">
                       <button
                         type="button"
@@ -4747,124 +4894,192 @@ const activeArtistLatestAppearanceCandidate = (() => {
                           }
                           setDupRemoveIndices(extra);
                         }}
-                        className="pm-btn-secondary rounded-full px-3 py-1 text-[11px] font-semibold"
+                        className="pm-pressable rounded-full bg-[var(--pm-bg-input)] px-3 py-1.5 text-[11px] font-semibold pm-text-primary transition hover:bg-[var(--pm-bg-hover)]"
                       >
-                        Seleccionar copias repetidas
+                        Dejar solo 1 de cada
                       </button>
                       <button
                         type="button"
                         onClick={() => setDupRemoveIndices([])}
-                        className="pm-btn-secondary rounded-full px-3 py-1 text-[11px] font-semibold"
+                        className="pm-pressable rounded-full bg-[var(--pm-bg-input)] px-3 py-1.5 text-[11px] font-semibold pm-text-secondary transition hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary"
                       >
                         Desmarcar todo
                       </button>
                     </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      <button
-                        type="button"
-                        disabled={dupRemoveIndices.length === 0}
-                        data-testid="dup-delete-selected-btn"
-                        onClick={() => {
-                          const toDelete = [...dupRemoveIndices];
-                          setDuplicatesModalOpen(false);
-                          void removePlaylistTrackIndices(localPl.id, toDelete);
-                        }}
-                        className="pm-btn-primary rounded-full px-3.5 py-1.5 text-xs font-bold disabled:opacity-40"
-                      >
-                        Eliminar seleccionadas ({dupRemoveIndices.length})
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="dup-delete-all-btn"
-                        onClick={() => {
-                          setDuplicatesModalOpen(false);
-                          void removePlaylistDuplicates(localPl.id);
-                        }}
-                        className="rounded-full border border-amber-400/40 bg-amber-400/20 px-3.5 py-1.5 text-xs font-bold text-amber-100 hover:bg-amber-400/30"
-                      >
-                        Quitar todas las duplicadas
-                      </button>
-                    </div>
                   </div>
 
-                  <div className="mt-1 flex-1 space-y-3 overflow-y-auto pr-1">
-                    {dupInfo.duplicateGroups.map((grp) => (
-                      <div
-                        key={grp.key}
-                        className="rounded-[14px] border pm-border bg-white/[0.04] p-3"
-                      >
-                        <div className="mb-2 flex items-center justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="truncate text-xs font-bold pm-text-primary">
-                              {grp.title}
-                            </div>
-                            <div className="truncate text-[11px] pm-text-secondary">
-                              {grp.artist}
-                            </div>
-                          </div>
-                          <span className="shrink-0 rounded-full bg-amber-400/20 px-2.5 py-0.5 text-[11px] font-bold text-amber-200">
-                            {grp.count} copias
-                          </span>
-                        </div>
-                        <div className="space-y-1">
-                          {grp.occurrences.map((occ) => {
-                            const checked = dupRemoveIndices.includes(occ.index);
-                            return (
-                              <label
-                                key={`${grp.key}-${occ.index}`}
-                                className="flex cursor-pointer items-center justify-between gap-2.5 rounded-[10px] px-2.5 py-1.5 text-xs transition-colors hover:bg-white/[0.06]"
-                              >
-                                <div className="flex min-w-0 items-center gap-2.5">
-                                  <input
-                                    type="checkbox"
-                                    checked={checked}
-                                    onChange={(e) => {
-                                      const on = e.target.checked;
-                                      setDupRemoveIndices((prev) =>
-                                        on
-                                          ? prev.includes(occ.index)
-                                            ? prev
-                                            : [...prev, occ.index]
-                                          : prev.filter((x) => x !== occ.index)
-                                      );
-                                    }}
-                                    className="h-4 w-4 accent-rose-500"
+                  <div
+                    ref={dupScrollRef}
+                    data-testid="duplicates-scroll-list"
+                    className="min-h-0 flex-1 overflow-y-auto pr-0.5 pm-no-scrollbar"
+                  >
+                    <VirtualizedTrackList
+                      listKey={`dups-${localPl.id}-${dupInfo.duplicateGroups.length}`}
+                      items={dupInfo.duplicateGroups}
+                      scrollContainerRef={dupScrollRef}
+                      rowHeight={164}
+                      overscan={10}
+                      initialChunk={16}
+                      getKey={(grp) => grp.key}
+                      className="space-y-2.5 pb-1"
+                      renderRow={(grp) => {
+                        const groupCover = grp.occurrences[0]?.track.thumbnailUrl;
+                        return (
+                          <div
+                            data-testid="duplicate-group-card"
+                            className="rounded-[16px] bg-[var(--pm-bg-input)] p-3"
+                          >
+                            <div className="mb-2.5 flex items-center justify-between gap-2.5">
+                              <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                {groupCover ? (
+                                  <img
+                                    src={optimizeArtworkUrl(groupCover, 'thumb')}
+                                    alt=""
+                                    loading="lazy"
+                                    decoding="async"
+                                    className="h-10 w-10 shrink-0 rounded-[8px] bg-[var(--pm-bg-elevated)] object-cover"
                                   />
-                                  <span className="tabular-nums w-8 shrink-0 text-[11px] font-semibold pm-text-tertiary">
-                                    #{occ.index + 1}
-                                  </span>
-                                  <span className="truncate font-medium pm-text-primary">
-                                    {occ.track.title}
-                                  </span>
-                                  <span className="hidden truncate text-[11px] pm-text-secondary sm:inline">
-                                    · {occ.track.artists.map((a) => a.name).join(', ')}
-                                  </span>
+                                ) : (
+                                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] bg-[var(--pm-bg-elevated)]">
+                                    <Music2 className="h-4 w-4 pm-text-tertiary" />
+                                  </div>
+                                )}
+                                <div className="min-w-0">
+                                  <div className="truncate text-[13px] font-bold pm-text-primary">
+                                    {grp.title}
+                                  </div>
+                                  <div className="truncate text-[11.5px] pm-text-secondary">
+                                    {grp.artist}
+                                  </div>
                                 </div>
-                                <div className="flex shrink-0 items-center gap-2">
-                                  <span className="tabular-nums text-[11px] pm-text-tertiary">
-                                    {formatDurationSec(occ.track.durationSec)}
-                                  </span>
-                                  <span
-                                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                                      checked
-                                        ? 'bg-rose-500/20 text-rose-300'
-                                        : occ.isFirst
-                                          ? 'bg-emerald-500/20 text-emerald-300'
-                                          : 'bg-white/10 pm-text-secondary'
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const keepIdx = grp.occurrences[0]?.index;
+                                    const groupIndices = new Set(grp.occurrences.map((o) => o.index));
+                                    setDupRemoveIndices((prev) => [
+                                      ...prev.filter((i) => !groupIndices.has(i)),
+                                      ...grp.occurrences
+                                        .filter((o) => o.index !== keepIdx)
+                                        .map((o) => o.index),
+                                    ]);
+                                  }}
+                                  className="rounded-full bg-[var(--pm-bg-hover)] px-2.5 py-1 text-[10.5px] font-semibold pm-text-primary transition hover:brightness-110"
+                                >
+                                  Dejar solo 1
+                                </button>
+                                <span className="tabular-nums rounded-full bg-amber-500/20 px-2.5 py-1 text-[10.5px] font-bold text-amber-500">
+                                  ×{grp.count}
+                                </span>
+                              </div>
+                            </div>
+                            <div className="space-y-1">
+                              {grp.occurrences.map((occ) => {
+                                const markedForRemoval = dupRemoveIndices.includes(occ.index);
+                                const toggleOcc = () => {
+                                  setDupRemoveIndices((prev) =>
+                                    prev.includes(occ.index)
+                                      ? prev.filter((x) => x !== occ.index)
+                                      : [...prev, occ.index]
+                                  );
+                                };
+                                return (
+                                  <div
+                                    key={`${grp.key}-${occ.index}`}
+                                    data-testid={`dup-occurrence-${occ.index}`}
+                                    onClick={toggleOcc}
+                                    role="button"
+                                    tabIndex={0}
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter' || e.key === ' ') {
+                                        e.preventDefault();
+                                        toggleOcc();
+                                      }
+                                    }}
+                                    className={`flex cursor-pointer items-center justify-between gap-2.5 rounded-[10px] px-2.5 py-2 text-xs transition-colors ${
+                                      markedForRemoval
+                                        ? 'bg-rose-500/12 hover:bg-rose-500/18'
+                                        : 'bg-[var(--pm-bg-surface)] hover:bg-[var(--pm-bg-hover)]'
                                     }`}
                                   >
-                                    {checked ? 'Se borra' : occ.isFirst ? 'Original' : 'Se mantiene'}
-                                  </span>
-                                </div>
-                              </label>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    ))}
+                                    <div className="flex min-w-0 items-center gap-2.5">
+                                      <button
+                                        type="button"
+                                        aria-label={`Escuchar copia #${occ.index + 1} de ${occ.track.title}`}
+                                        onClick={(e) => {
+                                          e.stopPropagation();
+                                          void playTrack(occ.track);
+                                        }}
+                                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--pm-bg-hover)] pm-text-primary transition hover:scale-105"
+                                      >
+                                        <Play className="h-2.5 w-2.5 translate-x-[0.5px] fill-current" />
+                                      </button>
+                                      <span className="tabular-nums w-8 shrink-0 text-[11px] font-bold pm-text-tertiary">
+                                        #{occ.index + 1}
+                                      </span>
+                                      <span
+                                        className={`truncate font-semibold ${
+                                          markedForRemoval ? 'line-through opacity-65 pm-text-secondary' : 'pm-text-primary'
+                                        }`}
+                                      >
+                                        {occ.track.title}
+                                      </span>
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-2">
+                                      <span className="tabular-nums text-[11px] pm-text-tertiary">
+                                        {formatDurationSec(occ.track.durationSec)}
+                                      </span>
+                                      <span
+                                        className={`rounded-full px-2.5 py-0.5 text-[10.5px] font-bold ${
+                                          markedForRemoval
+                                            ? 'bg-rose-500/20 text-rose-400'
+                                            : 'bg-emerald-500/20 text-emerald-500'
+                                        }`}
+                                      >
+                                        {markedForRemoval ? 'Eliminar' : 'Conservar'}
+                                      </span>
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      }}
+                    />
+                  </div>
+
+                  <div className="mt-4 grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      disabled={dupRemoveIndices.length === 0}
+                      data-testid="dup-delete-selected-btn"
+                      onClick={() => {
+                        const toDelete = [...dupRemoveIndices];
+                        setDuplicatesModalOpen(false);
+                        void removePlaylistTrackIndices(localPl.id, toDelete);
+                      }}
+                      className="pm-accent-pill pm-pressable rounded-[12px] py-2.5 text-xs font-bold disabled:opacity-40"
+                    >
+                      Eliminar seleccionadas ({dupRemoveIndices.length})
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="dup-delete-all-btn"
+                      onClick={() => {
+                        setDuplicatesModalOpen(false);
+                        void removePlaylistDuplicates(localPl.id);
+                      }}
+                      className="pm-pressable rounded-[12px] bg-[var(--pm-bg-input)] py-2.5 text-xs font-bold pm-text-primary transition hover:bg-[var(--pm-bg-hover)]"
+                    >
+                      Quitar todas automáticamente
+                    </button>
                   </div>
                 </div>
-              </div>
+              </div>,
+              document.body
             )}
 
             <div
@@ -5915,8 +6130,13 @@ export const HomeScreen: React.FC = React.memo(() => {
         </div>
       )}
 
-      {/* Sleek Home Skeleton while initial shelves load on cellular/cold boot */}
-      {!isOfflineNetwork && (!homeFeedReady || isRefreshingHome) && !listen && !mixes && (
+      {/* Quiet Home placeholder only when genuinely empty before initial hydration */}
+      {!isOfflineNetwork &&
+        !homeFeedReady &&
+        !listen &&
+        !mixes &&
+        mostListenedData.entries.length === 0 &&
+        favoriteArtists.length === 0 && (
         <div
           data-testid="home-loading-skeleton"
           aria-label="Cargando recomendaciones de inicio"
@@ -5928,40 +6148,40 @@ export const HomeScreen: React.FC = React.memo(() => {
                 key={`sk-tile-${i}`}
                 className="pm-surface-card flex items-center gap-2.5 overflow-hidden rounded-[10px] pr-2.5 sm:gap-3 sm:rounded-[8px]"
               >
-                <div className="pm-skeleton-shimmer h-[52px] w-[52px] shrink-0 sm:h-14 sm:w-14" />
+                <div className="h-[52px] w-[52px] shrink-0 bg-[var(--pm-bg-elevated)] sm:h-14 sm:w-14" />
                 <div className="min-w-0 flex-1 space-y-1.5 py-1">
-                  <div className="pm-skeleton-shimmer h-3.5 w-3/4 rounded" />
-                  <div className="pm-skeleton-shimmer hidden h-2.5 w-1/2 rounded sm:block" />
+                  <div className="h-3.5 w-3/4 rounded bg-[var(--pm-bg-elevated)]" />
+                  <div className="hidden h-2.5 w-1/2 rounded bg-[var(--pm-bg-elevated)] sm:block" />
                 </div>
               </div>
             ))}
           </div>
 
           <section className="space-y-3">
-            <div className="pm-skeleton-shimmer h-6 w-36 rounded-md" />
+            <div className="h-6 w-36 rounded-md bg-[var(--pm-bg-elevated)]" />
             <div className="flex gap-3.5 overflow-hidden">
               {[0, 1, 2, 3, 4].map((i) => (
                 <div
                   key={`sk-card-${i}`}
                   className="pm-surface-card w-[144px] shrink-0 space-y-2 rounded-[14px] p-2.5 sm:w-[166px] sm:rounded-[12px] md:w-[178px]"
                 >
-                  <div className="pm-skeleton-shimmer aspect-square w-full rounded-[10px]" />
-                  <div className="pm-skeleton-shimmer h-3.5 w-4/5 rounded" />
-                  <div className="pm-skeleton-shimmer h-2.5 w-3/5 rounded" />
+                  <div className="aspect-square w-full rounded-[10px] bg-[var(--pm-bg-elevated)]" />
+                  <div className="h-3.5 w-4/5 rounded bg-[var(--pm-bg-elevated)]" />
+                  <div className="h-2.5 w-3/5 rounded bg-[var(--pm-bg-elevated)]" />
                 </div>
               ))}
             </div>
           </section>
 
           <section className="space-y-3">
-            <div className="pm-skeleton-shimmer h-6 w-44 rounded-md" />
+            <div className="h-6 w-44 rounded-md bg-[var(--pm-bg-elevated)]" />
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2 md:gap-x-6">
               {[0, 1, 2, 3, 4, 5].map((i) => (
                 <div key={`sk-row-${i}`} className="flex items-center gap-3 rounded-[10px] py-1.5">
-                  <div className="pm-skeleton-shimmer h-11 w-11 shrink-0 rounded-[8px]" />
+                  <div className="h-11 w-11 shrink-0 rounded-[8px] bg-[var(--pm-bg-elevated)]" />
                   <div className="min-w-0 flex-1 space-y-1.5">
-                    <div className="pm-skeleton-shimmer h-3.5 w-2/3 rounded" />
-                    <div className="pm-skeleton-shimmer h-2.5 w-1/3 rounded" />
+                    <div className="h-3.5 w-2/3 rounded bg-[var(--pm-bg-elevated)]" />
+                    <div className="h-2.5 w-1/3 rounded bg-[var(--pm-bg-elevated)]" />
                   </div>
                 </div>
               ))}
@@ -6600,7 +6820,7 @@ export const HomeScreen: React.FC = React.memo(() => {
                     void openArtistDetail(a.id ?? a.name, { name: a.name, thumbnailUrl: img });
                   }
                 }}
-                className="pm-card-lift group pm-pressable relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] bg-[#141414] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
+                className="pm-card-lift pm-pressable pm-theme-cream-surface group relative flex h-[148px] w-[78vw] max-w-[292px] shrink-0 snap-start cursor-pointer flex-col justify-between overflow-hidden rounded-[20px] bg-[#141414] p-4 shadow-xl sm:h-[164px] sm:w-[292px]"
               >
                 {bannerImg && (
                   <img
@@ -7505,7 +7725,7 @@ export const SearchScreen: React.FC = React.memo(() => {
             <section
               data-surface="content"
               data-testid="search-vibe-spotlight"
-              className="flex items-center gap-3.5 rounded-[16px] bg-[#141414] p-3.5"
+              className="pm-theme-cream-surface flex items-center gap-3.5 rounded-[16px] bg-[#141414] p-3.5"
             >
               <div className="relative h-14 w-14 shrink-0 overflow-hidden rounded-[10px] shadow-md sm:h-16 sm:w-16">
                 <TrackArtwork
@@ -7705,7 +7925,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                     });
                   }
                 }}
-                className="group relative flex min-h-[250px] flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] bg-[#141414] p-5 shadow-2xl sm:p-6 lg:min-h-[296px]"
+                className="pm-theme-cream-surface group relative flex min-h-[250px] flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] bg-[#141414] p-5 shadow-2xl sm:p-6 lg:min-h-[296px]"
               >
                 {/* Full-bleed thematic Artist Banner matching ArtistDetail hero aesthetic */}
                 {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
@@ -7821,7 +8041,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       void playTrack(bestResult.item, [bestResult.item]);
                     }
                   }}
-                  className="pm-hover group relative flex flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] bg-[#141414] p-5 shadow-2xl sm:p-6"
+                  className="pm-hover pm-theme-cream-surface group relative flex flex-1 cursor-pointer flex-col justify-between overflow-hidden rounded-[22px] bg-[#141414] p-5 shadow-2xl sm:p-6"
                 >
                   {(bestResult.item.thumbnailHighUrl || bestResult.item.thumbnailUrl) && (
                     <img
@@ -7922,7 +8142,7 @@ export const SearchScreen: React.FC = React.memo(() => {
             <div
               data-testid="best-result-card"
               data-surface="content"
-              className="flex items-center justify-between gap-3.5 rounded-[16px] bg-[#141414] p-3.5 sm:p-4"
+              className="pm-theme-cream-surface flex items-center justify-between gap-3.5 rounded-[16px] bg-[#141414] p-3.5 sm:p-4"
             >
               {bestResult.kind === 'artist' ? (
                 <div
@@ -7943,7 +8163,7 @@ export const SearchScreen: React.FC = React.memo(() => {
                       });
                     }
                   }}
-                  className="group relative flex min-h-[160px] w-full cursor-pointer flex-col items-start justify-end gap-3.5 overflow-hidden rounded-[18px] bg-[#141414] p-5 sm:flex-row sm:items-end sm:justify-between"
+                  className="pm-theme-cream-surface group relative flex min-h-[160px] w-full cursor-pointer flex-col items-start justify-end gap-3.5 overflow-hidden rounded-[18px] bg-[#141414] p-5 sm:flex-row sm:items-end sm:justify-between"
                 >
                   {(bestArtistHeroMeta?.bannerUrl || bestResult.item.thumbnailUrl) && (
                     <img
@@ -9259,23 +9479,23 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       }}
                       className="pm-card-lift pm-pressable group relative cursor-pointer"
                     >
-                      <div className="relative flex aspect-square w-full flex-col justify-end overflow-hidden rounded-[14px] bg-[#161616] p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
+                      <div className="pm-theme-cream-surface relative flex aspect-square w-full flex-col justify-end overflow-hidden rounded-[14px] bg-[#161616] p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.45)]">
                         <div className="space-y-2.5">
                           <div className="tabular-nums flex items-baseline gap-1 leading-none">
-                            <span className="text-[28px] font-black tracking-tight text-[#E8E8E8]">
+                            <span className="text-[28px] font-black tracking-tight pm-text-primary">
                               {liveImportActive && importProgress!.total <= 1 ? '…' : liveMatched}
                             </span>
                             {(!liveImportActive || importProgress!.total > 1) && (
-                              <span className="text-[15px] font-bold text-[#7A7A7A]">
+                              <span className="text-[15px] font-bold pm-text-tertiary">
                                 / {liveTotal}
                               </span>
                             )}
                           </div>
-                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#2A2A2A]">
+                          <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--pm-bg-hover)]">
                             <div
                               data-testid="library-importing-progress-bar"
                               className={`h-full rounded-full transition-[width] duration-300 ease-out ${
-                                liveImportReady ? 'bg-emerald-400' : 'bg-[#E5E5E5]'
+                                liveImportReady ? 'bg-emerald-400' : 'bg-[var(--pm-accent-primary)]'
                               }`}
                               style={{ width: `${livePct}%` }}
                             />
@@ -9316,8 +9536,8 @@ export const LibraryScreen: React.FC = React.memo(() => {
                     className="pm-hover sm:pm-surface-card relative flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
-                      <div className="relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-[10px] bg-[#161616] px-1 sm:h-13 sm:w-13">
-                        <span className="tabular-nums text-[11px] font-black text-white">
+                      <div className="pm-theme-cream-surface relative flex h-12 w-12 shrink-0 flex-col items-center justify-center overflow-hidden rounded-[10px] bg-[#161616] px-1 sm:h-13 sm:w-13">
+                        <span className="tabular-nums text-[11px] font-black pm-text-primary">
                           {liveMatched}
                         </span>
                         <div className="mt-1 h-1 w-8 overflow-hidden rounded-full bg-[#2A2A2A]">

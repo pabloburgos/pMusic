@@ -111,42 +111,43 @@
 
 [data-theme="nordic-light"] {
   color-scheme: light;
-  --pm-font-display: "Instrument Serif", Georgia, serif;
-  --pm-bg-canvas: #F5F2EB;
-  --pm-bg-stage: #FFFFFF;
-  --pm-bg-surface: #FFFFFF;
-  --pm-bg-elevated: #ECE7DC;
-  --pm-bg-input: #FFFFFF;
-  --pm-bg-hover: #E3DDD0;
-  --pm-hover-tint: rgba(20, 20, 26, 0.06);
+  --pm-font-display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, sans-serif;
+  --pm-font-body: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --pm-bg-canvas: #EBE4D7;
+  --pm-bg-stage: #F4EFE6;
+  --pm-bg-surface: #ECE5D8;
+  --pm-bg-elevated: #E3DACB;
+  --pm-bg-input: #E5DDD0;
+  --pm-bg-hover: #DDD4C4;
+  --pm-hover-tint: rgba(34, 28, 20, 0.065);
 
-  --pm-glass-regular-bg: rgba(255, 253, 248, 0.84);
-  --pm-glass-clear-bg: rgba(250, 247, 240, 0.76);
-  --pm-glass-border: rgba(20, 20, 26, 0.12);
-  --pm-glass-highlight: rgba(255, 255, 255, 0.92);
-  --pm-glass-specular-top: rgba(255, 255, 255, 0.95);
-  --pm-glass-specular-bottom: rgba(20, 20, 26, 0.06);
-  --pm-glass-sheen: rgba(255, 255, 255, 0.58);
-  --pm-glass-shadow: 0 18px 46px rgba(32, 26, 18, 0.11);
+  --pm-glass-regular-bg: rgba(239, 233, 221, 0.92);
+  --pm-glass-clear-bg: rgba(244, 239, 230, 0.85);
+  --pm-glass-border: rgba(34, 28, 20, 0.11);
+  --pm-glass-highlight: rgba(244, 239, 230, 0.92);
+  --pm-glass-specular-top: rgba(244, 239, 230, 0.95);
+  --pm-glass-specular-bottom: rgba(34, 28, 20, 0.06);
+  --pm-glass-sheen: rgba(244, 239, 230, 0.58);
+  --pm-glass-shadow: 0 18px 46px rgba(48, 38, 24, 0.12);
 
-  --pm-text-primary: #15151A;
-  --pm-text-secondary: #484852;
-  --pm-text-tertiary: #666672;
+  --pm-text-primary: #1C1915;
+  --pm-text-secondary: #544D42;
+  --pm-text-tertiary: #786F62;
 
-  --pm-accent-primary: #15151A;
-  --pm-accent-fg: #FAF8F3;
+  --pm-accent-primary: #1C1915;
+  --pm-accent-fg: #F4EFE6;
   --pm-accent-dj: #9333EA;
   --pm-accent-connect: #059669;
   --pm-accent-danger: #DC2626;
-  --pm-border-subtle: rgba(20, 20, 26, 0.10);
-  --pm-border-strong: rgba(20, 20, 26, 0.22);
-  --pm-separator: rgba(20, 20, 26, 0.10);
-  --pm-slider-active: #15151A;
-  --pm-slider-track: rgba(20, 20, 26, 0.18);
-  --pm-dock-fill-start: rgba(20, 20, 26, 0.05);
-  --pm-dock-fill-end: rgba(20, 20, 26, 0.14);
-  --pm-dock-edge: rgba(20, 20, 26, 0.28);
-  --pm-liner-heading-accent: color-mix(in srgb, var(--pm-ambient-1) 78%, #14141A);
+  --pm-border-subtle: rgba(34, 28, 20, 0.10);
+  --pm-border-strong: rgba(34, 28, 20, 0.22);
+  --pm-separator: rgba(34, 28, 20, 0.10);
+  --pm-slider-active: #1C1915;
+  --pm-slider-track: rgba(34, 28, 20, 0.18);
+  --pm-dock-fill-start: rgba(34, 28, 20, 0.05);
+  --pm-dock-fill-end: rgba(34, 28, 20, 0.14);
+  --pm-dock-edge: rgba(34, 28, 20, 0.28);
+  --pm-liner-heading-accent: color-mix(in srgb, var(--pm-ambient-1) 76%, #1C1915);
 }
 
 [data-theme="vinyl-amber"] {
@@ -784,7 +785,7 @@ html[data-theme="nordic-light"] .pm-tracklist-card {
 }
 
 html[data-theme="nordic-light"] .pm-accent-pill {
-  color: #FFFFFF;
+  color: #F4EFE6;
 }
 
 /* Liner-style accent pill volume bar & frameless dark context menu */
@@ -826,6 +827,18 @@ html[data-theme="nordic-light"] .pm-accent-pill {
   background: #FFFFFF;
 }
 
+html[data-theme="nordic-light"] .pm-range-liner-volume {
+  background: linear-gradient(
+    90deg,
+    var(--pm-liner-heading-accent) var(--pm-fill, 80%),
+    #D4CBB9 var(--pm-fill, 80%)
+  );
+}
+
+html[data-theme="nordic-light"] .pm-range-liner-volume::-webkit-slider-thumb {
+  background: #1C1915;
+}
+
 .pm-liner-menu {
   background: #181818;
   border: none !important;
@@ -835,9 +848,9 @@ html[data-theme="nordic-light"] .pm-accent-pill {
 }
 
 html[data-theme="nordic-light"] .pm-liner-menu {
-  background: #FFFFFF;
-  color: #15151A;
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16);
+  background: #EFE9DD;
+  color: #1C1915;
+  box-shadow: 0 16px 38px rgba(48, 38, 24, 0.16);
 }
 
 .pm-liner-menu-item {
@@ -851,11 +864,11 @@ html[data-theme="nordic-light"] .pm-liner-menu {
 }
 
 html[data-theme="nordic-light"] .pm-liner-menu-item {
-  color: #15151A;
+  color: #1C1915;
 }
 
 html[data-theme="nordic-light"] .pm-liner-menu-item:hover {
-  background: rgba(20, 20, 26, 0.08);
+  background: #DFD6C5;
 }
 
 .pm-liner-halftone-img {
@@ -918,15 +931,19 @@ html[data-theme="nordic-light"] .pm-liner-menu-item:hover {
   background-color: var(--pm-hover-tint);
 }
 
-/* Marfil Editorial Light Mode adaptive polish so legacy surface tokens read clearly */
+/* Warm Cream Light Mode adaptive polish so surfaces read cleanly without stark white */
 [data-theme="nordic-light"] ::-webkit-scrollbar-thumb {
-  background: rgba(20, 20, 26, 0.18);
+  background: rgba(34, 28, 20, 0.20);
 }
 [data-theme="nordic-light"] ::-webkit-scrollbar-thumb:hover {
-  background: rgba(20, 20, 26, 0.34);
+  background: rgba(34, 28, 20, 0.36);
 }
 [data-theme="nordic-light"] .pm-surface-card:hover {
-  border-color: rgba(20, 20, 26, 0.18);
+  border-color: transparent;
+}
+[data-theme="nordic-light"] .pm-theme-cream-surface {
+  background-color: var(--pm-bg-surface) !important;
+  color: var(--pm-text-primary);
 }
 
 /* Custom minimal scrollbars */
@@ -1036,10 +1053,10 @@ html[data-theme="nordic-light"] .pm-liner-menu-item:hover {
 }
 
 html[data-theme="nordic-light"] .pm-glass-frosted-neutral:not(.pm-hud-dark) {
-  background: #ffffff !important;
+  background: #EFE9DD !important;
   border: none !important;
-  box-shadow: 0 20px 52px rgba(20, 20, 26, 0.14) !important;
-  color: #14141a;
+  box-shadow: 0 20px 52px rgba(48, 38, 24, 0.14) !important;
+  color: #1C1915;
 }
 
 .pm-quality-popover {
@@ -1051,6 +1068,14 @@ html[data-theme="nordic-light"] .pm-glass-frosted-neutral:not(.pm-hud-dark) {
   border: none !important;
   box-shadow: 0 24px 64px rgba(0, 0, 0, 0.84) !important;
   color: #f5f5f7;
+}
+
+html[data-theme="nordic-light"] .pm-quality-popover {
+  background:
+    radial-gradient(125% 85% at 50% 0%, var(--pm-qual-glow, rgba(34, 28, 20, 0.06)) 0%, transparent 58%),
+    #EFE9DD !important;
+  box-shadow: 0 20px 50px rgba(48, 38, 24, 0.16) !important;
+  color: #1C1915;
 }
 
 .pm-glass-chip,
@@ -1094,7 +1119,7 @@ html[data-theme="nordic-light"] .pm-glass-frosted-neutral:not(.pm-hud-dark) {
 
 html[data-theme="nordic-light"] .pm-input,
 html[data-theme="nordic-light"] .pm-glass-search {
-  background: #F1F2F5 !important;
+  background: #E5DDD0 !important;
   border: none !important;
   box-shadow: none !important;
 }
@@ -1126,7 +1151,7 @@ html[data-theme="nordic-light"] .pm-glass-search {
 
 html[data-theme="nordic-light"] .pm-surface-card:hover,
 html[data-theme="nordic-light"] .pm-quick-tile:hover {
-  background: #EAECEF !important;
+  background: #DDD4C4 !important;
 }
 
 @media (max-width: 639px) {
@@ -1754,31 +1779,29 @@ input[type="range"].pm-eq-vertical {
 .pm-graffiti-word-wrap {
   position: relative;
   display: inline-block;
-  font-family: "Bricolage Grotesque", "Fredoka", "Baloo 2", sans-serif;
-  font-weight: 900;
-  font-style: italic;
-  letter-spacing: -0.045em;
-  line-height: 0.84;
+  font-family: var(--font-recap-display), "Fredoka Variable", "Fredoka", "Baloo 2 Variable", "Baloo 2", sans-serif;
+  font-weight: 800;
+  font-style: normal;
+  letter-spacing: -0.025em;
+  line-height: 0.92;
 }
 
 .pm-graffiti-word-shadow {
-  -webkit-text-stroke: 7px #070709;
-  color: #070709;
+  -webkit-text-stroke: 7px rgba(8, 8, 12, 0.94);
+  color: rgba(8, 8, 12, 0.94);
   paint-order: stroke fill;
   text-shadow:
-    3px 4px 0 #070709,
-    6px 7px 0 #070709,
-    9px 11px 0 rgba(0, 0, 0, 0.85),
-    0 0 26px color-mix(in srgb, var(--pm-mix-glow, #c084fc) 38%, transparent);
+    0 5px 0 rgba(8, 8, 12, 0.88),
+    0 12px 24px rgba(0, 0, 0, 0.65),
+    0 0 26px color-mix(in srgb, var(--pm-mix-glow, #c084fc) 34%, transparent);
 }
 
 .pm-graffiti-word-fill {
   background-image: linear-gradient(
-    172deg,
+    180deg,
     #ffffff 0%,
-    #f6f7fb 46%,
-    color-mix(in srgb, var(--pm-mix-glow, #c084fc) 26%, #d4d8e2) 78%,
-    #b5bbc8 100%
+    #f6f7fb 58%,
+    #dfe4ef 100%
   );
   -webkit-background-clip: text;
   background-clip: text;
@@ -1789,30 +1812,29 @@ input[type="range"].pm-eq-vertical {
 .pm-graffiti-num-wrap {
   position: relative;
   display: inline-block;
-  font-family: "Bricolage Grotesque", "Fredoka", "Baloo 2", sans-serif;
+  font-family: var(--font-recap-display), "Fredoka Variable", "Fredoka", "Baloo 2 Variable", "Baloo 2", sans-serif;
   font-weight: 900;
-  font-style: italic;
-  letter-spacing: -0.06em;
-  line-height: 0.8;
+  font-style: normal;
+  letter-spacing: -0.03em;
+  line-height: 0.88;
 }
 
 .pm-graffiti-num-shadow {
-  -webkit-text-stroke: 8px #070709;
-  color: #070709;
+  -webkit-text-stroke: 8px rgba(8, 8, 12, 0.94);
+  color: rgba(8, 8, 12, 0.94);
   paint-order: stroke fill;
   text-shadow:
-    4px 5px 0 #070709,
-    8px 9px 0 rgba(0, 0, 0, 0.85),
-    0 0 32px color-mix(in srgb, var(--pm-mix-glow, #c084fc) 65%, transparent);
+    0 6px 0 rgba(8, 8, 12, 0.88),
+    0 14px 26px rgba(0, 0, 0, 0.7),
+    0 0 32px color-mix(in srgb, var(--pm-mix-glow, #c084fc) 55%, transparent);
 }
 
 .pm-graffiti-num-fill {
   background-image: linear-gradient(
-    165deg,
-    #ffffff 0%,
-    color-mix(in srgb, var(--pm-mix-glow, #c084fc) 78%, #ffffff) 40%,
-    var(--pm-mix-glow, #c084fc) 85%,
-    color-mix(in srgb, var(--pm-mix-glow, #c084fc) 65%, #000000) 100%
+    168deg,
+    var(--pm-mix-hi, #ffffff) 0%,
+    var(--pm-mix-glow, #c084fc) 55%,
+    var(--pm-mix-deep, #7e22ce) 100%
   );
   -webkit-background-clip: text;
   background-clip: text;

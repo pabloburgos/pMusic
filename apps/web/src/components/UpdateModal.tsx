@@ -85,15 +85,15 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
             : 'Actualización disponible de pMusic'
         }
         data-testid="update-modal"
-        className="pm-hud-dark pm-modal-pop relative z-10 w-full max-w-[440px] overflow-hidden rounded-t-[24px] bg-[#141414] p-6 shadow-[0_28px_80px_rgba(0,0,0,0.88)] sm:rounded-[22px]"
+        className="pm-modal-pop relative z-10 w-full max-w-[440px] overflow-hidden rounded-t-[24px] bg-[var(--pm-bg-surface)] p-6 shadow-[0_28px_80px_rgba(0,0,0,0.88)] sm:rounded-[22px] pm-text-primary"
       >
         {phase === 'prompt' && (
           <div data-testid="update-prompt-modal" className="pm-heading-swap space-y-5">
             <div className="flex items-start justify-between gap-3">
-              <div className="inline-flex items-center gap-2 rounded-full bg-[#1E1E1E] px-3 py-1.5 text-[11px] font-bold tracking-wide text-white">
-                <PMusicLogo variant="mark" size={14} color="#FFFFFF" />
+              <div className="inline-flex items-center gap-2 rounded-full bg-[var(--pm-bg-input)] px-3 py-1.5 text-[11px] font-bold tracking-wide pm-text-primary">
+                <PMusicLogo variant="mark" size={14} />
                 <span>v{APP_VERSION}</span>
-                <span className="text-white/40">→</span>
+                <span className="pm-text-tertiary">→</span>
                 <span className="text-[var(--pm-liner-heading-accent)]">
                   v{update.version}
                 </span>
@@ -102,22 +102,22 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
                 type="button"
                 aria-label="Cerrar aviso de actualización"
                 onClick={onDismiss}
-                className="pm-compact-btn pm-pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8C8C8C] transition hover:bg-white/[0.08] hover:text-white"
+                className="pm-compact-btn pm-pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full pm-text-tertiary transition hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
 
             <div className="space-y-2">
-              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] text-[#9A9A9A]">
+              <div className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em] pm-text-tertiary">
                 <Sparkles className="h-3.5 w-3.5 text-[var(--pm-liner-heading-accent)]" />
                 <span>Nueva versión lista</span>
               </div>
-              <h2 className="text-[20px] font-black leading-[1.15] tracking-tight text-white">
+              <h2 className="text-[20px] font-black leading-[1.15] tracking-tight pm-text-primary">
                 ¿Hay una actualización disponible, quieres actualizar?
               </h2>
-              <p className="text-[13px] leading-relaxed text-[#A6A6A6]">
-                La versión <span className="font-bold text-white">pMusic v{update.version}</span>{' '}
+              <p className="text-[13px] leading-relaxed pm-text-secondary">
+                La versión <span className="font-bold pm-text-primary">pMusic v{update.version}</span>{' '}
                 ya está disponible con mejoras visuales, animaciones y correcciones.
               </p>
             </div>
@@ -127,7 +127,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
                 type="button"
                 data-testid="update-dismiss-btn"
                 onClick={onDismiss}
-                className="pm-pressable rounded-[12px] bg-[#242424] py-2.5 text-sm font-bold text-white transition hover:bg-[#303030]"
+                className="pm-pressable rounded-[12px] bg-[var(--pm-bg-input)] py-2.5 text-sm font-bold pm-text-primary transition hover:bg-[var(--pm-bg-hover)]"
               >
                 Ahora no
               </button>
@@ -150,27 +150,27 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
             className="pm-panel-slide-from-right space-y-5 py-1"
           >
             <div className="flex items-center gap-3.5">
-              <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-[#1E1E1E]">
+              <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] bg-[var(--pm-bg-input)]">
                 <div
                   aria-hidden="true"
                   className="pointer-events-none absolute inset-0 rounded-[14px] opacity-40 blur-md"
                   style={{ background: 'var(--pm-liner-heading-accent)' }}
                 />
-                <PMusicLogo variant="mark" size={22} color="#FFFFFF" />
+                <PMusicLogo variant="mark" size={22} />
               </div>
               <div className="min-w-0 flex-1">
-                <h2 className="text-[19px] font-black leading-tight text-white">
+                <h2 className="text-[19px] font-black leading-tight pm-text-primary">
                   Actualizando pMusic…
                 </h2>
-                <p className="mt-0.5 truncate text-xs font-medium text-[#A6A6A6]">
+                <p className="mt-0.5 truncate text-xs font-medium pm-text-secondary">
                   Instalando versión v{update.version}
                 </p>
               </div>
             </div>
 
-            <div className="space-y-2.5 rounded-[14px] bg-[#1A1A1A] p-4">
+            <div className="space-y-2.5 rounded-[14px] bg-[var(--pm-bg-input)] p-4">
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="truncate font-semibold text-white">{progress.message}</span>
+                <span className="truncate font-semibold pm-text-primary">{progress.message}</span>
                 <span
                   data-testid="update-progress-percent"
                   className="tabular-nums shrink-0 font-mono font-bold text-[var(--pm-liner-heading-accent)]"
@@ -184,7 +184,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
                 aria-valuemax={100}
                 aria-valuenow={pct}
                 data-testid="update-progress-bar"
-                className="relative h-2.5 w-full overflow-hidden rounded-full bg-[#2A2A2A]"
+                className="relative h-2.5 w-full overflow-hidden rounded-full bg-[var(--pm-bg-hover)]"
               >
                 <div
                   className="pm-update-bar-sheen h-full rounded-full transition-[width] duration-300 ease-out"
@@ -196,7 +196,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
               </div>
             </div>
 
-            <p className="text-center text-[11.5px] font-medium text-[#7E7E7E]">
+            <p className="text-center text-[11.5px] font-medium pm-text-tertiary">
               No cierres pMusic hasta que finalice la actualización.
             </p>
           </div>
@@ -205,16 +205,16 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
         {phase === 'error' && (
           <div data-testid="update-error-view" className="pm-heading-swap space-y-5">
             <div className="space-y-1.5">
-              <h2 className="text-[18px] font-black text-white">
+              <h2 className="text-[18px] font-black pm-text-primary">
                 No se pudo actualizar ahora
               </h2>
-              <p className="text-xs leading-relaxed text-[#A6A6A6]">{errorMsg}</p>
+              <p className="text-xs leading-relaxed pm-text-secondary">{errorMsg}</p>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 onClick={onDismiss}
-                className="pm-pressable rounded-[12px] bg-[#242424] py-2.5 text-sm font-bold text-white transition hover:bg-[#303030]"
+                className="pm-pressable rounded-[12px] bg-[var(--pm-bg-input)] py-2.5 text-sm font-bold pm-text-primary transition hover:bg-[var(--pm-bg-hover)]"
               >
                 Cerrar
               </button>

@@ -425,6 +425,7 @@ import {
 import {
   applyAccentOverride,
   applyPMusicTheme,
+  normalizeThemeId,
   type PMusicAccentPresetId,
   type PMusicPlayerBarStyle,
   type PMusicThemeId,
@@ -5173,17 +5174,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
     const resolvedTheme =
       typeof prefs.themeId === 'string'
-        ? (prefs.themeId as PMusicThemeId)
-        : get().themeId;
+        ? normalizeThemeId(prefs.themeId)
+        : normalizeThemeId(get().themeId);
     if (typeof prefs.themeId === 'string') {
       applyPMusicTheme(resolvedTheme);
     }
-    if (typeof prefs.accentPreset === 'string') {
-      applyAccentOverride(
-        prefs.accentPreset as PMusicAccentPresetId,
-        resolvedTheme
-      );
-    }
+    applyAccentOverride('auto', resolvedTheme);
     if (typeof prefs.streamQuality === 'string') {
       currentStreamQualityPref = prefs.streamQuality as AudioStreamQuality;
       setDataSaverMode(prefs.streamQuality === 'low');
@@ -5204,7 +5200,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
 
     set((prev) => ({
-      themeId: (prefs.themeId as PMusicThemeId) ?? prev.themeId,
+      themeId: normalizeThemeId(
+        typeof prefs.themeId === 'string' ? prefs.themeId : prev.themeId
+      ),
       playerBarStyle:
         prefs.playerBarStyle === 'classic-center' ||
         prefs.playerBarStyle === 'ambient-dock' ||
@@ -5212,7 +5210,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         prefs.playerBarStyle === 'minimal-wave'
           ? prefs.playerBarStyle
           : prev.playerBarStyle,
-      accentPreset: (prefs.accentPreset as PMusicAccentPresetId) ?? prev.accentPreset,
+      accentPreset: 'auto',
       surfaceStyle: resolvedSurfaceStyle,
       liquidGlassMode: resolvedSurfaceStyle === 'liquid-glass',
       ambientMotionEnabled: Boolean(prefs.ambientMotionEnabled ?? prev.ambientMotionEnabled),
@@ -6163,17 +6161,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (hydratedPrefs) {
       const resolvedTheme =
         typeof hydratedPrefs.themeId === 'string'
-          ? (hydratedPrefs.themeId as PMusicThemeId)
-          : get().themeId;
+          ? normalizeThemeId(hydratedPrefs.themeId)
+          : normalizeThemeId(get().themeId);
       if (typeof hydratedPrefs.themeId === 'string') {
         applyPMusicTheme(resolvedTheme);
       }
-      if (typeof hydratedPrefs.accentPreset === 'string') {
-        applyAccentOverride(
-          hydratedPrefs.accentPreset as PMusicAccentPresetId,
-          resolvedTheme
-        );
-      }
+      applyAccentOverride('auto', resolvedTheme);
       if (typeof hydratedPrefs.streamQuality === 'string') {
         currentStreamQualityPref = hydratedPrefs.streamQuality as AudioStreamQuality;
         setDataSaverMode(hydratedPrefs.streamQuality === 'low');
@@ -6351,7 +6344,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       ...(rpcStatus ? { discordRpcStatus: rpcStatus } : {}),
       ...(hydratedPrefs
         ? {
-            themeId: (hydratedPrefs.themeId as PMusicThemeId) ?? prev.themeId,
+            themeId: normalizeThemeId(
+              typeof hydratedPrefs.themeId === 'string' ? hydratedPrefs.themeId : prev.themeId
+            ),
             playerBarStyle:
               hydratedPrefs.playerBarStyle === 'classic-center' ||
               hydratedPrefs.playerBarStyle === 'ambient-dock' ||
@@ -6359,8 +6354,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               hydratedPrefs.playerBarStyle === 'minimal-wave'
                 ? hydratedPrefs.playerBarStyle
                 : prev.playerBarStyle,
-            accentPreset:
-              (hydratedPrefs.accentPreset as PMusicAccentPresetId) ?? prev.accentPreset,
+            accentPreset: 'auto',
             surfaceStyle: resolvedSurfaceStyle,
             liquidGlassMode: resolvedSurfaceStyle === 'liquid-glass',
             ambientMotionEnabled: Boolean(
@@ -14641,9 +14635,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   setTheme: (themeId) => {
-    applyPMusicTheme(themeId);
-    applyAccentOverride(get().accentPreset, themeId);
-    set({ themeId });
+    const normalized = normalizeThemeId(themeId);
+    applyPMusicTheme(normalized);
+    applyAccentOverride('auto', normalized);
+    set({ themeId: normalized, accentPreset: 'auto' });
     persistPrefsFromStore(true);
   },
 
@@ -14652,9 +14647,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     persistPrefsFromStore(true);
   },
 
-  setAccentPreset: (accentPreset) => {
-    applyAccentOverride(accentPreset, get().themeId);
-    set({ accentPreset });
+  setAccentPreset: (_accentPreset) => {
+    const normalized = normalizeThemeId(get().themeId);
+    applyAccentOverride('auto', normalized);
+    set({ accentPreset: 'auto' });
     persistPrefsFromStore(true);
   },
 

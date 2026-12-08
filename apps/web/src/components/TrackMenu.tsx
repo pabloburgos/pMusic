@@ -661,14 +661,20 @@ const TrackContextMenuInner: React.FC = () => {
 export const AppToast: React.FC = () => {
   const toastMessage = usePMusicStore((s) => s.toastMessage);
   const nowPlayingOpen = usePMusicStore((s) => s.nowPlayingOpen);
+  const themeId = usePMusicStore((s) => s.themeId);
   if (!toastMessage) return null;
 
+  const isLightTheme = themeId === 'nordic-light';
   return (
     <div
       role="status"
       aria-live="polite"
       data-testid="app-toast"
-      className={`pm-toast-enter pointer-events-none fixed left-1/2 z-[80] flex items-center gap-2 rounded-[14px] bg-[#161616] px-4 py-2.5 text-[12.5px] font-semibold text-white shadow-[0_16px_42px_rgba(0,0,0,0.78)] ${
+      className={`pm-toast-enter pointer-events-none fixed left-1/2 z-[80] flex items-center gap-2 rounded-[14px] px-4 py-2.5 text-[12.5px] font-semibold ${
+        isLightTheme
+          ? 'bg-[#EAE2D4] text-[#1C1915] shadow-[0_14px_38px_rgba(48,38,24,0.18)]'
+          : 'bg-[#161616] text-white shadow-[0_16px_42px_rgba(0,0,0,0.78)]'
+      } ${
         nowPlayingOpen ? 'bottom-6' : 'bottom-[156px] md:bottom-[98px]'
       }`}
     >

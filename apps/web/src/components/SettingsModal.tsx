@@ -33,10 +33,7 @@ import {
   DEFAULT_GDRIVE_FLAC_FOLDER_ID,
   extractGoogleDriveFolderId,
 } from '../services/google-drive-flac.ts';
-import {
-  PMUSIC_ACCENT_PRESETS,
-  PMUSIC_THEMES,
-} from '../utils/themes.ts';
+import { PMUSIC_THEMES } from '../utils/themes.ts';
 import { PMusicSwitch } from './PMusicSwitch.tsx';
 import { isDesktopRuntime, openExternalUrl } from '../platform/web-bridge.ts';
 import { APP_VERSION } from '../utils/app-updater.ts';
@@ -70,7 +67,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'top',
     label: 'Cuenta',
     shortLabel: 'Cuenta',
-    subtitle: 'Perfil de usuario, dispositivos conectados, privacidad social y bandeja.',
+    subtitle: '',
     icon: <User className="h-4 w-4" />,
   },
   {
@@ -78,7 +75,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Reproductor',
     label: 'Reproducción',
     shortLabel: 'Reprod.',
-    subtitle: 'Comportamiento de la cola, aleatorio, temporizador y letras sincronizadas.',
+    subtitle: '',
     icon: <Play className="h-4 w-4" />,
   },
   {
@@ -86,7 +83,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Reproductor',
     label: 'Audio y Calidad',
     shortLabel: 'Audio',
-    subtitle: 'Calidad de streaming y descargas, normalización LUFS, crossfade y ecualizador.',
+    subtitle: '',
     icon: <Sliders className="h-4 w-4" />,
   },
   {
@@ -94,7 +91,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Reproductor',
     label: 'Atajos',
     shortLabel: 'Atajos',
-    subtitle: 'Atajos rápidos de teclado para controlar pMusic al instante en escritorio.',
+    subtitle: '',
     desktopOnly: true,
     icon: <Keyboard className="h-4 w-4" />,
   },
@@ -103,7 +100,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Interfaz',
     label: 'Apariencia',
     shortLabel: 'Apariencia',
-    subtitle: 'Tema visual, barra de reproducción inferior y color de acento.',
+    subtitle: '',
     icon: <Palette className="h-4 w-4" />,
   },
   {
@@ -111,7 +108,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Integraciones',
     label: 'Google Drive FLAC',
     shortLabel: 'Drive FLAC',
-    subtitle: 'Conecta e indexa tu biblioteca lossless personal en Google Drive.',
+    subtitle: '',
     icon: <HardDrive className="h-4 w-4" />,
   },
   {
@@ -119,7 +116,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Integraciones',
     label: 'Discord RPC',
     shortLabel: 'Discord',
-    subtitle: 'Muestra lo que escuchas en tiempo real en tu perfil de Discord Desktop.',
+    subtitle: '',
     desktopOnly: true,
     icon: <Gamepad2 className="h-4 w-4" />,
   },
@@ -128,7 +125,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Aplicación',
     label: 'Caché y Almacenamiento',
     shortLabel: 'Almacén',
-    subtitle: 'Descargas sin conexión, copias de seguridad JSON y exportación de catálogo.',
+    subtitle: '',
     icon: <Database className="h-4 w-4" />,
   },
   {
@@ -136,7 +133,7 @@ const CATEGORIES: ReadonlyArray<CategoryMeta> = [
     group: 'Aplicación',
     label: 'Acerca de',
     shortLabel: 'Acerca de',
-    subtitle: 'Versión instalada, plataforma de ejecución, privacidad y términos.',
+    subtitle: '',
     icon: <Info className="h-4 w-4" />,
   },
 ];
@@ -191,7 +188,7 @@ const SettingRow: React.FC<{
 
 const SwitchRow: React.FC<{
   title: string;
-  description: string;
+  description?: React.ReactNode;
   checked: boolean;
   disabled?: boolean;
   testId?: string;
@@ -310,7 +307,6 @@ const SettingsModalInner: React.FC = () => {
     durationSec,
     themeId,
     playerBarStyle,
-    accentPreset,
     ambientMotionEnabled,
     alwaysShuffle,
     marqueeTextEnabled,
@@ -363,7 +359,6 @@ const SettingsModalInner: React.FC = () => {
     signInWithGoogle,
     setTheme,
     setPlayerBarStyle,
-    setAccentPreset,
     setAmbientMotionEnabled,
     setAlwaysShuffle,
     setMarqueeTextEnabled,
@@ -731,7 +726,6 @@ const SettingsModalInner: React.FC = () => {
             <SettingCard>
               <SettingRow
                 title="Dispositivos conectados"
-                description="Controla la reproducción en directo entre tu PC, móvil o web"
                 right={
                   <button
                     type="button"
@@ -739,7 +733,7 @@ const SettingsModalInner: React.FC = () => {
                       setSettingsOpen(false);
                       setDevicesSheetOpen(true);
                     }}
-                    className="rounded-[9px] bg-white/[0.08] px-3.5 py-1.5 text-xs font-semibold text-emerald-400 transition-colors hover:bg-white/[0.14]"
+                    className="rounded-[9px] bg-[var(--pm-bg-input)] px-3.5 py-1.5 text-xs font-semibold text-emerald-500 transition-colors hover:bg-[var(--pm-bg-hover)]"
                   >
                     Gestionar ({onlineDevices.length})
                   </button>
@@ -747,7 +741,7 @@ const SettingsModalInner: React.FC = () => {
               />
               <SettingRow
                 title="Resumen de escucha"
-                description={`${userProfile?.username ? `@${userProfile.username} · ` : ''}Estadísticas de 7 días, 30 días y todo el año`}
+                description={userProfile?.username ? `@${userProfile.username}` : undefined}
                 right={
                   <button
                     type="button"
@@ -757,7 +751,7 @@ const SettingsModalInner: React.FC = () => {
                       setActiveTab('Social');
                       setSocialSubTab('top');
                     }}
-                    className="rounded-[9px] bg-white/[0.08] px-3.5 py-1.5 text-xs font-semibold pm-text-primary transition-colors hover:bg-white/[0.14]"
+                    className="rounded-[9px] bg-[var(--pm-bg-input)] px-3.5 py-1.5 text-xs font-semibold pm-text-primary transition-colors hover:bg-[var(--pm-bg-hover)]"
                   >
                     Abrir Mi Top
                   </button>
@@ -765,20 +759,18 @@ const SettingsModalInner: React.FC = () => {
               />
               <SwitchRow
                 title="Compartir lo que escucho con amigos"
-                description="Muestra en tiempo real qué canción escuchas a tus amigos aceptados"
                 checked={shareListeningActivity}
                 testId="settings-share-listening-toggle"
                 onToggle={() => setShareListeningActivity(!shareListeningActivity)}
               />
               <SettingRow
                 title="Avisos de nuevos lanzamientos"
-                description="Notifica cuando tus artistas favoritos sacan música nueva"
                 right={
                   <div className="flex items-center gap-2.5">
                     <button
                       type="button"
                       onClick={() => setNotificationsPanelOpen(true)}
-                      className="rounded-[9px] bg-white/[0.07] px-3 py-1.5 text-xs font-semibold pm-text-secondary hover:bg-white/[0.12] hover:pm-text-primary"
+                      className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-secondary hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary"
                     >
                       Bandeja
                     </button>
@@ -796,7 +788,6 @@ const SettingsModalInner: React.FC = () => {
             <SettingCard testId="settings-offline-storage-card">
               <SwitchRow
                 title="Descargar solo con Wi-Fi"
-                description="Evita descargas offline automáticas o manuales bajo red móvil."
                 checked={wifiOnlyDownloads}
                 testId="settings-wifi-only-toggle"
                 onToggle={() => setWifiOnlyDownloads(!wifiOnlyDownloads)}
@@ -805,12 +796,12 @@ const SettingsModalInner: React.FC = () => {
                 title={`Almacenamiento sin conexión (${offlineFormattedSize})`}
                 description={`${offlineEntries.length} ${
                   offlineEntries.length === 1 ? 'canción guardada' : 'canciones guardadas'
-                } en este dispositivo.`}
+                }`}
                 right={
                   <button
                     type="button"
                     onClick={() => void clearOfflineCache()}
-                    className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
+                    className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-500/25"
                   >
                     Vaciar caché
                   </button>
@@ -851,14 +842,12 @@ const SettingsModalInner: React.FC = () => {
               <SettingCard testId="settings-desktop-tray-section">
                 <SwitchRow
                   title="Minimizar a la bandeja al cerrar (X)"
-                  description="Mantiene pMusic reproduciendo en segundo plano en la barra de tareas"
                   checked={minimizeToTrayOnClose}
                   testId="settings-minimize-to-tray-toggle"
                   onToggle={() => setMinimizeToTrayOnClose(!minimizeToTrayOnClose)}
                 />
                 <SwitchRow
                   title="Notificar al cambiar de canción minimizado"
-                  description="Muestra un aviso silencioso de Windows al pasar a otra pista"
                   checked={desktopTrackNotifications}
                   testId="settings-tray-notifications-toggle"
                   onToggle={() => setDesktopTrackNotifications(!desktopTrackNotifications)}
@@ -871,7 +860,6 @@ const SettingsModalInner: React.FC = () => {
                 <>
                   <SettingRow
                     title="Tu perfil pMusic"
-                    description="Personaliza tu foto, nombre visible y @usuario, o mira cómo te ven en pMusic"
                     right={
                       authState.userId ? (
                         <button
@@ -914,14 +902,14 @@ const SettingsModalInner: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => avatarFileInputRef.current?.click()}
-                            className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                            className="rounded-[9px] bg-[var(--pm-bg-hover)] px-3 py-1.5 text-xs font-semibold pm-text-primary transition hover:brightness-105"
                           >
                             Subir imagen
                           </button>
                           <button
                             type="button"
                             onClick={() => setShowAvatarUrlInput((v) => !v)}
-                            className="rounded-[9px] bg-white/[0.06] px-3 py-1.5 text-xs font-medium pm-text-secondary hover:bg-white/[0.12]"
+                            className="rounded-[9px] bg-[var(--pm-bg-surface)] px-3 py-1.5 text-xs font-medium pm-text-secondary transition hover:bg-[var(--pm-bg-hover)]"
                           >
                             {showAvatarUrlInput ? 'Ocultar enlace' : 'Usar enlace'}
                           </button>
@@ -929,7 +917,7 @@ const SettingsModalInner: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => setProfileAvatarDraft('')}
-                              className="rounded-[9px] bg-white/[0.06] px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/15"
+                              className="rounded-[9px] bg-rose-500/12 px-3 py-1.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/20"
                             >
                               Quitar
                             </button>
@@ -1028,13 +1016,13 @@ const SettingsModalInner: React.FC = () => {
                     </div>
                   </SettingRow>
                   <SettingRow
-                    title="Sesión en la nube activa"
-                    description={authState.email ?? 'Cuenta conectada con sincronización automática'}
+                    title="Sesión activa"
+                    description={authState.email ?? undefined}
                     right={
                       <button
                         type="button"
                         onClick={() => void signOutSupabase()}
-                        className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-300 transition-colors hover:bg-rose-500/25"
+                        className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-400 transition-colors hover:bg-rose-500/25"
                       >
                         Cerrar sesión
                       </button>
@@ -1042,7 +1030,6 @@ const SettingsModalInner: React.FC = () => {
                   />
                   <SettingRow
                     title="Nombre de este dispositivo"
-                    description="Así aparecerá este equipo en la lista de dispositivos conectados"
                     right={
                       <div className="flex items-center gap-2">
                         <input
@@ -1067,7 +1054,6 @@ const SettingsModalInner: React.FC = () => {
               ) : (
                 <SettingRow
                   title="Conectar cuenta pMusic"
-                  description="Sincroniza playlists, historial y controla PC y móvil en directo"
                   right={
                     <button
                       type="button"
@@ -1090,7 +1076,7 @@ const SettingsModalInner: React.FC = () => {
                           setAuthBusy(false);
                         }
                       }}
-                      className="rounded-[9px] bg-white px-3.5 py-1.5 text-xs font-bold text-zinc-900 transition hover:bg-zinc-100 disabled:opacity-60"
+                      className="rounded-[9px] bg-[var(--pm-bg-input)] px-3.5 py-1.5 text-xs font-bold pm-text-primary transition hover:bg-[var(--pm-bg-hover)] disabled:opacity-60"
                     >
                       Continuar con Google
                     </button>
@@ -1190,35 +1176,30 @@ const SettingsModalInner: React.FC = () => {
             <SettingCard>
               <SwitchRow
                 title="Reproducir canciones similares automáticamente"
-                description="Añade canciones similares de forma automática cuando finalice la cola."
                 checked={autoplayEnabled}
                 onToggle={() => setAutoplayEnabled(!autoplayEnabled)}
               />
               <SwitchRow
                 testId="settings-always-shuffle-switch"
                 title="Aleatorio siempre activo"
-                description="Mantiene activado el orden aleatorio al abrir playlists y colas nuevas."
                 checked={alwaysShuffle}
                 onToggle={() => setAlwaysShuffle(!alwaysShuffle)}
               />
               <SwitchRow
                 testId="settings-remaining-time-switch"
                 title="Mostrar tiempo restante"
-                description="Cuenta regresiva en lugar de duración total en la barra de reproducción."
                 checked={showRemainingTime}
                 onToggle={() => setShowRemainingTime(!showRemainingTime)}
               />
               <SwitchRow
                 testId="settings-same-album-skip-switch"
                 title="Omitir transición en el mismo álbum"
-                description="Deja fija la portada cuando coincida entre pistas consecutivas."
                 checked={skipSameAlbumCoverTransition}
                 onToggle={() => setSkipSameAlbumCoverTransition(!skipSameAlbumCoverTransition)}
               />
               <SwitchRow
                 testId="settings-marquee-switch"
                 title="Texto deslizante si no cabe"
-                description="Desplaza títulos y artistas largos en la barra inferior."
                 checked={marqueeTextEnabled}
                 onToggle={() => setMarqueeTextEnabled(!marqueeTextEnabled)}
               />
@@ -1229,10 +1210,10 @@ const SettingsModalInner: React.FC = () => {
                 title="Temporizador de sueño"
                 description={
                   sleepTimerMode === 'minutes'
-                    ? `Pausa automática en ${formatDurationSec(sleepTimerRemainingSec)}`
+                    ? `Pausa en ${formatDurationSec(sleepTimerRemainingSec)}`
                     : sleepTimerMode === 'end_of_track'
                       ? 'Se pausará al terminar esta canción'
-                      : 'Detiene la música automáticamente pasado un tiempo'
+                      : undefined
                 }
                 right={
                   <div className="flex flex-wrap items-center gap-1.5">
@@ -1241,7 +1222,7 @@ const SettingsModalInner: React.FC = () => {
                         key={m}
                         type="button"
                         onClick={() => setSleepTimer(m)}
-                        className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary transition hover:bg-white/[0.15]"
+                        className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary transition hover:bg-[var(--pm-bg-hover)]"
                       >
                         {m}m
                       </button>
@@ -1251,8 +1232,8 @@ const SettingsModalInner: React.FC = () => {
                       onClick={() => setSleepTimer('end_of_track')}
                       className={`rounded-[9px] px-3 py-1.5 text-xs font-semibold transition ${
                         sleepTimerMode === 'end_of_track'
-                          ? 'bg-white/[0.18] pm-text-primary'
-                          : 'bg-white/[0.08] pm-text-secondary hover:pm-text-primary'
+                          ? 'bg-[var(--pm-bg-hover)] pm-text-primary'
+                          : 'bg-[var(--pm-bg-input)] pm-text-secondary hover:pm-text-primary'
                       }`}
                     >
                       Fin
@@ -1261,7 +1242,7 @@ const SettingsModalInner: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => cancelSleepTimer()}
-                        className="rounded-[9px] bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/25"
+                        className="rounded-[9px] bg-rose-500/15 px-3 py-1.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/25"
                       >
                         Cancelar
                       </button>
@@ -1271,7 +1252,6 @@ const SettingsModalInner: React.FC = () => {
               />
               <SettingRow
                 title="Tamaño de fuente en Letras Sing"
-                description="Ajusta el tamaño del texto sincronizado en pantalla completa."
                 right={
                   <SegmentedControl
                     ariaLabel="Tamaño de letras"
@@ -1287,7 +1267,6 @@ const SettingsModalInner: React.FC = () => {
               />
               <SwitchRow
                 title="Desenfoque de profundidad en versos inactivos"
-                description="Mantiene el foco visual sobre la frase exacta que está sonando."
                 checked={lyricsBlurEnabled}
                 onToggle={() => setLyricsBlurEnabled(!lyricsBlurEnabled)}
               />
@@ -1319,15 +1298,6 @@ const SettingsModalInner: React.FC = () => {
               <SettingCard>
                 <SettingRow
                   title="Calidad de streaming"
-                  description={
-                    streamQuality === 'auto'
-                      ? 'Se adapta automáticamente a tu señal para evitar cortes'
-                      : streamQuality === 'high'
-                        ? 'Hasta Opus 160 kbps · 48 kHz (máxima fidelidad)'
-                        : streamQuality === 'medium'
-                          ? 'AAC ~128 kbps · 44.1 kHz (equilibrada)'
-                          : 'Ahorro de datos (~32–64 kbps)'
-                  }
                   right={
                     <SegmentedControl
                       ariaLabel="Calidad de streaming"
@@ -1346,7 +1316,7 @@ const SettingsModalInner: React.FC = () => {
                   {streamQuality === 'auto' && (
                     <div
                       data-testid="settings-auto-quality-status"
-                      className="inline-flex items-center gap-1.5 rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[11px] font-semibold pm-text-primary"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pm-bg-input)] px-2.5 py-0.5 text-[11px] font-semibold pm-text-primary"
                     >
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
                       <span>{getAutoQualityStatusLabel()}</span>
@@ -1356,15 +1326,6 @@ const SettingsModalInner: React.FC = () => {
 
                 <SettingRow
                   title="Calidad de descargas"
-                  description={
-                    downloadQuality === 'lossless'
-                      ? 'FLAC desde Google Drive (con respaldo en Alta)'
-                      : downloadQuality === 'high'
-                        ? 'Opus ~160 kbps · 48 kHz'
-                        : downloadQuality === 'medium'
-                          ? 'AAC ~128 kbps · 44.1 kHz'
-                          : 'Ahorro ~64 kbps'
-                  }
                   right={
                     <SegmentedControl<AudioDownloadQuality>
                       ariaLabel="Calidad de descargas"
@@ -1383,7 +1344,6 @@ const SettingsModalInner: React.FC = () => {
 
                 <SwitchRow
                   title="Normalización automática de volumen (LUFS)"
-                  description="Mantiene un nivel estable entre pistas sin distorsionar."
                   checked={audioNormalization}
                   onToggle={() => setAudioNormalization(!audioNormalization)}
                 />
@@ -1391,7 +1351,6 @@ const SettingsModalInner: React.FC = () => {
                 {audioNormalization && (
                   <SettingRow
                     title="Nivel objetivo de volumen"
-                    description="Ajusta la intensidad final de la normalización."
                     right={
                       <SegmentedControl
                         ariaLabel="Nivel objetivo LUFS"
@@ -1411,7 +1370,6 @@ const SettingsModalInner: React.FC = () => {
               <SettingCard>
                 <SettingRow
                   title="Ecualizador gráfico de 5 bandas"
-                  description="Ajusta bajos, presencia vocal y brillo en vivo sobre Web Audio 64-bit."
                   right={
                     <PMusicSwitch
                       checked={userEq.enabled}
@@ -1430,7 +1388,7 @@ const SettingsModalInner: React.FC = () => {
                           className={`rounded-[9px] px-3 py-1 text-xs font-semibold transition ${
                             userEq.preset === preset.id
                               ? 'pm-btn-primary'
-                              : 'bg-white/[0.07] pm-text-secondary hover:bg-white/[0.12] hover:pm-text-primary'
+                              : 'bg-[var(--pm-bg-input)] pm-text-secondary hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary'
                           }`}
                         >
                           {preset.label}
@@ -1474,7 +1432,6 @@ const SettingsModalInner: React.FC = () => {
 
                 <SettingRow
                   title="Crossfade seguro (0–12 s)"
-                  description="Encadena canciones suavemente al finalizar cada pista."
                   right={
                     <PMusicSwitch
                       checked={safeCrossfade.enabled}
@@ -1505,7 +1462,6 @@ const SettingsModalInner: React.FC = () => {
               <SettingCard>
                 <SettingRow
                   title="Velocidad de reproducción"
-                  description="Modifica el tempo de escucha en directo."
                   right={
                     <div className="flex flex-wrap items-center gap-1">
                       {[0.75, 0.85, 1, 1.15, 1.25, 1.5].map((rate) => (
@@ -1515,8 +1471,8 @@ const SettingsModalInner: React.FC = () => {
                           onClick={() => setPlaybackRate(rate)}
                           className={`tabular-nums rounded-[8px] px-2.5 py-1 text-xs font-semibold transition ${
                             Math.abs(playbackRate - rate) < 0.01
-                              ? 'bg-white/[0.16] pm-text-primary'
-                              : 'bg-white/[0.06] pm-text-secondary hover:pm-text-primary'
+                              ? 'bg-[var(--pm-bg-hover)] pm-text-primary'
+                              : 'bg-[var(--pm-bg-input)] pm-text-secondary hover:pm-text-primary'
                           }`}
                         >
                           {rate}×
@@ -1527,7 +1483,6 @@ const SettingsModalInner: React.FC = () => {
                 />
                 <SwitchRow
                   title="Conservar afinación al cambiar velocidad"
-                  description="Evita distorsión de voz al acelerar o ralentizar pistas."
                   checked={preservesPitch}
                   onToggle={() => setPreservesPitch(!preservesPitch)}
                 />
@@ -1535,17 +1490,17 @@ const SettingsModalInner: React.FC = () => {
                   title="Balance estéreo (L / R)"
                   description={
                     stereoBalance === 0
-                      ? 'Centrado equilibrado'
+                      ? 'Centrado'
                       : stereoBalance < 0
-                        ? `Canal izquierdo ${Math.abs(Math.round(stereoBalance * 100))}%`
-                        : `Canal derecho ${Math.round(stereoBalance * 100)}%`
+                        ? `Izquierdo ${Math.abs(Math.round(stereoBalance * 100))}%`
+                        : `Derecho ${Math.round(stereoBalance * 100)}%`
                   }
                   right={
                     stereoBalance !== 0 ? (
                       <button
                         type="button"
                         onClick={() => setStereoBalance(0)}
-                        className="rounded-[9px] bg-white/[0.08] px-3 py-1 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                        className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                       >
                         Centrar
                       </button>
@@ -1566,7 +1521,6 @@ const SettingsModalInner: React.FC = () => {
                 </SettingRow>
                 <SwitchRow
                   title="Audio Mono"
-                  description="Une los canales izquierdo y derecho en uno solo."
                   checked={monoAudio}
                   onToggle={() => setMonoAudio(!monoAudio)}
                 />
@@ -1580,23 +1534,22 @@ const SettingsModalInner: React.FC = () => {
           <div className="space-y-4">
             <SettingCard>
               {[
-                ['Espacio', 'Play / Pausa', 'Controla la reproducción actual'],
-                ['Ctrl + K  o  /', 'Buscador rápido', 'Abre Spotlight en cualquier pantalla'],
-                ['← / →', 'Pista anterior / siguiente', 'Cambia de canción en la cola'],
-                ['Shift + ← / →', 'Retroceder / Avanzar 5 s', 'Salto rápido dentro de la pista'],
-                ['↑ / ↓', 'Subir / Bajar volumen', 'Ajusta el volumen maestro'],
-                ['L', 'Letras Sing', 'Abre o cierra la vista de letras'],
-                ['Q', 'Cola de reproducción', 'Abre o cierra el panel derecho'],
-                ['Alt + ← / →', 'Atrás / Adelante', 'Navegación entre vistas recientes'],
-                ['S / R', 'Aleatorio / Repetir', 'Alterna shuffle y bucle'],
-                ['M', 'Silenciar audio', 'Mute / Unmute instantáneo'],
-                ['Ctrl + Shift + M', 'Mini-Reproductor flotante', 'Abre o cierra la burbuja de escritorio'],
-                ['Ctrl + Shift + L', 'Bloquear clics (Subtítulo)', 'Modo pasante en modo subtítulo'],
-              ].map(([shortcut, title, desc]) => (
+                ['Espacio', 'Play / Pausa'],
+                ['Ctrl + K  o  /', 'Buscador rápido'],
+                ['← / →', 'Pista anterior / siguiente'],
+                ['Shift + ← / →', 'Retroceder / Avanzar 5 s'],
+                ['↑ / ↓', 'Subir / Bajar volumen'],
+                ['L', 'Letras Sing'],
+                ['Q', 'Cola de reproducción'],
+                ['Alt + ← / →', 'Atrás / Adelante'],
+                ['S / R', 'Aleatorio / Repetir'],
+                ['M', 'Silenciar audio'],
+                ['Ctrl + Shift + M', 'Mini-Reproductor flotante'],
+                ['Ctrl + Shift + L', 'Bloquear clics (Subtítulo)'],
+              ].map(([shortcut, title]) => (
                 <SettingRow
                   key={shortcut}
                   title={title}
-                  description={desc}
                   right={
                     <kbd className="pm-settings-subcard rounded-[8px] px-2.5 py-1 font-mono text-[11.5px] font-semibold pm-text-primary">
                       {shortcut}
@@ -1612,39 +1565,8 @@ const SettingsModalInner: React.FC = () => {
         return (
           <div className="space-y-4">
             <SettingCard>
-              <SwitchRow
-                title="Fondo fluido vivo en Reproductor"
-                description="Mueve suavemente los brillos de la portada al ritmo de los graves."
-                checked={ambientMotionEnabled}
-                testId="ambient-motion-toggle"
-                onToggle={() => setAmbientMotionEnabled(!ambientMotionEnabled)}
-              />
-              <SwitchRow
-                title="Visualizador espectral en vivo"
-                description="Muestra barras animadas reactivas al audio en la vista de canción."
-                checked={visualizerEnabled}
-                onToggle={() => setVisualizerEnabled(!visualizerEnabled)}
-              />
-              <SwitchRow
-                title="Modo ahorro gráfico"
-                description="Reduce efectos de fondo y canvas animado para lograr máximos FPS."
-                checked={graphicSaverMode}
-                onToggle={() => setGraphicSaverMode(!graphicSaverMode)}
-              />
-              <SwitchRow
-                title="Reducir animaciones"
-                description="Desactiva transiciones y animaciones cinemáticas en toda la app."
-                checked={reducedMotionPref}
-                onToggle={() => setReducedMotionPref(!reducedMotionPref)}
-              />
-            </SettingCard>
-
-            <SettingCard>
-              <SettingRow
-                title="Tema visual"
-                description="Paleta de colores, contraste y tipografía editorial."
-              >
-                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              <SettingRow title="Tema">
+                <div className="grid grid-cols-2 gap-2.5">
                   {PMUSIC_THEMES.map((theme) => {
                     const selected = themeId === theme.id;
                     return (
@@ -1656,20 +1578,17 @@ const SettingsModalInner: React.FC = () => {
                         onClick={() => setTheme(theme.id)}
                         style={
                           selected
-                            ? {
-                                background:
-                                  'linear-gradient(135deg, color-mix(in srgb, var(--pm-accent-primary) 16%, var(--pm-bg-hover)) 0%, var(--pm-bg-hover) 100%)',
-                              }
+                            ? { backgroundColor: 'var(--pm-bg-hover)' }
                             : undefined
                         }
-                        className={`pm-card-lift pm-pressable flex flex-col justify-between gap-2 rounded-[13px] p-3 text-left transition-colors ${
+                        className={`pm-card-lift pm-pressable flex items-center justify-between gap-2 rounded-[13px] px-3.5 py-3 text-left transition-colors ${
                           selected
-                            ? 'pm-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.36)]'
+                            ? 'pm-text-primary shadow-sm'
                             : 'pm-settings-subcard hover:bg-[var(--pm-bg-hover)]'
                         }`}
                       >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-2.5">
+                          <div className="flex items-center gap-1">
                             {theme.swatches.map((hex, i) => (
                               <span
                                 key={`${theme.id}-${i}`}
@@ -1678,57 +1597,15 @@ const SettingsModalInner: React.FC = () => {
                               />
                             ))}
                           </div>
-                          {selected && (
-                            <span className="pm-btn-primary inline-flex h-4 w-4 items-center justify-center rounded-full shadow-sm">
-                              <Check className="h-2.5 w-2.5" />
-                            </span>
-                          )}
+                          <span className="text-[13px] font-bold pm-text-primary">
+                            {theme.name}
+                          </span>
                         </div>
-                        <div>
-                          <div className="text-[13px] font-bold pm-text-primary">{theme.name}</div>
-                          <div className="text-[11px] pm-text-secondary">{theme.fontLabel}</div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </SettingRow>
-
-              <SettingRow
-                title="Color de acento personalizado"
-                description="Aplica color a los controles activos, indicadores y botones."
-              >
-                <div className="flex flex-wrap gap-1.5">
-                  {PMUSIC_ACCENT_PRESETS.map((preset) => {
-                    const active = accentPreset === preset.id;
-                    return (
-                      <button
-                        key={preset.id}
-                        type="button"
-                        data-testid={`accent-preset-${preset.id}`}
-                        aria-pressed={active}
-                        onClick={() => setAccentPreset(preset.id)}
-                        style={
-                          active
-                            ? {
-                                backgroundColor:
-                                  'color-mix(in srgb, var(--pm-accent-primary) 18%, var(--pm-bg-hover))',
-                              }
-                            : undefined
-                        }
-                        className={`pm-pressable inline-flex items-center gap-2 rounded-[10px] px-3 py-1.5 text-xs font-semibold transition-all duration-150 ${
-                          active
-                            ? 'pm-text-primary shadow-sm'
-                            : 'pm-settings-subcard pm-text-secondary hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary'
-                        }`}
-                      >
-                        <span
-                          className={`h-3 w-3 rounded-full shadow-sm transition-transform duration-150 ${
-                            active ? 'scale-110' : ''
-                          }`}
-                          style={{ background: preset.swatchHex }}
-                        />
-                        <span>{preset.label}</span>
+                        {selected && (
+                          <span className="pm-btn-primary inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full shadow-sm">
+                            <Check className="h-2.5 w-2.5" />
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1736,16 +1613,13 @@ const SettingsModalInner: React.FC = () => {
               </SettingRow>
 
               {!isMobileViewport && (
-                <SettingRow
-                  title="Barra de reproducción inferior (PC)"
-                  description="Diseño de los controles y línea de progreso en el reproductor de escritorio."
-                >
+                <SettingRow title="Barra de reproducción (PC)">
                   <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                     {(
                       [
-                        { id: 'classic-center', label: 'Clásica Central' },
-                        { id: 'ambient-dock', label: 'Ambiental Fluida' },
-                        { id: 'floating-island', label: 'Isla Flotante' },
+                        { id: 'classic-center', label: 'Clásica' },
+                        { id: 'ambient-dock', label: 'Ambiental' },
+                        { id: 'floating-island', label: 'Flotante' },
                         { id: 'minimal-wave', label: 'Minimalista' },
                       ] as const
                     ).map((dock) => {
@@ -1759,10 +1633,7 @@ const SettingsModalInner: React.FC = () => {
                           onClick={() => setPlayerBarStyle(dock.id)}
                           style={
                             active
-                              ? {
-                                  backgroundColor:
-                                    'color-mix(in srgb, var(--pm-accent-primary) 16%, var(--pm-bg-hover))',
-                                }
+                              ? { backgroundColor: 'var(--pm-bg-hover)' }
                               : undefined
                           }
                           className={`pm-pressable flex items-center justify-between gap-2 rounded-[11px] px-3 py-2.5 text-left text-xs font-semibold transition-all duration-150 ${
@@ -1780,6 +1651,30 @@ const SettingsModalInner: React.FC = () => {
                 </SettingRow>
               )}
             </SettingCard>
+
+            <SettingCard>
+              <SwitchRow
+                title="Fondo fluido vivo en Reproductor"
+                checked={ambientMotionEnabled}
+                testId="ambient-motion-toggle"
+                onToggle={() => setAmbientMotionEnabled(!ambientMotionEnabled)}
+              />
+              <SwitchRow
+                title="Visualizador espectral en vivo"
+                checked={visualizerEnabled}
+                onToggle={() => setVisualizerEnabled(!visualizerEnabled)}
+              />
+              <SwitchRow
+                title="Modo ahorro gráfico"
+                checked={graphicSaverMode}
+                onToggle={() => setGraphicSaverMode(!graphicSaverMode)}
+              />
+              <SwitchRow
+                title="Reducir animaciones"
+                checked={reducedMotionPref}
+                onToggle={() => setReducedMotionPref(!reducedMotionPref)}
+              />
+            </SettingCard>
           </div>
         );
 
@@ -1790,15 +1685,14 @@ const SettingsModalInner: React.FC = () => {
               <SettingRow
                 title={
                   <span className="flex items-center gap-2">
-                    <span>Biblioteca FLAC / Hi-Res en Google Drive</span>
+                    <span>Biblioteca FLAC / Hi-Res</span>
                     {gdriveIndex.length > 0 && (
-                      <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-bold text-emerald-300">
+                      <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10.5px] font-bold text-emerald-500">
                         {gdriveIndex.length} FLAC
                       </span>
                     )}
                   </span>
                 }
-                description="Reproduce y descarga pistas FLAC desde tu carpeta privada o compartida."
                 right={
                   <PMusicSwitch
                     checked={gdriveFlacEnabled}
@@ -1808,12 +1702,8 @@ const SettingsModalInner: React.FC = () => {
                 }
               />
               <SettingRow
-                title="Cuenta de Google Drive (OAuth)"
-                description={
-                  gdriveConnected
-                    ? 'Conectado correctamente a Google Drive.'
-                    : 'Conecta tu cuenta para acceder a carpetas privadas sin API Key.'
-                }
+                title="Cuenta de Google Drive"
+                description={gdriveConnected ? 'Conectado' : 'Sin conectar'}
                 right={
                   <div className="flex items-center gap-2">
                     <button
@@ -1828,13 +1718,13 @@ const SettingsModalInner: React.FC = () => {
                       }}
                       className="pm-btn-primary rounded-[9px] px-3.5 py-1.5 text-xs font-semibold"
                     >
-                      {gdriveConnected ? 'Reconectar OAuth' : 'Conectar OAuth'}
+                      {gdriveConnected ? 'Reconectar' : 'Conectar'}
                     </button>
                     {gdriveConnected && (
                       <button
                         type="button"
                         onClick={() => void disconnectGoogleDriveFlac()}
-                        className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold text-rose-300 hover:bg-rose-500/15"
+                        className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/15"
                       >
                         Desconectar
                       </button>
@@ -1843,15 +1733,14 @@ const SettingsModalInner: React.FC = () => {
                 }
               />
               <SettingRow
-                title="Carpeta de música FLAC"
-                description="Pega el enlace o ID de tu carpeta («Artista - Título.flac») y sincronízala."
+                title="Carpeta FLAC"
                 right={
                   <button
                     type="button"
                     onClick={() => setManageGdriveExpanded((v) => !v)}
-                    className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                    className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                   >
-                    {manageGdriveExpanded ? 'Ocultar' : 'Configurar'}
+                    {manageGdriveExpanded ? 'Ocultar' : 'API Key'}
                   </button>
                 }
               >
@@ -1873,29 +1762,26 @@ const SettingsModalInner: React.FC = () => {
                     }}
                     disabled={gdriveSyncing}
                     data-testid="settings-gdrive-sync-btn"
-                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[9px] bg-white/[0.10] px-3.5 py-2 text-xs font-semibold pm-text-primary hover:bg-white/[0.16] disabled:opacity-60"
+                    className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-[9px] bg-[var(--pm-bg-input)] px-3.5 py-2 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)] disabled:opacity-60"
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${gdriveSyncing ? 'animate-spin' : ''}`} />
-                    <span>{gdriveSyncing ? 'Indexando...' : 'Sincronizar carpeta'}</span>
+                    <span>{gdriveSyncing ? 'Indexando...' : 'Sincronizar'}</span>
                   </button>
                 </div>
                 {manageGdriveExpanded && (
                   <div className="mt-3 space-y-1.5">
-                    <label className="block text-[11px] font-semibold pm-text-secondary">
-                      API Key opcional (si la carpeta es pública con lectura por enlace)
-                    </label>
                     <input
                       type="password"
                       value={gdriveApiKeyInput}
                       onChange={(e) => setGdriveApiKeyInput(e.target.value)}
                       onBlur={() => setGdriveConfig({ apiKey: gdriveApiKeyInput })}
-                      placeholder="AIza... (opcional si ya conectaste por OAuth)"
+                      placeholder="API Key opcional (AIza...)"
                       className="pm-input w-full rounded-[9px] px-3 py-1.5 text-xs"
                     />
                   </div>
                 )}
                 {gdriveLastError && (
-                  <div className="mt-2.5 rounded-[9px] bg-amber-500/12 px-3 py-2 text-[11.5px] text-amber-200">
+                  <div className="mt-2.5 rounded-[9px] bg-amber-500/12 px-3 py-2 text-[11.5px] text-amber-500">
                     {gdriveLastError}
                   </div>
                 )}
@@ -1909,7 +1795,7 @@ const SettingsModalInner: React.FC = () => {
           <div className="space-y-4">
             <SettingCard>
               <SettingRow
-                title="Estado de conexión"
+                title="Estado"
                 description={statusBadgeText}
                 right={
                   <div className="flex items-center gap-2">
@@ -1928,14 +1814,14 @@ const SettingsModalInner: React.FC = () => {
                         await reconnectDiscordRpc();
                         showToast('Reconectando Discord RPC...');
                       }}
-                      className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                      className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                     >
                       Reconectar
                     </button>
                   </div>
                 }
               />
-              <SettingRow title="Vista previa en tu perfil">
+              <SettingRow title="Vista previa">
                 <div className="pm-settings-subcard rounded-[12px] p-3.5">
                   <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-[#99AAFF]">
                     <span>
@@ -1994,13 +1880,11 @@ const SettingsModalInner: React.FC = () => {
             <SettingCard>
               <SwitchRow
                 title="Activar Discord Rich Presence"
-                description="Sincroniza automáticamente cuando Discord Desktop está abierto en Windows."
                 checked={discordRpcEnabled}
                 onToggle={() => setDiscordRpcEnabled(!discordRpcEnabled)}
               />
               <SettingRow
-                title='Qué mostrar junto a "Escuchando..."'
-                description="Elige el título principal en tu estado de Discord."
+                title="Mostrar en estado"
                 right={
                   <SegmentedControl
                     ariaLabel="Modo de texto Discord"
@@ -2016,7 +1900,6 @@ const SettingsModalInner: React.FC = () => {
               />
               <SwitchRow
                 title="Mostrar carátula del álbum"
-                description="Envía la portada de la canción a tu tarjeta de Discord."
                 checked={discordRpcConfig.showArtwork}
                 onToggle={() =>
                   void setDiscordRpcConfig({ showArtwork: !discordRpcConfig.showArtwork })
@@ -2024,7 +1907,6 @@ const SettingsModalInner: React.FC = () => {
               />
               <SwitchRow
                 title="Mostrar barra de progreso en directo"
-                description="Muestra el minuto actual y la duración total de la canción."
                 checked={discordRpcConfig.showTimestamps}
                 onToggle={() =>
                   void setDiscordRpcConfig({ showTimestamps: !discordRpcConfig.showTimestamps })
@@ -2032,16 +1914,12 @@ const SettingsModalInner: React.FC = () => {
               />
               <SwitchRow
                 title="Mantener presencia al pausar"
-                description="Si se desactiva, limpia tu estado de Discord al pulsar Pausa."
                 checked={discordRpcConfig.showWhenPaused}
                 onToggle={() =>
                   void setDiscordRpcConfig({ showWhenPaused: !discordRpcConfig.showWhenPaused })
                 }
               />
-              <SettingRow
-                title="Discord Application Client ID"
-                description={`Oficial integrado: ${DEFAULT_DISCORD_CLIENT_ID}`}
-              >
+              <SettingRow title="Discord Application Client ID">
                 <div className="flex flex-wrap items-center gap-2">
                   <input
                     id="discord-client-id"
@@ -2071,7 +1949,7 @@ const SettingsModalInner: React.FC = () => {
                         await setDiscordRpcConfig({ clientId: DEFAULT_DISCORD_CLIENT_ID }, true);
                         showToast('ID oficial de pMusic restaurado');
                       }}
-                      className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-secondary hover:pm-text-primary"
+                      className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-secondary hover:pm-text-primary"
                     >
                       Restaurar oficial
                     </button>
@@ -2091,7 +1969,6 @@ const SettingsModalInner: React.FC = () => {
             <SettingCard testId="settings-offline-storage-card">
               <SwitchRow
                 title="Descargar solo con Wi-Fi"
-                description="Evita descargas offline automáticas o manuales bajo red móvil."
                 checked={wifiOnlyDownloads}
                 testId="settings-wifi-only-toggle"
                 onToggle={() => setWifiOnlyDownloads(!wifiOnlyDownloads)}
@@ -2100,14 +1977,14 @@ const SettingsModalInner: React.FC = () => {
                 title={`Almacenamiento sin conexión (${offlineFormattedSize})`}
                 description={`${offlineEntries.length} ${
                   offlineEntries.length === 1 ? 'canción guardada' : 'canciones guardadas'
-                } en este dispositivo.`}
+                }`}
                 right={
                   <div className="flex items-center gap-2">
                     {offlineAutoPlaylistIds.length > 0 && (
                       <button
                         type="button"
                         onClick={() => setManageOfflineExpanded((v) => !v)}
-                        className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                        className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                       >
                         {manageOfflineExpanded ? 'Ocultar' : `Listas (${offlineAutoPlaylistIds.length})`}
                       </button>
@@ -2115,7 +1992,7 @@ const SettingsModalInner: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => void clearOfflineCache()}
-                      className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-300 transition hover:bg-rose-500/25"
+                      className="rounded-[9px] bg-rose-500/15 px-3.5 py-1.5 text-xs font-semibold text-rose-400 transition hover:bg-rose-500/25"
                     >
                       Vaciar caché
                     </button>
@@ -2141,7 +2018,7 @@ const SettingsModalInner: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => void removePlaylistOffline(plId)}
-                            className="shrink-0 rounded-[8px] bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25"
+                            className="shrink-0 rounded-[8px] bg-rose-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-rose-400 hover:bg-rose-500/25"
                           >
                             Quitar
                           </button>
@@ -2155,8 +2032,7 @@ const SettingsModalInner: React.FC = () => {
 
             <SettingCard>
               <SettingRow
-                title="Copia de seguridad portátil (JSON)"
-                description="Exporta o restaura tus playlists locales y canciones favoritas."
+                title="Copia de seguridad (JSON)"
                 right={
                   <div className="flex items-center gap-2">
                     <button
@@ -2170,7 +2046,7 @@ const SettingsModalInner: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
-                      className="inline-flex items-center gap-1.5 rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                      className="inline-flex items-center gap-1.5 rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                     >
                       <Upload className="h-3.5 w-3.5" />
                       <span>Restaurar</span>
@@ -2192,14 +2068,13 @@ const SettingsModalInner: React.FC = () => {
                 }
               />
               <SettingRow
-                title="Exportar catálogo legible (TXT)"
-                description="Descarga un listado en texto de todas tus playlists, Me gusta e historial."
+                title="Exportar catálogo (TXT)"
                 right={
                   <button
                     type="button"
                     data-testid="settings-export-playlists-list"
                     onClick={handleDownloadPlaylistsList}
-                    className="inline-flex items-center gap-1.5 rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                    className="inline-flex items-center gap-1.5 rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                   >
                     <Download className="h-3.5 w-3.5" />
                     <span>Descargar TXT</span>
@@ -2216,7 +2091,7 @@ const SettingsModalInner: React.FC = () => {
             <SettingCard>
               <SettingRow
                 title="Versión de pMusic"
-                description={`Ejecutándose en ${platformLabel}`}
+                description={platformLabel}
                 right={
                   <span className="pm-settings-subcard rounded-[9px] px-3 py-1 text-xs font-bold pm-text-primary">
                     pMusic {versionSummary}
@@ -2225,27 +2100,25 @@ const SettingsModalInner: React.FC = () => {
               />
               <SettingRow
                 title="Política de privacidad"
-                description="Cómo gestiona pMusic tus sesiones, biblioteca y caché."
                 right={
                   <button
                     type="button"
                     onClick={() => void openExternalUrl('https://pmusic-olive.vercel.app/privacy')}
-                    className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                    className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                   >
-                    Abrir enlace
+                    Abrir
                   </button>
                 }
               />
               <SettingRow
                 title="Términos de servicio"
-                description="Condiciones de uso de pMusic Web, Windows y Android."
                 right={
                   <button
                     type="button"
                     onClick={() => void openExternalUrl('https://pmusic-olive.vercel.app/terms')}
-                    className="rounded-[9px] bg-white/[0.08] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-white/[0.14]"
+                    className="rounded-[9px] bg-[var(--pm-bg-input)] px-3 py-1.5 text-xs font-semibold pm-text-primary hover:bg-[var(--pm-bg-hover)]"
                   >
-                    Abrir enlace
+                    Abrir
                   </button>
                 }
               />
@@ -2279,7 +2152,7 @@ const SettingsModalInner: React.FC = () => {
           <div className="flex items-center gap-2">
             <span
               data-testid="settings-app-version"
-              className="rounded-full bg-white/[0.07] px-2.5 py-1 text-[11px] font-bold tracking-tight pm-text-secondary"
+              className="rounded-full bg-[var(--pm-bg-input)] px-2.5 py-1 text-[11px] font-bold tracking-tight pm-text-secondary"
             >
               pMusic {versionSummary}
             </span>
@@ -2330,7 +2203,9 @@ const SettingsModalInner: React.FC = () => {
                   setActiveCategory(cat.id);
                 }}
                 className={`pm-pressable flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all ${
-                  active ? 'bg-white/[0.14] pm-text-primary shadow-sm' : 'pm-text-secondary bg-white/[0.04]'
+                  active
+                    ? 'bg-[var(--pm-bg-hover)] pm-text-primary shadow-sm'
+                    : 'pm-text-secondary bg-[var(--pm-bg-surface)]'
                 }`}
               >
                 {cat.icon}
@@ -2352,8 +2227,6 @@ const SettingsModalInner: React.FC = () => {
     );
   }
 
-  const isLightTheme = themeId === 'nordic-light';
-
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       <div
@@ -2367,46 +2240,32 @@ const SettingsModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Ajustes de pMusic"
         data-testid="settings-view"
-        style={{ backgroundColor: isLightTheme ? '#ECEEF2' : 'var(--pm-bg-canvas)' }}
-        className="pm-modal-pop relative z-10 flex h-[84dvh] max-h-[730px] w-full max-w-[960px] overflow-hidden rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.9)]"
+        style={{ backgroundColor: 'var(--pm-bg-canvas)' }}
+        className="pm-modal-pop relative z-10 flex h-[84dvh] max-h-[730px] w-full max-w-[960px] overflow-hidden rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.85)]"
       >
         {/* Left Liner-style grouped navigation sidebar */}
         <aside
           data-testid="settings-sidebar-rail"
-          style={{ backgroundColor: isLightTheme ? '#E3E6EC' : 'var(--pm-bg-canvas)' }}
+          style={{ backgroundColor: 'var(--pm-bg-canvas)' }}
           className="flex w-[236px] shrink-0 flex-col p-3"
         >
           {/* Top Search Input */}
-          <div
-            className={`mb-2 flex items-center gap-2 rounded-[11px] px-3 py-2 transition-colors ${
-              isLightTheme
-                ? 'bg-black/[0.06] focus-within:bg-black/[0.09]'
-                : 'bg-[#161616] focus-within:bg-[#1E1E1E]'
-            }`}
-          >
-            <Search
-              className={`h-3.5 w-3.5 shrink-0 ${isLightTheme ? 'text-black/45' : 'text-white/40'}`}
-            />
+          <div className="mb-2 flex items-center gap-2 rounded-[11px] bg-[var(--pm-bg-surface)] px-3 py-2 transition-colors focus-within:bg-[var(--pm-bg-input)]">
+            <Search className="h-3.5 w-3.5 shrink-0 pm-text-tertiary" />
             <input
               type="text"
               value={settingsSearch}
               onChange={(e) => setSettingsSearch(e.target.value)}
               placeholder="Buscar ajustes..."
               aria-label="Buscar ajustes"
-              className={`w-full bg-transparent text-[12.5px] focus:outline-none ${
-                isLightTheme
-                  ? 'text-zinc-900 placeholder:text-zinc-400'
-                  : 'text-white placeholder:text-white/40'
-              }`}
+              className="w-full bg-transparent text-[12.5px] pm-text-primary placeholder:pm-text-tertiary focus:outline-none"
             />
             {settingsSearch && (
               <button
                 type="button"
                 aria-label="Limpiar búsqueda"
                 onClick={() => setSettingsSearch('')}
-                className={
-                  isLightTheme ? 'text-black/45 hover:text-black' : 'text-white/40 hover:text-white'
-                }
+                className="pm-text-tertiary hover:pm-text-primary"
               >
                 <X className="h-3 w-3" />
               </button>
@@ -2425,11 +2284,7 @@ const SettingsModalInner: React.FC = () => {
               return (
                 <div key={groupName} className={groupName === 'top' ? 'pt-1 pb-1' : 'pt-3 pb-0.5'}>
                   {groupName !== 'top' && (
-                    <div
-                      className={`px-2.5 pb-1.5 text-[11px] font-medium ${
-                        isLightTheme ? 'text-zinc-500' : 'text-white/40'
-                      }`}
-                    >
+                    <div className="px-2.5 pb-1.5 text-[11px] font-medium pm-text-tertiary">
                       {groupName}
                     </div>
                   )}
@@ -2449,25 +2304,11 @@ const SettingsModalInner: React.FC = () => {
                           }}
                           className={`pm-pressable flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] transition-all duration-150 ${
                             active
-                              ? isLightTheme
-                                ? 'bg-black/[0.09] font-semibold text-zinc-950'
-                                : 'bg-[#1E1E1E] font-semibold text-white'
-                              : isLightTheme
-                                ? 'font-medium text-zinc-600 hover:bg-black/[0.04] hover:text-zinc-950'
-                                : 'font-medium text-[#8E8E8E] hover:bg-[#141414] hover:text-white'
+                              ? 'bg-[var(--pm-bg-hover)] font-semibold pm-text-primary'
+                              : 'font-medium pm-text-secondary hover:bg-[var(--pm-bg-surface)] hover:pm-text-primary'
                           }`}
                         >
-                          <span
-                            className={
-                              active
-                                ? isLightTheme
-                                  ? 'text-zinc-950'
-                                  : 'text-white'
-                                : isLightTheme
-                                  ? 'text-zinc-500'
-                                  : 'text-[#7A7A7A]'
-                            }
-                          >
+                          <span className={active ? 'pm-text-primary' : 'pm-text-tertiary'}>
                             {cat.icon}
                           </span>
                           <span className="truncate">{cat.label}</span>
@@ -2482,20 +2323,14 @@ const SettingsModalInner: React.FC = () => {
 
           <div
             data-testid="settings-app-version"
-            className={`mt-1.5 flex items-center justify-between px-2.5 py-1 text-[10.5px] font-medium ${
-              isLightTheme ? 'text-zinc-500' : 'text-white/35'
-            }`}
+            className="mt-1.5 flex items-center justify-between px-2.5 py-1 text-[10.5px] font-medium pm-text-tertiary"
           >
             <span>pMusic {versionSummary}</span>
             <span>{platformLabel}</span>
           </div>
 
-          {/* Pinned Bottom User Account Card (borderless matte Liner style) */}
-          <div
-            className={`mt-1 flex items-center justify-between gap-2 rounded-[14px] p-2.5 transition-colors ${
-              isLightTheme ? 'bg-white/80 hover:bg-white' : 'bg-[#141414] hover:bg-[#1A1A1A]'
-            }`}
-          >
+          {/* Pinned Bottom User Account Card */}
+          <div className="mt-1 flex items-center justify-between gap-2 rounded-[14px] bg-[var(--pm-bg-surface)] p-2.5 transition-colors hover:bg-[var(--pm-bg-input)]">
             <button
               type="button"
               onClick={() => {
@@ -2517,27 +2352,18 @@ const SettingsModalInner: React.FC = () => {
                 />
                 {authState.connected && (
                   <span
-                    className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 bg-emerald-400 ${
-                      isLightTheme ? 'border-white' : 'border-[#141414]'
-                    }`}
+                    className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 bg-emerald-400"
+                    style={{ borderColor: 'var(--pm-bg-surface)' }}
                   />
                 )}
               </div>
               <div className="min-w-0 flex-1">
-                <div
-                  className={`truncate text-[12.5px] font-semibold ${
-                    isLightTheme ? 'text-zinc-900' : 'text-white'
-                  }`}
-                >
+                <div className="truncate text-[12.5px] font-semibold pm-text-primary">
                   {authState.connected
                     ? userProfile?.displayName || authState.email?.split('@')[0] || 'Tu cuenta'
                     : 'Invitado'}
                 </div>
-                <div
-                  className={`truncate text-[11px] ${
-                    isLightTheme ? 'text-zinc-500' : 'text-white/45'
-                  }`}
-                >
+                <div className="truncate text-[11px] pm-text-tertiary">
                   {authState.connected
                     ? userProfile?.username
                       ? `@${userProfile.username}`
@@ -2558,11 +2384,7 @@ const SettingsModalInner: React.FC = () => {
                   setActiveCategory('cuenta');
                 }
               }}
-              className={`pm-icon-btn pm-pressable inline-flex h-7 w-7 shrink-0 items-center justify-center ${
-                isLightTheme
-                  ? '!text-zinc-500 hover:!text-zinc-900'
-                  : '!text-white/50 hover:!text-white'
-              }`}
+              className="pm-icon-btn pm-pressable inline-flex h-7 w-7 shrink-0 items-center justify-center pm-text-tertiary hover:pm-text-primary"
             >
               {authState.connected ? (
                 <LogOut className="h-3.5 w-3.5" />
@@ -2576,31 +2398,27 @@ const SettingsModalInner: React.FC = () => {
         {/* Right Borderless Matte Content Pane */}
         <main
           data-testid="settings-content-pane"
-          style={{ backgroundColor: isLightTheme ? '#FFFFFF' : 'var(--pm-bg-stage)' }}
+          style={{ backgroundColor: 'var(--pm-bg-stage)' }}
           className="m-2 ml-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px]"
         >
-          <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-4">
+          <header className="flex shrink-0 items-center justify-between gap-4 px-6 pt-5 pb-4">
             <div className="min-w-0">
               <h2 className="text-[21px] font-bold tracking-tight pm-text-primary">
                 {normalizedSearch
                   ? `Resultados para «${settingsSearch.trim()}»`
                   : activeCategoryMeta.label}
               </h2>
-              <p className="mt-0.5 text-[12.5px] pm-text-secondary">
-                {normalizedSearch
-                  ? `${searchMatches.length} coincidencia${searchMatches.length === 1 ? '' : 's'} encontrada${searchMatches.length === 1 ? '' : 's'}`
-                  : activeCategoryMeta.subtitle}
-              </p>
+              {normalizedSearch && (
+                <p className="mt-0.5 text-[12.5px] pm-text-secondary">
+                  {searchMatches.length} coincidencia{searchMatches.length === 1 ? '' : 's'}
+                </p>
+              )}
             </div>
             <button
               type="button"
               aria-label="Cerrar ajustes"
               onClick={() => setSettingsOpen(false)}
-              className={`pm-icon-btn pm-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center ${
-                isLightTheme
-                  ? '!text-zinc-500 hover:!text-zinc-900'
-                  : '!text-white/50 hover:!text-white'
-              }`}
+              className="pm-icon-btn pm-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center pm-text-tertiary hover:pm-text-primary"
             >
               <X className="h-4 w-4" />
             </button>

@@ -1,6 +1,6 @@
 export const THEME_SOLID_BG: Record<string, string> = {
   obsidian: '#000000',
-  'nordic-light': '#F5F2EB',
+  'nordic-light': '#EBE4D7',
   'vinyl-amber': '#120C08',
   'cyber-indigo': '#070919',
   'emerald-forest': '#05100B',
@@ -9,7 +9,7 @@ export const THEME_SOLID_BG: Record<string, string> = {
 
 export const THEME_MOBILE_NAV_BG: Record<string, string> = {
   obsidian: '#141416',
-  'nordic-light': '#F5F2EB',
+  'nordic-light': '#E5DDD0',
   'vinyl-amber': '#141416',
   'cyber-indigo': '#141416',
   'emerald-forest': '#141416',
@@ -42,10 +42,10 @@ export function syncNativeSystemBars(opts: NativeSystemBarOptions): void {
         : isLightTheme;
     const targetThemeColor = opts.nowPlayingOpen
       ? opts.isLightBackdrop
-        ? '#FFFFFF'
+        ? '#EDE6D8'
         : '#000000'
       : opts.transparentStatusBar && darkStatusIcons
-        ? '#FFFFFF'
+        ? '#EDE6D8'
         : bg;
 
     if (typeof document !== 'undefined') {

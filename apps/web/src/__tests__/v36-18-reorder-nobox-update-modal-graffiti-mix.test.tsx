@@ -171,8 +171,8 @@ describe('v0.36.18: Reorder Fix, Frameless Tracklists, Update Prompt Modal & Gra
 
     const graffitiTitle = screen.getByTestId('daily-mix-graffiti-title');
     expect(graffitiTitle.style.transform).toContain('rotate(-4.5deg)');
-    expect(graffitiTitle.textContent).toContain('DAILY');
-    expect(graffitiTitle.textContent).toContain('MIX');
+    expect(graffitiTitle.textContent).toMatch(/daily/i);
+    expect(graffitiTitle.textContent).toMatch(/mix/i);
     expect(graffitiTitle.textContent).toContain('01');
   });
 });

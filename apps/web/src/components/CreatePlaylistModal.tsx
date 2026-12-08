@@ -111,7 +111,7 @@ const CreatePlaylistModalInner: React.FC = () => {
         aria-modal="true"
         aria-label={mode === 'scratch' ? 'Nueva playlist' : 'Importar playlist'}
         data-testid="create-playlist-modal"
-        className={`pm-hud-dark pm-modal-pop relative z-10 flex w-full flex-col overflow-hidden rounded-t-[24px] bg-[#141414] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.85)] transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:rounded-[20px] ${
+        className={`pm-modal-pop relative z-10 flex w-full flex-col overflow-hidden rounded-t-[24px] bg-[var(--pm-bg-surface)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.85)] transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:rounded-[20px] pm-text-primary ${
           mode === 'import' ? 'max-h-[88dvh] max-w-[540px] overflow-y-auto' : 'max-w-[440px]'
         } pm-no-scrollbar`}
       >
@@ -120,10 +120,10 @@ const CreatePlaylistModalInner: React.FC = () => {
             key={`hdr-${mode}`}
             className={slideDir !== 'none' ? 'pm-heading-swap min-w-0' : 'min-w-0'}
           >
-            <h2 className="text-[18px] font-black leading-tight text-white">
+            <h2 className="text-[18px] font-black leading-tight pm-text-primary">
               {mode === 'scratch' ? 'Desde cero' : 'Importar'}
             </h2>
-            <p className="mt-0.5 text-xs text-[#9E9E9E]">
+            <p className="mt-0.5 text-xs pm-text-secondary">
               {mode === 'scratch'
                 ? 'Crear una lista de reproducción vacía'
                 : 'Pega un enlace de Spotify, YouTube Music o archivo CSV — pMusic lo detectará solo'}
@@ -133,14 +133,14 @@ const CreatePlaylistModalInner: React.FC = () => {
             type="button"
             aria-label="Cerrar creación de playlist"
             onClick={close}
-            className="pm-compact-btn pm-pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[#8C8C8C] transition hover:bg-white/[0.08] hover:text-white"
+            className="pm-compact-btn pm-pressable flex h-7 w-7 shrink-0 items-center justify-center rounded-full pm-text-tertiary transition hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Liner 2-tab switch with smooth GPU sliding indicator pill */}
-        <div className="relative mt-4 grid grid-cols-2 rounded-[12px] bg-[#1C1C1C] p-1">
+        <div className="relative mt-4 grid grid-cols-2 rounded-[12px] bg-[var(--pm-bg-input)] p-1">
           <div
             aria-hidden="true"
             data-testid="create-playlist-tab-indicator"
@@ -148,14 +148,14 @@ const CreatePlaylistModalInner: React.FC = () => {
               transform:
                 mode === 'import' ? 'translate3d(100%, 0, 0)' : 'translate3d(0%, 0, 0)',
             }}
-            className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-[9px] bg-[#2D2D2D] shadow-[0_4px_14px_rgba(0,0,0,0.45)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
+            className="pointer-events-none absolute top-1 bottom-1 left-1 w-[calc(50%-4px)] rounded-[9px] bg-[var(--pm-bg-hover)] shadow-[0_4px_14px_rgba(0,0,0,0.22)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]"
           />
           <button
             type="button"
             data-testid="create-playlist-tab-scratch"
             onClick={() => switchMode('scratch')}
             className={`relative z-10 rounded-[9px] py-2 text-xs font-bold transition-colors duration-200 ${
-              mode === 'scratch' ? 'text-white' : 'text-[#8C8C8C] hover:text-white'
+              mode === 'scratch' ? 'pm-text-primary' : 'pm-text-secondary hover:pm-text-primary'
             }`}
           >
             Desde cero
@@ -165,7 +165,7 @@ const CreatePlaylistModalInner: React.FC = () => {
             data-testid="create-playlist-tab-import"
             onClick={() => switchMode('import')}
             className={`relative z-10 rounded-[9px] py-2 text-xs font-bold transition-colors duration-200 ${
-              mode === 'import' ? 'text-white' : 'text-[#8C8C8C] hover:text-white'
+              mode === 'import' ? 'pm-text-primary' : 'pm-text-secondary hover:pm-text-primary'
             }`}
           >
             Importar
@@ -179,7 +179,7 @@ const CreatePlaylistModalInner: React.FC = () => {
             onSubmit={(e) => void handleCreateSubmit(e)}
             className={`mt-4 space-y-3 ${paneAnimClass}`}
           >
-            <div className="flex items-center gap-2 rounded-[12px] bg-[#1E1E1E] px-3.5 py-2.5 transition-colors focus-within:bg-[#242424]">
+            <div className="flex items-center gap-2 rounded-[12px] bg-[var(--pm-bg-input)] px-3.5 py-2.5 transition-colors focus-within:bg-[var(--pm-bg-hover)]">
               <input
                 id="pm-create-playlist-name"
                 data-testid="create-playlist-name-input"
@@ -189,19 +189,19 @@ const CreatePlaylistModalInner: React.FC = () => {
                 onChange={(e) => setName(e.target.value)}
                 placeholder="Nombre de la lista"
                 maxLength={40}
-                className="min-w-0 flex-1 bg-transparent text-sm font-medium text-white placeholder:text-[#787878] focus:outline-none"
+                className="min-w-0 flex-1 bg-transparent text-sm font-medium pm-text-primary placeholder:pm-text-tertiary focus:outline-none"
               />
-              <span className="tabular-nums shrink-0 text-[11px] font-medium text-[#787878]">
+              <span className="tabular-nums shrink-0 text-[11px] font-medium pm-text-tertiary">
                 {name.length}/40
               </span>
             </div>
 
-            <div className="flex flex-wrap items-center gap-3 px-0.5 text-xs font-medium text-[#9E9E9E]">
+            <div className="flex flex-wrap items-center gap-3 px-0.5 text-xs font-medium pm-text-secondary">
               {!showDescription && (
                 <button
                   type="button"
                   onClick={() => setShowDescription(true)}
-                  className="pm-pressable inline-flex items-center gap-1 transition-colors hover:text-white"
+                  className="pm-pressable inline-flex items-center gap-1 transition-colors hover:pm-text-primary"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Descripción (opcional)</span>
@@ -211,7 +211,7 @@ const CreatePlaylistModalInner: React.FC = () => {
                 type="button"
                 aria-label="Elegir portada de playlist"
                 onClick={() => fileInputRef.current?.click()}
-                className="pm-pressable inline-flex items-center gap-1 transition-colors hover:text-white"
+                className="pm-pressable inline-flex items-center gap-1 transition-colors hover:pm-text-primary"
               >
                 <Camera className="h-3.5 w-3.5" />
                 <span>{customCoverUrl ? 'Cambiar portada' : 'Portada (opcional)'}</span>
@@ -234,24 +234,24 @@ const CreatePlaylistModalInner: React.FC = () => {
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder="Añade una descripción opcional..."
                 maxLength={140}
-                className="pm-expand-reveal w-full rounded-[12px] bg-[#1E1E1E] px-3.5 py-2.5 text-xs text-white placeholder:text-[#787878] transition-colors focus:bg-[#242424] focus:outline-none"
+                className="pm-expand-reveal w-full rounded-[12px] bg-[var(--pm-bg-input)] px-3.5 py-2.5 text-xs pm-text-primary placeholder:pm-text-tertiary transition-colors focus:bg-[var(--pm-bg-hover)] focus:outline-none"
               />
             )}
 
             {customCoverUrl && (
-              <div className="pm-expand-reveal flex items-center justify-between gap-2 rounded-[12px] bg-[#1E1E1E] p-2">
+              <div className="pm-expand-reveal flex items-center justify-between gap-2 rounded-[12px] bg-[var(--pm-bg-input)] p-2">
                 <div className="flex items-center gap-2.5">
                   <img
                     src={customCoverUrl}
                     alt=""
                     className="h-9 w-9 rounded-[8px] object-cover"
                   />
-                  <span className="text-xs font-medium text-white">Portada lista</span>
+                  <span className="text-xs font-medium pm-text-primary">Portada lista</span>
                 </div>
                 <button
                   type="button"
                   onClick={() => setCustomCoverUrl(null)}
-                  className="rounded-full p-1 text-[#8C8C8C] transition-colors hover:text-white"
+                  className="rounded-full p-1 pm-text-tertiary transition-colors hover:pm-text-primary"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -263,7 +263,7 @@ const CreatePlaylistModalInner: React.FC = () => {
                 type="button"
                 onClick={close}
                 disabled={submitting}
-                className="pm-pressable rounded-[12px] bg-[#242424] py-2.5 text-sm font-bold text-white transition hover:bg-[#303030] disabled:opacity-45"
+                className="pm-pressable rounded-[12px] bg-[var(--pm-bg-input)] py-2.5 text-sm font-bold pm-text-primary transition hover:bg-[var(--pm-bg-hover)] disabled:opacity-45"
               >
                 Cancelar
               </button>

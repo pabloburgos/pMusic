@@ -182,6 +182,8 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
   const [displayedSrc, setDisplayedSrc] = useState<string | null>(resolvedSrc);
   const displayedSrcRef = useRef<string | null>(resolvedSrc);
   displayedSrcRef.current = displayedSrc;
+  const lastLoadedSrcRef = useRef<string | null>(null);
+  const [prevLoadedSrc, setPrevLoadedSrc] = useState<string | null>(null);
   const [imgLoaded, setImgLoaded] = useState<boolean>(false);
   const [failed, setFailed] = useState<boolean>(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
@@ -424,8 +426,13 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
   useEffect(() => {
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
+      if (renderSrc) lastLoadedSrcRef.current = renderSrc;
+      setPrevLoadedSrc(null);
       setImgLoaded(true);
     } else {
+      if (lastLoadedSrcRef.current && lastLoadedSrcRef.current !== renderSrc) {
+        setPrevLoadedSrc(lastLoadedSrcRef.current);
+      }
       setImgLoaded(false);
     }
   }, [renderSrc]);
@@ -617,6 +624,8 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
   }
 
   const handleImgLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    if (renderSrc) lastLoadedSrcRef.current = renderSrc;
+    setPrevLoadedSrc(null);
     setImgLoaded(true);
     const img = e.currentTarget;
     if (
@@ -664,13 +673,22 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
 
   return (
     <>
-      {!imgLoaded && (
+      {!imgLoaded && !prevLoadedSrc && (
         <span
           aria-hidden="true"
-          className="pm-skeleton-shimmer pointer-events-none absolute inset-0 rounded-[inherit]"
+          className="pointer-events-none absolute inset-0 rounded-[inherit] bg-[var(--pm-bg-elevated)]"
         />
       )}
-      {!imgLoaded && lowResPreviewSrc && lowResPreviewSrc !== renderSrc && (
+      {!imgLoaded && prevLoadedSrc && prevLoadedSrc !== renderSrc && (
+        <img
+          src={prevLoadedSrc}
+          alt=""
+          aria-hidden="true"
+          draggable={false}
+          className="pointer-events-none absolute inset-0 h-full w-full select-none rounded-[inherit] object-cover"
+        />
+      )}
+      {!imgLoaded && !prevLoadedSrc && lowResPreviewSrc && lowResPreviewSrc !== renderSrc && (
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0 h-full w-full scale-105 bg-cover bg-center blur-md opacity-85"
@@ -687,7 +705,9 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = ({
         draggable={draggable}
         onLoad={handleImgLoad}
         onError={handleImgError}
-        className={resolvedImgClass}
+        className={`${resolvedImgClass} transition-opacity duration-200 ${
+          !imgLoaded && prevLoadedSrc ? 'opacity-0' : 'opacity-100'
+        }`}
       />
       {children}
     </>

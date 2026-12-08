@@ -3,6 +3,7 @@ import { Check, Clock, Download, Loader2, MoreHorizontal, Music2 } from 'lucide-
 import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { optimizeArtworkUrl } from '../utils/image-opt.ts';
+import { PMusicLogo } from './PMusicLogo.tsx';
 import { RoundedPauseIcon, RoundedPlayIcon } from './TransportIcons.tsx';
 
 export type RgbTriple = [number, number, number];
@@ -26,47 +27,87 @@ export interface DailyMixHeroBannerProps {
   onMoreClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }
 
-interface ParsedGraffitiTitle {
-  wordA: string;
-  wordB: string;
-  badge: string;
-  accentHex: string;
+interface EmblemWordToken {
+  text: string;
+  accent: boolean;
+  tilt: string;
+  offsetY: string;
+  isNumber?: boolean;
 }
 
-function parseGraffitiMixMeta(
-  id: string,
-  title: string,
-  rgb: RgbTriple | null
-): ParsedGraffitiTitle {
+interface ParsedMixEmblem {
+  tokens: EmblemWordToken[];
+  accentHex: string;
+  highlightHex: string;
+  deepHex: string;
+}
+
+const MIX_PALETTES = [
+  { accentHex: '#F43F5E', highlightHex: '#FDA4AF', deepHex: '#BE123C' }, // Crimson Red
+  { accentHex: '#F97316', highlightHex: '#FDBA74', deepHex: '#C2410C' }, // Sunset Orange
+  { accentHex: '#10B981', highlightHex: '#6EE7B7', deepHex: '#047857' }, // Emerald
+  { accentHex: '#A855F7', highlightHex: '#D8B4FE', deepHex: '#7E22CE' }, // Violet
+  { accentHex: '#06B6D4', highlightHex: '#67E8F9', deepHex: '#0E7490' }, // Cyan
+] as const;
+
+export function parseMixEmblemMeta(id: string, title: string): ParsedMixEmblem {
   const lower = title.toLowerCase();
-  const [r, g, b] = rgb ?? [192, 132, 252];
-  const dynamicAccent = `rgb(${Math.min(255, r + 40)}, ${Math.min(255, g + 40)}, ${Math.min(255, b + 40)})`;
 
   if (lower.includes('descubre')) {
     return {
-      wordA: 'DESCUBRE',
-      wordB: 'LO NUEVO',
-      badge: 'FRESH',
-      accentHex: '#FACC15',
+      tokens: [
+        { text: 'Descubre', accent: false, tilt: '-3.5deg', offsetY: '-4px' },
+        { text: 'lo nuevo', accent: true, tilt: '2.8deg', offsetY: '4px' },
+      ],
+      accentHex: '#FF6B1A',
+      highlightHex: '#FFB347',
+      deepHex: '#B83300',
     };
   }
+
   if (lower.includes('discover')) {
     return {
-      wordA: 'DAILY',
-      wordB: 'DISCOVER',
-      badge: '★',
-      accentHex: '#38BDF8',
+      tokens: [
+        { text: 'Daily', accent: false, tilt: '-3.2deg', offsetY: '-4px' },
+        { text: 'Discover', accent: true, tilt: '2.6deg', offsetY: '4px' },
+      ],
+      accentHex: '#3B82F6',
+      highlightHex: '#7DD3FC',
+      deepHex: '#1D4ED8',
     };
   }
+
   const numMatch = /\b([1-9][0-9]?)\b/.exec(title) ?? /mix[_-](\d+)/i.exec(id);
-  const rawNum = numMatch?.[1] ?? '1';
-  const padded = rawNum.padStart(2, '0');
-  const defaultColor = rawNum === '2' ? '#F97316' : rgb ? dynamicAccent : '#C084FC';
+  if (lower.includes('mix') || numMatch) {
+    const rawNum = Number.parseInt(numMatch?.[1] ?? '1', 10) || 1;
+    const padded = String(rawNum).padStart(2, '0');
+    const palette = MIX_PALETTES[(Math.max(1, rawNum) - 1) % MIX_PALETTES.length]!;
+    return {
+      tokens: [
+        { text: 'Daily', accent: false, tilt: '-3.2deg', offsetY: '-4px' },
+        { text: 'Mix', accent: false, tilt: '2.2deg', offsetY: '3px' },
+        { text: padded, accent: true, tilt: '6deg', offsetY: '-5px', isNumber: true },
+      ],
+      ...palette,
+    };
+  }
+
+  const words = title.trim().split(/\s+/).filter(Boolean);
+  const hash = Array.from(id || title).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+  const palette = MIX_PALETTES[hash % MIX_PALETTES.length]!;
+  if (words.length >= 2) {
+    const splitAt = Math.ceil(words.length / 2);
+    return {
+      tokens: [
+        { text: words.slice(0, splitAt).join(' '), accent: false, tilt: '-3deg', offsetY: '-3px' },
+        { text: words.slice(splitAt).join(' '), accent: true, tilt: '2.5deg', offsetY: '4px' },
+      ],
+      ...palette,
+    };
+  }
   return {
-    wordA: 'DAILY',
-    wordB: 'MIX',
-    badge: padded,
-    accentHex: defaultColor,
+    tokens: [{ text: title || 'pMusic Mix', accent: true, tilt: '-2deg', offsetY: '0px' }],
+    ...palette,
   };
 }
 
@@ -92,8 +133,8 @@ export function canonicalizeArtworkKey(raw: string): string {
 
 /**
  * Full-bleed artistic Daily Mix detail banner displaying a non-adjacent-duplicate
- * 50-cover collage wall, lightweight CSS paint/blur/pigment treatments,
- * IntersectionObserver-gated motion, and multi-layered wildstyle graffiti art.
+ * 50-cover collage wall, lightweight pigment treatments, IntersectionObserver-gated
+ * wall motion, and a clean pMusic-logo-style puffy rounded bubble wordmark emblem.
  */
 export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
   ({
@@ -141,9 +182,9 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
       return () => io.disconnect();
     }, []);
 
-    const graffiti = useMemo(
-      () => parseGraffitiMixMeta(playlist.id, playlist.title, heroTintRgb),
-      [playlist.id, playlist.title, heroTintRgb]
+    const emblem = useMemo(
+      () => parseMixEmblemMeta(playlist.id, playlist.title),
+      [playlist.id, playlist.title]
     );
 
     const workingPool = useMemo(() => {
@@ -205,10 +246,16 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
         ref={bannerRef}
         data-surface="content"
         data-testid="daily-mix-hero-banner"
-        style={{ '--pm-mix-glow': graffiti.accentHex } as React.CSSProperties}
-        className="relative -mx-2.5 flex min-h-[340px] flex-col justify-end overflow-hidden bg-[var(--pm-bg-stage)] px-4 pt-[calc(4.6rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[380px] sm:px-5 sm:pt-12 sm:pb-7 md:-mx-5 md:min-h-[410px] xl:-mx-7 xl:px-7"
+        style={
+          {
+            '--pm-mix-glow': emblem.accentHex,
+            '--pm-mix-hi': emblem.highlightHex,
+            '--pm-mix-deep': emblem.deepHex,
+          } as React.CSSProperties
+        }
+        className="pm-hud-dark relative -mx-2.5 flex min-h-[340px] flex-col justify-end overflow-hidden bg-[#0A0A0D] px-4 pt-[calc(4.6rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[380px] sm:px-5 sm:pt-12 sm:pb-7 md:-mx-5 md:min-h-[410px] xl:-mx-7 xl:px-7"
       >
-        {/* 50-Cover Angled Collage Wall (lightweight GPU layers, paused off-screen) */}
+        {/* 50-Cover Angled Collage Wall */}
         <div
           data-testid="daily-mix-50-mosaic"
           aria-hidden="true"
@@ -269,7 +316,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
                     {tile.effectBucket === 4 && (
                       <div
                         className="pointer-events-none absolute inset-0 mix-blend-color opacity-45"
-                        style={{ backgroundColor: graffiti.accentHex }}
+                        style={{ backgroundColor: emblem.accentHex }}
                       />
                     )}
                   </div>
@@ -279,204 +326,140 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
           ))}
         </div>
 
-        {/* Rich Chromatic Spray Blooms, Vignette & Soft Stage Fade */}
+        {/* Rich Chromatic Ambient Wash + Stage Fade */}
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
           style={{
             backgroundImage: `
-              radial-gradient(62% 56% at 50% 45%, rgba(6, 6, 9, 0.78) 0%, rgba(10, 10, 12, 0.44) 64%, rgba(10, 10, 12, 0.74) 100%),
-              radial-gradient(50% 48% at 22% 28%, rgba(${r}, ${g}, ${b}, 0.54) 0%, transparent 72%),
-              radial-gradient(48% 52% at 78% 24%, color-mix(in srgb, ${graffiti.accentHex} 48%, transparent) 0%, transparent 70%),
-              radial-gradient(36% 32% at 62% 58%, color-mix(in srgb, ${graffiti.accentHex} 22%, transparent) 0%, transparent 68%),
-              linear-gradient(180deg, rgba(0, 0, 0, 0.45) 0%, rgba(0, 0, 0, 0.24) 38%, color-mix(in srgb, var(--pm-bg-stage) 76%, transparent) 80%, var(--pm-bg-stage) 100%)
+              radial-gradient(66% 58% at 50% 45%, rgba(8, 8, 12, 0.72) 0%, rgba(10, 10, 14, 0.42) 64%, rgba(10, 10, 14, 0.74) 100%),
+              radial-gradient(52% 50% at 24% 26%, color-mix(in srgb, ${emblem.accentHex} 46%, transparent) 0%, transparent 72%),
+              radial-gradient(48% 52% at 78% 26%, color-mix(in srgb, ${emblem.highlightHex} 38%, transparent) 0%, transparent 70%),
+              radial-gradient(44% 38% at 50% 56%, rgba(${r}, ${g}, ${b}, 0.28) 0%, transparent 72%),
+              linear-gradient(180deg, rgba(0, 0, 0, 0.42) 0%, rgba(0, 0, 0, 0.22) 44%, color-mix(in srgb, var(--pm-bg-stage) 78%, transparent) 84%, var(--pm-bg-stage) 100%)
             `,
           }}
         />
 
-        {/* Street-Art Spray Streaks, Halftone Micro-Dots & Paint Splatters */}
+        {/* Subtle Flowing Background Ribbon (Clean Vector Curve) */}
         <svg
           aria-hidden="true"
           viewBox="0 0 1200 420"
           preserveAspectRatio="xMidYMid slice"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-80"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-75"
         >
-          {/* Tapered background spray ribbon */}
           <path
-            d="M-40 248 C 210 148, 450 282, 740 164 C 930 92, 1090 176, 1250 112 L 1250 138 C 1085 196, 918 118, 725 192 C 445 304, 200 174, -40 264 Z"
-            fill={graffiti.accentHex}
-            fillOpacity="0.22"
+            d="M-40 250 C 220 165, 470 278, 760 172 C 940 108, 1095 178, 1240 124 L 1240 144 C 1090 194, 932 132, 750 194 C 460 296, 210 186, -40 264 Z"
+            fill={emblem.accentHex}
+            fillOpacity="0.24"
           />
-          <path
-            d="M70 92 C 310 146, 540 72, 875 136 C 1045 168, 1150 96, 1240 120 C 1142 108, 1032 178, 864 148 C 534 86, 304 156, 70 102 Z"
-            fill="#FFFFFF"
-            fillOpacity="0.14"
-          />
-          {/* Corner halftone stencil dots */}
-          {[0, 1, 2, 3, 4].map((i) => (
-            <React.Fragment key={`ht-${i}`}>
-              <circle cx={68 + i * 18} cy={62 + (i % 2) * 12} r={2.5} fill="#FFFFFF" fillOpacity="0.22" />
-              <circle cx={1120 - i * 18} cy={278 - (i % 2) * 14} r={2.5} fill={graffiti.accentHex} fillOpacity="0.34" />
-            </React.Fragment>
-          ))}
-          {/* Accent spray splatters */}
-          <circle cx="195" cy="118" r="9" fill={graffiti.accentHex} fillOpacity="0.34" />
-          <circle cx="222" cy="100" r="4" fill="#FFFFFF" fillOpacity="0.3" />
-          <circle cx="176" cy="134" r="2.5" fill="#FFFFFF" fillOpacity="0.22" />
-          <circle cx="985" cy="232" r="11" fill={graffiti.accentHex} fillOpacity="0.3" />
-          <circle cx="1018" cy="208" r="4.5" fill="#FFFFFF" fillOpacity="0.28" />
-          <circle cx="964" cy="252" r="3" fill={graffiti.accentHex} fillOpacity="0.4" />
+          <circle cx="205" cy="116" r="8" fill={emblem.accentHex} fillOpacity="0.28" />
+          <circle cx="992" cy="226" r="10" fill={emblem.highlightHex} fillOpacity="0.25" />
         </svg>
 
-        {/* Centerpiece Multi-Layered Wildstyle Graffiti Title (zero top kicker badge) */}
+        {/* Centerpiece pMusic-Logo-Style Rounded Bubble Wordmark Emblem */}
         <div className="relative z-10 flex flex-1 flex-col items-center justify-center py-5 text-center sm:py-7">
           <div
             data-testid="daily-mix-graffiti-title"
             aria-label={playlist.title}
             className="relative inline-flex flex-col items-center select-none"
-            style={{ transform: 'rotate(-4.5deg) skewX(-8deg)' }}
+            style={{ transform: 'rotate(-4.5deg)' }}
           >
-            {/* Dynamic corner spark & street stencil accents */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 64 64"
-              className="pointer-events-none absolute -top-5 -left-6 h-8 w-8 sm:-top-6 sm:-left-9 sm:h-10 sm:w-10"
-            >
-              <path
-                d="M32 6 L37 25 L56 30 L37 35 L32 54 L27 35 L8 30 L27 25 Z"
-                fill={graffiti.accentHex}
-                stroke="#070709"
-                strokeWidth="3.5"
-                strokeLinejoin="round"
-              />
-              <circle cx="52" cy="12" r="3.5" fill="#FFFFFF" stroke="#070709" strokeWidth="2" />
-            </svg>
-
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 64 64"
-              className="pointer-events-none absolute -top-4 -right-5 h-7 w-7 sm:-top-5 sm:-right-8 sm:h-9 sm:w-9"
-            >
-              <path
-                d="M16 42 L44 16 M44 16 L26 16 M44 16 L44 34"
-                fill="none"
-                stroke={graffiti.accentHex}
-                strokeWidth="6"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              <circle cx="12" cy="18" r="3" fill="#FFFFFF" fillOpacity="0.7" />
-            </svg>
-
-            {/* Layered chrome + extruded 3D dark contour graffiti lettering */}
-            <div className="relative flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1">
+            {/* Compact Puffy pMusic Emblem Row */}
+            <div className="relative flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 sm:gap-x-4">
+              {/* Signature pMusic "p" stamp tucked on the left edge */}
               <span
-                className="pm-graffiti-word-wrap text-[44px] sm:text-[62px] md:text-[76px]"
-                style={{ transform: 'translateY(-5px) rotate(-2deg)' }}
+                aria-hidden="true"
+                className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-[15px] shadow-[0_10px_24px_rgba(0,0,0,0.55),inset_0_2px_4px_rgba(255,255,255,0.45)] sm:h-14 sm:w-14 sm:rounded-[18px]"
+                style={{
+                  background: `linear-gradient(145deg, ${emblem.highlightHex} 0%, ${emblem.accentHex} 58%, ${emblem.deepHex} 100%)`,
+                  transform: 'rotate(-8deg) translateY(-4px)',
+                }}
               >
-                <span aria-hidden="true" className="pm-graffiti-word-shadow">
-                  {graffiti.wordA}
-                </span>
-                <span className="pm-graffiti-word-fill absolute inset-0">
-                  {graffiti.wordA}
-                </span>
+                <PMusicLogo variant="mark" size={26} color="#FFFFFF" />
               </span>
 
-              <span
-                className="pm-graffiti-word-wrap text-[44px] sm:text-[62px] md:text-[76px]"
-                style={{ transform: 'translateY(4px) rotate(2.5deg)' }}
-              >
-                <span aria-hidden="true" className="pm-graffiti-word-shadow">
-                  {graffiti.wordB}
-                </span>
-                <span className="pm-graffiti-word-fill absolute inset-0">
-                  {graffiti.wordB}
-                </span>
-              </span>
-
-              <span
-                className="pm-graffiti-num-wrap text-[56px] sm:text-[78px] md:text-[94px]"
-                style={{ transform: 'translateY(-7px) rotate(6deg)' }}
-              >
-                <span aria-hidden="true" className="pm-graffiti-num-shadow">
-                  {graffiti.badge}
-                </span>
-                <span className="pm-graffiti-num-fill absolute inset-0">
-                  {graffiti.badge}
-                </span>
-              </span>
+              {emblem.tokens.map((tok, idx) => {
+                const wrapClass = tok.isNumber
+                  ? 'pm-graffiti-num-wrap text-[54px] sm:text-[74px] md:text-[90px]'
+                  : 'pm-graffiti-word-wrap text-[42px] sm:text-[58px] md:text-[72px]';
+                const shadowClass = tok.isNumber
+                  ? 'pm-graffiti-num-shadow'
+                  : 'pm-graffiti-word-shadow';
+                const fillClass = tok.accent
+                  ? 'pm-graffiti-num-fill'
+                  : 'pm-graffiti-word-fill';
+                return (
+                  <span
+                    key={`${tok.text}-${idx}`}
+                    className={wrapClass}
+                    style={{ transform: `translateY(${tok.offsetY}) rotate(${tok.tilt})` }}
+                  >
+                    <span aria-hidden="true" className={shadowClass}>
+                      {tok.text}
+                    </span>
+                    <span className={`${fillClass} absolute inset-0`}>
+                      {tok.text}
+                    </span>
+                  </span>
+                );
+              })}
             </div>
 
-            {/* Expressive Tapered Calligraphic Brush Swoosh + Paint Drips & Splatter */}
+            {/* Clean Rounded Cushion Underline Curve */}
             <svg
               aria-hidden="true"
               data-testid="daily-mix-graffiti-swoosh"
-              viewBox="0 0 420 46"
-              className="mt-1 h-8 w-64 overflow-visible sm:h-9 sm:w-84 md:w-96"
+              viewBox="0 0 360 22"
+              className="mt-2 h-4 w-52 overflow-visible sm:h-5 sm:w-72 md:w-80"
             >
-              {/* Dark extruded backing shadow under the brush swoosh */}
-              <path
-                d="M12 18 C 98 6, 212 3, 308 12 C 354 16, 392 12, 412 8 C 392 17, 350 23, 300 20 C 206 14, 102 18, 22 24 C 14 25, 8 21, 12 18 Z"
-                fill="#070709"
+              <rect
+                x="14"
+                y="6"
+                width="332"
+                height="9"
+                rx="4.5"
+                fill="rgba(7, 7, 10, 0.72)"
                 transform="translate(2, 3)"
               />
-              {/* Variable-width tapered accent brush swoosh */}
-              <path
-                d="M12 18 C 98 6, 212 3, 308 12 C 354 16, 392 12, 412 8 C 392 17, 350 23, 300 20 C 206 14, 102 18, 22 24 C 14 25, 8 21, 12 18 Z"
-                fill={graffiti.accentHex}
+              <rect
+                x="14"
+                y="6"
+                width="332"
+                height="9"
+                rx="4.5"
+                fill={emblem.accentHex}
               />
-              {/* Glossy inner core highlight along upper spine */}
-              <path
-                d="M44 15 C 122 8, 224 7, 314 14 C 338 16, 360 15, 376 13 C 350 18, 320 18, 294 16 C 212 10, 122 11, 44 15 Z"
+              <rect
+                x="28"
+                y="7.8"
+                width="196"
+                height="2.8"
+                rx="1.4"
                 fill="#FFFFFF"
                 fillOpacity="0.62"
               />
-              {/* Organic teardrop paint drips */}
-              <path
-                d="M114 18 C 117 26, 120 33, 117 37 C 114 40, 110 38, 111 33 C 112 28, 113 23, 114 18 Z"
-                fill={graffiti.accentHex}
-                stroke="#070709"
-                strokeWidth="1.4"
-              />
-              <path
-                d="M278 19 C 281 28, 285 37, 281 42 C 278 45, 273 43, 275 36 C 276 30, 277 24, 278 19 Z"
-                fill={graffiti.accentHex}
-                stroke="#070709"
-                strokeWidth="1.4"
-              />
-              {/* Fine spray mist & paint splatter droplets */}
-              <circle cx="52" cy="30" r="3" fill={graffiti.accentHex} />
-              <circle cx="64" cy="34" r="1.6" fill="#FFFFFF" fillOpacity="0.7" />
-              <circle cx="158" cy="28" r="2.2" fill="#FFFFFF" fillOpacity="0.65" />
-              <circle cx="348" cy="27" r="3.4" fill={graffiti.accentHex} />
-              <circle cx="364" cy="31" r="2" fill="#FFFFFF" fillOpacity="0.75" />
-              <circle cx="394" cy="21" r="2.5" fill={graffiti.accentHex} />
             </svg>
           </div>
         </div>
 
-        {/* Bottom Mix Metadata + Action Controls Row */}
+        {/* Bottom Mix Metadata (Zero "pMusic Mixes" label) + Action Controls */}
         <div className="relative z-10 flex flex-wrap items-end justify-between gap-4 pt-2">
           <div className="min-w-0 space-y-0.5">
-            {playlist.author && (
-              <div className="text-xs font-bold tracking-wide text-white/85 sm:text-sm">
-                {playlist.author}
-              </div>
-            )}
-            <div className="tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] font-medium text-white/75 sm:text-[13px]">
+            <div className="tabular-nums flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[12px] font-semibold text-white/85 drop-shadow-sm sm:text-[13px]">
               <span className="inline-flex items-center gap-1.5">
-                <Music2 className="h-3.5 w-3.5 opacity-80" />
+                <Music2 className="h-3.5 w-3.5 opacity-85" />
                 <span>
                   {tracks.length} {tracks.length === 1 ? 'pista' : 'pistas'}
                 </span>
               </span>
               {totalDurText && (
                 <>
-                  <span aria-hidden="true" className="opacity-40">
+                  <span aria-hidden="true" className="opacity-45">
                     •
                   </span>
                   <span className="inline-flex items-center gap-1.5">
-                    <Clock className="h-3.5 w-3.5 opacity-80" />
+                    <Clock className="h-3.5 w-3.5 opacity-85" />
                     <span>{totalDurText}</span>
                   </span>
                 </>
@@ -488,7 +471,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
             <button
               type="button"
               onClick={onPlayToggle}
-              className="pm-btn-primary pm-pressable inline-flex h-11 items-center gap-2 rounded-full px-6 text-sm font-black shadow-[0_14px_34px_rgba(0,0,0,0.45)]"
+              className="pm-pressable inline-flex h-11 items-center gap-2 rounded-full bg-white px-6 text-sm font-black text-[#09090C] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition hover:brightness-95"
             >
               {isPlayingThis ? (
                 <RoundedPauseIcon className="h-4 w-4" />
@@ -509,8 +492,8 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
               title={allDownloaded ? 'Quitar descargas' : 'Descargar mix offline'}
               className={`pm-pressable inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-bold backdrop-blur-md transition ${
                 allDownloaded
-                  ? 'bg-emerald-500/20 text-emerald-300 hover:bg-rose-500/25 hover:text-rose-200'
-                  : 'bg-white/[0.12] text-white hover:bg-white/[0.22]'
+                  ? 'bg-emerald-500/25 text-emerald-200 hover:bg-rose-500/25 hover:text-rose-200'
+                  : 'bg-white/[0.16] text-white hover:bg-white/[0.25]'
               }`}
             >
               {isDownloadingThis ? (
@@ -539,7 +522,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
               type="button"
               aria-label={`Más acciones para ${playlist.title}`}
               onClick={onMoreClick}
-              className="pm-pressable inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.12] text-white backdrop-blur-md transition hover:bg-white/[0.22]"
+              className="pm-pressable inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.16] text-white backdrop-blur-md transition hover:bg-white/[0.25]"
             >
               <MoreHorizontal className="h-5 w-5" />
             </button>

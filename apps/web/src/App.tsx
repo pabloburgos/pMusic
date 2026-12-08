@@ -174,23 +174,23 @@ export function dismissBootSplashElement(): void {
 
 const TabPageSkeleton: React.FC = () => (
   <div aria-hidden="true" data-testid="tab-page-skeleton" className="space-y-6 py-2">
-    <div className="pm-skeleton-shimmer h-8 w-44 rounded-lg" />
+    <div className="h-8 w-44 rounded-lg bg-[var(--pm-bg-elevated)]" />
     <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
       {[0, 1, 2, 3, 4].map((i) => (
         <div key={i} className="space-y-2">
-          <div className="pm-skeleton-shimmer aspect-square w-full rounded-[14px]" />
-          <div className="pm-skeleton-shimmer h-3.5 w-3/4 rounded" />
-          <div className="pm-skeleton-shimmer h-2.5 w-1/2 rounded" />
+          <div className="aspect-square w-full rounded-[14px] bg-[var(--pm-bg-elevated)]" />
+          <div className="h-3.5 w-3/4 rounded bg-[var(--pm-bg-elevated)]" />
+          <div className="h-2.5 w-1/2 rounded bg-[var(--pm-bg-elevated)]" />
         </div>
       ))}
     </div>
     <div className="space-y-2 pt-2">
       {[0, 1, 2, 3].map((i) => (
         <div key={i} className="flex h-14 items-center gap-3 rounded-[10px] px-2">
-          <div className="pm-skeleton-shimmer h-10 w-10 shrink-0 rounded-[8px]" />
+          <div className="h-10 w-10 shrink-0 rounded-[8px] bg-[var(--pm-bg-elevated)]" />
           <div className="flex-1 space-y-1.5">
-            <div className="pm-skeleton-shimmer h-3.5 w-48 max-w-[65%] rounded" />
-            <div className="pm-skeleton-shimmer h-2.5 w-28 max-w-[40%] rounded" />
+            <div className="h-3.5 w-48 max-w-[65%] rounded bg-[var(--pm-bg-elevated)]" />
+            <div className="h-2.5 w-28 max-w-[40%] rounded bg-[var(--pm-bg-elevated)]" />
           </div>
         </div>
       ))}
@@ -2620,15 +2620,15 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       onClick={() => setImportModalOpen(true)}
                       className="pm-hover flex w-full items-center gap-2.5 rounded-[10px] bg-white/[0.04] px-2 py-1.5 text-left transition hover:bg-white/[0.08]"
                     >
-                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] bg-[#161616]">
+                      <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[7px] bg-[var(--pm-bg-input)]">
                         {importProgress && importProgress.phase !== 'done' ? (
-                          <span className="h-4 w-4 animate-spin rounded-full border-2 border-[#2A2A2A] border-t-[#3B82F6]" />
+                          <span className="h-4 w-4 animate-spin rounded-full border-2 border-[var(--pm-bg-hover)] border-t-[#3B82F6]" />
                         ) : (
                           <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" />
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="truncate text-[13px] font-semibold text-white">
+                        <div className="truncate text-[13px] font-semibold pm-text-primary">
                           {importProgress?.playlistName ||
                             importResult?.name ||
                             importActiveName ||
@@ -3155,7 +3155,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             {isShortViewport ? (
               <div
                 data-testid="right-panel-compact-nowplaying"
-                className="flex shrink-0 items-center justify-between gap-2.5 rounded-[12px] bg-[#141414] p-2"
+                className="flex shrink-0 items-center justify-between gap-2.5 rounded-[12px] bg-[var(--pm-bg-surface)] p-2"
               >
                 <button
                   type="button"
@@ -3330,7 +3330,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       setNowPlayingTab('Letras');
                     }}
                     tabIndex={rightPanelOpen ? undefined : -1}
-                    className="group/lyr pm-pressable flex w-full items-center justify-between rounded-[10px] bg-[#141414] px-3 py-2.5 text-xs font-semibold pm-text-secondary transition-colors hover:bg-[#222222] hover:text-[var(--pm-text-primary)]"
+                    className="group/lyr pm-pressable flex w-full items-center justify-between rounded-[10px] bg-[var(--pm-bg-surface)] px-3 py-2.5 text-xs font-semibold pm-text-secondary transition-colors hover:bg-[var(--pm-bg-hover)] hover:text-[var(--pm-text-primary)]"
                   >
                     <span className="inline-flex items-center gap-2">
                       <Mic2 className="h-3.5 w-3.5" />
@@ -3438,7 +3438,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       : 'Añadir canción a la cola…'
                   }
                   aria-label="Buscar canción para añadir a la cola"
-                  className="w-full rounded-[10px] border-none bg-[#181818] py-1.5 pl-8 pr-7 text-[12px] pm-text-primary placeholder:pm-text-tertiary focus:bg-[#222222] focus:outline-none"
+                  className="w-full rounded-[10px] border-none bg-[var(--pm-bg-input)] py-1.5 pl-8 pr-7 text-[12px] pm-text-primary placeholder:pm-text-tertiary focus:bg-[var(--pm-bg-hover)] focus:outline-none"
                 />
                 {sidebarSearchQuery.length > 0 && (
                   <button
@@ -3455,7 +3455,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
               {sidebarSearchQuery.trim().length > 0 && (
                 <div
                   data-testid="sidebar-queue-search-results"
-                  className="space-y-1 rounded-[12px] bg-[#141414] p-1.5"
+                  className="space-y-1 rounded-[12px] bg-[var(--pm-bg-surface)] p-1.5"
                 >
                   {sidebarSearchLoading ? (
                     <div className="flex items-center justify-center py-3">
@@ -5173,7 +5173,7 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
             data-testid="mobile-tab-bar"
             className={`fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 gap-1 px-2 pt-2 pb-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] ${
               themeId === 'nordic-light'
-                ? 'bg-[#F5F2EB] text-[#111111]'
+                ? 'bg-[#E5DDD0] text-[#1C1915]'
                 : 'bg-[#141416] text-white'
             } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
@@ -5189,10 +5189,10 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                   className={`pm-pressable relative flex flex-col items-center justify-center bg-transparent py-1 text-xs transition-colors duration-200 ${
                     active
                       ? themeId === 'nordic-light'
-                        ? 'font-extrabold text-[#111111]'
+                        ? 'font-extrabold text-[#1C1915]'
                         : 'font-extrabold text-white drop-shadow-[0_0_10px_rgba(255,255,255,0.28)]'
                       : themeId === 'nordic-light'
-                        ? 'font-semibold text-[#111111]/45 hover:text-[#111111]'
+                        ? 'font-semibold text-[#544D42] hover:text-[#1C1915]'
                         : 'font-semibold text-[#7A7A7E] hover:text-white'
                   }`}
                 >

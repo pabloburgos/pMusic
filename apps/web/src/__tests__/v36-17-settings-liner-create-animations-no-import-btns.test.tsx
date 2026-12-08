@@ -92,8 +92,9 @@ describe('v0.36.17: Liner Matte Settings, Animated Create/Import Modal & Unified
     expect(themeCard.className).not.toContain('ring-1');
     expect(themeCard.className).toContain('pm-card-lift');
 
-    const accentBtn = screen.getByTestId('accent-preset-auto');
-    expect(accentBtn.className).not.toMatch(/\bborder\b/);
+    const lightCard = screen.getByTestId('theme-card-nordic-light');
+    expect(lightCard.className).not.toMatch(/\bborder\b/);
+    expect(screen.queryByTestId('accent-preset-auto')).toBeNull();
 
     const dockBtn = screen.getByTestId('dock-style-classic-center');
     expect(dockBtn.className).not.toMatch(/\bborder\b/);
