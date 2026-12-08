@@ -1732,7 +1732,7 @@ const NowPlayingSheetInner: React.FC = () => {
               }
             }
           }}
-          className="w-full shrink-0 h-[calc(100vw-4.25rem)] max-h-[43dvh] min-h-[26dvh]"
+          className="w-full shrink-0 h-[44dvh]"
         />
       ) : (
       <div
@@ -1767,16 +1767,7 @@ const NowPlayingSheetInner: React.FC = () => {
             }
           }
         }}
-        className={`${
-          reducedMotionPref ||
-          cfActive ||
-          isPostCrossfadeSameTrack ||
-          !hasTrackChangedInSheetRef.current
-            ? ''
-            : lastTrackDirection === 'prev'
-              ? 'pm-cover-slide-prev'
-              : 'pm-cover-slide-next'
-        } ${useShowcaseCleanLayout ? 'group/npcover cursor-pointer rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.68)]' : 'rounded-[16px] shadow-[0_26px_64px_rgba(0,0,0,0.58)]'} relative aspect-square overflow-hidden bg-[#111115] ${
+        className={`${useShowcaseCleanLayout ? 'group/npcover cursor-pointer rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.68)]' : 'rounded-[16px] shadow-[0_26px_64px_rgba(0,0,0,0.58)]'} relative aspect-square overflow-hidden bg-[#111115] ${
           reducedMotionPref ? '' : 'transition-all duration-300 ease-out '
         }${
           compact
@@ -2677,20 +2668,24 @@ const NowPlayingSheetInner: React.FC = () => {
             {isMobileBackdrop ? (
               <>
                 <div
-                  className={`relative aspect-square w-full max-h-[58dvh] overflow-hidden transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+                  className={`relative overflow-hidden transition-[height,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
                     nowPlayingTab !== 'Portada'
-                      ? 'blur-[20px] brightness-[0.36]'
+                      ? 'h-[56dvh] w-full blur-[20px] brightness-[0.36]'
                       : mobileQueuePeek && !musicOnlyActive
-                        ? '-translate-y-[8%] scale-[0.96]'
-                        : ''
+                        ? 'aspect-square w-full max-h-[46dvh]'
+                        : 'h-[56dvh] w-full'
                   }`}
                   style={
                     nowPlayingTab === 'Portada'
                       ? {
                           maskImage:
-                            'linear-gradient(180deg, #000 0%, #000 66%, rgba(0,0,0,0.74) 81%, rgba(0,0,0,0.24) 93%, transparent 100%)',
+                            mobileQueuePeek && !musicOnlyActive
+                              ? 'linear-gradient(180deg, #000 0%, #000 72%, rgba(0,0,0,0.55) 88%, transparent 100%)'
+                              : 'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
                           WebkitMaskImage:
-                            'linear-gradient(180deg, #000 0%, #000 66%, rgba(0,0,0,0.74) 81%, rgba(0,0,0,0.24) 93%, transparent 100%)',
+                            mobileQueuePeek && !musicOnlyActive
+                              ? 'linear-gradient(180deg, #000 0%, #000 72%, rgba(0,0,0,0.55) 88%, transparent 100%)'
+                              : 'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
                         }
                       : undefined
                   }
@@ -3137,7 +3132,7 @@ const NowPlayingSheetInner: React.FC = () => {
             }flex h-full min-h-full items-center justify-center transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
               isMobileBackdrop && mobileQueuePeek && !musicOnlyActive
                 ? nowPlayingBackdropStyle === 'ambient'
-                  ? '-translate-y-[15dvh]'
+                  ? '-translate-y-[18dvh]'
                   : '-translate-y-[21dvh] scale-[0.95]'
                 : ''
             }`}

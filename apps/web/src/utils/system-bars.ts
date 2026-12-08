@@ -8,12 +8,12 @@ export const THEME_SOLID_BG: Record<string, string> = {
 };
 
 export const THEME_MOBILE_NAV_BG: Record<string, string> = {
-  obsidian: '#141416',
-  'nordic-light': '#E5DDD0',
-  'vinyl-amber': '#141416',
-  'cyber-indigo': '#141416',
-  'emerald-forest': '#141416',
-  'crimson-rose': '#141416',
+  obsidian: '#000000',
+  'nordic-light': '#EBE4D7',
+  'vinyl-amber': '#120C08',
+  'cyber-indigo': '#070919',
+  'emerald-forest': '#05100B',
+  'crimson-rose': '#13070B',
 };
 
 export interface NativeSystemBarOptions {
@@ -33,7 +33,7 @@ export function syncNativeSystemBars(opts: NativeSystemBarOptions): void {
   if (typeof window === 'undefined') return;
   try {
     const bg = THEME_SOLID_BG[opts.themeId] ?? '#000000';
-    const navBg = THEME_MOBILE_NAV_BG[opts.themeId] ?? '#141416';
+    const navBg = 'transparent';
     const isLightTheme = opts.themeId === 'nordic-light';
     const darkStatusIcons = opts.nowPlayingOpen
       ? Boolean(opts.isLightBackdrop)

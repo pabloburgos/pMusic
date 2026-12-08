@@ -116,7 +116,8 @@ const STREAM_QUALITY_STORAGE_KEY = 'pmusic_stream_quality_v1';
 const FAST_START_MODE_STORAGE_KEY = 'pmusic_fast_start_mode_v1';
 const DOWNLOAD_QUALITY_STORAGE_KEY = 'pmusic_download_quality_v1';
 const GDRIVE_CONFIG_STORAGE_KEY = 'pmusic_gdrive_config_v1';
-const GDRIVE_INDEX_STORAGE_KEY = 'pmusic_gdrive_index_v1';
+const GDRIVE_INDEX_STORAGE_KEY = 'pmusic_gdrive_index_v2';
+const GDRIVE_INDEX_LEGACY_STORAGE_KEY = 'pmusic_gdrive_index_v1';
 const OFFLINE_QUALITY_MAP_KEY = 'pmusic_offline_quality_map_v1';
 
 interface GDriveFlacConfigStored {
@@ -235,7 +236,9 @@ function writeGdriveConfigPref(cfg: GDriveFlacConfigStored): void {
 function readGdriveIndexCache(): DriveFlacEntry[] {
   try {
     if (typeof localStorage === 'undefined') return [];
-    const raw = localStorage.getItem(GDRIVE_INDEX_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(GDRIVE_INDEX_STORAGE_KEY) ??
+      localStorage.getItem(GDRIVE_INDEX_LEGACY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     return Array.isArray(parsed) ? (parsed as DriveFlacEntry[]) : [];
@@ -466,6 +469,7 @@ import {
   showNativeReleaseNotification,
   startDesktopOAuthLoopback,
   syncAndroidReleaseArtists,
+  waitForLocalApiReady,
   writeDesktopPrefsFile,
   writeDesktopVaultItem,
 } from '../platform/web-bridge.ts';
@@ -862,6 +866,8 @@ let fastStartOverrideForTrack: {
 } | null = null;
 let consecutivePlaybackErrors = 0;
 let lastErrorSkipGuard: { trackId: string; atMs: number } = { trackId: '', atMs: 0 };
+let firstTrackColdRetryId = '';
+let hasSuccessfulAudioPlay = false;
 
 function isFlacQualityInfo(q?: AudioPlaybackQualityInfo | null): boolean {
   if (!q) return false;
@@ -975,6 +981,9 @@ async function buildDriveProxyStreamUrl(
   accessToken: string | null,
   apiKey: string
 ): Promise<string> {
+  if (isLiveRuntime() && !isVitestEnv()) {
+    await waitForLocalApiReady(3500);
+  }
   const [resolvedBase, authHeaders] = await Promise.all([
     defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
     defaultPlatformBridge.getAuthHeaders().catch(() => ({} as Record<string, string>)),
@@ -1012,6 +1021,9 @@ async function buildOnlineStreamBaseUrl(
   videoId: string,
   quality: ConcreteStreamQuality
 ): Promise<string> {
+  if (isLiveRuntime() && !isVitestEnv()) {
+    await waitForLocalApiReady(3500);
+  }
   const [resolvedBase, authHeaders] = await Promise.all([
     defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
     defaultPlatformBridge.getAuthHeaders().catch(() => ({} as Record<string, string>)),
@@ -1258,8 +1270,17 @@ const audioEngine = new DualDeckAudioEngine({
     }
     if (failedSrc.includes('/api/stream/')) {
       if (attempt === 1) {
+        if (failedSrc.includes('quality=low')) {
+          if (fastStartOverrideForTrack?.trackId === track.id) {
+            fastStartOverrideForTrack = null;
+          }
+          return resolveTrackStreamUrl(track, 'high', { skipOffline: true, skipDrive: true });
+        }
         // First retry preserves current requested quality before stepping down
         return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true });
+      }
+      if (failedSrc.includes('quality=low')) {
+        return resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true });
       }
       if (!failedSrc.includes('quality=medium') && !failedSrc.includes('quality=low')) {
         return resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true });
@@ -3351,8 +3372,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return;
     }
 
-    if (engineState.isPlaying && safePos > 0.5) {
+    if (engineState.isPlaying && safePos > 0.4) {
       consecutivePlaybackErrors = 0;
+      hasSuccessfulAudioPlay = true;
     }
 
     const activeTrackTrim = liveState.trackTrimById[liveState.currentTrack.id];
@@ -3468,6 +3490,38 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       const nowMs = Date.now();
       const isDuplicateErr =
         lastErrorSkipGuard.trackId === failedTrack?.id && nowMs - lastErrorSkipGuard.atMs < 1200;
+
+      // On very first track after app launch/update, wait briefly for sidecar/proxy readiness and retry silently once before skipping
+      if (
+        isLiveRuntime() &&
+        !isVitestEnv() &&
+        onlineNow &&
+        !isGuest &&
+        !st.isRecapPlayback &&
+        failedTrack?.id &&
+        !hasSuccessfulAudioPlay &&
+        firstTrackColdRetryId !== failedTrack.id
+      ) {
+        firstTrackColdRetryId = failedTrack.id;
+        fastStartOverrideForTrack = null;
+        const coldRetryTrack = failedTrack;
+        set({ isBuffering: true });
+        void waitForLocalApiReady(3500).then(() => {
+          setTimeout(() => {
+            const cur = get();
+            if (cur.currentTrack?.id === coldRetryTrack.id) {
+              void cur.playTrack(
+                coldRetryTrack,
+                cur.queue.length > 0 ? cur.queue : undefined,
+                cur.positionSec || 0,
+                'next',
+                { preserveQueueOrder: true }
+              );
+            }
+          }, 420);
+        });
+        return;
+      }
 
       if (
         onlineNow &&
@@ -4167,6 +4221,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     try {
       const enriched = await musicProvider.getTrack(track.id);
       if (!enriched || enriched.artists.length <= 1) return;
+      const curJoin = track.artists.map((a) => a.name).join(', ').toLowerCase();
+      const newJoin = enriched.artists.map((a) => a.name).join(', ').toLowerCase();
+      if (curJoin === newJoin) return;
       const patchArtists = (item: Track): Track =>
         item.id === track.id ? { ...item, artists: enriched.artists } : item;
 
@@ -4180,27 +4237,47 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         }
       }
 
-      set((prev) => ({
-        currentTrack: patchArtists(prev.currentTrack),
-        outgoingTransitionTrack: prev.outgoingTransitionTrack
-          ? patchArtists(prev.outgoingTransitionTrack)
-          : null,
-        incomingTransitionTrack: prev.incomingTransitionTrack
-          ? patchArtists(prev.incomingTransitionTrack)
-          : null,
-        queue: prev.queue.map(patchArtists),
-        recommendedQueue: prev.recommendedQueue.map(patchArtists),
-        homeShelves: prev.homeShelves.map((shelf) =>
-          shelf.tracks
-            ? { ...shelf, tracks: shelf.tracks.map(patchArtists) }
-            : shelf
-        ),
-        searchResults: {
-          ...prev.searchResults,
-          songs: prev.searchResults.songs.map(patchArtists),
-        },
-        ...(playlistMutated ? { playlists: getOrderedPlaylists() } : {}),
-      }));
+      set((prev) => {
+        const hasCurrent = prev.currentTrack?.id === track.id;
+        const hasOut = prev.outgoingTransitionTrack?.id === track.id;
+        const hasIn = prev.incomingTransitionTrack?.id === track.id;
+        const hasQ = prev.queue.some((t) => t.id === track.id);
+        const hasRec = prev.recommendedQueue.some((t) => t.id === track.id);
+        const hasShelf = prev.homeShelves.some((sh) => sh.tracks?.some((t) => t.id === track.id));
+        const hasSearch = prev.searchResults.songs.some((t) => t.id === track.id);
+        if (!hasCurrent && !hasOut && !hasIn && !hasQ && !hasRec && !hasShelf && !hasSearch && !playlistMutated) {
+          return prev;
+        }
+        return {
+          ...(hasCurrent ? { currentTrack: patchArtists(prev.currentTrack) } : {}),
+          ...(hasOut && prev.outgoingTransitionTrack
+            ? { outgoingTransitionTrack: patchArtists(prev.outgoingTransitionTrack) }
+            : {}),
+          ...(hasIn && prev.incomingTransitionTrack
+            ? { incomingTransitionTrack: patchArtists(prev.incomingTransitionTrack) }
+            : {}),
+          ...(hasQ ? { queue: prev.queue.map(patchArtists) } : {}),
+          ...(hasRec ? { recommendedQueue: prev.recommendedQueue.map(patchArtists) } : {}),
+          ...(hasShelf
+            ? {
+                homeShelves: prev.homeShelves.map((shelf) =>
+                  shelf.tracks?.some((t) => t.id === track.id)
+                    ? { ...shelf, tracks: shelf.tracks.map(patchArtists) }
+                    : shelf
+                ),
+              }
+            : {}),
+          ...(hasSearch
+            ? {
+                searchResults: {
+                  ...prev.searchResults,
+                  songs: prev.searchResults.songs.map(patchArtists),
+                },
+              }
+            : {}),
+          ...(playlistMutated ? { playlists: getOrderedPlaylists() } : {}),
+        };
+      });
       syncDiscordPresenceState();
     } catch {
       // non-fatal metadata hydration failure
@@ -7066,7 +7143,22 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     };
 
     if (isLiveRuntime() && !isVitestEnv()) {
+      void waitForLocalApiReady();
       void hydrateDailyMixBannerCacheFromDb();
+      try {
+        if (
+          typeof localStorage !== 'undefined' &&
+          !localStorage.getItem(GDRIVE_INDEX_STORAGE_KEY) &&
+          currentGdriveConfigPref.enabled &&
+          currentGdriveConfigPref.folderId
+        ) {
+          setTimeout(() => {
+            void get().syncGoogleDriveFlacIndex({ silent: true });
+          }, 900);
+        }
+      } catch {
+        // ignore
+      }
     }
     const ownerKey = restoredAuth.connected ? restoredAuth.userId : null;
     activeEditorialMixesState = readSyncedEditorialMixes(ownerKey);

@@ -69,14 +69,14 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
     expect(cssSrc).toContain('--pm-bg-canvas: #120C08;');
     expect(buildApkSrc).toContain('private String lastStatusBarHex = "#000000";');
     expect(buildApkSrc).toContain('private String lastNavBarHex = "#000000";');
-    expect(buildApkSrc).toContain('decor.setBackgroundColor(nbColor);');
+    expect(buildApkSrc).toContain('decor.setBackgroundColor(decorBg);');
 
     const setBarsSpy = vi.fn();
     (window as unknown as { PMusicNative?: unknown }).PMusicNative = {
       setSystemBarsAppearance: setBarsSpy,
     };
     syncNativeSystemBars({ nowPlayingOpen: false, isLightBackdrop: false, themeId: 'obsidian' });
-    expect(setBarsSpy).toHaveBeenCalledWith(false, '#000000', '#141416');
+    expect(setBarsSpy).toHaveBeenCalledWith(false, '#000000', 'transparent');
   });
 
   it('renders Lo más escuchado with frequent playlists first, responsive 2-col vs large covers, no duplicate Escuchar de nuevo, and Thematic Artist Banners', () => {
@@ -288,9 +288,9 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
       'utf-8'
     );
 
-    expect(buildApkSrc).toContain('android:versionCode="131"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.28"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.28"');
+    expect(buildApkSrc).toContain('android:versionCode="132"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.29"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.29"');
     expect(buildApkSrc).toContain('"/api/stream/prefetch/"');
     expect(buildApkSrc).toContain('"/api/drive-prefetch/"');
     expect(buildApkSrc).toContain('videoIdByMetaCache');

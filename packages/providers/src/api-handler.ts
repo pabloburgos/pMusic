@@ -1181,38 +1181,72 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         return true;
       }
 
+      if (pathname === '/api/health') {
+        sendJson(res, 200, { ok: true }, 'no-store');
+        return true;
+      }
+
       if (pathname.startsWith('/api/drive-list/')) {
-        const folderId = decodeURIComponent(pathname.slice('/api/drive-list/'.length)).trim();
-        if (!/^[A-Za-z0-9_-]{10,128}$/.test(folderId)) {
+        const rootFolderId = decodeURIComponent(pathname.slice('/api/drive-list/'.length)).trim();
+        if (!/^[A-Za-z0-9_-]{10,128}$/.test(rootFolderId)) {
           sendJson(res, 400, { error: 'ID de carpeta de Google Drive inválido' });
           return true;
         }
         try {
-          const folderUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(folderId)}#list`;
-          const up = await fetchFn(folderUrl, {
-            headers: {
-              'User-Agent':
-                'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-            },
-          });
-          if (!up.ok) {
-            sendJson(res, up.status === 401 || up.status === 403 ? up.status : 502, {
-              error: `Google Drive carpeta HTTP ${up.status}`,
+          const files: Array<{ id: string; name: string; folder: string }> = [];
+          const seenFiles = new Set<string>();
+          const visitedFolders = new Set<string>();
+          const folderQueue: Array<{ id: string; folderName: string; depth: number }> = [
+            { id: rootFolderId, folderName: '', depth: 0 },
+          ];
+
+          while (folderQueue.length > 0 && visitedFolders.size < 40) {
+            const cur = folderQueue.shift()!;
+            if (visitedFolders.has(cur.id)) continue;
+            visitedFolders.add(cur.id);
+
+            const folderUrl = `https://drive.google.com/embeddedfolderview?id=${encodeURIComponent(cur.id)}#list`;
+            const up = await fetchFn(folderUrl, {
+              headers: {
+                'User-Agent':
+                  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+              },
             });
-            return true;
-          }
-          const html = await up.text();
-          const files: Array<{ id: string; name: string }> = [];
-          const seen = new Set<string>();
-          const entryRe = /file\/d\/([A-Za-z0-9_-]{15,64})[\s\S]*?flip-entry-title[^>]*>([^<]+)</gi;
-          let m: RegExpExecArray | null;
-          while ((m = entryRe.exec(html)) !== null) {
-            const id = (m[1] ?? '').trim();
-            const name = (m[2] ?? '').trim();
-            if (!id || !name || seen.has(id)) continue;
-            seen.add(id);
-            if (name.toLowerCase().endsWith('.flac')) {
-              files.push({ id, name });
+            if (!up.ok) {
+              if (cur.depth === 0) {
+                sendJson(res, up.status === 401 || up.status === 403 ? up.status : 502, {
+                  error: `Google Drive carpeta HTTP ${up.status}`,
+                });
+                return true;
+              }
+              continue;
+            }
+            const html = await up.text();
+            const entryRe = /file\/d\/([A-Za-z0-9_-]{15,64})[\s\S]*?flip-entry-title[^>]*>([^<]+)</gi;
+            let m: RegExpExecArray | null;
+            while ((m = entryRe.exec(html)) !== null) {
+              const id = (m[1] ?? '').trim();
+              const rawName = decodeHtmlSimple((m[2] ?? '').trim());
+              if (!id || !rawName || seenFiles.has(id)) continue;
+              seenFiles.add(id);
+              if (rawName.toLowerCase().endsWith('.flac')) {
+                files.push({ id, name: rawName, folder: cur.folderName });
+              }
+            }
+            if (cur.depth < 3) {
+              const subRe = /drive\/folders\/([A-Za-z0-9_-]{15,64})[\s\S]*?flip-entry-title[^>]*>([^<]+)</gi;
+              let sm: RegExpExecArray | null;
+              while ((sm = subRe.exec(html)) !== null) {
+                const subId = (sm[1] ?? '').trim();
+                const subName = decodeHtmlSimple((sm[2] ?? '').trim());
+                if (subId && !visitedFolders.has(subId)) {
+                  folderQueue.push({
+                    id: subId,
+                    folderName: subName,
+                    depth: cur.depth + 1,
+                  });
+                }
+              }
             }
           }
           sendJson(res, 200, { files });

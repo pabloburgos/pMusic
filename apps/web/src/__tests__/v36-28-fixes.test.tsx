@@ -112,19 +112,18 @@ describe('v0.36.28: Dark volume slider, Modo Rápido race protection, Now Playin
     expect(appSrc).toContain("activeDetailView.data.playlist.source === 'mix'");
   });
 
-  it('frames Mobile Ambiental cover at full square width, adapts mobile tab bar to theme background, and bumps versions to 0.36.28 / 131', () => {
+  it('frames Mobile Ambiental cover normally expanded and full-square on queue expand, keeps mobile nav bar pill, and bumps versions to 0.36.29 / 132', () => {
     const overlaysSrc = readFileSync(resolve(__dirname, '../components/Overlays.tsx'), 'utf-8');
-    expect(overlaysSrc).toContain('aspect-square w-full max-h-[58dvh]');
-    expect(overlaysSrc).toContain("'-translate-y-[15dvh]'");
+    expect(overlaysSrc).toContain('h-[56dvh] w-full');
+    expect(overlaysSrc).toContain('aspect-square w-full max-h-[46dvh]');
 
     const appSrc = readFileSync(resolve(__dirname, '../App.tsx'), 'utf-8');
-    expect(appSrc).toContain("backgroundColor: 'color-mix(in srgb, var(--pm-bg-base) 92%, transparent)'");
-    expect(appSrc).not.toContain('bg-[#141418]/90');
+    expect(appSrc).toContain('bg-[#141418]/90');
 
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     ) as { version: string };
-    expect(APP_VERSION).toBe('0.36.28');
-    expect(rootPkg.version).toBe('0.36.28');
+    expect(APP_VERSION).toBe('0.36.29');
+    expect(rootPkg.version).toBe('0.36.29');
   });
 });

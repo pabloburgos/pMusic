@@ -353,6 +353,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private loadGeneration = 0;
   private inactiveDeckEpoch = 0;
   private isLoadingTrack = false;
+  private hasPlayedAnyTrack = false;
   private seamlessReloadActive = false;
   private preloadInflight: { trackId: string; promise: Promise<string> } | null = null;
   private readonly analyserBins = new Uint8Array(64);
@@ -827,12 +828,20 @@ export class DualDeckAudioEngine implements IAudioEngine {
     audio.addEventListener('loadstart', markBufferingOn);
     audio.addEventListener('waiting', markBufferingOn);
     audio.addEventListener('stalled', markBufferingOn);
-    audio.addEventListener('playing', markBufferingOff);
+    audio.addEventListener('playing', () => {
+      if (this.activeDeck === id) {
+        this.hasPlayedAnyTrack = true;
+      }
+      markBufferingOff();
+    });
     audio.addEventListener('canplaythrough', markBufferingOff);
     audio.addEventListener('progress', updateBufferedProgress);
 
     audio.addEventListener('timeupdate', () => {
       if (this.activeDeck === id && !this.isLoadingTrack) {
+        if (audio.currentTime > 0.3 && !audio.paused) {
+          this.hasPlayedAnyTrack = true;
+        }
         if (isPlausibleDuration(audio.duration)) {
           this.durationSec = audio.duration;
         }
@@ -898,10 +907,12 @@ export class DualDeckAudioEngine implements IAudioEngine {
           const activeTrack = id === 'A' ? this.deckA?.track : this.deckB?.track;
           const retryKey = activeTrack?.id ?? audio.src;
           const retries = this.streamRetryCount.get(retryKey) ?? 0;
-          if (retries < 3) {
+          const maxRetries = this.hasPlayedAnyTrack ? 3 : 5;
+          if (retries < maxRetries) {
             const nextAttempt = retries + 1;
             const retryGen = this.loadGeneration;
-            const backoffMs = nextAttempt === 1 ? 240 : nextAttempt === 2 ? 650 : 1150;
+            const backoffSchedule = [280, 600, 1000, 1400, 1800];
+            const backoffMs = backoffSchedule[Math.min(nextAttempt - 1, backoffSchedule.length - 1)] ?? 1200;
             this.streamRetryCount.set(retryKey, nextAttempt);
             this.isBuffering = true;
             this.emitState();

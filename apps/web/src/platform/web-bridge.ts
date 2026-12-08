@@ -277,10 +277,80 @@ function getTauriInvoke(): TauriInternalsBridge['invoke'] | null {
 
 let cachedTauriApiBase = '';
 let tauriApiBaseInflight: Promise<string> | null = null;
+let localApiReady = false;
+let localApiReadyInflight: Promise<boolean> | null = null;
 
 export function getCachedTauriApiBaseUrl(): string {
   if (cachedTauriApiBase) return cachedTauriApiBase;
   return isTauriDesktopRuntime() ? 'http://127.0.0.1:47820' : '';
+}
+
+function resolveAndroidStreamBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  const nativeBridge = (
+    window as unknown as { PMusicNative?: { getStreamBaseUrl?: () => string } }
+  ).PMusicNative;
+  const nativeBase = nativeBridge?.getStreamBaseUrl?.();
+  return typeof nativeBase === 'string' && nativeBase.startsWith('http://127.0.0.1:')
+    ? nativeBase
+    : '';
+}
+
+/**
+ * Waits until the local Desktop sidecar or Android loopback proxy responds 200 on `/api/health`
+ * during cold starts, preventing "song unavailable" errors on the first track after app launch/update.
+ * Returns immediately (0 ms) once ready or in non-local-proxy runtimes.
+ */
+export async function waitForLocalApiReady(timeoutMs = 3500): Promise<boolean> {
+  if (localApiReady || typeof window === 'undefined' || typeof fetch !== 'function') {
+    return true;
+  }
+  const tauriInvoke = getTauriInvoke();
+  const androidBaseInitial = resolveAndroidStreamBaseUrl();
+  if (!tauriInvoke && !androidBaseInitial) {
+    localApiReady = true;
+    return true;
+  }
+  if (localApiReadyInflight) {
+    return localApiReadyInflight;
+  }
+
+  localApiReadyInflight = (async (): Promise<boolean> => {
+    const deadline = Date.now() + Math.max(400, timeoutMs);
+    while (Date.now() < deadline) {
+      let base = '';
+      if (tauriInvoke) {
+        cachedTauriApiBase = '';
+        base = await resolveTauriApiBaseUrl();
+      } else {
+        base = resolveAndroidStreamBaseUrl();
+      }
+      if (base) {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const probeTimer = setTimeout(() => ctrl?.abort(), 700);
+        try {
+          const res = await fetch(`${base.replace(/\/+$/, '')}/api/health`, {
+            method: 'GET',
+            cache: 'no-store',
+            signal: ctrl?.signal,
+          });
+          clearTimeout(probeTimer);
+          if (res.ok) {
+            localApiReady = true;
+            return true;
+          }
+        } catch {
+          clearTimeout(probeTimer);
+        }
+      }
+      await new Promise((r) => setTimeout(r, 120));
+    }
+    return false;
+  })().finally(() => {
+    localApiReadyInflight = null;
+  });
+
+  return localApiReadyInflight;
 }
 
 function resolveTauriApiBaseUrl(): Promise<string> {

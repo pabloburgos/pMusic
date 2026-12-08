@@ -19,7 +19,9 @@ export interface DriveFlacEntry {
   sizeBytes: number;
   artist: string;
   title: string;
+  parentFolderName?: string;
   normalizedTitle: string;
+  rawBaseNormalizedTitle?: string;
   normalizedArtist: string;
   normalizedKey: string;
   modifiedTime?: string;
@@ -56,8 +58,8 @@ export function parseFlacFilename(
   parentFolderName?: string
 ): { artist: string; title: string } {
   let base = fileName.replace(/\.(?:flac|wav|alac|m4a|aiff?)$/i, '').trim();
-  // Remove leading disc/track numbers like "01 - " or "01. "
-  base = base.replace(/^(?:\d{1,2}\s*-\s*\d{1,2}|\d{1,3})\s*[.\-_]\s+/, '').trim();
+  // Remove leading disc/track numbers like "01 - ", "01. ", "01.", "01 ", "1-01 "
+  base = base.replace(/^(?:\d{1,2}\s*[-.]\s*\d{1,2}|\d{1,3})(?:\s*[.\-_]\s*|\s+)/, '').trim();
   const dashIdx = base.indexOf(' - ');
   if (dashIdx > 0) {
     const artist = base.slice(0, dashIdx).trim();
@@ -163,7 +165,14 @@ export function buildFlacEntry(
 ): DriveFlacEntry {
   const parsed = parseFlacFilename(raw.name, parentFolderName);
   const cleanTitle = stripFeaturingSuffix(stripTrackTitleNoise(parsed.title));
+  const rawBaseNoExt = raw.name
+    .replace(/\.(?:flac|wav|alac|m4a|aiff?)$/i, '')
+    .replace(/^(?:\d{1,2}\s*[-.]\s*\d{1,2}|\d{1,3})(?:\s*[.\-_]\s*|\s+)/, '')
+    .trim();
   const normalizedTitle = normalizeSearchText(cleanTitle || parsed.title);
+  const rawBaseNormalizedTitle = normalizeSearchText(
+    stripFeaturingSuffix(stripTrackTitleNoise(rawBaseNoExt)) || rawBaseNoExt
+  );
   const normalizedArtist = normalizeSearchText(parsed.artist);
   return {
     fileId: raw.id,
@@ -171,7 +180,12 @@ export function buildFlacEntry(
     sizeBytes: Number(raw.size ?? 0) || 0,
     artist: parsed.artist,
     title: parsed.title,
+    parentFolderName: parentFolderName?.trim() || undefined,
     normalizedTitle,
+    rawBaseNormalizedTitle:
+      rawBaseNormalizedTitle && rawBaseNormalizedTitle !== normalizedTitle
+        ? rawBaseNormalizedTitle
+        : undefined,
     normalizedArtist,
     normalizedKey: `${normalizedArtist}::${normalizedTitle}`,
     modifiedTime: raw.modifiedTime,
@@ -285,9 +299,11 @@ export async function listPublicSharedDriveFlacFiles(
   if (!res.ok) {
     throw new Error(`GDRIVE_HTTP_${res.status}`);
   }
-  const data = (await res.json()) as { files?: Array<{ id: string; name: string }> };
+  const data = (await res.json()) as {
+    files?: Array<{ id: string; name: string; folder?: string }>;
+  };
   return (data.files ?? []).map((f) =>
-    buildFlacEntry({ id: f.id, name: f.name, size: 0 })
+    buildFlacEntry({ id: f.id, name: f.name, size: 0 }, f.folder)
   );
 }
 
@@ -325,36 +341,92 @@ export async function probeGoogleDriveFlacMetadata(
   }
 }
 
+interface IndexedDriveEntry {
+  entry: DriveFlacEntry;
+  haystack: string;
+  titleVariants: string[];
+}
+
 interface DriveMatchIndex {
-  byExactTitle: Map<string, Array<{ entry: DriveFlacEntry; haystack: string }>>;
-  allEntries: Array<{ entry: DriveFlacEntry; haystack: string }>;
+  byExactTitle: Map<string, IndexedDriveEntry[]>;
+  allEntries: IndexedDriveEntry[];
 }
 
 const driveMatchIndexCache = new WeakMap<readonly DriveFlacEntry[], DriveMatchIndex>();
 
+function computeRawBaseNormalizedTitle(entry: DriveFlacEntry): string {
+  if (entry.rawBaseNormalizedTitle) return entry.rawBaseNormalizedTitle;
+  const rawBaseNoExt = entry.fileName
+    .replace(/\.(?:flac|wav|alac|m4a|aiff?)$/i, '')
+    .replace(/^(?:\d{1,2}\s*[-.]\s*\d{1,2}|\d{1,3})(?:\s*[.\-_]\s*|\s+)/, '')
+    .trim();
+  return normalizeSearchText(
+    stripFeaturingSuffix(stripTrackTitleNoise(rawBaseNoExt)) || rawBaseNoExt
+  );
+}
+
 function getDriveMatchIndex(entries: readonly DriveFlacEntry[]): DriveMatchIndex {
   const cached = driveMatchIndexCache.get(entries);
   if (cached) return cached;
-  const byExactTitle = new Map<string, Array<{ entry: DriveFlacEntry; haystack: string }>>();
-  const allEntries: Array<{ entry: DriveFlacEntry; haystack: string }> = [];
+  const byExactTitle = new Map<string, IndexedDriveEntry[]>();
+  const allEntries: IndexedDriveEntry[] = [];
   for (const entry of entries) {
-    if (!entry.normalizedTitle) continue;
-    const item = {
+    const rawBase = computeRawBaseNormalizedTitle(entry);
+    const titleVariants = Array.from(
+      new Set(
+        [entry.normalizedTitle, rawBase, entry.normalizedArtist].filter(Boolean)
+      )
+    );
+    if (titleVariants.length === 0) continue;
+    const item: IndexedDriveEntry = {
       entry,
-      haystack: `${entry.normalizedArtist} ${normalizeSearchText(entry.fileName)}`,
+      haystack: `${entry.normalizedArtist} ${normalizeSearchText(entry.parentFolderName ?? '')} ${normalizeSearchText(entry.fileName)}`.trim(),
+      titleVariants,
     };
     allEntries.push(item);
-    const list = byExactTitle.get(entry.normalizedTitle);
-    if (list) list.push(item);
-    else byExactTitle.set(entry.normalizedTitle, [item]);
+    for (const tv of titleVariants) {
+      const list = byExactTitle.get(tv);
+      if (list) list.push(item);
+      else byExactTitle.set(tv, [item]);
+    }
   }
   const built = { byExactTitle, allEntries };
   driveMatchIndexCache.set(entries, built);
   return built;
 }
 
+const ARTIST_ALIAS_MAP: Record<string, readonly string[]> = {
+  'cruz cafune': ['cruzzi'],
+  cruzzi: ['cruz cafune'],
+  jhayco: ['jhay cortez'],
+  'jhay cortez': ['jhayco'],
+  feid: ['ferxxo'],
+  ferxxo: ['feid'],
+};
+
+function expandArtistAliases(rawNames: readonly string[]): string[] {
+  const expanded: string[] = [];
+  const seen = new Set<string>();
+  const push = (name: string) => {
+    if (!name || seen.has(name)) return;
+    seen.add(name);
+    expanded.push(name);
+  };
+  for (const name of rawNames) {
+    for (const part of name.split(/\s*(?:,|&|\bx\b|\bcon\b|\bft\.?\b|\bfeat\.?\b)\s*/i)) {
+      const n = normalizeSearchText(part);
+      if (!n) continue;
+      push(n);
+      for (const alias of ARTIST_ALIAS_MAP[n] ?? []) {
+        push(alias);
+      }
+    }
+  }
+  return expanded;
+}
+
 export function matchTrackToDriveFlac(
-  track: Pick<Track, 'title' | 'artists'>,
+  track: Pick<Track, 'title' | 'artists'> & { album?: Track['album'] },
   entries: readonly DriveFlacEntry[]
 ): DriveFlacEntry | null {
   if (!track?.title || entries.length === 0) return null;
@@ -362,9 +434,10 @@ export function matchTrackToDriveFlac(
   const trackTitleNorm = normalizeSearchText(
     stripFeaturingSuffix(stripTrackTitleNoise(track.title)) || track.title
   );
-  if (!trackTitleNorm) return null;
+  const trackFullNorm = normalizeSearchText(track.title);
+  if (!trackTitleNorm && !trackFullNorm) return null;
 
-  const artistNames = (track.artists ?? [])
+  const baseArtists = (track.artists ?? [])
     .map((a) => normalizeSearchText(a.name))
     .filter(Boolean);
 
@@ -373,22 +446,42 @@ export function matchTrackToDriveFlac(
   if (featInTrackTitle?.[1]) {
     for (const part of featInTrackTitle[1].split(/[,&]/)) {
       const n = normalizeSearchText(part);
-      if (n) artistNames.push(n);
+      if (n) baseArtists.push(n);
     }
   }
+  const artistNames = expandArtistAliases(baseArtists);
+  const albumNorm = normalizeSearchText(track.album?.name ?? '');
 
   const index = getDriveMatchIndex(entries);
-  const exactBucket = index.byExactTitle.get(trackTitleNorm);
+  const exactBucket = [
+    ...(trackTitleNorm ? (index.byExactTitle.get(trackTitleNorm) ?? []) : []),
+    ...(trackFullNorm && trackFullNorm !== trackTitleNorm
+      ? (index.byExactTitle.get(trackFullNorm) ?? [])
+      : []),
+  ];
   const scorePool = (
-    pool: Array<{ entry: DriveFlacEntry; haystack: string }>,
+    pool: IndexedDriveEntry[],
     exactOnly: boolean
   ): DriveFlacEntry | null => {
     let best: DriveFlacEntry | null = null;
     let bestScore = 0;
     for (const { entry, haystack } of pool) {
       const entryTitle = entry.normalizedTitle;
+      const rawBaseTitle = computeRawBaseNormalizedTitle(entry);
+      const isReversed =
+        Boolean(entry.normalizedArtist) &&
+        entry.normalizedArtist === trackTitleNorm &&
+        artistNames.some(
+          (a) => entry.normalizedTitle === a || haystack.includes(a)
+        );
       let titleScore = 0;
-      if (entryTitle === trackTitleNorm) {
+      if (
+        entryTitle === trackTitleNorm ||
+        (trackFullNorm && entryTitle === trackFullNorm) ||
+        rawBaseTitle === trackTitleNorm ||
+        (trackFullNorm && rawBaseTitle === trackFullNorm) ||
+        isReversed
+      ) {
         titleScore = 100;
       } else if (
         !exactOnly &&
@@ -406,11 +499,18 @@ export function matchTrackToDriveFlac(
       } else {
         for (let i = 0; i < artistNames.length; i++) {
           const a = artistNames[i]!;
-          if (entry.normalizedArtist === a) {
+          if (entry.normalizedArtist === a || (isReversed && entry.normalizedTitle === a)) {
             artistScore = Math.max(artistScore, i === 0 ? 50 : 38);
           } else if (haystack.includes(a)) {
             artistScore = Math.max(artistScore, 32);
           }
+        }
+        if (artistScore === 0 && albumNorm.length >= 4 && haystack.includes(albumNorm)) {
+          artistScore = 24;
+        }
+        // Exact-title match without artist metadata in filename (e.g. "01 - PREGUNTAS.flac")
+        if (artistScore === 0 && !entry.normalizedArtist && titleScore === 100 && trackTitleNorm.length >= 4) {
+          artistScore = 5;
         }
       }
 
@@ -424,7 +524,7 @@ export function matchTrackToDriveFlac(
     return best;
   };
 
-  if (exactBucket && exactBucket.length > 0) {
+  if (exactBucket.length > 0) {
     const exactHit = scorePool(exactBucket, true);
     if (exactHit) return exactHit;
   }

@@ -16,7 +16,7 @@ export interface VirtualizedTrackListProps<T> {
 const CHUNK_STEP = 6;
 
 const SLOT_PERF_STYLE: React.CSSProperties = {
-  contain: 'layout style paint',
+  contain: 'style',
 };
 
 const VirtualRowSlot = React.memo(

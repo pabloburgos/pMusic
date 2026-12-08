@@ -196,7 +196,7 @@ describe('v0.36.20: Solo Musica Light/Dark Ink, Cross-Quality FLAC Normalization
       isLightBackdrop: false,
       themeId: 'obsidian',
     });
-    expect(splitSpy).toHaveBeenCalledWith(false, false, '#000000', '#141416');
+    expect(splitSpy).toHaveBeenCalledWith(false, false, '#000000', 'transparent');
 
     const tr = makeTrack('tr-mob-ui', 'Tema Thematic', 'Quevedo');
     act(() => {
@@ -219,7 +219,7 @@ describe('v0.36.20: Solo Musica Light/Dark Ink, Cross-Quality FLAC Normalization
     expect(miniPlayer.getAttribute('style') || '').toContain('--pm-ambient-1');
 
     const tabBar = screen.getByTestId('mobile-tab-bar');
-    expect(tabBar.getAttribute('style') || '').toContain('--pm-bg-base');
+    expect(tabBar.className).toContain('bg-[#141418]/90');
     expect(tabBar.className).toContain('rounded-[22px]');
     // Active tab has no dot element underneath
     const activeTabBtn = tabBar.querySelector('[aria-selected="true"]')!;

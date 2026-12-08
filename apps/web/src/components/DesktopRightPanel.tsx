@@ -777,6 +777,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                         } catch {
                           // ignore
                         }
+                        const rowRect = rowHost.getBoundingClientRect();
                         const listEl = sidebarQueueRef.current;
                         scrollHost = listEl?.closest('aside') ?? null;
                         scrollTopAtStart = scrollHost?.scrollTop ?? 0;
@@ -792,7 +793,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                             })
                             .filter((item) => Number.isFinite(item.idx) && item.idx > queueIndex)
                             .sort((a, b) => a.idx - b.idx);
-                          rowHeight = rowMidpoints.find((r) => r.idx === realIdx)?.height ?? 52;
+                          rowHeight = rowMidpoints.find((r) => r.idx === realIdx)?.height ?? (rowRect.height || 52);
                         }
                         setSidebarPointerDragShift({
                           key: activeKey,
@@ -806,7 +807,11 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                           x: curX,
                           y: curY,
                           sourceIsQueue: true,
-                          presentation: 'compact',
+                          presentation: 'full-row',
+                          fullRowWidth: rowRect.width > 0 ? rowRect.width : 260,
+                          fullRowHeight: rowRect.height > 0 ? rowRect.height : 52,
+                          anchorOffsetX: rowRect.width > 0 ? curX - rowRect.left : 28,
+                          anchorOffsetY: rowRect.height > 0 ? curY - rowRect.top : 24,
                         });
                         document.body.style.cursor = 'grabbing';
                       };
@@ -826,12 +831,12 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                           beginDrag(ev.clientX, ev.clientY);
                         }
                         ev.preventDefault();
-                        const hit = updateFreeTrackDrag(ev.clientX, ev.clientY);
+                        const provisionalHit = hitTestTrackDropTarget(ev.clientX, ev.clientY);
                         const listEl = sidebarQueueRef.current;
                         const listRect = listEl?.getBoundingClientRect();
                         const nextInside =
-                          !hit.playlistId &&
-                          !hit.liked &&
+                          !provisionalHit.playlistId &&
+                          !provisionalHit.liked &&
                           Boolean(
                             listRect &&
                               ev.clientX >= listRect.left - 48 &&
@@ -839,6 +844,9 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                               ev.clientY >= listRect.top - 40 &&
                               ev.clientY <= listRect.bottom + 40
                           );
+                        updateFreeTrackDrag(ev.clientX, ev.clientY, null, {
+                          presentation: nextInside ? 'full-row' : 'compact',
+                        });
 
                         let nextTarget = realIdx;
                         if (nextInside && rowMidpoints.length > 0) {

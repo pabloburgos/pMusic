@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="131"
-    android:versionName="0.36.28">
+    android:versionCode="132"
+    android:versionName="0.36.29">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.28";
+    private static final String NATIVE_APP_VERSION = "0.36.29";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3674,51 +3674,106 @@ public class MainActivity extends Activity {
                         return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(emptyYtm));
                     }
 
+                    if ("/api/health".equals(path)) {
+                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream("{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8)));
+                    }
+
                     if (path.startsWith("/api/drive-list/")) {
-                        String folderId = Uri.decode(path.substring("/api/drive-list/".length())).trim();
-                        if (folderId.matches("[A-Za-z0-9_-]{10,128}")) {
-                            HttpURLConnection conn = null;
+                        String rootFolderId = Uri.decode(path.substring("/api/drive-list/".length())).trim();
+                        if (rootFolderId.matches("[A-Za-z0-9_-]{10,128}")) {
                             try {
-                                URL u = new URL("https://drive.google.com/embeddedfolderview?id=" + Uri.encode(folderId) + "#list");
-                                conn = (HttpURLConnection) u.openConnection();
-                                conn.setConnectTimeout(7000);
-                                conn.setReadTimeout(12000);
-                                conn.setInstanceFollowRedirects(true);
-                                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
-                                int status = conn.getResponseCode();
-                                if (status >= 200 && status < 300) {
-                                    InputStream in = conn.getInputStream();
-                                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                                    byte[] buf = new byte[8192];
-                                    int n;
-                                    while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
-                                    in.close();
-                                    String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-                                    StringBuilder jsonOut = new StringBuilder("{\\"files\\":[");
-                                    Pattern p = Pattern.compile("file/d/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
-                                    Matcher m = p.matcher(html);
-                                    java.util.HashSet<String> seen = new java.util.HashSet<String>();
-                                    boolean first = true;
-                                    while (m.find()) {
-                                        String fid = m.group(1);
-                                        String fname = m.group(2);
-                                        if (fid == null || fname == null || seen.contains(fid)) continue;
-                                        seen.add(fid);
-                                        String cleanName = fname.trim();
-                                        if (!cleanName.toLowerCase(Locale.ROOT).endsWith(".flac")) continue;
-                                        if (!first) jsonOut.append(',');
-                                        first = false;
-                                        String escName = cleanName.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-                                        jsonOut.append("{\\"id\\":\\"").append(fid).append("\\",\\"name\\":\\"").append(escName).append("\\"}");
+                                StringBuilder jsonOut = new StringBuilder("{\\"files\\":[");
+                                java.util.HashSet<String> seenFiles = new java.util.HashSet<String>();
+                                java.util.HashSet<String> visitedFolders = new java.util.HashSet<String>();
+                                java.util.ArrayDeque<String[]> folderQueue = new java.util.ArrayDeque<String[]>();
+                                folderQueue.add(new String[] { rootFolderId, "", "0" });
+                                Pattern filePat = Pattern.compile("file/d/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
+                                Pattern subPat = Pattern.compile("drive/folders/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
+                                boolean first = true;
+                                boolean rootFailed = false;
+                                int rootErrCode = 502;
+
+                                while (!folderQueue.isEmpty() && visitedFolders.size() < 40) {
+                                    String[] cur = folderQueue.poll();
+                                    String curId = cur[0];
+                                    String curFolder = cur[1];
+                                    int curDepth = Integer.parseInt(cur[2]);
+                                    if (visitedFolders.contains(curId)) continue;
+                                    visitedFolders.add(curId);
+
+                                    HttpURLConnection conn = null;
+                                    try {
+                                        URL u = new URL("https://drive.google.com/embeddedfolderview?id=" + Uri.encode(curId) + "#list");
+                                        conn = (HttpURLConnection) u.openConnection();
+                                        conn.setConnectTimeout(7000);
+                                        conn.setReadTimeout(12000);
+                                        conn.setInstanceFollowRedirects(true);
+                                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
+                                        int status = conn.getResponseCode();
+                                        if (status < 200 || status >= 300) {
+                                            if (curDepth == 0) {
+                                                rootFailed = true;
+                                                rootErrCode = (status == 401 || status == 403) ? status : 502;
+                                                break;
+                                            }
+                                            continue;
+                                        }
+                                        InputStream in = conn.getInputStream();
+                                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                                        byte[] buf = new byte[8192];
+                                        int n;
+                                        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+                                        in.close();
+                                        String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+
+                                        Matcher m = filePat.matcher(html);
+                                        while (m.find()) {
+                                            String fid = m.group(1);
+                                            String rawName = m.group(2);
+                                            if (fid == null || rawName == null || seenFiles.contains(fid)) continue;
+                                            seenFiles.add(fid);
+                                            String decoded = rawName.trim()
+                                                    .replace("&amp;", "&")
+                                                    .replace("&#39;", "'")
+                                                    .replace("&apos;", "'")
+                                                    .replace("&quot;", "\\"")
+                                                    .replace("&lt;", "<")
+                                                    .replace("&gt;", ">");
+                                            if (!decoded.toLowerCase(Locale.ROOT).endsWith(".flac")) continue;
+                                            if (!first) jsonOut.append(',');
+                                            first = false;
+                                            String escName = decoded.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+                                            String escFolder = curFolder.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+                                            jsonOut.append("{\\"id\\":\\"").append(fid)
+                                                    .append("\\",\\"name\\":\\"").append(escName)
+                                                    .append("\\",\\"folder\\":\\"").append(escFolder).append("\\"}");
+                                        }
+                                        if (curDepth < 3) {
+                                            Matcher sm = subPat.matcher(html);
+                                            while (sm.find()) {
+                                                String subId = sm.group(1);
+                                                String rawSubName = sm.group(2);
+                                                if (subId == null || rawSubName == null || visitedFolders.contains(subId)) continue;
+                                                String subName = rawSubName.trim()
+                                                        .replace("&amp;", "&")
+                                                        .replace("&#39;", "'")
+                                                        .replace("&apos;", "'")
+                                                        .replace("&quot;", "\\"")
+                                                        .replace("&lt;", "<")
+                                                        .replace("&gt;", ">");
+                                                folderQueue.add(new String[] { subId, subName, String.valueOf(curDepth + 1) });
+                                            }
+                                        }
+                                    } finally {
+                                        if (conn != null) conn.disconnect();
                                     }
-                                    jsonOut.append("]}");
-                                    return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(jsonOut.toString().getBytes(StandardCharsets.UTF_8)));
                                 }
-                                int outCode = (status == 401 || status == 403) ? status : 502;
-                                return new WebResourceResponse("application/json", "UTF-8", outCode, "Drive Folder Error", corsHeaders, new ByteArrayInputStream("{\\"error\\":\\"drive_error\\"}".getBytes(StandardCharsets.UTF_8)));
+                                if (rootFailed) {
+                                    return new WebResourceResponse("application/json", "UTF-8", rootErrCode, "Drive Folder Error", corsHeaders, new ByteArrayInputStream("{\\"error\\":\\"drive_error\\"}".getBytes(StandardCharsets.UTF_8)));
+                                }
+                                jsonOut.append("]}");
+                                return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(jsonOut.toString().getBytes(StandardCharsets.UTF_8)));
                             } catch (Throwable ignored) {
-                            } finally {
-                                if (conn != null) conn.disconnect();
                             }
                         }
                         return new WebResourceResponse("application/json", "UTF-8", 400, "Bad Request", corsHeaders, new ByteArrayInputStream("{\\"error\\":\\"invalid_folder\\"}".getBytes(StandardCharsets.UTF_8)));
@@ -4179,8 +4234,13 @@ public class MainActivity extends Activity {
                     : Color.parseColor(navBarHex);
             w.setStatusBarColor(sbColor);
             w.setNavigationBarColor(nbColor);
-            if (decor != null && nbColor != Color.TRANSPARENT) {
-                decor.setBackgroundColor(nbColor);
+            if (decor != null) {
+                int decorBg = nbColor != Color.TRANSPARENT
+                        ? nbColor
+                        : sbColor != Color.TRANSPARENT
+                                ? sbColor
+                                : (darkNavIcons ? Color.parseColor("#EBE4D7") : Color.BLACK);
+                decor.setBackgroundColor(decorBg);
             }
         } catch (Throwable ignored) {
         }
@@ -4456,6 +4516,14 @@ public class MainActivity extends Activity {
 
             Uri uri = Uri.parse("http://127.0.0.1" + target);
             String path = uri.getPath();
+            if ("/api/health".equals(path)) {
+                byte[] okBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
+                String hdr = "HTTP/1.1 200 OK\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + okBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n";
+                out.write(hdr.getBytes(StandardCharsets.US_ASCII));
+                if (!"HEAD".equals(method)) out.write(okBytes);
+                out.flush();
+                return;
+            }
             if (path != null && path.startsWith("/api/drive-prefetch/")) {
                 String driveFileId = Uri.decode(path.substring("/api/drive-prefetch/".length())).trim();
                 String driveToken = uri.getQueryParameter("accessToken");

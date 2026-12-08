@@ -736,6 +736,12 @@ html.pm-reduced-motion .pm-sidebar-section-enter {
 }
 
 @media (max-width: 767px) {
+  :root,
+  html[data-theme],
+  [data-theme] {
+    --pm-bg-stage: var(--pm-bg-canvas);
+    --pm-page-stage-bg: var(--pm-bg-canvas);
+  }
   .pm-home-thematic-backdrop {
     display: none !important;
   }

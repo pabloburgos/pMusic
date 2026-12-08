@@ -301,7 +301,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
             '--pm-mix-deep': emblem.deepHex,
           } as React.CSSProperties
         }
-        className="pm-hud-dark relative -mx-2.5 flex min-h-[340px] flex-col justify-end overflow-hidden bg-[#0A0A0D] px-4 pt-[calc(4.6rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[380px] sm:px-5 sm:pt-12 sm:pb-7 md:-mx-5 md:min-h-[410px] xl:-mx-7 xl:px-7"
+        className="pm-hud-dark relative -mx-2.5 flex min-h-[340px] flex-col justify-end overflow-hidden bg-[var(--pm-page-stage-bg,var(--pm-bg-stage))] px-4 pt-[calc(4.6rem+var(--pm-safe-top,env(safe-area-inset-top)))] pb-6 sm:-mx-4 sm:min-h-[380px] sm:px-5 sm:pt-12 sm:pb-7 md:-mx-5 md:min-h-[410px] xl:-mx-7 xl:px-7"
       >
         {/* Pre-baked Daily Cached Mosaic (0 ms instant render) or 50-Cover Angled Collage Wall */}
         {cachedWallUrl ? (

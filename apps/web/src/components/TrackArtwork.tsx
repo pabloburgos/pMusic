@@ -234,18 +234,25 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
         ) {
           setDisplayedSrc(nextUrl);
         } else {
-          // Hold previous artwork visible on nowplaying/card track changes until incoming image is in cache
+          // Hold previous artwork visible on nowplaying/card track changes until incoming image is decoded
           const pre = new Image();
           let settled = false;
           const promote = () => {
             if (settled || !active) return;
             settled = true;
+            lastLoadedSrcRef.current = nextUrl;
+            setPrevLoadedSrc(null);
+            setImgLoaded(true);
             setDisplayedSrc(nextUrl);
           };
           const safety = setTimeout(promote, 700);
           pre.onload = () => {
             clearTimeout(safety);
-            promote();
+            if (typeof pre.decode === 'function') {
+              void pre.decode().then(promote, promote);
+            } else {
+              promote();
+            }
           };
           pre.onerror = () => {
             clearTimeout(safety);
@@ -254,7 +261,11 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
           pre.src = nextUrl;
           if (pre.complete && pre.naturalWidth > 0) {
             clearTimeout(safety);
-            promote();
+            if (typeof pre.decode === 'function') {
+              void pre.decode().then(promote, promote);
+            } else {
+              promote();
+            }
           }
         }
       } else {
@@ -427,6 +438,11 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
       ? getLowResPreviewUrl(renderSrc)
       : '';
   useEffect(() => {
+    if (renderSrc && lastLoadedSrcRef.current === renderSrc) {
+      setPrevLoadedSrc(null);
+      setImgLoaded(true);
+      return;
+    }
     const img = imgRef.current;
     if (img && img.complete && img.naturalWidth > 0) {
       if (renderSrc) lastLoadedSrcRef.current = renderSrc;
@@ -646,7 +662,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
       isDataSaver ||
       (variant !== 'nowplaying' && variant !== 'card') ||
       img.naturalWidth <= 0 ||
-      img.naturalWidth >= 260
+      img.naturalWidth >= 180
     ) {
       return;
     }
