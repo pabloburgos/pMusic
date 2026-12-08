@@ -65,7 +65,7 @@ export const AddToPlaylistModal: React.FC = () => {
         aria-modal="true"
         aria-label={`Añadir ${track.title} a playlist`}
         data-testid="add-to-playlist-modal"
-        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[82dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[26px] bg-[#141414] pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] sm:rounded-[20px]"
+        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[84dvh] w-full max-w-md flex-col overflow-hidden rounded-t-[26px] bg-[#141414] pb-[max(1.5rem,calc(0.75rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] sm:rounded-[20px] sm:pb-0"
       >
         {/* Drag indicator bar on mobile */}
         <div className="flex justify-center pt-2.5 sm:hidden">

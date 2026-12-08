@@ -244,13 +244,12 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
           setCachedWallUrl(hit);
           return;
         }
+        // Bake quietly for subsequent opens without causing a mid-view banner swap on first visit
         void bakeDailyMixBannerWall({
           playlistId: playlist.id,
           dayKey,
           coverUrls: rawCoverPool,
           accentHex: emblem.accentHex,
-        }).then((baked) => {
-          if (active && baked) setCachedWallUrl(baked);
         });
       });
       return () => {
@@ -342,54 +341,35 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
                 rowIdx % 2 === 0 ? 'pm-mix-wall-row-a' : 'pm-mix-wall-row-b'
               }`}
             >
-              {row.map((tile) => {
-                const effectClass =
-                  tile.effectBucket === 1
-                    ? 'blur-[2px] saturate-150 brightness-90'
-                    : tile.effectBucket === 2
-                      ? 'contrast-125 saturate-150 brightness-105'
-                      : tile.effectBucket === 3
-                        ? 'brightness-75 contrast-110 saturate-125'
-                        : tile.effectBucket === 4
-                          ? 'saturate-150 brightness-95'
-                          : '';
-
-                return (
-                  <div
-                    key={`dm-tile-${tile.idx}`}
-                    data-testid="daily-mix-mosaic-tile"
-                    className={`relative aspect-square overflow-hidden rounded-[8px] bg-[#16161C] shadow-md ${effectClass}`}
-                  >
-                    {tile.url ? (
-                      <img
-                        src={optimizeArtworkUrl(tile.url, 'thumb')}
-                        alt=""
-                        loading="eager"
-                        decoding="async"
-                        onError={() => {
-                          setFailedUrls((prev) =>
-                            prev[tile.url] ? prev : { ...prev, [tile.url]: true }
-                          );
-                        }}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div
-                        className="h-full w-full"
-                        style={{
-                          background: `linear-gradient(135deg, rgba(${r}, ${g}, ${b}, 0.55), #141418)`,
-                        }}
-                      />
-                    )}
-                    {tile.effectBucket === 4 && (
-                      <div
-                        className="pointer-events-none absolute inset-0 mix-blend-color opacity-45"
-                        style={{ backgroundColor: emblem.accentHex }}
-                      />
-                    )}
-                  </div>
-                );
-              })}
+              {row.map((tile) => (
+                <div
+                  key={`dm-tile-${tile.idx}`}
+                  data-testid="daily-mix-mosaic-tile"
+                  className="relative aspect-square overflow-hidden rounded-[8px] bg-[#16161C]"
+                >
+                  {tile.url ? (
+                    <img
+                      src={optimizeArtworkUrl(tile.url, 'thumb')}
+                      alt=""
+                      loading={tile.idx < 16 ? 'eager' : 'lazy'}
+                      decoding="async"
+                      onError={() => {
+                        setFailedUrls((prev) =>
+                          prev[tile.url] ? prev : { ...prev, [tile.url]: true }
+                        );
+                      }}
+                      className="h-full w-full object-cover"
+                    />
+                  ) : (
+                    <div
+                      className="h-full w-full"
+                      style={{
+                        background: `linear-gradient(135deg, rgba(${r}, ${g}, ${b}, 0.55), #141418)`,
+                      }}
+                    />
+                  )}
+                </div>
+              ))}
             </div>
           ))}
         </div>
@@ -517,20 +497,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
             </div>
           </div>
 
-          <div className="flex items-center gap-2.5">
-            <button
-              type="button"
-              onClick={onPlayToggle}
-              className="pm-pressable inline-flex h-11 items-center gap-2 rounded-full bg-white px-6 text-sm font-black text-[#09090C] shadow-[0_14px_34px_rgba(0,0,0,0.45)] transition hover:brightness-95"
-            >
-              {isPlayingThis ? (
-                <RoundedPauseIcon className="h-4 w-4" />
-              ) : (
-                <RoundedPlayIcon className="h-4 w-4 translate-x-[0.5px]" />
-              )}
-              <span>{isPlayingThis ? 'Pausar' : 'Reproducir'}</span>
-            </button>
-
+          <div data-testid="daily-mix-hero-actions" className="flex items-center gap-2 sm:gap-3">
             <button
               type="button"
               onClick={onDownloadToggle}
@@ -539,42 +506,56 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
                   ? 'Eliminar mix de descargas'
                   : 'Descargar mix para escuchar sin conexión'
               }
-              title={allDownloaded ? 'Quitar descargas' : 'Descargar mix offline'}
-              className={`pm-pressable inline-flex h-11 items-center justify-center gap-1.5 rounded-full px-4 text-xs font-bold backdrop-blur-md transition ${
-                allDownloaded
-                  ? 'bg-emerald-500/25 text-emerald-200 hover:bg-rose-500/25 hover:text-rose-200'
-                  : 'bg-white/[0.16] text-white hover:bg-white/[0.25]'
-              }`}
+              title={
+                isDownloadingThis && downloadProgress
+                  ? `Descargando ${downloadProgress.completed}/${downloadProgress.total}`
+                  : allDownloaded
+                    ? 'Quitar descargas'
+                    : 'Descargar mix offline'
+              }
+              className="pm-pressable relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-transparent text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] transition-transform duration-150 hover:scale-105 hover:text-white active:scale-90 focus:outline-none"
             >
               {isDownloadingThis ? (
-                <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span className="tabular-nums">
-                    {downloadProgress
-                      ? `${downloadProgress.completed}/${downloadProgress.total}`
-                      : '...'}
-                  </span>
-                </>
+                <Loader2 className="h-6 w-6 animate-spin text-emerald-300 sm:h-7 sm:w-7" />
               ) : allDownloaded ? (
-                <>
-                  <Check className="h-4 w-4" />
-                  <span>Descargado</span>
-                </>
+                <Check
+                  strokeWidth={2.5}
+                  className="h-6 w-6 text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)] sm:h-7 sm:w-7"
+                />
               ) : (
-                <>
-                  <Download className="h-4 w-4" />
-                  <span className="hidden sm:inline">Descargar</span>
-                </>
+                <Download className="h-6 w-6 sm:h-7 sm:w-7" />
+              )}
+              {isDownloadingThis && downloadProgress && (
+                <span className="tabular-nums absolute -bottom-1 rounded-full bg-black/75 px-1 text-[9px] font-bold text-white">
+                  {downloadProgress.completed}/{downloadProgress.total}
+                </span>
               )}
             </button>
+
+            <span aria-hidden="true" className="h-5 w-px bg-white/15" />
 
             <button
               type="button"
               aria-label={`Más acciones para ${playlist.title}`}
+              title="Más opciones"
               onClick={onMoreClick}
-              className="pm-pressable inline-flex h-11 w-11 items-center justify-center rounded-full bg-white/[0.16] text-white backdrop-blur-md transition hover:bg-white/[0.25]"
+              className="pm-pressable inline-flex h-10 w-10 items-center justify-center rounded-full bg-transparent text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] transition-transform duration-150 hover:scale-105 hover:text-white active:scale-90 focus:outline-none"
             >
-              <MoreHorizontal className="h-5 w-5" />
+              <MoreHorizontal className="h-6 w-6 sm:h-7 sm:w-7" />
+            </button>
+
+            <button
+              type="button"
+              aria-label={isPlayingThis ? 'Pausar' : 'Reproducir'}
+              title={isPlayingThis ? 'Pausar' : 'Reproducir'}
+              onClick={onPlayToggle}
+              className="pm-pressable ml-0.5 flex h-[60px] w-[60px] items-center justify-center overflow-visible border-0 bg-transparent text-white drop-shadow-[0_6px_22px_rgba(0,0,0,0.65)] transition-transform duration-150 hover:scale-105 active:scale-90 focus:outline-none sm:h-[72px] sm:w-[72px]"
+            >
+              {isPlayingThis ? (
+                <RoundedPauseIcon className="h-[54px] w-[54px] sm:h-[64px] sm:w-[64px]" />
+              ) : (
+                <RoundedPlayIcon className="h-[54px] w-[54px] translate-x-[2px] sm:h-[64px] sm:w-[64px]" />
+              )}
             </button>
           </div>
         </div>

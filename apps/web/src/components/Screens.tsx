@@ -1958,7 +1958,11 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       activeDetailView.kind === 'shared_playlist';
     if (!isHeroKind) return;
 
-    const hasVisual = Boolean(activeHeroImageForBars);
+    const isDailyMixHero =
+      activeDetailView.kind === 'playlist' &&
+      (activeDetailView.data.playlist.source === 'mix' ||
+        activeDetailView.data.playlist.id.startsWith('mix_'));
+    const hasVisual = Boolean(activeHeroImageForBars) || isDailyMixHero;
     const fallbackLight = themeId === 'nordic-light';
     syncNativeSystemBars({
       nowPlayingOpen: false,
@@ -1968,7 +1972,7 @@ export const DetailViewPanel: React.FC = React.memo(() => {
       themeId,
     });
 
-    if (!activeHeroImageForBars) return;
+    if (!activeHeroImageForBars || isDailyMixHero) return;
     let cancelled = false;
     void extractCharacteristicImageColor([optimizeArtworkUrl(activeHeroImageForBars, 'thumb')]).then(
       (rgb) => {
@@ -3527,6 +3531,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             <VirtualizedTrackList
               listKey={`editorial-${playlist.id}`}
               items={tracks}
+              initialChunk={isDailyMix ? 18 : 26}
               getKey={(t, idx) => `${t.id}-${idx}`}
               className="space-y-0.5"
               renderRow={(t, idx) => (
@@ -4867,7 +4872,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
                   onKeyDown={(e) => {
                     if (e.key === 'Escape') setDuplicatesModalOpen(false);
                   }}
-                  className="pm-modal-pop relative z-10 flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[24px] bg-[var(--pm-bg-surface)] p-5 shadow-[0_28px_80px_rgba(0,0,0,0.85)] sm:rounded-[22px] pm-text-primary"
+                  className="pm-modal-pop relative z-10 flex max-h-[88dvh] w-full max-w-2xl flex-col overflow-hidden rounded-t-[24px] bg-[var(--pm-bg-surface)] px-5 pt-5 pb-[max(1.75rem,calc(1.25rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] shadow-[0_28px_80px_rgba(0,0,0,0.85)] sm:rounded-[22px] sm:p-5 pm-text-primary"
                 >
                   <div className="flex items-start justify-between gap-3 pb-3.5">
                     <div className="min-w-0">

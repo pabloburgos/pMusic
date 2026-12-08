@@ -320,6 +320,11 @@ const QueueTrackRow: React.FC<QueueTrackRowProps> = React.memo(
 
 interface RecommendedQueueRowProps {
   rec: Track;
+  recIdx: number;
+  recCount: number;
+  isDraggingThis: boolean;
+  dragDeltaY: number;
+  shiftY: number;
   recLiked: boolean;
   onPlayRec: (rec: Track) => void;
   onCloseSheet: () => void;
@@ -327,19 +332,53 @@ interface RecommendedQueueRowProps {
   onPromote: (rec: Track) => void;
   onDismiss: (recId: string) => void;
   onOpenMenu: (track: Track, x: number, y: number) => void;
+  onRecPointerDown: (e: React.PointerEvent<HTMLButtonElement>, recIdx: number) => void;
+  onRecPointerMove: (e: React.PointerEvent<HTMLButtonElement>, recIdx: number) => void;
+  onRecPointerUp: (e: React.PointerEvent<HTMLButtonElement>, recIdx: number) => void;
+  onRecPointerCancel: () => void;
 }
 
 const RecommendedQueueRow: React.FC<RecommendedQueueRowProps> = React.memo(
-  ({ rec, recLiked, onPlayRec, onCloseSheet, onToggleLike, onPromote, onDismiss, onOpenMenu }) => (
+  ({
+    rec,
+    recIdx,
+    recCount,
+    isDraggingThis,
+    dragDeltaY,
+    shiftY,
+    recLiked,
+    onPlayRec,
+    onCloseSheet,
+    onToggleLike,
+    onPromote,
+    onDismiss,
+    onOpenMenu,
+    onRecPointerDown,
+    onRecPointerMove,
+    onRecPointerUp,
+    onRecPointerCancel,
+  }) => (
     <div
       data-testid="recommended-queue-item"
+      data-rec-queue-row="true"
       role="listitem"
-      style={ROW_PERF_STYLE}
+      style={{
+        ...ROW_PERF_STYLE,
+        transform: isDraggingThis
+          ? `translate3d(0, ${dragDeltaY}px, 0) scale(1.01)`
+          : shiftY !== 0
+            ? `translate3d(0, ${shiftY}px, 0)`
+            : undefined,
+        transition: isDraggingThis ? 'none' : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+        zIndex: isDraggingThis ? 30 : undefined,
+      }}
       onContextMenu={(e) => {
         e.preventDefault();
         onOpenMenu(rec, e.clientX, e.clientY);
       }}
-      className="group flex h-14 items-center justify-between gap-2.5 overflow-hidden rounded-[12px] px-2.5 transition-colors duration-75 hover:bg-white/[0.09]"
+      className={`group flex h-14 items-center justify-between gap-2.5 overflow-hidden rounded-[12px] px-2.5 transition-colors duration-75 hover:bg-white/[0.09] ${
+        isDraggingThis ? 'bg-white/[0.14] shadow-lg' : ''
+      }`}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2.5">
         <button
@@ -410,6 +449,25 @@ const RecommendedQueueRow: React.FC<RecommendedQueueRowProps> = React.memo(
           <Plus className="h-3.5 w-3.5" />
         </button>
 
+        {recCount > 1 && (
+          <button
+            type="button"
+            data-testid="recommended-queue-drag-handle"
+            aria-label={`Reordenar ${rec.title} en cola infinita`}
+            style={{ touchAction: 'none' }}
+            onPointerDown={(e) => onRecPointerDown(e, recIdx)}
+            onPointerMove={(e) => onRecPointerMove(e, recIdx)}
+            onPointerUp={(e) => onRecPointerUp(e, recIdx)}
+            onPointerCancel={onRecPointerCancel}
+            className="pm-pressable inline-flex h-7 w-7 cursor-grab active:cursor-grabbing items-center justify-center rounded-full text-white/55 transition-colors duration-75 hover:bg-white/[0.12] hover:text-white"
+          >
+            <span aria-hidden="true" className="flex flex-col gap-[3.5px]">
+              <span className="block h-[1.5px] w-3.5 rounded-full bg-current" />
+              <span className="block h-[1.5px] w-3.5 rounded-full bg-current" />
+            </span>
+          </button>
+        )}
+
         <button
           type="button"
           aria-label={`Descartar ${rec.title}`}
@@ -471,7 +529,20 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const replenishRecommendedQueue = usePMusicStore((s) => s.replenishRecommendedQueue);
   const promoteRecommendedTrack = usePMusicStore((s) => s.promoteRecommendedTrack);
   const dismissRecommendedTrack = usePMusicStore((s) => s.dismissRecommendedTrack);
+  const moveRecommendedQueueItem = usePMusicStore((s) => s.moveRecommendedQueueItem);
   const showToast = usePMusicStore((s) => s.showToast);
+
+  const [recDragState, setRecDragState] = useState<{
+    fromIdx: number;
+    deltaY: number;
+    rowHeight: number;
+  } | null>(null);
+  const recDragRef = useRef<{
+    fromIdx: number;
+    startY: number;
+    deltaY: number;
+    rowHeight: number;
+  } | null>(null);
 
   const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
   const [dragOverQueueIdx, setDragOverQueueIdx] = useState<number | null>(null);
@@ -1523,19 +1594,88 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
               )}
             </div>
           ) : (
-            recommendedQueue.map((rec) => (
-              <RecommendedQueueRow
-                key={`rec-${rec.id}`}
-                rec={rec}
-                recLiked={likedIdSet.has(rec.id)}
-                onPlayRec={handlePlayRec}
-                onCloseSheet={handleCloseSheet}
-                onToggleLike={handleToggleLike}
-                onPromote={handlePromote}
-                onDismiss={dismissRecommendedTrack}
-                onOpenMenu={openTrackMenu}
-              />
-            ))
+            recommendedQueue.map((rec, recIdx) => {
+              const isDraggingRec = recDragState?.fromIdx === recIdx;
+              const recTargetIdx = recDragState
+                ? Math.max(
+                    0,
+                    Math.min(
+                      recommendedQueue.length - 1,
+                      recDragState.fromIdx +
+                        Math.round(recDragState.deltaY / Math.max(40, recDragState.rowHeight))
+                    )
+                  )
+                : null;
+              const recShiftY =
+                !isDraggingRec && recDragState && recTargetIdx !== null
+                  ? recIdx > recDragState.fromIdx && recIdx <= recTargetIdx
+                    ? -recDragState.rowHeight
+                    : recIdx < recDragState.fromIdx && recIdx >= recTargetIdx
+                      ? recDragState.rowHeight
+                      : 0
+                  : 0;
+              return (
+                <RecommendedQueueRow
+                  key={`rec-${rec.id}`}
+                  rec={rec}
+                  recIdx={recIdx}
+                  recCount={recommendedQueue.length}
+                  isDraggingThis={isDraggingRec}
+                  dragDeltaY={isDraggingRec ? recDragState.deltaY : 0}
+                  shiftY={recShiftY}
+                  recLiked={likedIdSet.has(rec.id)}
+                  onPlayRec={handlePlayRec}
+                  onCloseSheet={handleCloseSheet}
+                  onToggleLike={handleToggleLike}
+                  onPromote={handlePromote}
+                  onDismiss={dismissRecommendedTrack}
+                  onOpenMenu={openTrackMenu}
+                  onRecPointerDown={(e, idx) => {
+                    e.stopPropagation();
+                    e.preventDefault();
+                    const rowEl = e.currentTarget.closest('[data-rec-queue-row="true"]');
+                    const h = rowEl ? rowEl.getBoundingClientRect().height || 56 : 56;
+                    try {
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    recDragRef.current = { fromIdx: idx, startY: e.clientY, deltaY: 0, rowHeight: h };
+                    setRecDragState({ fromIdx: idx, deltaY: 0, rowHeight: h });
+                  }}
+                  onRecPointerMove={(e, idx) => {
+                    const drag = recDragRef.current;
+                    if (!drag || drag.fromIdx !== idx) return;
+                    const deltaY = e.clientY - drag.startY;
+                    drag.deltaY = deltaY;
+                    setRecDragState({ fromIdx: drag.fromIdx, deltaY, rowHeight: drag.rowHeight });
+                  }}
+                  onRecPointerUp={(e, idx) => {
+                    const drag = recDragRef.current;
+                    recDragRef.current = null;
+                    setRecDragState(null);
+                    if (!drag || drag.fromIdx !== idx) return;
+                    try {
+                      e.currentTarget.releasePointerCapture?.(e.pointerId);
+                    } catch {
+                      // ignore
+                    }
+                    const shift = Math.round(drag.deltaY / Math.max(40, drag.rowHeight));
+                    const nextIdx = Math.max(
+                      0,
+                      Math.min(recommendedQueue.length - 1, drag.fromIdx + shift)
+                    );
+                    if (nextIdx !== drag.fromIdx) {
+                      moveRecommendedQueueItem(drag.fromIdx, nextIdx);
+                    }
+                  }}
+                  onRecPointerCancel={() => {
+                    recDragRef.current = null;
+                    setRecDragState(null);
+                  }}
+                />
+              );
+            })
           )}
         </section>
       </div>

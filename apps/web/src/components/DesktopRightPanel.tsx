@@ -81,6 +81,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
       searchTracksForPlaylist,
       promoteRecommendedTrack,
       dismissRecommendedTrack,
+      moveRecommendedQueueItem,
       showToast,
     } = usePMusicStore(
       useShallow((s) => ({
@@ -121,6 +122,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
         searchTracksForPlaylist: s.searchTracksForPlaylist,
         promoteRecommendedTrack: s.promoteRecommendedTrack,
         dismissRecommendedTrack: s.dismissRecommendedTrack,
+        moveRecommendedQueueItem: s.moveRecommendedQueueItem,
         showToast: s.showToast,
       }))
     );
@@ -132,6 +134,18 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
         setFreeDragHoverQueue((prev) => (prev === next ? prev : next));
       });
     }, []);
+
+    const [sbInfDragState, setSbInfDragState] = useState<{
+      fromIdx: number;
+      deltaY: number;
+      rowHeight: number;
+    } | null>(null);
+    const sbInfDragRef = useRef<{
+      fromIdx: number;
+      startY: number;
+      deltaY: number;
+      rowHeight: number;
+    } | null>(null);
 
     const [sidebarPointerDragShift, setSidebarPointerDragShift] = useState<{
       key: string;
@@ -1044,15 +1058,52 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                   </span>
                 </div>
                 <div className="space-y-0.5">
-                  {infiniteQueueTracks.map((rec) => (
+                  {infiniteQueueTracks.map((rec, infIdx) => {
+                    const isDraggingInf = sbInfDragState?.fromIdx === infIdx;
+                    const infDragDelta = isDraggingInf ? sbInfDragState.deltaY : 0;
+                    const infTargetIdx = sbInfDragState
+                      ? Math.max(
+                          0,
+                          Math.min(
+                            infiniteQueueTracks.length - 1,
+                            sbInfDragState.fromIdx +
+                              Math.round(
+                                sbInfDragState.deltaY / Math.max(36, sbInfDragState.rowHeight)
+                              )
+                          )
+                        )
+                      : null;
+                    const infShiftY =
+                      !isDraggingInf && sbInfDragState && infTargetIdx !== null
+                        ? infIdx > sbInfDragState.fromIdx && infIdx <= infTargetIdx
+                          ? -sbInfDragState.rowHeight
+                          : infIdx < sbInfDragState.fromIdx && infIdx >= infTargetIdx
+                            ? sbInfDragState.rowHeight
+                            : 0
+                        : 0;
+                    return (
                     <div
                       key={`sb-inf-${rec.id}`}
                       data-testid={`sidebar-infinite-item-${rec.id}`}
+                      data-sb-inf-row="true"
+                      style={{
+                        transform: isDraggingInf
+                          ? `translate3d(0, ${infDragDelta}px, 0) scale(1.01)`
+                          : infShiftY !== 0
+                            ? `translate3d(0, ${infShiftY}px, 0)`
+                            : undefined,
+                        transition: isDraggingInf
+                          ? 'none'
+                          : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+                        zIndex: isDraggingInf ? 20 : undefined,
+                      }}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         openTrackMenu(rec, e.clientX, e.clientY);
                       }}
-                      className="pm-hover group/inf flex items-center gap-2 rounded-[8px] p-1.5 transition-colors"
+                      className={`pm-hover group/inf flex items-center gap-2 rounded-[8px] p-1.5 transition-colors ${
+                        isDraggingInf ? 'bg-white/[0.12] shadow-md' : ''
+                      }`}
                     >
                       <button
                         type="button"
@@ -1101,6 +1152,74 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
+                        {infiniteQueueTracks.length > 1 && (
+                          <button
+                            type="button"
+                            data-testid="sidebar-infinite-drag-handle"
+                            aria-label={`Reordenar ${rec.title} en cola infinita`}
+                            style={{ touchAction: 'none' }}
+                            onPointerDown={(e) => {
+                              e.stopPropagation();
+                              e.preventDefault();
+                              const rowEl = e.currentTarget.closest('[data-sb-inf-row="true"]');
+                              const h = rowEl ? rowEl.getBoundingClientRect().height || 48 : 48;
+                              try {
+                                e.currentTarget.setPointerCapture?.(e.pointerId);
+                              } catch {
+                                // ignore
+                              }
+                              sbInfDragRef.current = {
+                                fromIdx: infIdx,
+                                startY: e.clientY,
+                                deltaY: 0,
+                                rowHeight: h,
+                              };
+                              setSbInfDragState({ fromIdx: infIdx, deltaY: 0, rowHeight: h });
+                            }}
+                            onPointerMove={(e) => {
+                              const drag = sbInfDragRef.current;
+                              if (!drag || drag.fromIdx !== infIdx) return;
+                              const deltaY = e.clientY - drag.startY;
+                              drag.deltaY = deltaY;
+                              setSbInfDragState({
+                                fromIdx: drag.fromIdx,
+                                deltaY,
+                                rowHeight: drag.rowHeight,
+                              });
+                            }}
+                            onPointerUp={(e) => {
+                              const drag = sbInfDragRef.current;
+                              sbInfDragRef.current = null;
+                              setSbInfDragState(null);
+                              if (!drag || drag.fromIdx !== infIdx) return;
+                              try {
+                                e.currentTarget.releasePointerCapture?.(e.pointerId);
+                              } catch {
+                                // ignore
+                              }
+                              const shift = Math.round(
+                                drag.deltaY / Math.max(36, drag.rowHeight)
+                              );
+                              const nextIdx = Math.max(
+                                0,
+                                Math.min(infiniteQueueTracks.length - 1, drag.fromIdx + shift)
+                              );
+                              if (nextIdx !== drag.fromIdx) {
+                                moveRecommendedQueueItem(drag.fromIdx, nextIdx);
+                              }
+                            }}
+                            onPointerCancel={() => {
+                              sbInfDragRef.current = null;
+                              setSbInfDragState(null);
+                            }}
+                            className="flex h-6 w-6 cursor-grab active:cursor-grabbing items-center justify-center rounded-full pm-text-tertiary hover:bg-white/15 hover:text-[var(--pm-text-primary)]"
+                          >
+                            <span aria-hidden="true" className="flex flex-col gap-[3px]">
+                              <span className="block h-[1.5px] w-3 rounded-full bg-current" />
+                              <span className="block h-[1.5px] w-3 rounded-full bg-current" />
+                            </span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           aria-label={`Descartar ${rec.title}`}
@@ -1111,7 +1230,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                         </button>
                       </div>
                     </div>
-                  ))}
+                  );})}
                 </div>
               </div>
             )}

@@ -225,7 +225,11 @@ function hasStoredBrowserAuthSession(): boolean {
   return false;
 }
 
-export const App: React.FC = () => {
+export interface AppProps {
+  initialAvailableUpdate?: AvailableUpdateInfo | null;
+}
+
+export const App: React.FC<AppProps> = ({ initialAvailableUpdate = null }) => {
   const publicJamCode = resolvePublicJamCodeFromLocation();
 
   useEffect(() => {
@@ -236,12 +240,17 @@ export const App: React.FC = () => {
 
   if (publicJamCode) {
     if (hasStoredBrowserAuthSession()) {
-      return <PMusicMainApp initialJamCode={publicJamCode} />;
+      return (
+        <PMusicMainApp
+          initialJamCode={publicJamCode}
+          initialAvailableUpdate={initialAvailableUpdate}
+        />
+      );
     }
     return <PublicJamGuestPage code={publicJamCode} />;
   }
 
-  return <PMusicMainApp />;
+  return <PMusicMainApp initialAvailableUpdate={initialAvailableUpdate} />;
 };
 
 const SidebarDjTransitionBar: React.FC = React.memo(() => {
@@ -313,7 +322,10 @@ const SleepTimerCountdownLabel: React.FC<{ mode: string }> = React.memo(({ mode 
 });
 SleepTimerCountdownLabel.displayName = 'SleepTimerCountdownLabel';
 
-const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJamCode = null }) => {
+const PMusicMainApp: React.FC<{
+  initialJamCode?: string | null;
+  initialAvailableUpdate?: AvailableUpdateInfo | null;
+}> = ({ initialJamCode = null, initialAvailableUpdate = null }) => {
   const {
     initApp,
     appReady,
@@ -1199,7 +1211,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     }
   };
 
-  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(null);
+  const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(
+    initialAvailableUpdate
+  );
+  const [updateModalOpen, setUpdateModalOpen] = useState(Boolean(initialAvailableUpdate));
+  const lastUpdateCheckAtRef = useRef<number>(0);
+  const lastOpenedUpdateVersionRef = useRef<string | null>(
+    initialAvailableUpdate?.version ?? null
+  );
 
   useEffect(() => onTauriWindowRestored(() => {
     usePMusicStore.getState().setAppHidden(false);
@@ -1214,17 +1233,31 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
     ) {
       let cancelled = false;
       const isTauri = isTauriDesktopRuntime();
-      // Check update availability post-first-paint and prompt the user instead of auto-updating
-      const timer = setTimeout(() => {
+      const runCheck = () => {
+        lastUpdateCheckAtRef.current = Date.now();
         void checkForAvailableUpdate().then((found) => {
-          if (!cancelled && found) {
-            setAvailableUpdate(found);
+          if (cancelled || !found) return;
+          setAvailableUpdate(found);
+          if (lastOpenedUpdateVersionRef.current !== found.version) {
+            lastOpenedUpdateVersionRef.current = found.version;
+            setUpdateModalOpen(true);
           }
         });
-      }, isTauri ? 1200 : 1500);
+      };
+      // Check update availability post-first-paint + live interval/focus polling so Discord icon appears without restarting
+      const timer = setTimeout(runCheck, isTauri ? 1200 : 1500);
+      const pollInterval = setInterval(runCheck, 10 * 60 * 1000);
+      const onFocus = () => {
+        if (Date.now() - lastUpdateCheckAtRef.current >= 3 * 60 * 1000) {
+          runCheck();
+        }
+      };
+      window.addEventListener('focus', onFocus);
       return () => {
         cancelled = true;
         clearTimeout(timer);
+        clearInterval(pollInterval);
+        window.removeEventListener('focus', onFocus);
       };
     }
   }, [initApp]);
@@ -1910,6 +1943,23 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
           </div>
 
           <div className="pm-no-drag relative z-20 flex shrink-0 items-center gap-1.5">
+            {availableUpdate && (
+              <button
+                type="button"
+                data-testid="desktop-update-available-btn"
+                aria-label={`Actualizar a pMusic v${availableUpdate.version}`}
+                title={`Actualización disponible: pMusic v${availableUpdate.version}`}
+                onClick={() => setUpdateModalOpen(true)}
+                className="pm-no-drag pm-pressable relative hidden h-8 w-8 items-center justify-center rounded-full bg-emerald-500/18 text-emerald-400 ring-1 ring-emerald-400/35 transition hover:scale-105 hover:bg-emerald-500/28 hover:text-emerald-300 md:inline-flex"
+              >
+                <Download className="h-[16px] w-[16px]" strokeWidth={2.2} />
+                <span
+                  aria-hidden="true"
+                  className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070709]"
+                />
+              </button>
+            )}
+
             <button
               type="button"
               data-testid="desktop-notifications-btn"
@@ -4417,8 +4467,8 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
       <ImportBackgroundPill />
       <AppToast />
       <UpdateModal
-        update={availableUpdate}
-        onDismiss={() => setAvailableUpdate(null)}
+        update={updateModalOpen ? availableUpdate : null}
+        onDismiss={() => setUpdateModalOpen(false)}
       />
       <FreeTrackDragOverlay />
       <TrackMarqueeSelector containerRef={mainScrollRef} />

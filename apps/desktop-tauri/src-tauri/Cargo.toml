@@ -1,6 +1,6 @@
 [package]
 name = "pmusic-desktop-tauri"
-version = "0.36.23"
+version = "0.36.24"
 description = "pMusic Desktop — Reproductor de música Hi-Fi ligero en Tauri v2"
 authors = ["pMusic Contributors"]
 edition = "2021"

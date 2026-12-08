@@ -111,7 +111,7 @@ const CreatePlaylistModalInner: React.FC = () => {
         aria-modal="true"
         aria-label={mode === 'scratch' ? 'Nueva playlist' : 'Importar playlist'}
         data-testid="create-playlist-modal"
-        className={`pm-modal-pop relative z-10 flex w-full flex-col overflow-hidden rounded-t-[24px] bg-[var(--pm-bg-surface)] p-5 shadow-[0_24px_64px_rgba(0,0,0,0.85)] transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:rounded-[20px] pm-text-primary ${
+        className={`pm-modal-pop relative z-10 flex max-h-[90dvh] w-full flex-col overflow-y-auto rounded-t-[24px] bg-[var(--pm-bg-surface)] px-5 pt-5 pb-[max(1.75rem,calc(1.25rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] shadow-[0_24px_64px_rgba(0,0,0,0.85)] transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:rounded-[20px] sm:p-5 pm-text-primary ${
           mode === 'import' ? 'max-h-[88dvh] max-w-[540px] overflow-y-auto' : 'max-w-[440px]'
         } pm-no-scrollbar`}
       >

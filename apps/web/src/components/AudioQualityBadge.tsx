@@ -21,10 +21,10 @@ const QUALITY_OPTIONS: ReadonlyArray<{
   label: string;
 }> = [
   { id: 'lossless', label: 'Máxima (FLAC)' },
-  { id: 'auto', label: 'Automática' },
   { id: 'high', label: 'Alta (YouTube)' },
   { id: 'medium', label: 'Media' },
   { id: 'low', label: 'Ahorro' },
+  { id: 'auto', label: 'Automática' },
 ];
 
 /**

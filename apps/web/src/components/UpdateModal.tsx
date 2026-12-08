@@ -85,7 +85,7 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(({ update, onD
             : 'Actualización disponible de pMusic'
         }
         data-testid="update-modal"
-        className="pm-modal-pop relative z-10 w-full max-w-[440px] overflow-hidden rounded-t-[24px] bg-[var(--pm-bg-surface)] p-6 shadow-[0_28px_80px_rgba(0,0,0,0.88)] sm:rounded-[22px] pm-text-primary"
+        className="pm-modal-pop relative z-10 max-h-[90dvh] w-full max-w-[440px] overflow-y-auto rounded-t-[24px] bg-[var(--pm-bg-surface)] px-6 pt-6 pb-[max(1.75rem,calc(1.25rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] shadow-[0_28px_80px_rgba(0,0,0,0.88)] sm:rounded-[22px] sm:p-6 pm-no-scrollbar pm-text-primary"
       >
         {phase === 'prompt' && (
           <div data-testid="update-prompt-modal" className="pm-heading-swap space-y-5">

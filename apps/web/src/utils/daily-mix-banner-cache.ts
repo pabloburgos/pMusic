@@ -430,6 +430,23 @@ export function prewarmDailyMixBannersInBackground(
 ): void {
   if (typeof window === 'undefined' || mixes.length === 0) return;
   const epoch = ++prewarmEpoch;
+  // Eagerly warm first 16 unique covers per mix in browser image cache for 0ms visual paint
+  for (const mix of mixes) {
+    const seen = new Set<string>();
+    let warmed = 0;
+    for (const rawUrl of mix.coverUrls) {
+      if (warmed >= 16) break;
+      const optUrl = optimizeArtworkUrl(rawUrl, 'thumb');
+      if (!optUrl || seen.has(optUrl)) continue;
+      seen.add(optUrl);
+      warmed++;
+      if (typeof Image !== 'undefined') {
+        const im = new Image();
+        im.decoding = 'async';
+        im.src = optUrl;
+      }
+    }
+  }
   void pruneStaleDailyBannerCache(dayKey).then(() => {
     let idx = 0;
     const step = () => {
@@ -444,17 +461,17 @@ export function prewarmDailyMixBannersInBackground(
           accentHex: item.accentHex,
         }).finally(() => {
           if (epoch === prewarmEpoch && idx < mixes.length) {
-            setTimeout(step, 900);
+            setTimeout(step, 450);
           }
         });
       };
       const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
       if (typeof ric === 'function') {
-        ric(scheduleWork, { timeout: 2200 });
+        ric(scheduleWork, { timeout: 1200 });
       } else {
-        setTimeout(scheduleWork, 120);
+        setTimeout(scheduleWork, 60);
       }
     };
-    setTimeout(step, 2200);
+    setTimeout(step, 400);
   });
 }

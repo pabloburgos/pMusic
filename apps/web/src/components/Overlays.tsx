@@ -330,6 +330,9 @@ const NowPlayingSheetInner: React.FC = () => {
     queueIndex,
     playTrack,
     moveQueueItem,
+    removeQueueItem,
+    moveRecommendedQueueItem,
+    dismissRecommendedTrack,
   } = usePMusicStore(
     useShallow((s) => {
       const nextTrackCand = s.queue[s.queueIndex + 1] ?? s.recommendedQueue[0] ?? null;
@@ -405,6 +408,9 @@ const NowPlayingSheetInner: React.FC = () => {
         queueIndex: s.queueIndex,
         playTrack: s.playTrack,
         moveQueueItem: s.moveQueueItem,
+        removeQueueItem: s.removeQueueItem,
+        moveRecommendedQueueItem: s.moveRecommendedQueueItem,
+        dismissRecommendedTrack: s.dismissRecommendedTrack,
       };
     })
   );
@@ -457,6 +463,17 @@ const NowPlayingSheetInner: React.FC = () => {
     rowHeight: number;
   } | null>(null);
   const mobilePeekDragRef = useRef<{
+    fromIdx: number;
+    startY: number;
+    deltaY: number;
+    rowHeight: number;
+  } | null>(null);
+  const [mobileRecPeekDragState, setMobileRecPeekDragState] = useState<{
+    fromIdx: number;
+    deltaY: number;
+    rowHeight: number;
+  } | null>(null);
+  const mobileRecPeekDragRef = useRef<{
     fromIdx: number;
     startY: number;
     deltaY: number;
@@ -1668,9 +1685,11 @@ const NowPlayingSheetInner: React.FC = () => {
           ? useShowcaseCleanLayout
             ? 'w-full justify-center gap-3.5 xl:gap-4'
             : 'w-full gap-3 xl:gap-3.5'
-          : useShowcaseCleanLayout
-            ? 'mx-auto flex h-full w-full max-w-[600px] justify-center gap-4 pb-2 md:h-auto md:justify-center md:gap-5 md:py-0'
-            : 'mx-auto flex h-full w-full max-w-[420px] justify-evenly gap-2 pb-2 md:h-auto md:justify-center md:gap-4 md:py-0'
+          : isMobileBackdrop && nowPlayingBackdropStyle === 'ambient'
+            ? 'mx-auto flex h-full w-full max-w-[440px] justify-start gap-3 pt-1 pb-2 md:h-auto md:justify-center md:gap-4 md:py-0'
+            : useShowcaseCleanLayout
+              ? 'mx-auto flex h-full w-full max-w-[600px] justify-center gap-4 pb-2 md:h-auto md:justify-center md:gap-5 md:py-0'
+              : 'mx-auto flex h-full w-full max-w-[420px] justify-evenly gap-2 pb-2 md:h-auto md:justify-center md:gap-4 md:py-0'
       }`}
     >
       {/* Large Borderless Centerpiece Artwork with pMusic Fractal Ink-Bleed Transition (Permanent Stage Key: Zero Cut at t=0) */}
@@ -1705,7 +1724,7 @@ const NowPlayingSheetInner: React.FC = () => {
             }
           }}
           className={`w-full shrink-0 transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            mobileQueuePeek && !musicOnlyActive ? 'h-[26dvh]' : 'min-h-[34dvh] flex-1'
+            mobileQueuePeek && !musicOnlyActive ? 'h-[14dvh]' : 'h-[38dvh]'
           }`}
         />
       ) : (
@@ -2635,32 +2654,49 @@ const NowPlayingSheetInner: React.FC = () => {
         {nowPlayingBackdropStyle === 'ambient' && (
           <div
             data-testid="np-ambient-fullbleed-backdrop"
-            className="pointer-events-none absolute inset-16 overflow-hidden bg-[#101014]"
-            style={{ zIndex: 4 }}
+            className="pointer-events-none absolute inset-16 overflow-hidden"
+            style={{
+              zIndex: 4,
+              background:
+                'linear-gradient(180deg, color-mix(in srgb, var(--pm-ambient-1) 24%, #08080C) 0%, color-mix(in srgb, var(--pm-ambient-3) 56%, #07070A) 62%, color-mix(in srgb, var(--pm-ambient-3) 40%, #050507) 100%)',
+            }}
           >
             {isMobileBackdrop ? (
-              <div
-                className={`relative w-full overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                  nowPlayingTab !== 'Portada'
-                    ? 'h-[62dvh] blur-[20px] brightness-[0.36]'
-                    : mobileQueuePeek && !musicOnlyActive
-                      ? 'h-[44dvh] -translate-y-[4%] scale-[1.0]'
-                      : 'h-[68dvh] scale-[1.06]'
-                }`}
-              >
-                <img
-                  src={currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl}
-                  alt=""
-                  className="h-full w-full object-cover object-center"
-                />
+              <>
                 <div
-                  className="pointer-events-none absolute inset-0"
+                  className={`relative w-full overflow-hidden transition-all duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    nowPlayingTab !== 'Portada'
+                      ? 'h-[62dvh] blur-[20px] brightness-[0.36]'
+                      : mobileQueuePeek && !musicOnlyActive
+                        ? 'h-[48dvh] -translate-y-[3%]'
+                        : 'h-[62dvh]'
+                  }`}
+                  style={
+                    nowPlayingTab === 'Portada'
+                      ? {
+                          maskImage:
+                            'linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.68) 72%, rgba(0,0,0,0.18) 88%, transparent 100%)',
+                          WebkitMaskImage:
+                            'linear-gradient(180deg, #000 0%, #000 54%, rgba(0,0,0,0.68) 72%, rgba(0,0,0,0.18) 88%, transparent 100%)',
+                        }
+                      : undefined
+                  }
+                >
+                  <img
+                    src={currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl}
+                    alt=""
+                    className="h-full w-full object-cover object-center"
+                  />
+                </div>
+                {/* Soft dark gradient ONLY behind status bar so white system icons/clock stay crisp on light covers */}
+                <div
+                  className="pointer-events-none absolute inset-x-0 top-0 h-[calc(3.4rem+var(--pm-safe-top,env(safe-area-inset-top)))]"
                   style={{
                     background:
-                      'linear-gradient(180deg, rgba(10,10,14,0.40) 0%, rgba(10,10,14,0.03) 22%, rgba(10,10,14,0.16) 54%, rgba(16,16,20,0.92) 84%, #101014 100%)',
+                      'linear-gradient(180deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.16) 58%, transparent 100%)',
                   }}
                 />
-              </div>
+              </>
             ) : (
               <>
                 <img
@@ -2669,14 +2705,14 @@ const NowPlayingSheetInner: React.FC = () => {
                   className={`h-full w-full object-cover object-center transition-all duration-500 ${
                     nowPlayingTab !== 'Portada'
                       ? 'scale-[1.08] blur-[16px] brightness-[0.36]'
-                      : 'scale-[1.04] brightness-[0.58]'
+                      : 'scale-[1.04] brightness-[0.68]'
                   }`}
                 />
                 <div
                   className="pointer-events-none absolute inset-0"
                   style={{
                     background:
-                      'linear-gradient(180deg, rgba(10,10,14,0.42) 0%, rgba(10,10,14,0.12) 38%, rgba(10,10,14,0.72) 78%, rgba(10,10,14,0.95) 100%)',
+                      'linear-gradient(180deg, rgba(10,10,14,0.34) 0%, rgba(10,10,14,0.08) 38%, color-mix(in srgb, var(--pm-ambient-3) 56%, rgba(8,8,12,0.72)) 78%, color-mix(in srgb, var(--pm-ambient-3) 42%, #07070A) 100%)',
                   }}
                 />
               </>
@@ -2718,11 +2754,14 @@ const NowPlayingSheetInner: React.FC = () => {
         }
         className="pointer-events-none fixed inset-0 z-0 transition-[background] duration-500"
         style={{
-          background: isLightBackdrop
-            ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.10) 36%, rgba(255, 255, 255, 0.24) 100%)'
-            : nowPlayingBackdropStyle === 'pulse' || nowPlayingBackdropStyle === 'paint'
-              ? 'linear-gradient(180deg, rgba(8, 8, 12, 0.24) 0%, rgba(8, 8, 12, 0.16) 28%, rgba(8, 8, 12, 0.22) 100%)'
-              : 'linear-gradient(180deg, rgba(8, 8, 12, 0.44) 0%, rgba(8, 8, 12, 0.31) 24%, rgba(8, 8, 12, 0.34) 100%)',
+          background:
+            nowPlayingBackdropStyle === 'ambient'
+              ? 'none'
+              : isLightBackdrop
+                ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.10) 36%, rgba(255, 255, 255, 0.24) 100%)'
+                : nowPlayingBackdropStyle === 'pulse' || nowPlayingBackdropStyle === 'paint'
+                  ? 'linear-gradient(180deg, rgba(8, 8, 12, 0.24) 0%, rgba(8, 8, 12, 0.16) 28%, rgba(8, 8, 12, 0.22) 100%)'
+                  : 'linear-gradient(180deg, rgba(8, 8, 12, 0.44) 0%, rgba(8, 8, 12, 0.31) 24%, rgba(8, 8, 12, 0.34) 100%)',
         }}
       />
 
@@ -3082,7 +3121,7 @@ const NowPlayingSheetInner: React.FC = () => {
             className={`pm-view-transition flex h-full min-h-full items-center justify-center transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
               isMobileBackdrop && mobileQueuePeek && !musicOnlyActive
                 ? nowPlayingBackdropStyle === 'ambient'
-                  ? '-translate-y-[30dvh]'
+                  ? '-translate-y-[12dvh]'
                   : '-translate-y-[21dvh] scale-[0.95]'
                 : ''
             }`}
@@ -3103,7 +3142,6 @@ const NowPlayingSheetInner: React.FC = () => {
             <section
               data-testid="np-mobile-queue-peek"
               aria-label="Cola rápida"
-              style={{ touchAction: 'pan-x' }}
               onTouchStart={(e) => {
                 const target = e.target as HTMLElement | null;
                 if (target?.closest('[data-testid="np-mobile-queue-peek-scroll"]')) {
@@ -3135,7 +3173,16 @@ const NowPlayingSheetInner: React.FC = () => {
                   setMobileQueuePeek(false);
                 }
               }}
-              className="pm-hud-dark pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-40 flex h-[38dvh] min-h-[240px] max-h-[45dvh] flex-col rounded-t-[24px] bg-[#141418]/96 px-4 pt-2.5 pb-[max(0.9rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] text-white shadow-[0_-18px_56px_rgba(0,0,0,0.86)] backdrop-blur-2xl md:hidden"
+              className="pm-hud-dark pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-40 flex h-[38dvh] min-h-[240px] max-h-[45dvh] flex-col rounded-t-[24px] bg-[#0e0e14]/94 px-4 pt-2.5 pb-[max(1.1rem,calc(0.5rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] text-white shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl md:hidden"
+              style={{
+                touchAction: 'pan-x',
+                ...(nowPlayingBackdropStyle === 'ambient'
+                  ? {
+                      background:
+                        'color-mix(in srgb, var(--pm-ambient-3) 48%, rgba(10, 10, 14, 0.94))',
+                    }
+                  : {}),
+              }}
             >
               <div className="mb-2 flex items-center justify-between gap-2">
                 <button
@@ -3255,77 +3302,93 @@ const NowPlayingSheetInner: React.FC = () => {
                               </div>
                             </div>
                           </button>
-                          {!isGuestInJam && upcomingPeekTracks.length > 1 && (
-                            <button
-                              type="button"
-                              data-testid="mobile-queue-drag-handle"
-                              aria-label={`Arrastrar ${qTrack.title} en la cola`}
-                              style={{ touchAction: 'none' }}
-                              onPointerDown={(e) => {
-                                e.stopPropagation();
-                                e.preventDefault();
-                                const rowEl = e.currentTarget.closest('[data-peek-row="true"]');
-                                const h = rowEl ? rowEl.getBoundingClientRect().height || 56 : 56;
-                                try {
-                                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                                } catch {
-                                  // ignore synthetic events
-                                }
-                                mobilePeekDragRef.current = {
-                                  fromIdx: actualIdx,
-                                  startY: e.clientY,
-                                  deltaY: 0,
-                                  rowHeight: h,
-                                };
-                                setMobilePeekDragState({
-                                  fromIdx: actualIdx,
-                                  deltaY: 0,
-                                  rowHeight: h,
-                                });
-                              }}
-                              onPointerMove={(e) => {
-                                const drag = mobilePeekDragRef.current;
-                                if (!drag || drag.fromIdx !== actualIdx) return;
-                                const deltaY = e.clientY - drag.startY;
-                                drag.deltaY = deltaY;
-                                setMobilePeekDragState({
-                                  fromIdx: drag.fromIdx,
-                                  deltaY,
-                                  rowHeight: drag.rowHeight,
-                                });
-                              }}
-                              onPointerUp={(e) => {
-                                const drag = mobilePeekDragRef.current;
-                                mobilePeekDragRef.current = null;
-                                setMobilePeekDragState(null);
-                                if (!drag || drag.fromIdx !== actualIdx) return;
-                                try {
-                                  e.currentTarget.releasePointerCapture?.(e.pointerId);
-                                } catch {
-                                  // ignore
-                                }
-                                const stepShift = Math.round(
-                                  drag.deltaY / Math.max(40, drag.rowHeight)
-                                );
-                                const nextIdx = Math.max(
-                                  queueIndex + 1,
-                                  Math.min(queue.length - 1, drag.fromIdx + stepShift)
-                                );
-                                if (nextIdx !== drag.fromIdx) {
-                                  moveQueueItem(drag.fromIdx, nextIdx);
-                                }
-                              }}
-                              onPointerCancel={() => {
-                                mobilePeekDragRef.current = null;
-                                setMobilePeekDragState(null);
-                              }}
-                              className="flex h-8 w-8 shrink-0 cursor-grab active:cursor-grabbing items-center justify-center rounded-full text-white/60 hover:bg-white/[0.1] hover:text-white"
-                            >
-                              <span aria-hidden="true" className="flex flex-col gap-[4px]">
-                                <span className="block h-[1.5px] w-4 rounded-full bg-current" />
-                                <span className="block h-[1.5px] w-4 rounded-full bg-current" />
-                              </span>
-                            </button>
+                          {!isGuestInJam && (
+                            <div className="flex shrink-0 items-center gap-0.5">
+                              {upcomingPeekTracks.length > 1 && (
+                                <button
+                                  type="button"
+                                  data-testid="mobile-queue-drag-handle"
+                                  aria-label={`Arrastrar ${qTrack.title} en la cola`}
+                                  style={{ touchAction: 'none' }}
+                                  onPointerDown={(e) => {
+                                    e.stopPropagation();
+                                    e.preventDefault();
+                                    const rowEl = e.currentTarget.closest('[data-peek-row="true"]');
+                                    const h = rowEl ? rowEl.getBoundingClientRect().height || 56 : 56;
+                                    try {
+                                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                                    } catch {
+                                      // ignore synthetic events
+                                    }
+                                    mobilePeekDragRef.current = {
+                                      fromIdx: actualIdx,
+                                      startY: e.clientY,
+                                      deltaY: 0,
+                                      rowHeight: h,
+                                    };
+                                    setMobilePeekDragState({
+                                      fromIdx: actualIdx,
+                                      deltaY: 0,
+                                      rowHeight: h,
+                                    });
+                                  }}
+                                  onPointerMove={(e) => {
+                                    const drag = mobilePeekDragRef.current;
+                                    if (!drag || drag.fromIdx !== actualIdx) return;
+                                    const deltaY = e.clientY - drag.startY;
+                                    drag.deltaY = deltaY;
+                                    setMobilePeekDragState({
+                                      fromIdx: drag.fromIdx,
+                                      deltaY,
+                                      rowHeight: drag.rowHeight,
+                                    });
+                                  }}
+                                  onPointerUp={(e) => {
+                                    const drag = mobilePeekDragRef.current;
+                                    mobilePeekDragRef.current = null;
+                                    setMobilePeekDragState(null);
+                                    if (!drag || drag.fromIdx !== actualIdx) return;
+                                    try {
+                                      e.currentTarget.releasePointerCapture?.(e.pointerId);
+                                    } catch {
+                                      // ignore
+                                    }
+                                    const stepShift = Math.round(
+                                      drag.deltaY / Math.max(40, drag.rowHeight)
+                                    );
+                                    const nextIdx = Math.max(
+                                      queueIndex + 1,
+                                      Math.min(queue.length - 1, drag.fromIdx + stepShift)
+                                    );
+                                    if (nextIdx !== drag.fromIdx) {
+                                      moveQueueItem(drag.fromIdx, nextIdx);
+                                    }
+                                  }}
+                                  onPointerCancel={() => {
+                                    mobilePeekDragRef.current = null;
+                                    setMobilePeekDragState(null);
+                                  }}
+                                  className="flex h-8 w-8 shrink-0 cursor-grab active:cursor-grabbing items-center justify-center rounded-full text-white/60 hover:bg-white/[0.1] hover:text-white"
+                                >
+                                  <span aria-hidden="true" className="flex flex-col gap-[4px]">
+                                    <span className="block h-[1.5px] w-4 rounded-full bg-current" />
+                                    <span className="block h-[1.5px] w-4 rounded-full bg-current" />
+                                  </span>
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-testid="mobile-queue-remove-btn"
+                                aria-label={`Quitar ${qTrack.title} de la cola`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  removeQueueItem(actualIdx);
+                                }}
+                                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white/45 hover:bg-white/[0.1] hover:text-white"
+                              >
+                                <X className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           )}
                         </div>
                       );
@@ -3335,35 +3398,169 @@ const NowPlayingSheetInner: React.FC = () => {
                         <div className="px-2 pb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-white/45">
                           Cola infinita
                         </div>
-                        {recommendedPeekTracks.map((recTrack, rIdx) => (
-                          <button
-                            key={`peek-rec-${recTrack.id}-${rIdx}`}
-                            type="button"
-                            onClick={() => void playTrack(recTrack)}
-                            className="flex w-full items-center gap-2.5 rounded-[12px] px-2 py-1.5 text-left opacity-85 transition-colors hover:bg-white/[0.08] hover:opacity-100"
-                          >
-                            <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[7px] bg-[#1E1E24]">
-                              <TrackArtwork
-                                trackId={recTrack.id}
-                                src={recTrack.thumbnailUrl}
-                                title={recTrack.title}
-                                artistName={recTrack.artists[0]?.name}
-                                artistId={recTrack.artists[0]?.id}
-                                alt={recTrack.title}
-                                variant="mini"
-                                imgClassName="h-full w-full object-cover"
-                              />
+                        {recommendedPeekTracks.map((recTrack, rIdx) => {
+                          const isRecDragging = mobileRecPeekDragState?.fromIdx === rIdx;
+                          const recDragDelta = isRecDragging ? mobileRecPeekDragState.deltaY : 0;
+                          const recTargetIdx = mobileRecPeekDragState
+                            ? Math.max(
+                                0,
+                                Math.min(
+                                  recommendedPeekTracks.length - 1,
+                                  mobileRecPeekDragState.fromIdx +
+                                    Math.round(
+                                      mobileRecPeekDragState.deltaY /
+                                        Math.max(40, mobileRecPeekDragState.rowHeight)
+                                    )
+                                )
+                              )
+                            : null;
+                          const recShiftOffset =
+                            !isRecDragging && mobileRecPeekDragState && recTargetIdx !== null
+                              ? rIdx > mobileRecPeekDragState.fromIdx && rIdx <= recTargetIdx
+                                ? -mobileRecPeekDragState.rowHeight
+                                : rIdx < mobileRecPeekDragState.fromIdx && rIdx >= recTargetIdx
+                                  ? mobileRecPeekDragState.rowHeight
+                                  : 0
+                              : 0;
+                          return (
+                            <div
+                              key={`peek-rec-${recTrack.id}-${rIdx}`}
+                              data-rec-peek-row="true"
+                              style={{
+                                transform: isRecDragging
+                                  ? `translate3d(0, ${recDragDelta}px, 0) scale(1.01)`
+                                  : recShiftOffset !== 0
+                                    ? `translate3d(0, ${recShiftOffset}px, 0)`
+                                    : undefined,
+                                transition: isRecDragging
+                                  ? 'none'
+                                  : 'transform 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+                                zIndex: isRecDragging ? 30 : undefined,
+                              }}
+                              className={`flex items-center justify-between gap-2 rounded-[12px] px-2 py-1.5 transition-colors hover:bg-white/[0.08] ${
+                                isRecDragging ? 'bg-white/[0.14] shadow-lg' : 'opacity-90'
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() => void playTrack(recTrack)}
+                                className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                              >
+                                <div className="h-9 w-9 shrink-0 overflow-hidden rounded-[7px] bg-[#1E1E24]">
+                                  <TrackArtwork
+                                    trackId={recTrack.id}
+                                    src={recTrack.thumbnailUrl}
+                                    title={recTrack.title}
+                                    artistName={recTrack.artists[0]?.name}
+                                    artistId={recTrack.artists[0]?.id}
+                                    alt={recTrack.title}
+                                    variant="mini"
+                                    imgClassName="h-full w-full object-cover"
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-[13px] font-semibold text-white">
+                                    {recTrack.title}
+                                  </div>
+                                  <div className="truncate text-[11px] text-white/55">
+                                    {recTrack.artists.map((a) => a.name).join(', ')}
+                                  </div>
+                                </div>
+                              </button>
+                              {!isGuestInJam && (
+                                <div className="flex shrink-0 items-center gap-0.5">
+                                  {recommendedPeekTracks.length > 1 && (
+                                    <button
+                                      type="button"
+                                      data-testid="mobile-infinite-drag-handle"
+                                      aria-label={`Reordenar ${recTrack.title} en cola infinita`}
+                                      style={{ touchAction: 'none' }}
+                                      onPointerDown={(e) => {
+                                        e.stopPropagation();
+                                        e.preventDefault();
+                                        const rowEl = e.currentTarget.closest('[data-rec-peek-row="true"]');
+                                        const h = rowEl ? rowEl.getBoundingClientRect().height || 52 : 52;
+                                        try {
+                                          e.currentTarget.setPointerCapture?.(e.pointerId);
+                                        } catch {
+                                          // ignore
+                                        }
+                                        mobileRecPeekDragRef.current = {
+                                          fromIdx: rIdx,
+                                          startY: e.clientY,
+                                          deltaY: 0,
+                                          rowHeight: h,
+                                        };
+                                        setMobileRecPeekDragState({
+                                          fromIdx: rIdx,
+                                          deltaY: 0,
+                                          rowHeight: h,
+                                        });
+                                      }}
+                                      onPointerMove={(e) => {
+                                        const drag = mobileRecPeekDragRef.current;
+                                        if (!drag || drag.fromIdx !== rIdx) return;
+                                        const deltaY = e.clientY - drag.startY;
+                                        drag.deltaY = deltaY;
+                                        setMobileRecPeekDragState({
+                                          fromIdx: drag.fromIdx,
+                                          deltaY,
+                                          rowHeight: drag.rowHeight,
+                                        });
+                                      }}
+                                      onPointerUp={(e) => {
+                                        const drag = mobileRecPeekDragRef.current;
+                                        mobileRecPeekDragRef.current = null;
+                                        setMobileRecPeekDragState(null);
+                                        if (!drag || drag.fromIdx !== rIdx) return;
+                                        try {
+                                          e.currentTarget.releasePointerCapture?.(e.pointerId);
+                                        } catch {
+                                          // ignore
+                                        }
+                                        const stepShift = Math.round(
+                                          drag.deltaY / Math.max(40, drag.rowHeight)
+                                        );
+                                        const nextIdx = Math.max(
+                                          0,
+                                          Math.min(
+                                            recommendedPeekTracks.length - 1,
+                                            drag.fromIdx + stepShift
+                                          )
+                                        );
+                                        if (nextIdx !== drag.fromIdx) {
+                                          moveRecommendedQueueItem(drag.fromIdx, nextIdx);
+                                        }
+                                      }}
+                                      onPointerCancel={() => {
+                                        mobileRecPeekDragRef.current = null;
+                                        setMobileRecPeekDragState(null);
+                                      }}
+                                      className="flex h-8 w-8 shrink-0 cursor-grab active:cursor-grabbing items-center justify-center rounded-full text-white/60 hover:bg-white/[0.1] hover:text-white"
+                                    >
+                                      <span aria-hidden="true" className="flex flex-col gap-[4px]">
+                                        <span className="block h-[1.5px] w-4 rounded-full bg-current" />
+                                        <span className="block h-[1.5px] w-4 rounded-full bg-current" />
+                                      </span>
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    data-testid="mobile-infinite-remove-btn"
+                                    aria-label={`Quitar ${recTrack.title} de cola infinita`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      dismissRecommendedTrack(recTrack.id);
+                                    }}
+                                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white/45 hover:bg-white/[0.1] hover:text-white"
+                                  >
+                                    <X className="h-3.5 w-3.5" />
+                                  </button>
+                                </div>
+                              )}
                             </div>
-                            <div className="min-w-0 flex-1">
-                              <div className="truncate text-[13px] font-semibold text-white">
-                                {recTrack.title}
-                              </div>
-                              <div className="truncate text-[11px] text-white/55">
-                                {recTrack.artists.map((a) => a.name).join(', ')}
-                              </div>
-                            </div>
-                          </button>
-                        ))}
+                          );
+                        })}
                       </div>
                     )}
                   </>
@@ -3938,10 +4135,14 @@ const NowPlayingSheetInner: React.FC = () => {
         aria-label="Controles inferiores del reproductor"
         data-testid="nowplaying-bottom-nav"
         className={`${
+          isMobileBackdrop && mobileQueuePeek && !musicOnlyActive
+            ? 'hidden md:flex'
+            : 'flex'
+        } ${
           cleanBottomBarActive
             ? 'group/npbottom absolute inset-x-0 bottom-0 z-30 pt-10'
             : 'relative z-20 shrink-0 pt-1'
-        } flex items-center justify-center bg-transparent px-6 pb-[max(0.95rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5`}
+        } items-center justify-center bg-transparent px-6 pb-[max(0.95rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] md:pb-5`}
       >
         <div
           className={`flex w-full max-w-[300px] items-center justify-around transition-all duration-300 md:w-auto md:max-w-none md:justify-center md:gap-2 ${
@@ -4039,7 +4240,7 @@ const NowPlayingSheetInner: React.FC = () => {
       {/* Full-Screen Frosted Modal for Switching Lyrics Visual Mode (viewport-wide blur & dim) */}
       {lyricsStyleModalOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 backdrop-blur-md sm:items-center sm:bg-black/45"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-black/50 p-4 pb-[max(1.5rem,calc(1rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] backdrop-blur-md sm:items-center sm:p-4 sm:bg-black/45"
           onClick={() => setLyricsStyleModalOpen(false)}
         >
           <div
@@ -4550,10 +4751,10 @@ const AudioStudioSheetInner: React.FC = () => {
                 {(
                   [
                     { id: 'lossless', label: 'Máxima' },
-                    { id: 'auto', label: 'Auto' },
                     { id: 'high', label: 'Alta' },
                     { id: 'medium', label: 'Media' },
                     { id: 'low', label: '64k' },
+                    { id: 'auto', label: 'Auto' },
                   ] as const
                 ).map((q) => {
                   const selected = streamQuality === q.id;

@@ -288,9 +288,9 @@ describe('v0.36.5 Home banners, Lo más escuchado, Android status bar, Solo mús
       'utf-8'
     );
 
-    expect(buildApkSrc).toContain('android:versionCode="126"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.23"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.23"');
+    expect(buildApkSrc).toContain('android:versionCode="127"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.24"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.24"');
     expect(buildApkSrc).toContain('"/api/stream/prefetch/"');
     expect(buildApkSrc).toContain('"/api/drive-prefetch/"');
     expect(buildApkSrc).toContain('videoIdByMetaCache');

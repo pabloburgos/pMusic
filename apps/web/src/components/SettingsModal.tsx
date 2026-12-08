@@ -1307,10 +1307,10 @@ const SettingsModalInner: React.FC = () => {
                       onChange={(q) => setStreamQuality(q)}
                       options={[
                         { id: 'lossless', label: 'Máxima' },
-                        { id: 'auto', label: 'Auto' },
                         { id: 'high', label: 'Alta' },
                         { id: 'medium', label: 'Media' },
                         { id: 'low', label: 'Ahorro' },
+                        { id: 'auto', label: 'Auto' },
                       ]}
                     />
                   }

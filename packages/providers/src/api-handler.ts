@@ -1622,7 +1622,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
             isHead ? 'HEAD' : 'GET',
             rangeHeader
           );
-          if ((up.status === 401 || up.status === 403 || up.status === 410) && targetUrl !== baseDriveUrl) {
+          if ((up.status === 401 || up.status === 403 || up.status === 404 || up.status === 410) && targetUrl !== baseDriveUrl) {
             try {
               await up.body?.cancel();
             } catch {
@@ -1636,7 +1636,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
               rangeHeader
             );
           }
-          if ((up.status === 401 || up.status === 403) && targetUrl !== publicDriveUrl) {
+          if ((up.status === 401 || up.status === 403 || up.status === 404) && targetUrl !== publicDriveUrl) {
             try {
               await up.body?.cancel();
             } catch {

@@ -107,7 +107,7 @@ const SharedPlaylistLinkModalInner: React.FC<{
       aria-modal="true"
       aria-label="Playlist compartida"
     >
-      <div className="pm-hud-dark pm-modal-pop flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-[#141414] pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] sm:max-w-xl sm:rounded-[20px]">
+      <div className="pm-hud-dark pm-modal-pop flex max-h-[88dvh] w-full flex-col overflow-hidden rounded-t-[26px] bg-[#141414] pb-[max(1.5rem,calc(0.75rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] sm:max-w-xl sm:rounded-[20px] sm:pb-0">
         <header className="flex items-center justify-between border-b pm-border px-5 py-4">
           <div className="flex items-center gap-2 text-sm font-bold pm-text-primary">
             <Users className="h-4 w-4 text-purple-300" />
