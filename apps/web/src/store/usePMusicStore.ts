@@ -109,6 +109,7 @@ function writeOfflineTrackMeta(map: Record<string, Track>): void {
 }
 
 const STREAM_QUALITY_STORAGE_KEY = 'pmusic_stream_quality_v1';
+const FAST_START_MODE_STORAGE_KEY = 'pmusic_fast_start_mode_v1';
 const DOWNLOAD_QUALITY_STORAGE_KEY = 'pmusic_download_quality_v1';
 const GDRIVE_CONFIG_STORAGE_KEY = 'pmusic_gdrive_config_v1';
 const GDRIVE_INDEX_STORAGE_KEY = 'pmusic_gdrive_index_v1';
@@ -143,6 +144,25 @@ function writeStreamQualityPref(q: AudioStreamQuality): void {
   try {
     if (typeof localStorage !== 'undefined') {
       localStorage.setItem(STREAM_QUALITY_STORAGE_KEY, q);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function readFastStartModePref(): boolean {
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(FAST_START_MODE_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeFastStartModePref(enabled: boolean): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(FAST_START_MODE_STORAGE_KEY, enabled ? 'true' : 'false');
     }
   } catch {
     // ignore
@@ -829,6 +849,14 @@ let currentGdriveAccessToken: string | null = null;
 let gdriveIndexSyncPromise: Promise<number> | null = null;
 let offlineQualityMapCache: Record<string, AudioPlaybackQualityInfo> = readOfflineQualityMap();
 const resolvedTrackQualityById = new Map<string, AudioPlaybackQualityInfo>();
+let fastUpgradeEpoch = 0;
+let fastStartOverrideForTrack: {
+  trackId: string;
+  quality: ConcreteStreamQuality;
+  skipDrive: boolean;
+} | null = null;
+let consecutivePlaybackErrors = 0;
+let lastErrorSkipGuard: { trackId: string; atMs: number } = { trackId: '', atMs: 0 };
 
 function isFlacQualityInfo(q?: AudioPlaybackQualityInfo | null): boolean {
   if (!q) return false;
@@ -970,6 +998,7 @@ async function buildDriveProxyStreamUrl(
 export interface ResolveStreamOptions {
   skipOffline?: boolean;
   skipDrive?: boolean;
+  skipQualityStateUpdate?: boolean;
   forDownload?: boolean;
   overrideDownloadQuality?: AudioDownloadQuality;
 }
@@ -1069,16 +1098,24 @@ export async function resolveTrackStreamUrl(
     throw new Error('TRACK_OFFLINE_UNAVAILABLE');
   }
 
+  const fastOverride =
+    !overrideQuality &&
+    !options?.forDownload &&
+    fastStartOverrideForTrack?.trackId === track.id
+      ? fastStartOverrideForTrack
+      : null;
+
   const dlQual = options?.overrideDownloadQuality ?? activeDownloadPref;
   const wantLossless = options?.forDownload
     ? dlQual === 'lossless'
     : !overrideQuality &&
+      !fastOverride &&
       shouldPreferDriveFlacForQuality(
         activeStreamPref,
         activeGdriveEnabled,
         activeGdriveIndex.length > 0
       );
-  const allowDriveForTrack = !options?.skipDrive && wantLossless;
+  const allowDriveForTrack = !options?.skipDrive && !fastOverride?.skipDrive && wantLossless;
 
   if (allowDriveForTrack) {
     // Give an active/configured GDrive FLAC index sync up to 2500ms when user explicitly selected Máxima
@@ -1125,7 +1162,9 @@ export async function resolveTrackStreamUrl(
         currentGdriveAccessToken,
         activeGdriveApiKey
       );
-      recordResolvedTrackQuality(track.id, buildDriveFlacQualityInfo(match, false));
+      if (!options?.skipQualityStateUpdate) {
+        recordResolvedTrackQuality(track.id, buildDriveFlacQualityInfo(match, false));
+      }
       if (!match.audioMeta && !options?.forDownload) {
         setTimeout(() => {
           void defaultPlatformBridge.getApiBaseUrl().catch(() => '').then((apiBase) =>
@@ -1162,6 +1201,7 @@ export async function resolveTrackStreamUrl(
 
   const quality =
     overrideQuality ??
+    fastOverride?.quality ??
     (options?.forDownload
       ? dlQual === 'lossless'
         ? 'high'
@@ -1170,13 +1210,17 @@ export async function resolveTrackStreamUrl(
   const baseUrl = await buildOnlineStreamBaseUrl(track.id, quality);
   if (baseUrl.startsWith('blob:') || baseUrl.startsWith('data:')) {
     const savedMeta = activeOfflineQualityMap[track.id];
-    recordResolvedTrackQuality(
-      track.id,
-      savedMeta ? { ...savedMeta, isOffline: true } : standardQualityInfoForPref(quality, true)
-    );
+    if (!options?.skipQualityStateUpdate) {
+      recordResolvedTrackQuality(
+        track.id,
+        savedMeta ? { ...savedMeta, isOffline: true } : standardQualityInfoForPref(quality, true)
+      );
+    }
     return baseUrl;
   }
-  recordResolvedTrackQuality(track.id, standardQualityInfoForPref(quality, false));
+  if (!options?.skipQualityStateUpdate) {
+    recordResolvedTrackQuality(track.id, standardQualityInfoForPref(quality, false));
+  }
   const sep = baseUrl.includes('?') ? '&' : '?';
   const artist =
     track.artists
@@ -2216,6 +2260,7 @@ export interface PMusicStoreState {
   stereoBalance: number;
   monoAudio: boolean;
   streamQuality: AudioStreamQuality;
+  fastStartMode: boolean;
   downloadQuality: AudioDownloadQuality;
   currentAudioQuality: AudioPlaybackQualityInfo | null;
   offlineTrackQualityMap: Record<string, AudioPlaybackQualityInfo>;
@@ -2771,6 +2816,7 @@ export interface PMusicStoreState {
   setStereoBalance: (pan: number) => void;
   setMonoAudio: (enabled: boolean) => void;
   setStreamQuality: (quality: AudioStreamQuality) => void;
+  setFastStartMode: (enabled: boolean) => void;
   setDownloadQuality: (quality: AudioDownloadQuality) => void;
   setGdriveConfig: (patch: { enabled?: boolean; folderUrlOrId?: string; apiKey?: string }) => void;
   connectGoogleDriveFlac: () => Promise<void>;
@@ -3293,6 +3339,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return;
     }
 
+    if (engineState.isPlaying && safePos > 0.5) {
+      consecutivePlaybackErrors = 0;
+    }
+
     const activeTrackTrim = liveState.trackTrimById[liveState.currentTrack.id];
     const hasCompletedAbLoop = Boolean(
       curAbLoop && curAbLoop.trackId === liveState.currentTrack.id && curAbLoop.endSec !== null
@@ -3397,6 +3447,37 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
 
     audioEngine.onError?.((err) => {
+      const st = get();
+      const onlineNow =
+        !st.isOfflineNetwork && (typeof navigator === 'undefined' || navigator.onLine !== false);
+      const isGuest = st.activeJamRole === 'guest' && st.activeJamSession?.active;
+      const hasNextInQueue = st.queue.length > 1 || st.recommendedQueue.length > 0;
+      const failedTrack = st.currentTrack;
+      const nowMs = Date.now();
+      const isDuplicateErr =
+        lastErrorSkipGuard.trackId === failedTrack?.id && nowMs - lastErrorSkipGuard.atMs < 1200;
+
+      if (
+        onlineNow &&
+        !isGuest &&
+        !st.isRecapPlayback &&
+        failedTrack?.id &&
+        hasNextInQueue &&
+        consecutivePlaybackErrors < 5 &&
+        !isDuplicateErr
+      ) {
+        consecutivePlaybackErrors += 1;
+        lastErrorSkipGuard = { trackId: failedTrack.id, atMs: nowMs };
+        st.showToast(`Saltando «${failedTrack.title}» — no disponible`);
+        const failedId = failedTrack.id;
+        setTimeout(() => {
+          if (get().currentTrack?.id === failedId) {
+            void get().nextTrack(true);
+          }
+        }, 180);
+        return;
+      }
+
       set({ isBuffering: false, isPlaying: false });
       syncDiscordPresenceState();
       get().showToast(err.message || 'No se pudo cargar el audio completo de esta pista');
@@ -5224,6 +5305,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       stereoBalance: st.stereoBalance,
       monoAudio: st.monoAudio,
       streamQuality: st.streamQuality,
+      fastStartMode: st.fastStartMode,
       downloadQuality: st.downloadQuality,
       gdriveFlacEnabled: st.gdriveFlacEnabled,
       gdriveFolderId: st.gdriveFolderId,
@@ -5414,6 +5496,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       stereoBalance: Number(prefs.stereoBalance ?? prev.stereoBalance),
       monoAudio: Boolean(prefs.monoAudio ?? prev.monoAudio),
       streamQuality: prefs.streamQuality ?? prev.streamQuality,
+      fastStartMode:
+        typeof prefs.fastStartMode === 'boolean'
+          ? (() => {
+              writeFastStartModePref(prefs.fastStartMode);
+              return prefs.fastStartMode;
+            })()
+          : prev.fastStartMode,
       downloadQuality:
         prefs.downloadQuality === 'lossless' ||
         prefs.downloadQuality === 'high' ||
@@ -5822,6 +5911,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   stereoBalance: 0,
   monoAudio: false,
   streamQuality: readStreamQualityPref(),
+  fastStartMode: readFastStartModePref(),
   downloadQuality: currentDownloadQualityPref,
   currentAudioQuality: null,
   offlineTrackQualityMap: offlineQualityMapCache,
@@ -6571,6 +6661,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             stereoBalance: Number(hydratedPrefs.stereoBalance ?? prev.stereoBalance),
             monoAudio: Boolean(hydratedPrefs.monoAudio ?? prev.monoAudio),
             streamQuality: hydratedPrefs.streamQuality ?? prev.streamQuality,
+            fastStartMode:
+              typeof hydratedPrefs.fastStartMode === 'boolean'
+                ? (() => {
+                    writeFastStartModePref(hydratedPrefs.fastStartMode);
+                    return hydratedPrefs.fastStartMode;
+                  })()
+                : prev.fastStartMode,
             downloadQuality:
               hydratedPrefs.downloadQuality === 'lossless' ||
               hydratedPrefs.downloadQuality === 'high' ||
@@ -8722,6 +8819,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       seekAutoTriggerTimer = null;
     }
     const mySwitchEpoch = ++manualSwitchEpoch;
+    const myUpgradeEpoch = ++fastUpgradeEpoch;
+    if (!autoAdvanceInFlight) {
+      consecutivePlaybackErrors = 0;
+    }
     manualTrackSwitchInFlight = true;
     try {
       const st = get();
@@ -8751,6 +8852,16 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           }
         }
       }
+
+      const isAlreadyOffline = Boolean(
+        offlineQualityMapCache[track.id] || st.offlineDownloads[track.id] === 'downloaded'
+      );
+      const useFastStart = Boolean(
+        st.fastStartMode && !offlineNow && !isAlreadyOffline && st.streamQuality !== 'low'
+      );
+      fastStartOverrideForTrack = useFastStart
+        ? { trackId: track.id, quality: 'low', skipDrive: true }
+        : null;
       if (!st.isRecapPlayback) {
         recordSessionPlayedTrack(track);
         const isSuppressedExitTrack =
@@ -8870,6 +8981,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         currentAudioQuality: (() => {
           const offlineMeta = offlineQualityMapCache[track.id];
           if (offlineMeta) return offlineMeta;
+          if (useFastStart) {
+            return standardQualityInfoForPref('low', false);
+          }
           const liveIdx = st.gdriveIndex.length > 0 ? st.gdriveIndex : currentGdriveIndex;
           const liveQual = st.streamQuality;
           if (
@@ -8945,6 +9059,109 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           .catch(() => {});
       }
       await loadPlayPromise;
+      if (fastStartOverrideForTrack?.trackId === track.id) {
+        fastStartOverrideForTrack = null;
+      }
+      if (useFastStart && isLiveRuntime()) {
+        const runProgressiveQualityUpgrade = async (targetTrack: Track, epoch: number) => {
+          const isStillValid = () => {
+            const cur = get();
+            return (
+              epoch === fastUpgradeEpoch &&
+              cur.currentTrack?.id === targetTrack.id &&
+              cur.isPlaying &&
+              cur.fastStartMode
+            );
+          };
+          try {
+            const curSt = get();
+            const targetPref = curSt.streamQuality;
+            if (targetPref === 'low' || !isStillValid()) return;
+
+            const stepQuality: ConcreteStreamQuality =
+              targetPref === 'medium'
+                ? 'medium'
+                : targetPref === 'auto'
+                  ? resolveEffectiveStreamQuality('auto')
+                  : 'high';
+
+            if (stepQuality !== 'low') {
+              const stepUrl = await resolveTrackStreamUrl(targetTrack, stepQuality, {
+                skipOffline: true,
+                skipDrive: true,
+                skipQualityStateUpdate: true,
+              });
+              if (!isStillValid()) return;
+              const livePos = audioEngine.getLivePositionSec();
+              const swappedStep = await audioEngine.reloadCurrentTrackSeamless(
+                targetTrack,
+                livePos,
+                true,
+                stepUrl
+              );
+              if (swappedStep && isStillValid()) {
+                recordResolvedTrackQuality(
+                  targetTrack.id,
+                  standardQualityInfoForPref(stepQuality, false)
+                );
+                void fetchAndApplyStreamLoudnessMeta(targetTrack, false);
+              }
+            }
+
+            if (!isStillValid()) return;
+            const stBeforeFlac = get();
+            const liveIndex =
+              stBeforeFlac.gdriveIndex.length > 0 ? stBeforeFlac.gdriveIndex : currentGdriveIndex;
+            const shouldTryFlac =
+              shouldPreferDriveFlacForQuality(
+                targetPref,
+                stBeforeFlac.gdriveFlacEnabled,
+                liveIndex.length > 0
+              ) &&
+              (liveIndex.length > 0 || Boolean(stBeforeFlac.gdriveFolderId));
+            if (shouldTryFlac) {
+              const flacUrl = await resolveTrackStreamUrl(targetTrack, undefined, {
+                skipOffline: true,
+                skipDrive: false,
+                skipQualityStateUpdate: true,
+              });
+              if (!isStillValid()) return;
+              if (flacUrl.includes('/api/drive-stream/')) {
+                const livePosFlac = audioEngine.getLivePositionSec();
+                const swappedFlac = await audioEngine.reloadCurrentTrackSeamless(
+                  targetTrack,
+                  livePosFlac,
+                  true,
+                  flacUrl
+                );
+                if (swappedFlac && isStillValid()) {
+                  const stAfterSwap = get();
+                  const idxNow =
+                    stAfterSwap.gdriveIndex.length > 0
+                      ? stAfterSwap.gdriveIndex
+                      : currentGdriveIndex;
+                  const match = matchTrackToDriveFlac(targetTrack, idxNow);
+                  const flacInfo: AudioPlaybackQualityInfo = match
+                    ? buildDriveFlacQualityInfo(match, false)
+                    : {
+                        tier: 'lossless',
+                        codec: 'FLAC',
+                        bitrateKbps: 980,
+                        sampleRateHz: 44_100,
+                        bitDepth: 16,
+                        source: 'gdrive_flac',
+                        isOffline: false,
+                      };
+                  recordResolvedTrackQuality(targetTrack.id, flacInfo);
+                }
+              }
+            }
+          } catch {
+            // Keep fast stream active seamlessly if background upgrade fails
+          }
+        };
+        void runProgressiveQualityUpgrade(track, myUpgradeEpoch);
+      }
       const finalIsFlac = isFlacQualityInfo(get().currentAudioQuality);
       if (!offlineNow && !finalIsFlac) {
         void fetchAndApplyStreamLoudnessMeta(track, finalIsFlac);
@@ -15025,6 +15242,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   setStreamQuality: (quality) => {
+    ++fastUpgradeEpoch;
+    fastStartOverrideForTrack = null;
     currentStreamQualityPref = quality;
     writeStreamQualityPref(quality);
     djPreloadedKey = '';
@@ -15083,6 +15302,22 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return;
     }
     get().showToast(`Calidad de audio: ${qualityLabel}`);
+  },
+
+  setFastStartMode: (enabled) => {
+    const clean = Boolean(enabled);
+    if (!clean) {
+      ++fastUpgradeEpoch;
+      fastStartOverrideForTrack = null;
+    }
+    writeFastStartModePref(clean);
+    set({ fastStartMode: clean });
+    persistPrefsFromStore(true);
+    get().showToast(
+      clean
+        ? 'Modo rápido activado · Inicio instantáneo y mejora progresiva'
+        : 'Modo rápido desactivado'
+    );
   },
 
   setDownloadQuality: (quality) => {

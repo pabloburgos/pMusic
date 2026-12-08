@@ -279,6 +279,7 @@ const SEARCH_INDEX: ReadonlyArray<SearchableSettingEntry> = [
   { id: 'playback-sleep', category: 'reproduccion', categoryLabel: 'Reproducción', title: 'Temporizador de sueño', description: 'Pausa la música en 15, 30, 45, 60 min o al fin de canción', keywords: 'temporizador sueno dormir apagar timer' },
   { id: 'playback-lyrics', category: 'reproduccion', categoryLabel: 'Reproducción', title: 'Tamaño y desenfoque de Letras Sing', description: 'Compacto, grande, gigante y foco en versos inactivos', keywords: 'letras sing blur fuente tamano' },
   { id: 'audio-stream', category: 'audio', categoryLabel: 'Audio y Calidad', title: 'Calidad de streaming y descargas', description: 'Auto adaptativo, Alta Opus, Equilibrada AAC o Sin pérdida FLAC', keywords: 'calidad streaming descarga opus aac flac wifi' },
+  { id: 'audio-fast-start', category: 'audio', categoryLabel: 'Audio y Calidad', title: 'Modo rápido (mejora progresiva)', description: 'Arranca al instante y mejora progresivamente a Alta o FLAC sin cortes', keywords: 'rapido fast instantaneo progresivo flac calidad' },
   { id: 'audio-norm', category: 'audio', categoryLabel: 'Audio y Calidad', title: 'Normalización automática LUFS', description: 'Equilibra el volumen entre canciones sin saturar', keywords: 'volumen normalizacion lufs suave potente' },
   { id: 'audio-eq', category: 'audio', categoryLabel: 'Audio y Calidad', title: 'Ecualizador gráfico de 5 bandas y Crossfade', description: 'Preajustes, sliders dB por frecuencia y encadenado suave', keywords: 'eq ecualizador bajos agudos crossfade mezcla' },
   { id: 'audio-speed', category: 'audio', categoryLabel: 'Audio y Calidad', title: 'Velocidad, tono, balance estéreo y Mono', description: 'Velocidad 0.75x-1.5x, conservar afinación y audio mono', keywords: 'velocidad pitch afinacion estereo balance mono' },
@@ -327,6 +328,7 @@ const SettingsModalInner: React.FC = () => {
     stereoBalance,
     monoAudio,
     streamQuality,
+    fastStartMode,
     downloadQuality,
     gdriveFlacEnabled,
     gdriveFolderId,
@@ -381,6 +383,7 @@ const SettingsModalInner: React.FC = () => {
     setStereoBalance,
     setMonoAudio,
     setStreamQuality,
+    setFastStartMode,
     setDownloadQuality,
     setGdriveConfig,
     connectGoogleDriveFlac,
@@ -1348,6 +1351,14 @@ const SettingsModalInner: React.FC = () => {
                     </div>
                   )}
                 </SettingRow>
+
+                <SwitchRow
+                  title="Modo rápido (mejora progresiva)"
+                  description="Inicia la canción al instante en la calidad más rápida y sube sin cortes a Alta o FLAC en segundo plano."
+                  checked={fastStartMode}
+                  testId="settings-fast-start-toggle"
+                  onToggle={() => setFastStartMode(!fastStartMode)}
+                />
 
                 <SettingRow
                   title="Calidad de descargas"

@@ -1219,10 +1219,28 @@ export class DualDeckAudioEngine implements IAudioEngine {
       this.emitState();
 
       this.loadStartWallByDeck.set(this.activeDeck, Date.now());
-      const streamUrl =
-        this.preloadInflight?.trackId === track.id
-          ? await this.preloadInflight.promise
-          : await this.resolveStreamUrlFn(track);
+      let streamUrl = '';
+      try {
+        streamUrl =
+          this.preloadInflight?.trackId === track.id
+            ? await this.preloadInflight.promise
+            : await this.resolveStreamUrlFn(track);
+      } catch (resolveErr) {
+        if (loadGen === this.loadGeneration && this.deckA && this.deckB) {
+          this.isPlaying = false;
+          this.isBuffering = false;
+          this.emitState();
+          const msg =
+            resolveErr instanceof Error && resolveErr.message
+              ? resolveErr.message
+              : 'No se pudo cargar el audio completo de esta pista';
+          const domainErr = new DomainError('TRACK_UNPLAYABLE', msg);
+          for (const listener of this.errorListeners) {
+            listener(domainErr);
+          }
+        }
+        return;
+      }
       if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
 
       if (deck.audio.crossOrigin !== 'anonymous') {
@@ -1286,8 +1304,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
   public async reloadCurrentTrackSeamless(
     track: Track,
     startSec: number,
-    resumePlaying: boolean
-  ): Promise<void> {
+    resumePlaying: boolean,
+    explicitStreamUrl?: string
+  ): Promise<boolean> {
     this.unlockAudioContext();
     await this.init();
     this.cancelActiveTransition();
@@ -1319,8 +1338,8 @@ export class DualDeckAudioEngine implements IAudioEngine {
         // ignore
       }
 
-      const streamUrl = await this.resolveStreamUrlFn(track);
-      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+      const streamUrl = explicitStreamUrl || (await this.resolveStreamUrlFn(track));
+      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return false;
 
       const targetPos = Math.max(
         0,
@@ -1394,7 +1413,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
         }
       }
 
-      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return false;
 
       if (loadFailed || newDeck.audio.error) {
         try {
@@ -1411,7 +1430,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
         }
         this.isBuffering = false;
         this.emitState();
-        return;
+        return false;
       }
 
       const finalPos =
@@ -1435,7 +1454,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
           // ignore autoplay errors
         }
       }
-      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
+      if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return false;
 
       // Switch active deck and normalize gain cleanly without summing two full-volume decks
       this.activeDeck = newDeckId;
@@ -1479,6 +1498,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
           this.resetDeckDsp(oldDeck, 0);
         }
       }, 150);
+      return true;
+    } catch {
+      return false;
     } finally {
       if (loadGen === this.loadGeneration) {
         this.isLoadingTrack = false;

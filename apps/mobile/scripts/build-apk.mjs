@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="129"
-    android:versionName="0.36.26">
+    android:versionCode="130"
+    android:versionName="0.36.27">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.26";
+    private static final String NATIVE_APP_VERSION = "0.36.27";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2527,6 +2527,33 @@ public class MainActivity extends Activity {
         try {
             target.delete();
         } catch (Throwable ignored) {
+        }
+    }
+
+    private void copyDirRecursive(File src, File dst) throws IOException {
+        if (src == null || !src.exists()) return;
+        if (src.isDirectory()) {
+            if (!dst.exists() && !dst.mkdirs()) {
+                throw new IOException("No se pudo crear " + dst.getAbsolutePath());
+            }
+            File[] children = src.listFiles();
+            if (children != null) {
+                for (File child : children) {
+                    copyDirRecursive(child, new File(dst, child.getName()));
+                }
+            }
+        } else {
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists()) parent.mkdirs();
+            FileInputStream fis = new FileInputStream(src);
+            FileOutputStream fos = new FileOutputStream(dst);
+            byte[] buf = new byte[16384];
+            int len;
+            while ((len = fis.read(buf)) != -1) {
+                fos.write(buf, 0, len);
+            }
+            fos.close();
+            fis.close();
         }
     }
 
@@ -3052,7 +3079,18 @@ public class MainActivity extends Activity {
                             conn.setReadTimeout(20000);
                             conn.setInstanceFollowRedirects(true);
                             conn.setRequestProperty("User-Agent", "pMusic-Updater/" + NATIVE_APP_VERSION);
-                            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return;
+                            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
+                                final int failCode = conn.getResponseCode();
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (webView != null) {
+                                            webView.evaluateJavascript("window.__pmusicUpdateError&&window.__pmusicUpdateError('No se pudo instalar la actualización OTA (HTTP " + failCode + ").')", null);
+                                        }
+                                    }
+                                });
+                                return;
+                            }
                             int total = Math.max(1024, conn.getContentLength());
                             File outZip = new File(getCacheDir(), "pmusic-ota.zip");
                             FileOutputStream fos = new FileOutputStream(outZip);
@@ -3134,7 +3172,8 @@ public class MainActivity extends Activity {
                                 vfos.close();
                                 deleteRecursive(current);
                                 if (!staging.renameTo(current)) {
-                                    current.mkdirs();
+                                    copyDirRecursive(staging, current);
+                                    deleteRecursive(staging);
                                 }
                                 refreshActiveOtaDir();
                                 runOnUiThread(new Runnable() {
@@ -3154,8 +3193,25 @@ public class MainActivity extends Activity {
                                         }
                                     }
                                 });
+                            } else {
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (webView != null) {
+                                            webView.evaluateJavascript("window.__pmusicUpdateError&&window.__pmusicUpdateError('No se pudo instalar la actualización OTA.')", null);
+                                        }
+                                    }
+                                });
                             }
                         } catch (Throwable ignored) {
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    if (webView != null) {
+                                        webView.evaluateJavascript("window.__pmusicUpdateError&&window.__pmusicUpdateError('No se pudo instalar la actualización OTA.')", null);
+                                    }
+                                }
+                            });
                         } finally {
                             if (conn != null) conn.disconnect();
                         }
@@ -3178,7 +3234,18 @@ public class MainActivity extends Activity {
                             conn.setReadTimeout(20000);
                             conn.setInstanceFollowRedirects(true);
                             conn.setRequestProperty("User-Agent", "pMusic-Updater/0.23.0");
-                            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return;
+                            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) {
+                                final int failCode = conn.getResponseCode();
+                                runOnUiThread(new Runnable() {
+                                    @Override
+                                    public void run() {
+                                        if (webView != null) {
+                                            webView.evaluateJavascript("window.__pmusicUpdateError&&window.__pmusicUpdateError('No se pudo instalar la actualización OTA (HTTP " + failCode + ").')", null);
+                                        }
+                                    }
+                                });
+                                return;
+                            }
                             int total = Math.max(1024, conn.getContentLength());
                             File outApk = new File(getCacheDir(), "pmusic-update.apk");
                             FileOutputStream fos = new FileOutputStream(outApk);

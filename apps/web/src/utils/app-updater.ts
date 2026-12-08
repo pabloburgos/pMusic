@@ -1,10 +1,11 @@
+import rootPkg from '../../../../package.json';
 import {
   defaultPlatformBridge,
   isTauriDesktopRuntime,
   launchTauriInstallerAndExit,
 } from '../platform/web-bridge.ts';
 
-export const APP_VERSION = '0.36.25';
+export const APP_VERSION: string = String(rootPkg.version ?? '0.36.27').trim();
 
 const OTA_MANIFEST_URL =
   'https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json';
@@ -47,6 +48,7 @@ interface NativeUpdaterWindow {
     showAppUpdateNotification?: (version: string) => void;
   };
   __pmusicUpdateProgress?: (percent: number, message: string) => void;
+  __pmusicUpdateError?: (errorMessage?: string) => void;
 }
 
 export function compareSemver(remoteRaw: string, localRaw: string): number {
@@ -355,17 +357,50 @@ export async function applyAvailableUpdate(
   if (info.channel === 'android-ota' && win.PMusicNative?.downloadAndInstallOtaBundle && info.bundleUrl) {
     const startMsg = `Descargando actualización v${info.version}…`;
     emit(8, startMsg);
-    win.__pmusicUpdateProgress = (pct: number, customMsg?: string) => {
-      emit(pct, customMsg || startMsg);
-    };
-    try {
-      const started = win.PMusicNative.downloadAndInstallOtaBundle(info.bundleUrl, info.version);
-      return started
-        ? { ok: true }
-        : { ok: false, error: 'No se pudo iniciar la actualización OTA.' };
-    } catch {
-      return { ok: false, error: 'Error descargando la actualización OTA.' };
-    }
+    const sep = info.bundleUrl.includes('?') ? '&' : '?';
+    const freshBundleUrl = `${info.bundleUrl}${sep}v=${encodeURIComponent(info.version)}&t=${Date.now()}`;
+    return new Promise<{ ok: boolean; error?: string }>((resolvePromise) => {
+      let settled = false;
+      const cleanupHandlers = () => {
+        if (win.__pmusicUpdateError === handleOtaError) {
+          delete win.__pmusicUpdateError;
+        }
+      };
+      const handleOtaError = (msg?: string) => {
+        if (settled) return;
+        settled = true;
+        cleanupHandlers();
+        resolvePromise({
+          ok: false,
+          error: msg || 'No se pudo instalar la actualización OTA.',
+        });
+      };
+      win.__pmusicUpdateProgress = (pct: number, customMsg?: string) => {
+        emit(pct, customMsg || startMsg);
+        if (pct >= 100 && !settled) {
+          settled = true;
+          cleanupHandlers();
+          resolvePromise({ ok: true });
+        }
+      };
+      win.__pmusicUpdateError = handleOtaError;
+      try {
+        const started = win.PMusicNative!.downloadAndInstallOtaBundle!(freshBundleUrl, info.version);
+        if (!started) {
+          handleOtaError('No se pudo iniciar la actualización OTA.');
+          return;
+        }
+        setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            cleanupHandlers();
+            resolvePromise({ ok: true });
+          }
+        }, 45_000);
+      } catch {
+        handleOtaError('Error descargando la actualización OTA.');
+      }
+    });
   }
 
   if (info.channel === 'android-apk' && win.PMusicNative?.downloadAndInstallUpdate && info.apkUrl) {

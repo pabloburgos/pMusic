@@ -68,9 +68,18 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
     const isHires = eff.tier === 'hires';
     const isLossless = eff.tier === 'lossless';
     const isFlac = isHires || isLossless;
-    const isEco = !isFlac && streamQuality === 'low';
+    const isEco = !isFlac && (eff.tier === 'low' || (!quality && streamQuality === 'low'));
+    const isMedium = !isFlac && eff.tier === 'medium';
 
-    const tag = isHires ? 'MAX' : isLossless ? 'HiFi' : isEco ? 'ECO' : 'ALTA';
+    const tag = isHires
+      ? 'MAX'
+      : isLossless
+        ? 'HiFi'
+        : isEco
+          ? 'ECO'
+          : isMedium
+            ? 'MEDIA'
+            : 'ALTA';
     const accent = isLight
       ? isHires
         ? '#B45309'
@@ -78,14 +87,18 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
           ? '#0F766E'
           : isEco
             ? '#575046'
-            : '#3B5BDB'
+            : isMedium
+              ? '#2563EB'
+              : '#3B5BDB'
       : isHires
         ? '#FFD432'
         : isLossless
           ? '#33FFEE'
           : isEco
             ? '#A1A1AA'
-            : '#C7D2FE';
+            : isMedium
+              ? '#93C5FD'
+              : '#C7D2FE';
     const gradientGlow = isLight
       ? isHires
         ? 'rgba(180, 83, 9, 0.14)'
@@ -108,7 +121,9 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
         ? 'FLAC Lossless'
         : isEco
           ? 'Ahorro de datos'
-          : 'Alta calidad';
+          : isMedium
+            ? 'Calidad media'
+            : 'Alta calidad';
 
     const specsLine = isFlac
       ? [
@@ -119,8 +134,14 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
           .filter(Boolean)
           .join(' · ')
       : [
-          eff.codec || (eff.tier === 'medium' ? 'AAC' : 'Opus'),
-          eff.bitrateKbps ? `~${eff.bitrateKbps} kbps` : isEco ? '~64 kbps' : '~160 kbps',
+          eff.codec || (isMedium ? 'AAC' : 'Opus'),
+          eff.bitrateKbps
+            ? `~${eff.bitrateKbps} kbps`
+            : isEco
+              ? '~64 kbps'
+              : isMedium
+                ? '~128 kbps'
+                : '~160 kbps',
         ].join(' · ');
 
     return (
