@@ -838,6 +838,55 @@ function standardQualityInfoForPref(
   };
 }
 
+function getVerifiedTrackLoudnessDb(ana?: TrackAnalysis | null): number | undefined {
+  if (!ana || ana.source !== 'pcm') return undefined;
+  return typeof ana.loudnessDb === 'number' && Number.isFinite(ana.loudnessDb)
+    ? ana.loudnessDb
+    : undefined;
+}
+
+async function fetchAndApplyStreamLoudnessMeta(track: Track, isFlac: boolean): Promise<void> {
+  if (!isLiveRuntime() || isVitestEnv() || isFlac || !track?.id) return;
+  try {
+    const [resolvedBase, authHeaders] = await Promise.all([
+      defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
+      defaultPlatformBridge.getAuthHeaders().catch(() => ({} as Record<string, string>)),
+    ]);
+    let base = resolvedBase;
+    if (!base && typeof window !== 'undefined') {
+      const nativeBridge = (
+        window as unknown as { PMusicNative?: { getStreamBaseUrl?: () => string } }
+      ).PMusicNative;
+      const nativeBase = nativeBridge?.getStreamBaseUrl?.();
+      if (typeof nativeBase === 'string' && nativeBase.startsWith('http://127.0.0.1:')) {
+        base = nativeBase;
+      }
+    }
+    const artist =
+      track.artists
+        .slice(0, 3)
+        .map((a) => a.name)
+        .filter(Boolean)
+        .join(', ') || '';
+    const effQual = resolveEffectiveStreamQuality(currentStreamQualityPref);
+    const params = new URLSearchParams({
+      title: track.title || '',
+      artist,
+      durationSec: String(Math.round(track.durationSec || 200)),
+      quality: effQual,
+    });
+    const metaUrl = `${base.replace(/\/+$/, '')}/api/stream/meta/${encodeURIComponent(track.id)}?${params.toString()}`;
+    const res = await fetch(metaUrl, { headers: authHeaders });
+    if (!res.ok) return;
+    const data = (await res.json()) as { loudnessLufs?: unknown };
+    if (typeof data?.loudnessLufs === 'number' && Number.isFinite(data.loudnessLufs)) {
+      audioEngine.setTrackMeasuredLoudness(track.id, data.loudnessLufs, { isFlac: false });
+    }
+  } catch {
+    // Non-blocking best-effort metadata loudness lookup
+  }
+}
+
 function recordResolvedTrackQuality(trackId: string, info: AudioPlaybackQualityInfo): void {
   resolvedTrackQualityById.set(trackId, info);
   try {
@@ -848,7 +897,7 @@ function recordResolvedTrackQuality(trackId: string, info: AudioPlaybackQualityI
       audioEngine.setNormalization(
         st.audioNormalization,
         normTargetToDb(st.normalizationTarget),
-        st.trackAnalyses[trackId]?.loudnessDb,
+        getVerifiedTrackLoudnessDb(st.trackAnalyses[trackId]),
         { isFlac: flacFlag }
       );
     }
@@ -978,12 +1027,19 @@ export async function resolveTrackStreamUrl(
   }
 
   const dlQual = options?.overrideDownloadQuality ?? activeDownloadPref;
+  const effectiveAutoQuality =
+    activeStreamPref === 'auto' ? resolveEffectiveStreamQuality('auto') : null;
   const wantLossless = options?.forDownload
     ? dlQual === 'lossless'
     : !overrideQuality &&
-      (activeStreamPref === 'high' || activeStreamPref === 'auto');
+      (activeStreamPref === 'lossless' ||
+        (activeStreamPref === 'auto' && effectiveAutoQuality === 'high'));
+  const allowDriveForTrack =
+    !options?.skipDrive &&
+    wantLossless &&
+    (activeStreamPref === 'lossless' || activeGdriveEnabled);
 
-  if (!options?.skipDrive && wantLossless && activeGdriveEnabled) {
+  if (allowDriveForTrack) {
     // On cold boot, give an active/configured GDrive FLAC index sync up to 1200ms before falling back to ALTA
     if (activeGdriveIndex.length === 0 && (gdriveIndexSyncPromise || storeSnap?.gdriveFolderId)) {
       const syncTask =
@@ -3497,6 +3553,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         return { trackAnalyses: nextAnalyses };
       });
       void recomputeActiveDjPlan();
+      if (typeof pcmAnalysis.loudnessDb === 'number' && Number.isFinite(pcmAnalysis.loudnessDb)) {
+        audioEngine.setTrackMeasuredLoudness(track.id, pcmAnalysis.loudnessDb, {
+          isFlac: isFlacQualityInfo(get().currentAudioQuality),
+          applyImmediatelyIfEarly: get().currentTrack?.id === track.id,
+        });
+      }
     } catch {
       // Ignore network/codec failures and keep heuristic analysis
     } finally {
@@ -8720,7 +8782,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       audioEngine.setNormalization(
         get().audioNormalization,
         normTargetToDb(get().normalizationTarget),
-        analysis?.loudnessDb,
+        getVerifiedTrackLoudnessDb(analysis),
         { isFlac: isInitFlac }
       );
       if (!analysis) {
@@ -8731,11 +8793,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               trackAnalyses: { ...prev.trackAnalyses, [track.id]: ana },
             }));
             const curSt = get();
-            if (curSt.currentTrack?.id === track.id) {
+            const verifiedDb = getVerifiedTrackLoudnessDb(ana);
+            if (curSt.currentTrack?.id === track.id && verifiedDb !== undefined) {
               audioEngine.setNormalization(
                 curSt.audioNormalization,
                 normTargetToDb(curSt.normalizationTarget),
-                ana.loudnessDb,
+                verifiedDb,
                 { isFlac: isFlacQualityInfo(curSt.currentAudioQuality) }
               );
             }
@@ -8743,6 +8806,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           .catch(() => {});
       }
       await loadPlayPromise;
+      const finalIsFlac = isFlacQualityInfo(get().currentAudioQuality);
+      if (!offlineNow && !finalIsFlac) {
+        void fetchAndApplyStreamLoudnessMeta(track, finalIsFlac);
+      }
       void analyzeTrackAudioInBackground(track);
 
       // Lazy full-credits contributor hydration & presence only when online (and not in Recap preview)
@@ -14757,7 +14824,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     audioEngine.setNormalization(
       enabled,
       normTargetToDb(st.normalizationTarget),
-      curAna?.loudnessDb,
+      getVerifiedTrackLoudnessDb(curAna),
       { isFlac: isFlacQualityInfo(st.currentAudioQuality) }
     );
     set({ audioNormalization: enabled });
@@ -14770,7 +14837,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     audioEngine.setNormalization(
       st.audioNormalization,
       normTargetToDb(target),
-      curAna?.loudnessDb,
+      getVerifiedTrackLoudnessDb(curAna),
       { isFlac: isFlacQualityInfo(st.currentAudioQuality) }
     );
     set({ normalizationTarget: target });
@@ -14797,19 +14864,33 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     prefetchedStreamMap.clear();
     audioEngine.clearPreloadedNextDeck();
     setDataSaverMode(quality === 'low');
+    if (quality === 'lossless' && (!currentGdriveConfigPref.enabled || !get().gdriveFlacEnabled)) {
+      const nextCfg: GDriveFlacConfigStored = {
+        ...currentGdriveConfigPref,
+        enabled: true,
+      };
+      currentGdriveConfigPref = nextCfg;
+      writeGdriveConfigPref(nextCfg);
+      set({ gdriveFlacEnabled: true, gdriveLastError: null });
+    }
     set({ streamQuality: quality });
     persistPrefsFromStore(true);
     const stNow = get();
+    if (quality === 'lossless' && stNow.gdriveIndex.length === 0) {
+      void stNow.syncGoogleDriveFlacIndex({ silent: true }).catch(() => 0);
+    }
     const curTrack = stNow.currentTrack;
     const isOfflineTrack = curTrack?.id && stNow.offlineDownloads[curTrack.id] === 'downloaded';
     const qualityLabel =
-      quality === 'auto'
-        ? 'Automática'
-        : quality === 'high'
-          ? 'Máxima'
-          : quality === 'medium'
-            ? 'Equilibrada'
-            : 'Ahorro 3G/E';
+      quality === 'lossless'
+        ? 'FLAC (Sin pérdida)'
+        : quality === 'auto'
+          ? 'Automática'
+          : quality === 'high'
+            ? 'Alta'
+            : quality === 'medium'
+              ? 'Equilibrada'
+              : 'Ahorro 3G/E';
     if (curTrack?.id && !isOfflineTrack && isLiveRuntime()) {
       const liveSnap = audioEngine.getLivePlaybackSnapshot();
       const posNow = Number.isFinite(liveSnap.positionSec) ? liveSnap.positionSec : stNow.positionSec;
@@ -14824,6 +14905,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             standardQualityInfoForPref(resolveEffectiveStreamQuality(quality), false);
           if (get().currentTrack?.id === curTrack.id) {
             set({ currentAudioQuality: updatedQual, isPlaying: false });
+            if (!isFlacQualityInfo(updatedQual)) {
+              void fetchAndApplyStreamLoudnessMeta(curTrack, false);
+            }
           }
         })
         .catch(() => {});

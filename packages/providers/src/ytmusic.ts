@@ -452,7 +452,12 @@ export class YouTubeMusicProvider implements IMusicProvider {
     _signal?: AbortSignal
   ): Promise<StreamResolution> {
     const track = FALLBACK_TRACKS.find((t) => t.id === videoId);
-    const bitrate = quality === 'high' ? 160_000 : quality === 'medium' ? 128_000 : 64_000;
+    const bitrate =
+      quality === 'lossless' || quality === 'high' || quality === 'auto'
+        ? 160_000
+        : quality === 'medium'
+          ? 128_000
+          : 64_000;
     return {
       trackId: videoId,
       proxyUrl: `${this.proxyBaseUrl}/api/stream/${encodeURIComponent(videoId)}?quality=${quality}`,
@@ -1044,7 +1049,7 @@ export class HttpProxyMusicProvider implements IMusicProvider {
       trackId: videoId,
       proxyUrl,
       mimeType: 'audio/wav',
-      bitrate: quality === 'high' ? 160_000 : 128_000,
+      bitrate: quality === 'lossless' || quality === 'high' || quality === 'auto' ? 160_000 : 128_000,
       durationSec: track?.durationSec ?? 195,
       expiresAtMs: Date.now() + 3600_000,
       strategy: 'direct_adaptive',

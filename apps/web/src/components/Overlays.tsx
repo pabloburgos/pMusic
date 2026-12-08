@@ -4265,22 +4265,25 @@ const AudioStudioSheetInner: React.FC = () => {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-bold">Calidad de sonido</span>
                 <span className="truncate text-[11px] opacity-70">
-                  {streamQuality === 'auto'
-                    ? getAutoQualityStatusLabel()
-                    : streamQuality === 'high'
-                      ? 'Máxima · 48 kHz'
-                      : streamQuality === 'medium'
-                        ? 'Alta · 128k'
-                        : 'Normal · 64k'}
+                  {streamQuality === 'lossless'
+                    ? 'FLAC · Sin pérdida'
+                    : streamQuality === 'auto'
+                      ? getAutoQualityStatusLabel()
+                      : streamQuality === 'high'
+                        ? 'Alta · Opus 160k'
+                        : streamQuality === 'medium'
+                          ? 'Media · 128k'
+                          : 'Normal · 64k'}
                 </span>
               </div>
-              <div className="grid grid-cols-4 gap-1.5">
+              <div className="grid grid-cols-5 gap-1">
                 {(
                   [
+                    { id: 'lossless', label: 'FLAC' },
                     { id: 'auto', label: 'Auto' },
-                    { id: 'low', label: 'Normal' },
-                    { id: 'medium', label: 'Alta' },
-                    { id: 'high', label: 'Máxima' },
+                    { id: 'high', label: 'Alta' },
+                    { id: 'medium', label: 'Media' },
+                    { id: 'low', label: '64k' },
                   ] as const
                 ).map((q) => {
                   const selected = streamQuality === q.id;

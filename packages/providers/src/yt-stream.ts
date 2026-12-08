@@ -40,8 +40,20 @@ interface Resolved {
   bitrate?: number;
   sampleRate?: number;
   itag?: number;
+  loudnessLufs?: number;
   userAgent?: string;
   preopened?: PreopenedUpstream;
+}
+
+/**
+ * Converts YouTube `playerConfig.audioConfig.loudnessDb` (offset relative to -14 LUFS)
+ * into absolute integrated loudness in LUFS, e.g. +6.2 dB -> -7.8 LUFS, -6.0 dB -> -20.0 LUFS.
+ */
+export function extractYoutubeIntegratedLufs(rawLoudnessDb: unknown): number | undefined {
+  if (rawLoudnessDb === null || rawLoudnessDb === undefined || rawLoudnessDb === '') return undefined;
+  const val = Number(rawLoudnessDb);
+  if (!Number.isFinite(val) || val < -25 || val > 20) return undefined;
+  return Math.max(-32, Math.min(-2, Number((-14 + val).toFixed(2))));
 }
 
 const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
@@ -946,6 +958,9 @@ export class AudioStreamResolver {
         const data: any = await res.json();
         const statusStr = String(data?.playabilityStatus?.status ?? '');
         if (statusStr && statusStr !== 'OK') throw new Error(`STATUS_${statusStr}`);
+        const loudnessLufs = extractYoutubeIntegratedLufs(
+          data?.playerConfig?.audioConfig?.loudnessDb
+        );
 
         const progressive = (data?.streamingData?.formats ?? [])
           .map(toDirectFormat)
@@ -980,6 +995,7 @@ export class AudioStreamResolver {
           bitrate: bitrate > 0 ? bitrate : undefined,
           sampleRate: sampleRate > 0 ? sampleRate : undefined,
           itag: Number(fmt.itag ?? 0) || undefined,
+          loudnessLufs,
           userAgent: cfg.userAgent,
           preopened,
         };
@@ -1153,6 +1169,10 @@ export class AudioStreamResolver {
         if (!picked) return null;
 
         const { fmt, url, preopened } = picked;
+        const loudnessLufs = extractYoutubeIntegratedLufs(
+          info?.player_config?.audio_config?.loudness_db ??
+            (info as any)?.playerConfig?.audioConfig?.loudnessDb
+        );
         this.lastFailureReason = null;
         this.botCheckCooldownUntilMs = 0;
         const bitrate = getEffectiveBitrate(fmt);
@@ -1166,6 +1186,7 @@ export class AudioStreamResolver {
           bitrate: bitrate > 0 ? bitrate : undefined,
           sampleRate: sampleRate > 0 ? sampleRate : undefined,
           itag: Number(fmt.itag ?? 0) || undefined,
+          loudnessLufs,
           preopened,
         };
       } catch {
@@ -1727,6 +1748,44 @@ export class AudioStreamResolver {
     return Boolean(meta?.title?.trim());
   }
 
+  public async getStreamMeta(
+    trackId: string,
+    meta?: AudioStreamMeta
+  ): Promise<{
+    loudnessLufs?: number;
+    codec?: string;
+    bitrate?: number;
+    sampleRate?: number;
+    source: StreamSourceKind;
+  } | null> {
+    if (!this.canAttemptResolve(trackId, meta)) return null;
+    const quality: AudioStreamQuality = meta?.quality ?? 'high';
+    const cacheKey = `${trackId}::${meta?.title ?? ''}::${quality}`;
+    const now = Date.now();
+    let item: Resolved | null | undefined = this.cache.get(cacheKey);
+    if (!item || item.expiresAt <= now) {
+      item = undefined;
+      for (const [k, v] of this.cache.entries()) {
+        if (k.startsWith(`${trackId}::`) && v.expiresAt > now) {
+          item = v;
+          break;
+        }
+      }
+    }
+    if (!item) {
+      const pending = this.inflight.get(cacheKey);
+      item = pending ? await pending : await this.resolveInternal(trackId, meta);
+    }
+    if (!item) return null;
+    return {
+      loudnessLufs: item.loudnessLufs,
+      codec: item.codec,
+      bitrate: item.bitrate,
+      sampleRate: item.sampleRate,
+      source: item.source,
+    };
+  }
+
   /** Streams audio with HTTP Range support; returns true if handled. */
   public async pipe(
     trackId: string,
@@ -1850,6 +1909,9 @@ export class AudioStreamResolver {
         if (resolved.codec) res.setHeader('X-PMusic-Stream-Codec', resolved.codec);
         if (resolved.bitrate) res.setHeader('X-PMusic-Stream-Bitrate', String(resolved.bitrate));
         if (resolved.sampleRate) res.setHeader('X-PMusic-Stream-SampleRate', String(resolved.sampleRate));
+        if (resolved.loudnessLufs !== undefined) {
+          res.setHeader('X-PMusic-Loudness-Lufs', String(resolved.loudnessLufs));
+        }
 
         if (!hasClientRange && totalSize > 0) {
           res.statusCode = 200;
@@ -1966,6 +2028,9 @@ export class AudioStreamResolver {
     if (resolved.codec) res.setHeader('X-PMusic-Stream-Codec', resolved.codec);
     if (resolved.bitrate) res.setHeader('X-PMusic-Stream-Bitrate', String(resolved.bitrate));
     if (resolved.sampleRate) res.setHeader('X-PMusic-Stream-SampleRate', String(resolved.sampleRate));
+    if (resolved.loudnessLufs !== undefined) {
+      res.setHeader('X-PMusic-Loudness-Lufs', String(resolved.loudnessLufs));
+    }
     if (!hasClientRange && upstream.status === 206) {
       res.statusCode = 200;
       const len = upstream.headers.get('content-length');

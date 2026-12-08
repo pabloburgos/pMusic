@@ -959,10 +959,22 @@ describe('@pmusic/audio-engine', () => {
     try {
       await engine.init();
       expect(capturedCtxOpts).toEqual({ latencyHint: 'playback' });
-      expect(createdCompressors).toHaveLength(1);
-      expect(createdCompressors[0]?.threshold.value).toBe(-0.3);
-      expect(createdCompressors[0]?.knee.value).toBe(0);
-      expect(createdCompressors[0]?.ratio.value).toBe(20);
+      expect(createdCompressors).toHaveLength(2);
+      // Soft-knee mastering compressor + -1.0 dBFS brickwall limiter with normalization enabled ('normal')
+      expect(createdCompressors[0]?.threshold.value).toBe(-16);
+      expect(createdCompressors[0]?.knee.value).toBe(16);
+      expect(createdCompressors[0]?.ratio.value).toBe(2.2);
+      expect(createdCompressors[1]?.threshold.value).toBe(-1.0);
+      expect(createdCompressors[1]?.knee.value).toBe(0);
+      expect(createdCompressors[1]?.ratio.value).toBe(20);
+
+      // Disabling normalization reverts to transparent bypass + -0.3 dBFS safety brickwall ceiling
+      engine.setNormalization(false);
+      expect(createdCompressors[0]?.threshold.value).toBe(0);
+      expect(createdCompressors[0]?.ratio.value).toBe(1);
+      expect(createdCompressors[1]?.threshold.value).toBe(-0.3);
+      expect(createdCompressors[1]?.knee.value).toBe(0);
+      expect(createdCompressors[1]?.ratio.value).toBe(20);
 
       // Both deck sweep filters should idle at flat peaking 0 dB instead of lowpass 20 kHz
       const peakingSweepNodes = createdFilters.filter(

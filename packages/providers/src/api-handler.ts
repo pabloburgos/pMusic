@@ -32,7 +32,7 @@ function setCorsHeaders(res: ServerResponse): void {
   );
   res.setHeader(
     'Access-Control-Expose-Headers',
-    'Content-Range, Content-Length, Content-Type, Content-Profile, X-Total-Count, Accept-Ranges, X-PMusic-Stream-Source, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Stream-SampleRate'
+    'Content-Range, Content-Length, Content-Type, Content-Profile, X-Total-Count, Accept-Ranges, X-PMusic-Stream-Source, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Stream-SampleRate, X-PMusic-Loudness-Lufs'
   );
 }
 
@@ -1809,6 +1809,37 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           }
           if (!res.writableEnded) res.end();
         }
+        return true;
+      }
+
+      if (pathname.startsWith('/api/stream/meta/')) {
+        const trackId = decodeURIComponent(pathname.slice('/api/stream/meta/'.length)).trim();
+        if (!trackId) {
+          sendJson(res, 400, { error: 'Track ID requerido' });
+          return true;
+        }
+        const titleParam = urlObj.searchParams.get('title') ?? undefined;
+        const artistParam = urlObj.searchParams.get('artist') ?? undefined;
+        const durParam =
+          urlObj.searchParams.get('duration') ?? urlObj.searchParams.get('durationSec');
+        const parsedDur = durParam ? Number(durParam) : NaN;
+        const rawQuality = urlObj.searchParams.get('quality');
+        const quality: 'low' | 'medium' | 'high' =
+          rawQuality === 'low' || rawQuality === 'medium' || rawQuality === 'high'
+            ? rawQuality
+            : 'high';
+        const streamMeta = await streamResolver.getStreamMeta(trackId, {
+          title: titleParam,
+          artist: artistParam,
+          durationSec: Number.isFinite(parsedDur) && parsedDur > 0 ? parsedDur : undefined,
+          quality,
+        });
+        sendJson(
+          res,
+          200,
+          { ok: true, ...(streamMeta ?? {}) },
+          'private, max-age=300'
+        );
         return true;
       }
 

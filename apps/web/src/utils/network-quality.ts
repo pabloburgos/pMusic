@@ -125,6 +125,9 @@ export function resetNetworkQualityTelemetry(): void {
 export function resolveEffectiveStreamQuality(
   pref: AudioStreamQuality = 'auto'
 ): ConcreteStreamQuality {
+  if (pref === 'lossless') {
+    return 'high';
+  }
   if (pref !== 'auto') {
     return pref;
   }

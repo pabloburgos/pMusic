@@ -35,6 +35,126 @@ export function createAnalysisCache(): AnalysisCache {
   };
 }
 
+/**
+ * Computes ITU-R BS.1770-4 / EBU R128 K-weighted integrated loudness (LUFS) with
+ * two-stage biquad pre-filtering (1682 Hz +4 dB high-shelf + 38 Hz RLB high-pass),
+ * 400 ms gated blocks (100 ms hop), absolute -70 LUFS gate, and -10 LU relative gate.
+ */
+export function computeKWeightedIntegratedLufs(samples: Float32Array, sampleRate: number): number {
+  const n = samples.length;
+  if (n === 0) return -14;
+  const fs = Math.max(8000, Number.isFinite(sampleRate) ? sampleRate : 44100);
+
+  // Stage 1: +4 dB high-shelf @ 1681.97 Hz (Audio EQ Cookbook bilinear transform)
+  const f0Shelf = 1681.974450955533;
+  const gShelfDb = 3.999843853973347;
+  const qShelf = 0.7071752369554196;
+  const A = Math.pow(10, gShelfDb / 40);
+  const w0s = (2 * Math.PI * Math.min(f0Shelf, fs * 0.45)) / fs;
+  const cosWs = Math.cos(w0s);
+  const sinWs = Math.sin(w0s);
+  const alphaS = (sinWs / (2 * qShelf)) * Math.sqrt(Math.max(0.01, A));
+  const twoSqrtAAlpha = 2 * Math.sqrt(A) * alphaS;
+  const sA0 = A + 1 - (A - 1) * cosWs + twoSqrtAAlpha;
+  const sb0 = (A * (A + 1 + (A - 1) * cosWs + twoSqrtAAlpha)) / sA0;
+  const sb1 = (-2 * A * (A - 1 + (A + 1) * cosWs)) / sA0;
+  const sb2 = (A * (A + 1 + (A - 1) * cosWs - twoSqrtAAlpha)) / sA0;
+  const sa1 = (2 * (A - 1 - (A + 1) * cosWs)) / sA0;
+  const sa2 = (A + 1 - (A - 1) * cosWs - twoSqrtAAlpha) / sA0;
+
+  // Stage 2: 2nd-order RLB high-pass @ 38.14 Hz
+  const f0Hp = 38.13547087602444;
+  const qHp = 0.5003270373238773;
+  const w0h = (2 * Math.PI * Math.min(f0Hp, fs * 0.4)) / fs;
+  const cosWh = Math.cos(w0h);
+  const alphaH = Math.sin(w0h) / (2 * qHp);
+  const hA0 = 1 + alphaH;
+  const hb0 = ((1 + cosWh) / 2) / hA0;
+  const hb1 = -(1 + cosWh) / hA0;
+  const hb2 = ((1 + cosWh) / 2) / hA0;
+  const ha1 = (-2 * cosWh) / hA0;
+  const ha2 = (1 - alphaH) / hA0;
+
+  const blockSamples = Math.max(1, Math.round(fs * 0.4));
+  const hopSamples = Math.max(1, Math.round(fs * 0.1));
+  const numHops = Math.max(1, Math.ceil(n / hopSamples));
+  const hopMeanSq = new Float64Array(numHops);
+
+  let sx1 = 0, sx2 = 0, sy1 = 0, sy2 = 0;
+  let hx1 = 0, hx2 = 0, hy1 = 0, hy2 = 0;
+
+  let curHop = 0;
+  let hopAccum = 0;
+  let hopCount = 0;
+
+  for (let i = 0; i < n; i++) {
+    const x = samples[i] ?? 0;
+    const ys = sb0 * x + sb1 * sx1 + sb2 * sx2 - sa1 * sy1 - sa2 * sy2;
+    sx2 = sx1;
+    sx1 = x;
+    sy2 = sy1;
+    sy1 = ys;
+
+    const yh = hb0 * ys + hb1 * hx1 + hb2 * hx2 - ha1 * hy1 - ha2 * hy2;
+    hx2 = hx1;
+    hx1 = ys;
+    hy2 = hy1;
+    hy1 = yh;
+
+    hopAccum += yh * yh;
+    hopCount++;
+    if (hopCount >= hopSamples) {
+      hopMeanSq[curHop++] = hopAccum / hopCount;
+      hopAccum = 0;
+      hopCount = 0;
+    }
+  }
+  if (hopCount > 0 && curHop < numHops) {
+    hopMeanSq[curHop++] = hopAccum / hopCount;
+  }
+
+  const hopsPerBlock = Math.max(1, Math.round(blockSamples / hopSamples));
+  const validBlocks: number[] = [];
+
+  if (curHop < hopsPerBlock) {
+    let sum = 0;
+    for (let i = 0; i < curHop; i++) sum += hopMeanSq[i] ?? 0;
+    const meanSq = sum / Math.max(1, curHop);
+    if (meanSq > 1e-7) validBlocks.push(meanSq);
+  } else {
+    let winSum = 0;
+    for (let i = 0; i < curHop; i++) {
+      winSum += hopMeanSq[i] ?? 0;
+      if (i >= hopsPerBlock) winSum -= hopMeanSq[i - hopsPerBlock] ?? 0;
+      if (i >= hopsPerBlock - 1) {
+        const blockMean = winSum / hopsPerBlock;
+        if (blockMean > 1e-7) {
+          validBlocks.push(blockMean);
+        }
+      }
+    }
+  }
+
+  if (validBlocks.length === 0) return -32;
+  let ungatedSum = 0;
+  for (let i = 0; i < validBlocks.length; i++) ungatedSum += validBlocks[i]!;
+  const ungatedMean = ungatedSum / validBlocks.length;
+  const relGateFloor = ungatedMean * 0.1; // -10 LU relative gate
+
+  let gatedSum = 0;
+  let gatedCount = 0;
+  for (let i = 0; i < validBlocks.length; i++) {
+    const v = validBlocks[i]!;
+    if (v >= relGateFloor) {
+      gatedSum += v;
+      gatedCount++;
+    }
+  }
+  const finalMean = gatedCount > 0 ? gatedSum / gatedCount : ungatedMean;
+  const lufs = -0.691 + 10 * Math.log10(Math.max(1e-10, finalMean));
+  return Number(Math.max(-32, Math.min(-2, lufs)).toFixed(2));
+}
+
 export class PcmTrackAnalyzer {
   private readonly cache: AnalysisCache;
 
@@ -271,9 +391,8 @@ export class PcmTrackAnalyzer {
     const phaseSec = bestPhase / frameHz;
 
     const integratedRms = Math.sqrt(sumSqTotal / Math.max(1, countTotal));
-    const loudnessDb = Number(
-      Math.max(-24, Math.min(-1, 20 * Math.log10(Math.max(1e-5, integratedRms)))).toFixed(1)
-    );
+    const rawKWeightedLufs = computeKWeightedIntegratedLufs(monoSamples, safeRate);
+    const loudnessDb = Number(Math.max(-24, Math.min(-1, rawKWeightedLufs)).toFixed(1));
     const meanEnergy = Number(
       Math.max(0.1, Math.min(1, integratedRms / maxFull)).toFixed(3)
     );
@@ -614,7 +733,7 @@ export class PcmTrackAnalyzer {
       beatPhaseSec: 0,
       ...structure,
       camelotKey,
-      loudnessDb: -2.0,
+      loudnessDb: -11.0,
       source: 'heuristic',
       analyzedAtMs: Date.now(),
     };

@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import { Check } from 'lucide-react';
-import type { AudioPlaybackQualityInfo } from '@pmusic/core';
+import type { AudioPlaybackQualityInfo, AudioStreamQuality } from '@pmusic/core';
 import { useShallow } from 'zustand/react/shallow';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 
@@ -17,11 +17,13 @@ function formatSampleRateKhz(hz?: number): string {
 }
 
 const QUALITY_OPTIONS: ReadonlyArray<{
-  id: 'high' | 'medium' | 'low';
+  id: AudioStreamQuality;
   label: string;
 }> = [
-  { id: 'high', label: 'Máxima' },
-  { id: 'medium', label: 'Alta' },
+  { id: 'lossless', label: 'FLAC (Máxima)' },
+  { id: 'auto', label: 'Automática' },
+  { id: 'high', label: 'Alta' },
+  { id: 'medium', label: 'Media' },
   { id: 'low', label: 'Ahorro' },
 ];
 
@@ -169,8 +171,7 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
 
               <div className="mt-3 space-y-1 border-t border-white/10 pt-2.5">
                 {QUALITY_OPTIONS.map((opt) => {
-                  const active =
-                    streamQuality === opt.id || (streamQuality === 'auto' && opt.id === 'high');
+                  const active = streamQuality === opt.id;
                   return (
                     <button
                       key={opt.id}

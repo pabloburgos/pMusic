@@ -27,6 +27,7 @@ import {
   USER_EQ_PRESETS,
   formatDurationSec,
   type AudioDownloadQuality,
+  type AudioStreamQuality,
 } from '@pmusic/core';
 import { DEFAULT_DISCORD_CLIENT_ID, usePMusicStore } from '../store/usePMusicStore.ts';
 import {
@@ -1299,12 +1300,13 @@ const SettingsModalInner: React.FC = () => {
                 <SettingRow
                   title="Calidad de streaming"
                   right={
-                    <SegmentedControl
+                    <SegmentedControl<AudioStreamQuality>
                       ariaLabel="Calidad de streaming"
                       testIdPrefix="settings-stream-quality"
                       value={streamQuality}
                       onChange={(q) => setStreamQuality(q)}
                       options={[
+                        { id: 'lossless', label: 'FLAC' },
                         { id: 'auto', label: 'Auto' },
                         { id: 'high', label: 'Alta' },
                         { id: 'medium', label: 'Media' },
@@ -1313,6 +1315,20 @@ const SettingsModalInner: React.FC = () => {
                     />
                   }
                 >
+                  {streamQuality === 'lossless' && (
+                    <div
+                      data-testid="settings-lossless-quality-status"
+                      className="inline-flex items-center gap-1.5 rounded-full bg-[var(--pm-bg-input)] px-2.5 py-0.5 text-[11px] font-semibold pm-text-primary"
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#33FFEE]" />
+                      <span>
+                        FLAC prioritario ·{' '}
+                        {gdriveIndex.length > 0
+                          ? `${gdriveIndex.length} pistas en Drive`
+                          : 'Respaldo Alta 160k'}
+                      </span>
+                    </div>
+                  )}
                   {streamQuality === 'auto' && (
                     <div
                       data-testid="settings-auto-quality-status"

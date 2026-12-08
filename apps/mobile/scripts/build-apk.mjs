@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="124"
-    android:versionName="0.36.21">
+    android:versionCode="125"
+    android:versionName="0.36.22">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.21";
+    private static final String NATIVE_APP_VERSION = "0.36.22";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2596,16 +2596,17 @@ public class MainActivity extends Activity {
         final boolean isAdaptiveAudio;
         final byte[] headBytes;
         final long totalContentLength;
+        final Double loudnessLufs;
 
         ResolvedStream(String url, String mime, String userAgent, long expiresAtMs) {
-            this(url, mime, userAgent, expiresAtMs, "", 0L, false, null, -1L);
+            this(url, mime, userAgent, expiresAtMs, "", 0L, false, null, -1L, null);
         }
 
         ResolvedStream(String url, String mime, String userAgent, long expiresAtMs, String codec, long bitrate, boolean isAdaptiveAudio) {
-            this(url, mime, userAgent, expiresAtMs, codec, bitrate, isAdaptiveAudio, null, -1L);
+            this(url, mime, userAgent, expiresAtMs, codec, bitrate, isAdaptiveAudio, null, -1L, null);
         }
 
-        ResolvedStream(String url, String mime, String userAgent, long expiresAtMs, String codec, long bitrate, boolean isAdaptiveAudio, byte[] headBytes, long totalContentLength) {
+        ResolvedStream(String url, String mime, String userAgent, long expiresAtMs, String codec, long bitrate, boolean isAdaptiveAudio, byte[] headBytes, long totalContentLength, Double loudnessLufs) {
             this.url = url;
             this.mime = mime;
             this.userAgent = userAgent;
@@ -2615,6 +2616,7 @@ public class MainActivity extends Activity {
             this.isAdaptiveAudio = isAdaptiveAudio;
             this.headBytes = headBytes;
             this.totalContentLength = totalContentLength;
+            this.loudnessLufs = loudnessLufs;
         }
     }
 
@@ -3553,7 +3555,7 @@ public class MainActivity extends Activity {
                     corsHeaders.put("Access-Control-Allow-Origin", "*");
                     corsHeaders.put("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS");
                     corsHeaders.put("Access-Control-Allow-Headers", "Range, Content-Type, Accept");
-                    corsHeaders.put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate");
+                    corsHeaders.put("Access-Control-Expose-Headers", "Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs");
 
                     if ("/api/dz-proxy".equals(path)) {
                         String dzPath = uri.getQueryParameter("path");
@@ -3745,6 +3747,28 @@ public class MainActivity extends Activity {
                     if (path.equals("/api/warmup")) {
                         byte[] okBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
                         return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(okBytes));
+                    }
+
+                    if (path.startsWith("/api/stream/meta/")) {
+                        String rawTrackId = Uri.decode(path.substring("/api/stream/meta/".length()));
+                        String qTitle = uri.getQueryParameter("title");
+                        String qArtist = uri.getQueryParameter("artist");
+                        String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
+                        int qDurSec = parseStreamDurationParam(uri);
+                        String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
+                        ResolvedStream metaStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                        JSONObject metaJson = new JSONObject();
+                        try {
+                            metaJson.put("ok", true);
+                            if (metaStream != null) {
+                                if (metaStream.loudnessLufs != null) metaJson.put("loudnessLufs", metaStream.loudnessLufs.doubleValue());
+                                if (!metaStream.codec.isEmpty()) metaJson.put("codec", metaStream.codec);
+                                if (metaStream.bitrate > 0L) metaJson.put("bitrate", metaStream.bitrate);
+                            }
+                        } catch (Exception ignoredMeta) {
+                        }
+                        byte[] metaBytes = metaJson.toString().getBytes(StandardCharsets.UTF_8);
+                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(metaBytes));
                     }
 
                     if (path.startsWith("/api/stream/prefetch/")) {
@@ -4356,7 +4380,7 @@ public class MainActivity extends Activity {
                         + "Access-Control-Allow-Origin: *\\r\\n"
                         + "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n"
                         + "Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n"
-                        + "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate\\r\\n"
+                        + "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n"
                         + "Connection: close\\r\\n\\r\\n";
                 out.write(optResp.getBytes(StandardCharsets.US_ASCII));
                 out.flush();
@@ -4642,6 +4666,30 @@ public class MainActivity extends Activity {
                 out.flush();
                 return;
             }
+            if (path != null && path.startsWith("/api/stream/meta/")) {
+                String rawTrackId = Uri.decode(path.substring("/api/stream/meta/".length()));
+                String qTitle = uri.getQueryParameter("title");
+                String qArtist = uri.getQueryParameter("artist");
+                String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
+                int qDurSec = parseStreamDurationParam(uri);
+                String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
+                ResolvedStream metaStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                JSONObject metaJson = new JSONObject();
+                try {
+                    metaJson.put("ok", true);
+                    if (metaStream != null) {
+                        if (metaStream.loudnessLufs != null) metaJson.put("loudnessLufs", metaStream.loudnessLufs.doubleValue());
+                        if (!metaStream.codec.isEmpty()) metaJson.put("codec", metaStream.codec);
+                        if (metaStream.bitrate > 0L) metaJson.put("bitrate", metaStream.bitrate);
+                    }
+                } catch (Exception ignoredMeta) {
+                }
+                byte[] metaBytes = metaJson.toString().getBytes(StandardCharsets.UTF_8);
+                out.write(("HTTP/1.1 200 OK\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + metaBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                out.write(metaBytes);
+                out.flush();
+                return;
+            }
             if (path != null && path.startsWith("/api/stream/prefetch/")) {
                 String rawTrackId = Uri.decode(path.substring("/api/stream/prefetch/".length()));
                 String qTitle = uri.getQueryParameter("title");
@@ -4708,12 +4756,13 @@ public class MainActivity extends Activity {
                         rsb.append("Access-Control-Allow-Origin: *\\r\\n");
                         rsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
                         rsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                        rsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate\\r\\n");
+                        rsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
                         rsb.append("Accept-Ranges: bytes\\r\\n");
                         rsb.append("Cache-Control: no-cache\\r\\n");
                         rsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
                         if (!fullStream.codec.isEmpty()) rsb.append("X-PMusic-Stream-Codec: ").append(fullStream.codec).append("\\r\\n");
                         if (fullStream.bitrate > 0L) rsb.append("X-PMusic-Stream-Bitrate: ").append(fullStream.bitrate).append("\\r\\n");
+                        if (fullStream.loudnessLufs != null) rsb.append("X-PMusic-Loudness-Lufs: ").append(fullStream.loudnessLufs).append("\\r\\n");
                         rsb.append("Content-Type: ").append(fullStream.mime).append("\\r\\n");
                         rsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
                         rsb.append("Content-Range: bytes 0-").append(sliceEnd).append('/').append(fullStream.totalContentLength).append("\\r\\n");
@@ -4767,12 +4816,13 @@ public class MainActivity extends Activity {
                     sb.append("Access-Control-Allow-Origin: *\\r\\n");
                     sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
                     sb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                    sb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate\\r\\n");
+                    sb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
                     sb.append("Accept-Ranges: bytes\\r\\n");
                     sb.append("Cache-Control: no-cache\\r\\n");
                     sb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
                     if (!active.codec.isEmpty()) sb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
                     if (active.bitrate > 0L) sb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
+                    if (active.loudnessLufs != null) sb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
                     sb.append("Content-Type: ").append(active.mime).append("\\r\\n");
                     if (upstreamLen != null) sb.append("Content-Length: ").append(upstreamLen).append("\\r\\n");
                     if (outStatus == 206 && upstreamRange != null) {
@@ -5607,6 +5657,19 @@ public class MainActivity extends Activity {
             JSONObject streamingData = root.optJSONObject("streamingData");
             if (streamingData == null) return null;
 
+            Double resolvedLufs = null;
+            JSONObject playerCfg = root.optJSONObject("playerConfig");
+            if (playerCfg != null) {
+                JSONObject audioCfg = playerCfg.optJSONObject("audioConfig");
+                if (audioCfg != null && audioCfg.has("loudnessDb")) {
+                    double rawYtDb = audioCfg.optDouble("loudnessDb", Double.NaN);
+                    if (!Double.isNaN(rawYtDb) && rawYtDb >= -25.0 && rawYtDb <= 20.0) {
+                        double lufsVal = Math.max(-32.0, Math.min(-2.0, -14.0 + rawYtDb));
+                        resolvedLufs = Double.valueOf(Math.round(lufsVal * 100.0) / 100.0);
+                    }
+                }
+            }
+
             final List<JSONObject> sortedProg = new ArrayList<JSONObject>();
             JSONArray progressive = streamingData.optJSONArray("formats");
             if (progressive != null) {
@@ -5732,7 +5795,8 @@ public class MainActivity extends Activity {
                             effectiveFormatBitrate(f),
                             isAdap,
                             probe.headBytes,
-                            probe.totalContentLength
+                            probe.totalContentLength,
+                            resolvedLufs
                     );
                 }
             }
@@ -5798,6 +5862,7 @@ public class MainActivity extends Activity {
                     respHeaders.put("X-PMusic-Stream-Quality", qQuality);
                     if (!active.codec.isEmpty()) respHeaders.put("X-PMusic-Stream-Codec", active.codec);
                     if (active.bitrate > 0L) respHeaders.put("X-PMusic-Stream-Bitrate", String.valueOf(active.bitrate));
+                    if (active.loudnessLufs != null) respHeaders.put("X-PMusic-Loudness-Lufs", String.valueOf(active.loudnessLufs));
 
                     String upstreamLen = conn.getHeaderField("Content-Length");
                     String upstreamRange = conn.getHeaderField("Content-Range");

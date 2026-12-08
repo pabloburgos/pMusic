@@ -89,18 +89,18 @@ describe('v0.36.20: Solo Musica Light/Dark Ink, Cross-Quality FLAC Normalization
     const ytTrack = makeTrack('tr-yt', 'YT Song', 'Artista');
 
     await engine.loadAndPlay(flacTrack, 0);
-    engine.setNormalization(true, -14, -13, { isFlac: true });
-    // Even if YouTube analysis hinted -13 dB, FLAC uses -7.5 dB prior -> delta = -14 - (-7.5) = -6.5 dB
+    engine.setNormalization(true, -14, undefined, { isFlac: true });
+    // Uncached FLAC & YouTube both share unified -9.5 LUFS commercial master prior -> -4.5 dB at -14 LUFS
     expect((engine as unknown as { currentAppliedTrimDb: number }).currentAppliedTrimDb).toBeCloseTo(
-      -6.5,
+      -4.5,
       1
     );
 
     await engine.loadAndPlay(ytTrack, 0);
     engine.setNormalization(true, -14, undefined, { isFlac: false });
-    // YouTube stream uses -13.5 dB prior -> delta = -14 - (-13.5) = -0.5 dB (same perceived volume!)
+    // YouTube stream uses the exact same -9.5 LUFS prior -> -4.5 dB (identical loudness across qualities)
     expect((engine as unknown as { currentAppliedTrimDb: number }).currentAppliedTrimDb).toBeCloseTo(
-      -0.5,
+      -4.5,
       1
     );
 
