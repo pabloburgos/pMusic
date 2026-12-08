@@ -1583,16 +1583,87 @@ input[type="range"].pm-eq-vertical {
 @keyframes pmTabEnter {
   from {
     opacity: 0;
-    transform: translateY(6px) scale(0.992);
+    transform: translate3d(0, 8px, 0) scale(0.992);
   }
   to {
     opacity: 1;
-    transform: none;
+    transform: translate3d(0, 0, 0) scale(1);
   }
 }
 
 .pm-tab-enter {
-  animation: pmTabEnter 165ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pmTabEnter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pmPanelSlideFromRight {
+  from {
+    opacity: 0;
+    transform: translate3d(20px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.pm-panel-slide-from-right {
+  animation: pmPanelSlideFromRight 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pmPanelSlideFromLeft {
+  from {
+    opacity: 0;
+    transform: translate3d(-20px, 0, 0) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.pm-panel-slide-from-left {
+  animation: pmPanelSlideFromLeft 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pmHeadingSwap {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.pm-heading-swap {
+  animation: pmHeadingSwap 210ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes pmExpandReveal {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.pm-expand-reveal {
+  animation: pmExpandReveal 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Matte Liner Settings surfaces (borderless, theme-adaptive) */
+.pm-settings-card {
+  border: none;
+  background-color: var(--pm-bg-surface);
+}
+
+.pm-settings-subcard {
+  border: none;
+  background-color: var(--pm-bg-input);
 }
 
 @keyframes pmModalPop {
@@ -3409,6 +3480,10 @@ html.pm-reduced-motion .pm-queue-moved,
 html.pm-reduced-motion .pm-sheet-enter,
 html.pm-reduced-motion .pm-page-enter,
 html.pm-reduced-motion .pm-tab-enter,
+html.pm-reduced-motion .pm-panel-slide-from-right,
+html.pm-reduced-motion .pm-panel-slide-from-left,
+html.pm-reduced-motion .pm-heading-swap,
+html.pm-reduced-motion .pm-expand-reveal,
 html.pm-reduced-motion .pm-modal-pop,
 html.pm-reduced-motion .pm-menu-pop,
 html.pm-reduced-motion .pm-toast-enter,

@@ -157,7 +157,7 @@ const SettingCard: React.FC<{
   <section
     data-surface="content"
     data-testid={testId}
-    className={`rounded-[16px] bg-[color-mix(in_srgb,var(--pm-text-primary)_4%,var(--pm-bg-surface))] px-5 divide-y divide-[color-mix(in_srgb,var(--pm-text-primary)_6%,transparent)] ${className}`}
+    className={`pm-settings-card rounded-[16px] px-5 divide-y divide-[color-mix(in_srgb,var(--pm-text-primary)_5%,transparent)] ${className}`}
   >
     {children}
   </section>
@@ -233,7 +233,7 @@ function SegmentedControl<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
-      className="inline-flex flex-wrap items-center gap-0.5 rounded-[11px] border pm-border bg-[color-mix(in_srgb,var(--pm-text-primary)_5%,transparent)] p-1"
+      className="pm-settings-subcard inline-flex flex-wrap items-center gap-0.5 rounded-[11px] p-1"
     >
       {options.map((opt) => {
         const active = opt.id === value;
@@ -247,7 +247,7 @@ function SegmentedControl<T extends string>({
               e.stopPropagation();
               onChange(opt.id);
             }}
-            className={`rounded-[8px] px-3 py-1.5 text-[12px] font-semibold transition-all whitespace-nowrap ${
+            className={`pm-pressable rounded-[8px] px-3 py-1.5 text-[12px] font-semibold transition-all duration-150 whitespace-nowrap ${
               active
                 ? 'bg-[color-mix(in_srgb,var(--pm-text-primary)_14%,transparent)] pm-text-primary shadow-sm'
                 : 'pm-text-secondary hover:bg-[color-mix(in_srgb,var(--pm-text-primary)_6%,transparent)] hover:pm-text-primary'
@@ -285,7 +285,6 @@ const SEARCH_INDEX: ReadonlyArray<SearchableSettingEntry> = [
   { id: 'audio-eq', category: 'audio', categoryLabel: 'Audio y Calidad', title: 'Ecualizador gráfico de 5 bandas y Crossfade', description: 'Preajustes, sliders dB por frecuencia y encadenado suave', keywords: 'eq ecualizador bajos agudos crossfade mezcla' },
   { id: 'audio-speed', category: 'audio', categoryLabel: 'Audio y Calidad', title: 'Velocidad, tono, balance estéreo y Mono', description: 'Velocidad 0.75x-1.5x, conservar afinación y audio mono', keywords: 'velocidad pitch afinacion estereo balance mono' },
   { id: 'shortcuts-list', category: 'atajos', categoryLabel: 'Atajos', title: 'Atajos de teclado y Mini-Reproductor', description: 'Espacio, Ctrl+K, flechas, volumen, L, Q, M y Ctrl+Shift+M', keywords: 'atajos teclado shortcuts espacio volumen mini reproductor', desktopOnly: true },
-  { id: 'look-surface', category: 'apariencia', categoryLabel: 'Apariencia', title: 'Material de la interfaz', description: 'Full Liquid Glass, Full Frosted Glass o Sencillo', keywords: 'cristal liquid glass frosted sencillo rendimiento blur' },
   { id: 'look-themes', category: 'apariencia', categoryLabel: 'Apariencia', title: 'Temas, acento y barra inferior', description: 'Paleta de colores, tipografía, estilo de dock y animaciones', keywords: 'tema oscuro claro acento dock barra animaciones ahorro visualizador' },
   { id: 'gdrive-flac', category: 'gdrive', categoryLabel: 'Google Drive FLAC', title: 'Biblioteca FLAC / Hi-Res en Google Drive', description: 'Conectar OAuth, carpeta compartida y sincronizar archivos FLAC', keywords: 'google drive flac lossless hi-res carpeta oauth sync' },
   { id: 'discord-rpc', category: 'discord', categoryLabel: 'Discord RPC', title: 'Discord Rich Presence', description: 'Carátula, tiempos en directo y estado en tu perfil de Discord', keywords: 'discord rpc estado actividad caratula', desktopOnly: true },
@@ -818,7 +817,7 @@ const SettingsModalInner: React.FC = () => {
                 }
               >
                 {offlineAutoPlaylistIds.length > 0 && (
-                  <div className="space-y-1.5 rounded-[11px] border pm-border bg-black/20 p-2.5">
+                  <div className="pm-settings-subcard space-y-1.5 rounded-[12px] p-2.5">
                     {offlineAutoPlaylistIds.map((plId) => {
                       const pl =
                         playlists.find((p) => p.id === plId) ??
@@ -891,7 +890,7 @@ const SettingsModalInner: React.FC = () => {
                       ) : undefined
                     }
                   >
-                    <div className="space-y-3 rounded-[12px] border pm-border bg-black/20 p-3.5">
+                    <div className="pm-settings-subcard space-y-3 rounded-[12px] p-3.5">
                       <div className="flex flex-wrap items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <UserAvatar
@@ -1302,7 +1301,7 @@ const SettingsModalInner: React.FC = () => {
             {isGuestInJam && (
               <div
                 data-testid="settings-jam-audio-locked"
-                className="flex items-center gap-2.5 rounded-[14px] border border-amber-400/30 bg-amber-500/12 px-4 py-3 text-xs font-semibold text-amber-200"
+                className="flex items-center gap-2.5 rounded-[14px] bg-amber-500/14 px-4 py-3 text-xs font-semibold text-amber-200"
               >
                 <Lock className="h-4 w-4 shrink-0" />
                 <span>
@@ -1447,7 +1446,7 @@ const SettingsModalInner: React.FC = () => {
                         return (
                           <div
                             key={freq}
-                            className="flex items-center gap-3 rounded-[11px] border pm-border bg-black/20 px-3 py-2 sm:flex-col sm:items-stretch sm:gap-1.5 sm:text-center"
+                            className="pm-settings-subcard flex items-center gap-3 rounded-[12px] px-3 py-2 sm:flex-col sm:items-stretch sm:gap-1.5 sm:text-center"
                           >
                             <div className="w-12 shrink-0 text-left text-[11px] font-semibold pm-text-tertiary sm:w-auto sm:text-center">
                               {label}Hz
@@ -1599,7 +1598,7 @@ const SettingsModalInner: React.FC = () => {
                   title={title}
                   description={desc}
                   right={
-                    <kbd className="rounded-[8px] border pm-border bg-white/[0.06] px-2.5 py-1 font-mono text-[11.5px] font-semibold pm-text-primary">
+                    <kbd className="pm-settings-subcard rounded-[8px] px-2.5 py-1 font-mono text-[11.5px] font-semibold pm-text-primary">
                       {shortcut}
                     </kbd>
                   }
@@ -1628,7 +1627,7 @@ const SettingsModalInner: React.FC = () => {
               />
               <SwitchRow
                 title="Modo ahorro gráfico"
-                description="Sustituye paneles translúcidos por superficies sólidas para máximo FPS."
+                description="Reduce efectos de fondo y canvas animado para lograr máximos FPS."
                 checked={graphicSaverMode}
                 onToggle={() => setGraphicSaverMode(!graphicSaverMode)}
               />
@@ -1655,10 +1654,18 @@ const SettingsModalInner: React.FC = () => {
                         data-testid={`theme-card-${theme.id}`}
                         aria-pressed={selected}
                         onClick={() => setTheme(theme.id)}
-                        className={`flex flex-col justify-between gap-2 rounded-[13px] border p-3 text-left transition-all ${
+                        style={
                           selected
-                            ? 'border-[var(--pm-accent-primary)] bg-white/[0.08] ring-1 ring-[var(--pm-accent-primary)]'
-                            : 'pm-border bg-black/20 hover:bg-white/[0.05]'
+                            ? {
+                                background:
+                                  'linear-gradient(135deg, color-mix(in srgb, var(--pm-accent-primary) 16%, var(--pm-bg-hover)) 0%, var(--pm-bg-hover) 100%)',
+                              }
+                            : undefined
+                        }
+                        className={`pm-card-lift pm-pressable flex flex-col justify-between gap-2 rounded-[13px] p-3 text-left transition-colors ${
+                          selected
+                            ? 'pm-text-primary shadow-[0_8px_24px_rgba(0,0,0,0.36)]'
+                            : 'pm-settings-subcard hover:bg-[var(--pm-bg-hover)]'
                         }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -1666,13 +1673,13 @@ const SettingsModalInner: React.FC = () => {
                             {theme.swatches.map((hex, i) => (
                               <span
                                 key={`${theme.id}-${i}`}
-                                className="h-3.5 w-3.5 rounded-full border border-black/30"
+                                className="h-3.5 w-3.5 rounded-full shadow-sm"
                                 style={{ backgroundColor: hex }}
                               />
                             ))}
                           </div>
                           {selected && (
-                            <span className="pm-btn-primary inline-flex h-4 w-4 items-center justify-center rounded-full">
+                            <span className="pm-btn-primary inline-flex h-4 w-4 items-center justify-center rounded-full shadow-sm">
                               <Check className="h-2.5 w-2.5" />
                             </span>
                           )}
@@ -1701,14 +1708,24 @@ const SettingsModalInner: React.FC = () => {
                         data-testid={`accent-preset-${preset.id}`}
                         aria-pressed={active}
                         onClick={() => setAccentPreset(preset.id)}
-                        className={`inline-flex items-center gap-2 rounded-[10px] border px-3 py-1.5 text-xs font-semibold transition-all ${
+                        style={
                           active
-                            ? 'border-[var(--pm-accent-primary)] bg-white/[0.12] pm-text-primary'
-                            : 'pm-border bg-black/20 pm-text-secondary hover:bg-white/[0.06] hover:pm-text-primary'
+                            ? {
+                                backgroundColor:
+                                  'color-mix(in srgb, var(--pm-accent-primary) 18%, var(--pm-bg-hover))',
+                              }
+                            : undefined
+                        }
+                        className={`pm-pressable inline-flex items-center gap-2 rounded-[10px] px-3 py-1.5 text-xs font-semibold transition-all duration-150 ${
+                          active
+                            ? 'pm-text-primary shadow-sm'
+                            : 'pm-settings-subcard pm-text-secondary hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary'
                         }`}
                       >
                         <span
-                          className="h-3 w-3 rounded-full border border-black/30"
+                          className={`h-3 w-3 rounded-full shadow-sm transition-transform duration-150 ${
+                            active ? 'scale-110' : ''
+                          }`}
                           style={{ background: preset.swatchHex }}
                         />
                         <span>{preset.label}</span>
@@ -1740,10 +1757,18 @@ const SettingsModalInner: React.FC = () => {
                           data-testid={`dock-style-${dock.id}`}
                           aria-pressed={active}
                           onClick={() => setPlayerBarStyle(dock.id)}
-                          className={`flex items-center justify-between gap-2 rounded-[11px] border px-3 py-2.5 text-left text-xs font-semibold transition-all ${
+                          style={
                             active
-                              ? 'border-[var(--pm-accent-primary)] bg-white/[0.10] pm-text-primary'
-                              : 'pm-border bg-black/20 pm-text-secondary hover:bg-white/[0.05] hover:pm-text-primary'
+                              ? {
+                                  backgroundColor:
+                                    'color-mix(in srgb, var(--pm-accent-primary) 16%, var(--pm-bg-hover))',
+                                }
+                              : undefined
+                          }
+                          className={`pm-pressable flex items-center justify-between gap-2 rounded-[11px] px-3 py-2.5 text-left text-xs font-semibold transition-all duration-150 ${
+                            active
+                              ? 'pm-text-primary shadow-sm'
+                              : 'pm-settings-subcard pm-text-secondary hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary'
                           }`}
                         >
                           <span className="truncate">{dock.label}</span>
@@ -1870,7 +1895,7 @@ const SettingsModalInner: React.FC = () => {
                   </div>
                 )}
                 {gdriveLastError && (
-                  <div className="mt-2.5 rounded-[9px] border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11.5px] text-amber-200">
+                  <div className="mt-2.5 rounded-[9px] bg-amber-500/12 px-3 py-2 text-[11.5px] text-amber-200">
                     {gdriveLastError}
                   </div>
                 )}
@@ -1911,7 +1936,7 @@ const SettingsModalInner: React.FC = () => {
                 }
               />
               <SettingRow title="Vista previa en tu perfil">
-                <div className="rounded-[12px] border pm-border bg-black/25 p-3.5">
+                <div className="pm-settings-subcard rounded-[12px] p-3.5">
                   <div className="mb-2 flex items-center justify-between text-[11px] font-bold uppercase tracking-wide text-[#99AAFF]">
                     <span>
                       Escuchando{' '}
@@ -2098,7 +2123,7 @@ const SettingsModalInner: React.FC = () => {
                 }
               >
                 {manageOfflineExpanded && offlineAutoPlaylistIds.length > 0 && (
-                  <div className="space-y-1.5 rounded-[11px] border pm-border bg-black/20 p-2.5">
+                  <div className="pm-settings-subcard space-y-1.5 rounded-[12px] p-2.5">
                     {offlineAutoPlaylistIds.map((plId) => {
                       const pl =
                         playlists.find((p) => p.id === plId) ??
@@ -2193,7 +2218,7 @@ const SettingsModalInner: React.FC = () => {
                 title="Versión de pMusic"
                 description={`Ejecutándose en ${platformLabel}`}
                 right={
-                  <span className="rounded-[9px] border pm-border bg-white/[0.06] px-3 py-1 text-xs font-bold pm-text-primary">
+                  <span className="pm-settings-subcard rounded-[9px] px-3 py-1 text-xs font-bold pm-text-primary">
                     pMusic {versionSummary}
                   </span>
                 }
@@ -2273,7 +2298,7 @@ const SettingsModalInner: React.FC = () => {
         </header>
 
         <div className="px-4 pt-2 pb-1">
-          <div className="flex items-center gap-2 rounded-[11px] border pm-border bg-white/[0.05] px-3 py-2">
+          <div className="pm-settings-subcard flex items-center gap-2 rounded-[11px] px-3 py-2">
             <Search className="h-3.5 w-3.5 shrink-0 pm-text-tertiary" />
             <input
               type="text"
@@ -2289,7 +2314,7 @@ const SettingsModalInner: React.FC = () => {
         <nav
           role="tablist"
           aria-label="Categorías de ajustes"
-          className="flex shrink-0 gap-1.5 overflow-x-auto border-b pm-border px-4 py-2.5 pm-no-scrollbar"
+          className="flex shrink-0 gap-1.5 overflow-x-auto px-4 py-2.5 pm-no-scrollbar"
         >
           {visibleCategories.map((cat) => {
             const active = activeCategory === cat.id && !normalizedSearch;
@@ -2342,22 +2367,21 @@ const SettingsModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Ajustes de pMusic"
         data-testid="settings-view"
-        className={`pm-modal-pop relative z-10 flex h-[84dvh] max-h-[730px] w-full max-w-[960px] overflow-hidden rounded-[20px] shadow-[0_32px_90px_rgba(0,0,0,0.88)] ${
-          isLightTheme ? 'bg-[#ECEEF2]' : 'bg-[#141414]'
-        }`}
+        style={{ backgroundColor: isLightTheme ? '#ECEEF2' : 'var(--pm-bg-canvas)' }}
+        className="pm-modal-pop relative z-10 flex h-[84dvh] max-h-[730px] w-full max-w-[960px] overflow-hidden rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.9)]"
       >
         {/* Left Liner-style grouped navigation sidebar */}
         <aside
-          className={`flex w-[236px] shrink-0 flex-col p-3 ${
-            isLightTheme ? 'bg-[#E2E5EB]' : 'bg-[#0F0F0F]'
-          }`}
+          data-testid="settings-sidebar-rail"
+          style={{ backgroundColor: isLightTheme ? '#E3E6EC' : 'var(--pm-bg-canvas)' }}
+          className="flex w-[236px] shrink-0 flex-col p-3"
         >
           {/* Top Search Input */}
           <div
-            className={`mb-2 flex items-center gap-2 rounded-[11px] px-3 py-2 ${
+            className={`mb-2 flex items-center gap-2 rounded-[11px] px-3 py-2 transition-colors ${
               isLightTheme
-                ? 'bg-black/[0.06]'
-                : 'bg-[#1C1C1C]'
+                ? 'bg-black/[0.06] focus-within:bg-black/[0.09]'
+                : 'bg-[#161616] focus-within:bg-[#1E1E1E]'
             }`}
           >
             <Search
@@ -2423,14 +2447,14 @@ const SettingsModalInner: React.FC = () => {
                             setSettingsSearch('');
                             setActiveCategory(cat.id);
                           }}
-                          className={`flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] transition-colors ${
+                          className={`pm-pressable flex w-full items-center gap-2.5 rounded-[10px] px-2.5 py-2 text-left text-[13px] transition-all duration-150 ${
                             active
                               ? isLightTheme
-                                ? 'bg-black/[0.08] font-semibold text-zinc-950'
-                                : 'bg-white/[0.11] font-semibold text-white'
+                                ? 'bg-black/[0.09] font-semibold text-zinc-950'
+                                : 'bg-[#1E1E1E] font-semibold text-white'
                               : isLightTheme
                                 ? 'font-medium text-zinc-600 hover:bg-black/[0.04] hover:text-zinc-950'
-                                : 'font-medium text-white/65 hover:bg-white/[0.05] hover:text-white'
+                                : 'font-medium text-[#8E8E8E] hover:bg-[#141414] hover:text-white'
                           }`}
                         >
                           <span
@@ -2441,7 +2465,7 @@ const SettingsModalInner: React.FC = () => {
                                   : 'text-white'
                                 : isLightTheme
                                   ? 'text-zinc-500'
-                                  : 'text-white/55'
+                                  : 'text-[#7A7A7A]'
                             }
                           >
                             {cat.icon}
@@ -2466,12 +2490,10 @@ const SettingsModalInner: React.FC = () => {
             <span>{platformLabel}</span>
           </div>
 
-          {/* Pinned Bottom User Account Card (Liner-inspired) */}
+          {/* Pinned Bottom User Account Card (borderless matte Liner style) */}
           <div
-            className={`mt-1 flex items-center justify-between gap-2 rounded-[14px] border p-2.5 ${
-              isLightTheme
-                ? 'border-black/[0.08] bg-white/75'
-                : 'border-white/[0.06] bg-white/[0.04]'
+            className={`mt-1 flex items-center justify-between gap-2 rounded-[14px] p-2.5 transition-colors ${
+              isLightTheme ? 'bg-white/80 hover:bg-white' : 'bg-[#141414] hover:bg-[#1A1A1A]'
             }`}
           >
             <button
@@ -2496,7 +2518,7 @@ const SettingsModalInner: React.FC = () => {
                 {authState.connected && (
                   <span
                     className={`absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 bg-emerald-400 ${
-                      isLightTheme ? 'border-white' : 'border-[#060608]'
+                      isLightTheme ? 'border-white' : 'border-[#141414]'
                     }`}
                   />
                 )}
@@ -2551,13 +2573,11 @@ const SettingsModalInner: React.FC = () => {
           </div>
         </aside>
 
-        {/* Right Rounded Content Pane */}
+        {/* Right Borderless Matte Content Pane */}
         <main
-          className={`m-2 ml-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px] border ${
-            isLightTheme
-              ? 'border-black/[0.08] bg-white'
-              : 'border-white/[0.06] bg-[#101014]'
-          }`}
+          data-testid="settings-content-pane"
+          style={{ backgroundColor: isLightTheme ? '#FFFFFF' : 'var(--pm-bg-stage)' }}
+          className="m-2 ml-0 flex min-w-0 flex-1 flex-col overflow-hidden rounded-[18px]"
         >
           <header className="flex shrink-0 items-start justify-between gap-4 px-6 pt-5 pb-4">
             <div className="min-w-0">

@@ -8175,7 +8175,6 @@ export const LibraryScreen: React.FC = React.memo(() => {
     openArtistDetail,
     prefetchArtistDetail,
     toggleFavoriteArtist,
-    setImportModalOpen,
     setActiveTab,
     setSocialSubTab,
     removeOfflineTrack,
@@ -8212,7 +8211,6 @@ export const LibraryScreen: React.FC = React.memo(() => {
       openArtistDetail: s.openArtistDetail,
       prefetchArtistDetail: s.prefetchArtistDetail,
       toggleFavoriteArtist: s.toggleFavoriteArtist,
-      setImportModalOpen: s.setImportModalOpen,
       setActiveTab: s.setActiveTab,
       setSocialSubTab: s.setSocialSubTab,
       removeOfflineTrack: s.removeOfflineTrack,
@@ -8949,15 +8947,6 @@ export const LibraryScreen: React.FC = React.memo(() => {
           >
             <BarChart3 className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden min-[380px]:inline">Mi Top</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Importar playlist"
-            onClick={() => setImportModalOpen(true)}
-            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 items-center gap-1.5 px-2 text-xs font-semibold"
-          >
-            <ListMusic className="h-4 w-4 shrink-0" />
-            <span className="hidden sm:inline">Importar</span>
           </button>
           <button
             type="button"

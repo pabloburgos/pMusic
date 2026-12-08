@@ -11,7 +11,6 @@ import {
   Heart,
   Home,
   Library,
-  ListMusic,
   ListStart,
   Loader2,
   Lock,
@@ -2605,24 +2604,14 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                     <span className="text-[11px] font-semibold tracking-wider pm-text-tertiary">
                       TU COLECCIÓN
                     </span>
-                    <div className="flex items-center gap-0.5">
-                      <button
-                        type="button"
-                        aria-label="Crear nueva playlist"
-                        onClick={() => setCreatePlaylistModalOpen(true)}
-                        className="pm-icon-btn inline-flex h-7 w-7 items-center justify-center"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label="Importar playlist"
-                        onClick={() => setImportModalOpen(true)}
-                        className="pm-icon-btn inline-flex h-7 w-7 items-center justify-center"
-                      >
-                        <ListMusic className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      aria-label="Crear nueva playlist"
+                      onClick={() => setCreatePlaylistModalOpen(true)}
+                      className="pm-icon-btn inline-flex h-7 w-7 items-center justify-center"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
                   </div>
 
                   {playlists.map((pl) => {
@@ -2961,15 +2950,6 @@ const PMusicMainApp: React.FC<{ initialJamCode?: string | null }> = ({ initialJa
                       className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center !text-emerald-400"
                     >
                       <Wifi className="h-4 w-4" />
-                    </button>
-                    <button
-                      type="button"
-                      title="Importar playlist"
-                      aria-label="Importar playlist"
-                      onClick={() => setImportModalOpen(true)}
-                      className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center"
-                    >
-                      <ListMusic className="h-4 w-4" />
                     </button>
                     <button
                       type="button"

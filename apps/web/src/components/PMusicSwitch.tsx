@@ -11,7 +11,7 @@ export interface PMusicSwitchProps {
 }
 
 /**
- * Canonical pMusic pill toggle switch modeled directly after the Ecualizador switch.
+ * Canonical borderless matte pMusic pill toggle switch with crisp spring thumb motion.
  * Explicitly exempt from global HIG touch min-height inflation via `.pm-switch-control`.
  */
 export const PMusicSwitch: React.FC<PMusicSwitchProps> = ({
@@ -27,15 +27,15 @@ export const PMusicSwitch: React.FC<PMusicSwitchProps> = ({
 
   const trackClass = checked
     ? isHud
-      ? 'bg-white shadow-[inset_0_0_0_1px_rgba(255,255,255,0.2)]'
-      : 'bg-[var(--pm-accent-primary)] shadow-[inset_0_0_0_1px_rgba(255,255,255,0.14)]'
+      ? 'bg-white'
+      : 'bg-[var(--pm-accent-primary)]'
     : isHud
-      ? 'bg-white/25 ring-1 ring-inset ring-white/15'
-      : 'bg-[var(--pm-text-primary)]/20 ring-1 ring-inset ring-[var(--pm-text-primary)]/18';
+      ? 'bg-white/22'
+      : 'bg-[color-mix(in_srgb,var(--pm-text-primary)_18%,transparent)]';
 
   const knobClass = checked
     ? isHud
-      ? 'translate-x-5 bg-[#0A0A0F]'
+      ? 'translate-x-5 bg-[#0A0A0A]'
       : 'translate-x-5 bg-[var(--pm-accent-fg)]'
     : isHud
       ? 'translate-x-0 bg-white'
@@ -56,7 +56,7 @@ export const PMusicSwitch: React.FC<PMusicSwitchProps> = ({
       className={`pm-switch-control relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full p-0.5 transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--pm-accent-primary)] disabled:cursor-not-allowed disabled:opacity-45 ${trackClass} ${className}`}
     >
       <span
-        className={`pointer-events-none block h-5 w-5 rounded-full shadow-[0_1px_3px_rgba(0,0,0,0.45)] transition-transform duration-200 ${knobClass}`}
+        className={`pointer-events-none block h-5 w-5 rounded-full shadow-[0_1px_4px_rgba(0,0,0,0.45)] transition-transform duration-250 ease-[cubic-bezier(0.34,1.56,0.64,1)] ${knobClass}`}
       />
     </button>
   );
