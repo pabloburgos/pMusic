@@ -4810,3 +4810,35 @@ html.pm-reduced-motion .pm-recap-ribbon-b,
 html.pm-reduced-motion .pm-recap-plasma-orbit {
   transform: none !important;
 }
+
+/* Unified single-icon default playlist cover tile */
+.pm-playlist-default-tile {
+  background-color: #16161c;
+  color: rgba(255, 255, 255, 0.78);
+}
+
+[data-theme="nordic-light"] .pm-playlist-default-tile {
+  background-color: #eae6df;
+  color: #1c1915;
+}
+
+/* Hide visible scrollbars globally on mobile & touch devices while preserving scroll gestures */
+@media (max-width: 767px), (hover: none) and (pointer: coarse) {
+  html,
+  body,
+  * {
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
+  }
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  *::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+    background: transparent !important;
+  }
+  .pm-overlay-scrollbar-track {
+    display: none !important;
+  }
+}

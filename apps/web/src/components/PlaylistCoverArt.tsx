@@ -1,5 +1,5 @@
 import React from 'react';
-import { Music2 } from 'lucide-react';
+import { ListMusic } from 'lucide-react';
 import type { ResolvedPlaylistCover } from '../utils/playlist-artwork.ts';
 import { TrackArtwork } from './TrackArtwork.tsx';
 
@@ -18,36 +18,14 @@ export const PlaylistCoverArt: React.FC<PlaylistCoverArtProps> = React.memo(
     title,
     artistName,
     variant = 'card',
-    iconClassName = 'h-5 w-5',
+    iconClassName = 'h-6 w-6',
     className = '',
   }) => {
-    const tiles = coverInfo.collageUrls;
-    if (!coverInfo.hasCustomCover && tiles && tiles.length >= 2) {
-      return (
-        <div
-          data-testid="playlist-mosaic-cover"
-          className={`grid aspect-square h-full w-full grid-cols-2 grid-rows-2 gap-[1px] overflow-hidden bg-black/50 ${className}`}
-        >
-          {tiles.slice(0, 4).map((tileUrl, idx) => (
-            <div key={`${tileUrl}-${idx}`} className="relative h-full w-full overflow-hidden bg-[#141418]">
-              <img
-                src={tileUrl}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="h-full w-full object-cover object-center"
-              />
-            </div>
-          ))}
-        </div>
-      );
-    }
-
     if (coverInfo.url) {
       return (
         <div
           data-testid="playlist-square-cover"
-          className={`relative aspect-square overflow-hidden bg-[#141418] ${className}`}
+          className={`relative aspect-square h-full w-full overflow-hidden bg-[#141418] ${className}`}
         >
           <TrackArtwork
             trackId={coverInfo.fallbackTrackId}
@@ -64,10 +42,10 @@ export const PlaylistCoverArt: React.FC<PlaylistCoverArtProps> = React.memo(
 
     return (
       <div
-        data-testid="playlist-empty-cover"
-        className={`flex aspect-square h-full w-full items-center justify-center overflow-hidden bg-[#141418] text-white/35 ring-1 ring-inset ring-white/[0.06] ${className}`}
+        data-testid="playlist-default-icon-cover"
+        className={`pm-playlist-default-tile flex aspect-square h-full w-full items-center justify-center overflow-hidden ${className}`}
       >
-        <Music2 className={iconClassName} />
+        <ListMusic className={iconClassName} strokeWidth={2.1} />
       </div>
     );
   }

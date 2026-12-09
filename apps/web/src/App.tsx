@@ -1732,6 +1732,8 @@ const PMusicMainApp: React.FC<{
 
   const isDesktopChatView =
     !isMobileViewport && !activeDetailView && activeTab === 'Social' && socialSubTab === 'mensajes';
+  const isMobileChatView =
+    isMobileViewport && !activeDetailView && activeTab === 'Social' && socialSubTab === 'mensajes';
 
   useEffect(() => {
     if (isMobileViewport) {
@@ -3008,9 +3010,13 @@ const PMusicMainApp: React.FC<{
             ref={mainScrollRef}
             data-surface="content"
             data-testid="main-content-frame"
-            className={`min-w-0 flex-1 overflow-y-auto px-4 pb-48 ${
-              isFullBleedHeroView ? 'pt-0' : 'pt-3'
-            }`}
+            className={
+              isMobileChatView
+                ? 'flex h-[100dvh] min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+84px)]'
+                : `min-w-0 flex-1 overflow-y-auto px-4 pb-48 ${
+                    isFullBleedHeroView ? 'pt-0' : 'pt-3'
+                  }`
+            }
           >
             <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
               <HomeScreen />
@@ -3026,7 +3032,15 @@ const PMusicMainApp: React.FC<{
               </div>
             )}
             {visitedTabs.Social && (
-              <div className={!activeDetailView && activeTab === 'Social' ? 'pm-view-transition' : 'hidden'}>
+              <div
+                className={
+                  !activeDetailView && activeTab === 'Social'
+                    ? isMobileChatView
+                      ? 'pm-view-transition flex min-h-0 flex-1 flex-col'
+                      : 'pm-view-transition'
+                    : 'hidden'
+                }
+              >
                 <Suspense fallback={<TabPageSkeleton />}>
                   <SocialScreen />
                 </Suspense>

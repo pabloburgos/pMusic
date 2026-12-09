@@ -425,6 +425,20 @@ function expandArtistAliases(rawNames: readonly string[]): string[] {
   return expanded;
 }
 
+const DRIVE_VERSION_MODIFIER_RE =
+  /\b(remix|rmx|live|en vivo|directo|acoustic|acustico|unplugged|sped up|slowed|instrumental|karaoke|mashup|nightcore)\b/i;
+
+function extractDriveVersionModifiers(normText: string): string {
+  const hits: string[] = [];
+  const re = new RegExp(DRIVE_VERSION_MODIFIER_RE.source, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(normText)) !== null) {
+    const k = m[1]!.toLowerCase();
+    hits.push(k === 'rmx' ? 'remix' : k === 'en vivo' || k === 'directo' ? 'live' : k === 'acustico' ? 'acoustic' : k);
+  }
+  return Array.from(new Set(hits)).sort().join(',');
+}
+
 export function matchTrackToDriveFlac(
   track: Pick<Track, 'title' | 'artists'> & { album?: Track['album'] },
   entries: readonly DriveFlacEntry[]
@@ -436,6 +450,7 @@ export function matchTrackToDriveFlac(
   );
   const trackFullNorm = normalizeSearchText(track.title);
   if (!trackTitleNorm && !trackFullNorm) return null;
+  const trackVersionSig = extractDriveVersionModifiers(trackFullNorm);
 
   const baseArtists = (track.artists ?? [])
     .map((a) => normalizeSearchText(a.name))
@@ -468,6 +483,11 @@ export function matchTrackToDriveFlac(
     for (const { entry, haystack } of pool) {
       const entryTitle = entry.normalizedTitle;
       const rawBaseTitle = computeRawBaseNormalizedTitle(entry);
+      const candVersionSig = extractDriveVersionModifiers(
+        normalizeSearchText(`${entry.title} ${entry.fileName}`)
+      );
+      if (trackVersionSig !== candVersionSig) continue;
+
       const isReversed =
         Boolean(entry.normalizedArtist) &&
         entry.normalizedArtist === trackTitleNorm &&
@@ -487,7 +507,10 @@ export function matchTrackToDriveFlac(
         !exactOnly &&
         entryTitle.length >= 4 &&
         trackTitleNorm.length >= 4 &&
-        (entryTitle.includes(trackTitleNorm) || trackTitleNorm.includes(entryTitle))
+        (entryTitle.includes(trackTitleNorm) || trackTitleNorm.includes(entryTitle)) &&
+        Math.min(entryTitle.length, trackTitleNorm.length) /
+          Math.max(entryTitle.length, trackTitleNorm.length) >=
+          0.78
       ) {
         titleScore = 72;
       }
@@ -508,8 +531,15 @@ export function matchTrackToDriveFlac(
         if (artistScore === 0 && albumNorm.length >= 4 && haystack.includes(albumNorm)) {
           artistScore = 24;
         }
-        // Exact-title match without artist metadata in filename (e.g. "01 - PREGUNTAS.flac")
-        if (artistScore === 0 && !entry.normalizedArtist && titleScore === 100 && trackTitleNorm.length >= 4) {
+        // Strict artistless fallback: exact title >= 6 chars & matching album if artists are known
+        if (
+          artistScore === 0 &&
+          !entry.normalizedArtist &&
+          titleScore === 100 &&
+          trackTitleNorm.length >= 6 &&
+          albumNorm.length >= 4 &&
+          haystack.includes(albumNorm)
+        ) {
           artistScore = 5;
         }
       }

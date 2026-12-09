@@ -1,13 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Image as ImageIcon, RotateCcw, Shuffle, Upload, X } from 'lucide-react';
+import { Image as ImageIcon, Palette, RotateCcw, Upload, X } from 'lucide-react';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { PMusicSwitch } from './PMusicSwitch.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
+import { PlaylistCoverDesigner } from './PlaylistCoverDesigner.tsx';
 import {
   compressImageFileToDataUrl,
   formatPlaylistDuration,
-  pickRandomCollageCovers,
   resolvePlaylistCoverInfo,
 } from '../utils/playlist-artwork.ts';
 
@@ -33,6 +33,7 @@ const PlaylistAppearanceModalInner: React.FC = () => {
   const [nameInput, setNameInput] = useState('');
   const [coverUrlInput, setCoverUrlInput] = useState('');
   const [bannerUrlInput, setBannerUrlInput] = useState('');
+  const [coverMode, setCoverMode] = useState<'designer' | 'upload'>('designer');
   const coverFileRef = useRef<HTMLInputElement | null>(null);
   const bannerFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -229,74 +230,108 @@ const PlaylistAppearanceModalInner: React.FC = () => {
           />
         </div>
 
-        {/* Cover Customization */}
-        <div className="space-y-2 rounded-[16px] border border-white/10 bg-white/[0.04] p-3.5">
-          <div className="flex items-center justify-between">
+        {/* Cover Customization: Quick Designer + Custom Upload/URL */}
+        <div className="space-y-3 rounded-[16px] border border-white/10 bg-white/[0.04] p-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-bold text-white">
-              <ImageIcon className="h-3.5 w-3.5 text-white/75" />
+              <Palette className="h-3.5 w-3.5 text-white/75" />
               Portada cuadrada
             </span>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => coverFileRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-white/20"
-            >
-              <Upload className="h-3.5 w-3.5" />
-              <span>Subir imagen</span>
-            </button>
-            {activeTracks.some((t) => Boolean(t.thumbnailHighUrl ?? t.thumbnailUrl)) && (
+            <div className="flex items-center gap-1 rounded-full bg-white/[0.07] p-0.5">
               <button
                 type="button"
-                data-testid="shuffle-playlist-mosaic-btn"
-                onClick={async () => {
-                  const nextTiles = pickRandomCollageCovers(activeTracks, 4);
-                  setCoverUrlInput('');
-                  await updatePlaylistAppearance(kind, activeId, {
-                    coverUrl: '',
-                    collageUrls: nextTiles,
-                  });
-                  showToast('Mosaico de 4 portadas mezclado');
-                }}
-                className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-white/20"
+                data-testid="cover-mode-designer-btn"
+                onClick={() => setCoverMode('designer')}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                  coverMode === 'designer'
+                    ? 'bg-white text-[#08080A]'
+                    : 'text-white/75 hover:text-white'
+                }`}
               >
-                <Shuffle className="h-3.5 w-3.5" />
-                <span>Mezclar 4 portadas</span>
+                Diseñador rápido
               </button>
-            )}
+              <button
+                type="button"
+                data-testid="cover-mode-upload-btn"
+                onClick={() => setCoverMode('upload')}
+                className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                  coverMode === 'upload'
+                    ? 'bg-white text-[#08080A]'
+                    : 'text-white/75 hover:text-white'
+                }`}
+              >
+                Subir imagen / URL
+              </button>
+            </div>
+          </div>
+
+          {coverMode === 'designer' ? (
+            <PlaylistCoverDesigner
+              initialTitle={activeName}
+              onSave={async (dataUrl) => {
+                setCoverUrlInput('');
+                await updatePlaylistAppearance(kind, activeId, {
+                  coverUrl: dataUrl,
+                  collageUrls: [],
+                });
+                showToast('Portada diseñada guardada');
+              }}
+            />
+          ) : (
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => coverFileRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white/12 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-white/20"
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>Subir imagen</span>
+                </button>
+              </div>
+              <div className="flex items-center gap-2 pt-1">
+                <input
+                  type="url"
+                  placeholder="O pega URL de imagen para portada..."
+                  value={coverUrlInput}
+                  onChange={(e) => setCoverUrlInput(e.target.value)}
+                  className="pm-input flex-1 rounded-full px-3 py-1.5 text-[11.5px] text-white"
+                />
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const u = coverUrlInput.trim();
+                    if (!u) return;
+                    await updatePlaylistAppearance(kind, activeId, {
+                      coverUrl: u,
+                      collageUrls: [],
+                    });
+                    showToast('Portada aplicada');
+                  }}
+                  className="rounded-full bg-white/15 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-white/25"
+                >
+                  Aplicar
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className="flex justify-end border-t border-white/[0.08] pt-2">
             <button
               type="button"
+              data-testid="reset-default-playlist-icon-btn"
               onClick={async () => {
                 setCoverUrlInput('');
-                await updatePlaylistAppearance(kind, activeId, { coverUrl: '' });
-                showToast('Mosaico restaurado');
+                await updatePlaylistAppearance(kind, activeId, {
+                  coverUrl: '',
+                  collageUrls: [],
+                });
+                showToast('Icono por defecto restaurado');
               }}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/8 px-3 py-1.5 text-[11.5px] font-semibold text-white/75 hover:bg-white/15"
+              className="inline-flex items-center gap-1.5 rounded-full bg-white/8 px-3 py-1 text-[11px] font-semibold text-white/75 hover:bg-white/15"
             >
               <RotateCcw className="h-3 w-3" />
-              <span>Automática</span>
-            </button>
-          </div>
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="url"
-              placeholder="O pega URL de imagen para portada..."
-              value={coverUrlInput}
-              onChange={(e) => setCoverUrlInput(e.target.value)}
-              className="pm-input flex-1 rounded-full px-3 py-1.5 text-[11.5px] text-white"
-            />
-            <button
-              type="button"
-              onClick={async () => {
-                const u = coverUrlInput.trim();
-                if (!u) return;
-                await updatePlaylistAppearance(kind, activeId, { coverUrl: u });
-                showToast('Portada aplicada');
-              }}
-              className="rounded-full bg-white/15 px-3 py-1.5 text-[11.5px] font-semibold text-white hover:bg-white/25"
-            >
-              Aplicar
+              <span>Icono por defecto</span>
             </button>
           </div>
           <input

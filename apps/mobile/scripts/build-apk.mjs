@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="137"
-    android:versionName="0.36.34">
+    android:versionCode="138"
+    android:versionName="0.36.35">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.34";
+    private static final String NATIVE_APP_VERSION = "0.36.35";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2593,6 +2593,7 @@ public class MainActivity extends Activity {
     private static final Pattern HARD_UNWANTED_PATTERN = Pattern.compile("\\\\b(karaoke|instrumental|acapella|a capella|cover|ai cover|reaction|sped up|slowed|nightcore|8d audio|8d|reverb|bass boosted|tutorial|letra|lyrics|parodia|parody|tribute|pitched|karaoke version|instrumental version)\\\\b");
     private static final Pattern REMIX_PATTERN = Pattern.compile("\\\\b(remix|rmx|vip mix|club mix|extended mix|mashup|bootleg|flip|rework|refix)\\\\b");
     private static final Pattern LIVE_PATTERN = Pattern.compile("\\\\b(live|en vivo|directo|acustico|acoustic|unplugged|tiny desk|session|sesiones)\\\\b");
+    private static final Pattern NON_STUDIO_VERSION_PATTERN = Pattern.compile("\\\\b(remix|rmx|live|en vivo|directo|acoustic|acustico|unplugged|sped up|slowed|instrumental|karaoke|cover|mashup|nightcore)\\\\b");
     private static final Pattern TITLE_NOISE_PATTERN = Pattern.compile("\\\\((?:feat\\\\.|ft\\\\.|with|prod\\\\.|official|video|audio|lyric|en vivo|live).*?\\\\)|\\\\[(?:official|video|audio|lyric|hd|4k).*?\\\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern DURATION_TOKEN_PATTERN = Pattern.compile("^\\\\d{1,2}:\\\\d{2}(?::\\\\d{2})?$");
     private static final Pattern OPEN_RANGE_PATTERN = Pattern.compile("^bytes=(\\\\d+)-$");
@@ -2746,39 +2747,50 @@ public class MainActivity extends Activity {
     private volatile int localStreamPort = 0;
     private volatile boolean streamServerRunning = false;
     private final ExecutorService streamExecutor = Executors.newCachedThreadPool();
-    private final ExecutorService streamRacePool = Executors.newFixedThreadPool(6);
-    private final ExecutorService prefetchPool = Executors.newFixedThreadPool(3);
+    private final ExecutorService streamRacePool = Executors.newFixedThreadPool(16);
+    private final ExecutorService prefetchPool = Executors.newFixedThreadPool(4);
     private final Object streamCacheLock = new Object();
     private volatile long ytBotCooldownUntilMs = 0L;
     private String lastStreamId;
     private byte[] lastStreamBytes;
     private String lastStreamMime;
-    private final Map<String, ResolvedStream> fullStreamCache = new LinkedHashMap<String, ResolvedStream>(32, 0.75f, true) {
+    private final Map<String, ResolvedStream> fullStreamCache = new LinkedHashMap<String, ResolvedStream>(84, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, ResolvedStream> eldest) {
-            return size() > 36;
+            return size() > 80;
         }
     };
-    private final Map<String, ResolvedStream> metaStreamCache = new LinkedHashMap<String, ResolvedStream>(40, 0.75f, true) {
+    private final Map<String, ResolvedStream> metaStreamCache = new LinkedHashMap<String, ResolvedStream>(84, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, ResolvedStream> eldest) {
-            return size() > 36;
+            return size() > 80;
         }
     };
-    private final Map<String, String> videoIdByMetaCache = new LinkedHashMap<String, String>(260, 0.75f, true) {
+    private final Map<String, String> videoIdByMetaCache = new LinkedHashMap<String, String>(512, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
-            return size() > 256;
+            return size() > 1000;
         }
     };
-    private final Map<String, DriveHeadEntry> driveHeadCache = new LinkedHashMap<String, DriveHeadEntry>(12, 0.75f, true) {
+    private final Map<String, DriveHeadEntry> driveHeadCache = new LinkedHashMap<String, DriveHeadEntry>(20, 0.75f, true) {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, DriveHeadEntry> eldest) {
-            return size() > 8;
+            return size() > 16;
         }
     };
     private volatile boolean videoIdCacheHydrated = false;
     private final Map<String, Object> keyLocks = new HashMap<String, Object>();
+    private static final Set<String> sInFlightStreamPrefetches = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private static final Set<String> sInFlightDrivePrefetches = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private static final class DriveListCacheEntry {
+        final String json;
+        final long expiresAt;
+        DriveListCacheEntry(String json, long expiresAt) {
+            this.json = json;
+            this.expiresAt = expiresAt;
+        }
+    }
+    private static final ConcurrentHashMap<String, DriveListCacheEntry> sDriveListCache = new ConcurrentHashMap<String, DriveListCacheEntry>();
 
     private static int parseStreamDurationParam(Uri uri) {
         if (uri == null) return 0;
@@ -2796,13 +2808,20 @@ public class MainActivity extends Activity {
     }
 
     private static String buildMetaCacheKeyNoQuality(String title, String artist) {
+        return buildMetaCacheKeyNoQuality(title, artist, 0);
+    }
+
+    private static String buildMetaCacheKeyNoQuality(String title, String artist, int durSec) {
+        String rawNorm = normText(title != null ? title : "");
         String cleanTitle = title != null ? TITLE_NOISE_PATTERN.matcher(title).replaceAll(" ") : "";
         String normTitle = normText(cleanTitle);
         if (normTitle.isEmpty()) return "";
         String rawArtist = artist != null ? artist.trim() : "";
         String primaryArtist = rawArtist.split("(?i),|&|\\\\bfeat\\\\.?\\\\b|\\\\bft\\\\.?\\\\b")[0].trim();
         String normArt = normText(primaryArtist);
-        return normTitle + "::" + normArt;
+        String verFlag = REMIX_PATTERN.matcher(rawNorm).find() ? ":rmx" : (LIVE_PATTERN.matcher(rawNorm).find() ? ":live" : "");
+        String durBucket = durSec >= 45 ? ":" + Math.round(durSec / 15.0) : "";
+        return normTitle + "::" + normArt + verFlag + durBucket;
     }
 
     private void hydrateVideoIdCacheIfNeeded() {
@@ -2811,7 +2830,7 @@ public class MainActivity extends Activity {
             if (videoIdCacheHydrated) return;
             videoIdCacheHydrated = true;
             try {
-                SharedPreferences prefs = getApplicationContext().getSharedPreferences("pmusic_vid_cache", MODE_PRIVATE);
+                SharedPreferences prefs = getApplicationContext().getSharedPreferences("pmusic_vid_cache_v2", MODE_PRIVATE);
                 String raw = prefs.getString("map_json", "");
                 if (raw != null && !raw.isEmpty()) {
                     JSONObject obj = new JSONObject(raw);
@@ -2847,7 +2866,7 @@ public class MainActivity extends Activity {
             if (videoId.equals(videoIdByMetaCache.get(metaNoQual))) return;
             videoIdByMetaCache.put(metaNoQual, videoId);
             JSONObject obj = new JSONObject();
-            int skip = Math.max(0, videoIdByMetaCache.size() - 200);
+            int skip = Math.max(0, videoIdByMetaCache.size() - 600);
             int idx = 0;
             for (Map.Entry<String, String> e : videoIdByMetaCache.entrySet()) {
                 if (idx++ < skip) continue;
@@ -2863,7 +2882,7 @@ public class MainActivity extends Activity {
             public void run() {
                 try {
                     getApplicationContext()
-                            .getSharedPreferences("pmusic_vid_cache", MODE_PRIVATE)
+                            .getSharedPreferences("pmusic_vid_cache_v2", MODE_PRIVATE)
                             .edit()
                             .putString("map_json", snapshotJson)
                             .apply();
@@ -2938,6 +2957,9 @@ public class MainActivity extends Activity {
             }
         }
         webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        webView.setVerticalScrollBarEnabled(false);
+        webView.setHorizontalScrollBarEnabled(false);
+        webView.setScrollbarFadingEnabled(true);
         if (Build.VERSION.SDK_INT >= 20) {
             webView.setOnApplyWindowInsetsListener(new View.OnApplyWindowInsetsListener() {
                 @Override
@@ -3682,97 +3704,11 @@ public class MainActivity extends Activity {
                         String rootFolderId = Uri.decode(path.substring("/api/drive-list/".length())).trim();
                         if (rootFolderId.matches("[A-Za-z0-9_-]{10,128}")) {
                             try {
-                                StringBuilder jsonOut = new StringBuilder("{\\"files\\":[");
-                                java.util.HashSet<String> seenFiles = new java.util.HashSet<String>();
-                                java.util.HashSet<String> visitedFolders = new java.util.HashSet<String>();
-                                java.util.ArrayDeque<String[]> folderQueue = new java.util.ArrayDeque<String[]>();
-                                folderQueue.add(new String[] { rootFolderId, "", "0" });
-                                Pattern filePat = Pattern.compile("file/d/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
-                                Pattern subPat = Pattern.compile("drive/folders/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
-                                boolean first = true;
-                                boolean rootFailed = false;
-                                int rootErrCode = 502;
-
-                                while (!folderQueue.isEmpty() && visitedFolders.size() < 40) {
-                                    String[] cur = folderQueue.poll();
-                                    String curId = cur[0];
-                                    String curFolder = cur[1];
-                                    int curDepth = Integer.parseInt(cur[2]);
-                                    if (visitedFolders.contains(curId)) continue;
-                                    visitedFolders.add(curId);
-
-                                    HttpURLConnection conn = null;
-                                    try {
-                                        URL u = new URL("https://drive.google.com/embeddedfolderview?id=" + Uri.encode(curId) + "#list");
-                                        conn = (HttpURLConnection) u.openConnection();
-                                        conn.setConnectTimeout(7000);
-                                        conn.setReadTimeout(12000);
-                                        conn.setInstanceFollowRedirects(true);
-                                        conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36");
-                                        int status = conn.getResponseCode();
-                                        if (status < 200 || status >= 300) {
-                                            if (curDepth == 0) {
-                                                rootFailed = true;
-                                                rootErrCode = (status == 401 || status == 403) ? status : 502;
-                                                break;
-                                            }
-                                            continue;
-                                        }
-                                        InputStream in = conn.getInputStream();
-                                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                                        byte[] buf = new byte[8192];
-                                        int n;
-                                        while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
-                                        in.close();
-                                        String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-
-                                        Matcher m = filePat.matcher(html);
-                                        while (m.find()) {
-                                            String fid = m.group(1);
-                                            String rawName = m.group(2);
-                                            if (fid == null || rawName == null || seenFiles.contains(fid)) continue;
-                                            seenFiles.add(fid);
-                                            String decoded = rawName.trim()
-                                                    .replace("&amp;", "&")
-                                                    .replace("&#39;", "'")
-                                                    .replace("&apos;", "'")
-                                                    .replace("&quot;", "\\"")
-                                                    .replace("&lt;", "<")
-                                                    .replace("&gt;", ">");
-                                            if (!decoded.toLowerCase(Locale.ROOT).endsWith(".flac")) continue;
-                                            if (!first) jsonOut.append(',');
-                                            first = false;
-                                            String escName = decoded.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-                                            String escFolder = curFolder.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
-                                            jsonOut.append("{\\"id\\":\\"").append(fid)
-                                                    .append("\\",\\"name\\":\\"").append(escName)
-                                                    .append("\\",\\"folder\\":\\"").append(escFolder).append("\\"}");
-                                        }
-                                        if (curDepth < 3) {
-                                            Matcher sm = subPat.matcher(html);
-                                            while (sm.find()) {
-                                                String subId = sm.group(1);
-                                                String rawSubName = sm.group(2);
-                                                if (subId == null || rawSubName == null || visitedFolders.contains(subId)) continue;
-                                                String subName = rawSubName.trim()
-                                                        .replace("&amp;", "&")
-                                                        .replace("&#39;", "'")
-                                                        .replace("&apos;", "'")
-                                                        .replace("&quot;", "\\"")
-                                                        .replace("&lt;", "<")
-                                                        .replace("&gt;", ">");
-                                                folderQueue.add(new String[] { subId, subName, String.valueOf(curDepth + 1) });
-                                            }
-                                        }
-                                    } finally {
-                                        if (conn != null) conn.disconnect();
-                                    }
+                                DriveListResult listRes = fetchPublicDriveFlacListJson(rootFolderId);
+                                if (listRes.statusCode >= 200 && listRes.statusCode < 300) {
+                                    return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(listRes.json.getBytes(StandardCharsets.UTF_8)));
                                 }
-                                if (rootFailed) {
-                                    return new WebResourceResponse("application/json", "UTF-8", rootErrCode, "Drive Folder Error", corsHeaders, new ByteArrayInputStream("{\\"error\\":\\"drive_error\\"}".getBytes(StandardCharsets.UTF_8)));
-                                }
-                                jsonOut.append("]}");
-                                return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(jsonOut.toString().getBytes(StandardCharsets.UTF_8)));
+                                return new WebResourceResponse("application/json", "UTF-8", listRes.statusCode, "Drive Folder Error", corsHeaders, new ByteArrayInputStream("{\\"error\\":\\"drive_error\\"}".getBytes(StandardCharsets.UTF_8)));
                             } catch (Throwable ignored) {
                             }
                         }
@@ -3900,9 +3836,8 @@ public class MainActivity extends Activity {
                         String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
                         int qDurSec = parseStreamDurationParam(uri);
                         String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
-                        getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
-                        byte[] okBytes = "{\\"ok\\":true,\\"cached\\":true}".getBytes(StandardCharsets.UTF_8);
-                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(okBytes));
+                        prefetchStreamAsync(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                        return new WebResourceResponse("application/json", "UTF-8", 204, "No Content", corsHeaders, new ByteArrayInputStream(new byte[0]));
                     }
 
                     if (path.startsWith("/api/stream/")) {
@@ -4481,9 +4416,237 @@ public class MainActivity extends Activity {
         });
     }
 
+    private static final class DriveListResult {
+        final int statusCode;
+        final String json;
+        DriveListResult(int statusCode, String json) {
+            this.statusCode = statusCode;
+            this.json = json;
+        }
+    }
+
+    private DriveListResult fetchPublicDriveFlacListJson(final String rootFolderId) {
+        if (rootFolderId == null || !rootFolderId.matches("[A-Za-z0-9_-]{10,128}")) {
+            return new DriveListResult(400, "{\\"error\\":\\"invalid_folder\\"}");
+        }
+        DriveListCacheEntry cached = sDriveListCache.get(rootFolderId);
+        if (cached != null && cached.expiresAt > System.currentTimeMillis()) {
+            return new DriveListResult(200, cached.json);
+        }
+        final StringBuilder jsonOut = new StringBuilder("{\\"files\\":[");
+        final Set<String> seenFiles = new HashSet<String>();
+        final Set<String> visitedFolders = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+        final List<String[]> currentLevel = new ArrayList<String[]>();
+        currentLevel.add(new String[] { rootFolderId, "" });
+        final Pattern filePat = Pattern.compile("file/d/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
+        final Pattern subPat = Pattern.compile("drive/folders/([A-Za-z0-9_-]{15,64})[\\\\s\\\\S]*?flip-entry-title[^>]*>([^<]+)<");
+        boolean firstFile = true;
+
+        for (int depth = 0; depth <= 3 && !currentLevel.isEmpty() && visitedFolders.size() < 40; depth++) {
+            final List<String[]> batch = new ArrayList<String[]>();
+            for (int i = 0; i < currentLevel.size() && visitedFolders.size() < 40; i++) {
+                String[] item = currentLevel.get(i);
+                if (visitedFolders.add(item[0])) batch.add(item);
+            }
+            if (batch.isEmpty()) break;
+            final List<String[]> nextLevel = Collections.synchronizedList(new ArrayList<String[]>());
+            List<Future<String[]>> futures = new ArrayList<Future<String[]>>(batch.size());
+            final int d = depth;
+            for (int i = 0; i < batch.size(); i++) {
+                final String fid = batch.get(i)[0];
+                final String fname = batch.get(i)[1];
+                futures.add(streamRacePool.submit(new Callable<String[]>() {
+                    @Override
+                    public String[] call() {
+                        HttpURLConnection conn = null;
+                        try {
+                            URL u = new URL("https://drive.google.com/embeddedfolderview?id=" + Uri.encode(fid) + "#list");
+                            conn = (HttpURLConnection) u.openConnection();
+                            conn.setConnectTimeout(6000);
+                            conn.setReadTimeout(9500);
+                            conn.setInstanceFollowRedirects(true);
+                            conn.setRequestProperty("User-Agent", YT_WEB_UA);
+                            int st = conn.getResponseCode();
+                            if (st < 200 || st >= 300) {
+                                return new String[] { String.valueOf(st), "", fname };
+                            }
+                            InputStream in = conn.getInputStream();
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            byte[] buf = new byte[8192];
+                            int n;
+                            while ((n = in.read(buf)) != -1) bos.write(buf, 0, n);
+                            in.close();
+                            return new String[] { "200", new String(bos.toByteArray(), StandardCharsets.UTF_8), fname };
+                        } catch (Throwable ignored) {
+                            return new String[] { "502", "", fname };
+                        } finally {
+                            if (conn != null) conn.disconnect();
+                        }
+                    }
+                }));
+            }
+            for (int i = 0; i < futures.size(); i++) {
+                try {
+                    String[] res = futures.get(i).get(12000L, TimeUnit.MILLISECONDS);
+                    int st = Integer.parseInt(res[0]);
+                    if (st < 200 || st >= 300) {
+                        if (d == 0) {
+                            return new DriveListResult((st == 401 || st == 403) ? st : 502, "{\\"error\\":\\"drive_error\\"}");
+                        }
+                        continue;
+                    }
+                    String html = res[1];
+                    String curFolder = res[2];
+                    Matcher m = filePat.matcher(html);
+                    while (m.find()) {
+                        String fileId = m.group(1);
+                        String rawName = m.group(2);
+                        if (fileId == null || rawName == null || !seenFiles.add(fileId)) continue;
+                        String decoded = rawName.trim()
+                                .replace("&amp;", "&")
+                                .replace("&#39;", "'")
+                                .replace("&apos;", "'")
+                                .replace("&quot;", "\\"")
+                                .replace("&lt;", "<")
+                                .replace("&gt;", ">");
+                        if (!decoded.toLowerCase(Locale.ROOT).endsWith(".flac")) continue;
+                        if (!firstFile) jsonOut.append(',');
+                        firstFile = false;
+                        String escName = decoded.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+                        String escFolder = curFolder.replace("\\\\", "\\\\\\\\").replace("\\"", "\\\\\\"");
+                        jsonOut.append("{\\"id\\":\\"").append(fileId)
+                                .append("\\",\\"name\\":\\"").append(escName)
+                                .append("\\",\\"folder\\":\\"").append(escFolder).append("\\"}");
+                    }
+                    if (d < 3) {
+                        Matcher sm = subPat.matcher(html);
+                        while (sm.find()) {
+                            String subId = sm.group(1);
+                            String rawSubName = sm.group(2);
+                            if (subId == null || rawSubName == null || visitedFolders.contains(subId)) continue;
+                            String subName = rawSubName.trim()
+                                    .replace("&amp;", "&")
+                                    .replace("&#39;", "'")
+                                    .replace("&apos;", "'")
+                                    .replace("&quot;", "\\"")
+                                    .replace("&lt;", "<")
+                                    .replace("&gt;", ">");
+                            nextLevel.add(new String[] { subId, subName });
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            currentLevel.clear();
+            currentLevel.addAll(nextLevel);
+        }
+        jsonOut.append("]}");
+        String resultJson = jsonOut.toString();
+        sDriveListCache.put(rootFolderId, new DriveListCacheEntry(resultJson, System.currentTimeMillis() + 600000L));
+        return new DriveListResult(200, resultJson);
+    }
+
+    private void prefetchStreamAsync(final String cacheKey, final String rawTrackId, final String qTitle, final String qArtist, final int qDurSec, final String qQuality) {
+        if (cacheKey == null || cacheKey.isEmpty()) return;
+        synchronized (fullStreamCache) {
+            ResolvedStream cached = fullStreamCache.get(cacheKey);
+            if (cached != null && cached.expiresAtMs > System.currentTimeMillis() + 60000L) return;
+        }
+        if (!sInFlightStreamPrefetches.add(cacheKey)) return;
+        prefetchPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                } catch (Throwable ignored) {
+                } finally {
+                    sInFlightStreamPrefetches.remove(cacheKey);
+                }
+            }
+        });
+    }
+
+    private void prefetchDriveHeadAsync(final String driveFileId, final String driveToken, final String driveKey) {
+        if (driveFileId == null || driveFileId.isEmpty()) return;
+        File cachedFlac = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
+        if (cachedFlac.exists() && cachedFlac.length() > 32768L) return;
+        synchronized (driveHeadCache) {
+            DriveHeadEntry he = driveHeadCache.get(driveFileId);
+            if (he != null && he.expiresAtMs > System.currentTimeMillis()) return;
+        }
+        if (!sInFlightDrivePrefetches.add(driveFileId)) return;
+        prefetchPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                HttpURLConnection pConn = null;
+                try {
+                    String baseDriveUrl;
+                    if (driveToken != null && !driveToken.trim().isEmpty()) {
+                        baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
+                    } else if (driveKey != null && !driveKey.trim().isEmpty()) {
+                        baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media&key=" + Uri.encode(driveKey.trim());
+                    } else {
+                        baseDriveUrl = "https://drive.usercontent.google.com/download?id=" + Uri.encode(driveFileId) + "&export=download&confirm=t";
+                    }
+                    String rKey = driveFileId + ":" + (driveKey != null && !driveKey.trim().isEmpty() ? "k" : (driveToken != null && !driveToken.trim().isEmpty() ? "t" : "p"));
+                    DriveRedirectEntry cachedRedir = sDriveRedirectCache.get(rKey);
+                    String targetDriveUrl = (cachedRedir != null && cachedRedir.expiresAt > System.currentTimeMillis()) ? cachedRedir.finalUrl : baseDriveUrl;
+                    for (int hop = 0; hop < 5; hop++) {
+                        pConn = (HttpURLConnection) new URL(targetDriveUrl).openConnection();
+                        pConn.setRequestMethod("GET");
+                        pConn.setConnectTimeout(6000);
+                        pConn.setReadTimeout(10000);
+                        pConn.setInstanceFollowRedirects(false);
+                        pConn.setRequestProperty("User-Agent", YT_WEB_UA);
+                        if (driveToken != null && !driveToken.trim().isEmpty() && targetDriveUrl.contains("googleapis.com")) {
+                            pConn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
+                        }
+                        pConn.setRequestProperty("Range", "bytes=0-196607");
+                        int dCode = pConn.getResponseCode();
+                        if (dCode == 301 || dCode == 302 || dCode == 303 || dCode == 307 || dCode == 308) {
+                            String loc = pConn.getHeaderField("Location");
+                            pConn.disconnect();
+                            pConn = null;
+                            if (loc == null || loc.trim().isEmpty()) break;
+                            String nextUrl = new URL(new URL(targetDriveUrl), loc.trim()).toString();
+                            targetDriveUrl = nextUrl;
+                            if (!nextUrl.contains("googleapis.com") && !nextUrl.contains("accounts.google.com")) {
+                                sDriveRedirectCache.put(rKey, new DriveRedirectEntry(nextUrl, System.currentTimeMillis() + 600000L));
+                            }
+                            continue;
+                        }
+                        if (dCode == 200 || dCode == 206) {
+                            String upRange = pConn.getHeaderField("Content-Range");
+                            long totalLen = parseTotalLenFromContentRange(upRange);
+                            String upMime = pConn.getHeaderField("Content-Type");
+                            if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
+                                upMime = "audio/flac";
+                            }
+                            byte[] hBytes = readBoundedBytes(pConn.getInputStream(), 196608);
+                            if (hBytes.length > 0 && totalLen > 0) {
+                                synchronized (driveHeadCache) {
+                                    driveHeadCache.put(driveFileId, new DriveHeadEntry(hBytes, totalLen, upMime, System.currentTimeMillis() + 600000L));
+                                }
+                            }
+                            triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken);
+                        }
+                        break;
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (pConn != null) {
+                        try { pConn.disconnect(); } catch (Throwable ignored2) {}
+                    }
+                    sInFlightDrivePrefetches.remove(driveFileId);
+                }
+            }
+        });
+    }
+
     private void handleLoopbackClient(Socket client) {
         HttpURLConnection conn = null;
         try {
+            client.setTcpNoDelay(true);
             client.setSoTimeout(30000);
             BufferedReader reader = new BufferedReader(new InputStreamReader(client.getInputStream(), StandardCharsets.US_ASCII));
             String reqLine = reader.readLine();
@@ -4524,80 +4687,25 @@ public class MainActivity extends Activity {
                 out.flush();
                 return;
             }
+            if (path != null && path.startsWith("/api/drive-list/")) {
+                String rootFolderId = Uri.decode(path.substring("/api/drive-list/".length())).trim();
+                DriveListResult listRes = fetchPublicDriveFlacListJson(rootFolderId);
+                byte[] listBytes = listRes.json.getBytes(StandardCharsets.UTF_8);
+                String statusLine = listRes.statusCode == 200 ? "200 OK" : (listRes.statusCode + " Drive Error");
+                String hdr = "HTTP/1.1 " + statusLine + "\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + listBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n";
+                out.write(hdr.getBytes(StandardCharsets.US_ASCII));
+                if (!"HEAD".equals(method)) out.write(listBytes);
+                out.flush();
+                return;
+            }
             if (path != null && path.startsWith("/api/drive-prefetch/")) {
                 String driveFileId = Uri.decode(path.substring("/api/drive-prefetch/".length())).trim();
                 String driveToken = uri.getQueryParameter("accessToken");
                 String driveKey = uri.getQueryParameter("apiKey");
                 if (!driveFileId.isEmpty()) {
-                    File cachedFlac = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
-                    boolean hasDisk = cachedFlac.exists() && cachedFlac.length() > 32768L;
-                    boolean hasHead;
-                    synchronized (driveHeadCache) {
-                        DriveHeadEntry he = driveHeadCache.get(driveFileId);
-                        hasHead = he != null && he.expiresAtMs > System.currentTimeMillis();
-                    }
-                    if (!hasDisk && !hasHead) {
-                        String baseDriveUrl;
-                        if (driveToken != null && !driveToken.trim().isEmpty()) {
-                            baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media";
-                        } else if (driveKey != null && !driveKey.trim().isEmpty()) {
-                            baseDriveUrl = "https://www.googleapis.com/drive/v3/files/" + Uri.encode(driveFileId) + "?alt=media&key=" + Uri.encode(driveKey.trim());
-                        } else {
-                            baseDriveUrl = "https://drive.usercontent.google.com/download?id=" + Uri.encode(driveFileId) + "&export=download&confirm=t";
-                        }
-                        String rKey = driveFileId + ":" + (driveKey != null && !driveKey.trim().isEmpty() ? "k" : (driveToken != null && !driveToken.trim().isEmpty() ? "t" : "p"));
-                        DriveRedirectEntry cachedRedir = sDriveRedirectCache.get(rKey);
-                        String targetDriveUrl = (cachedRedir != null && cachedRedir.expiresAt > System.currentTimeMillis()) ? cachedRedir.finalUrl : baseDriveUrl;
-                        for (int hop = 0; hop < 5; hop++) {
-                            conn = (HttpURLConnection) new URL(targetDriveUrl).openConnection();
-                            conn.setRequestMethod("GET");
-                            conn.setConnectTimeout(7000);
-                            conn.setReadTimeout(12000);
-                            conn.setInstanceFollowRedirects(false);
-                            conn.setRequestProperty("User-Agent", YT_WEB_UA);
-                            if (driveToken != null && !driveToken.trim().isEmpty() && targetDriveUrl.contains("googleapis.com")) {
-                                conn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
-                            }
-                            conn.setRequestProperty("Range", "bytes=0-196607");
-                            int dCode = conn.getResponseCode();
-                            if (dCode == 301 || dCode == 302 || dCode == 303 || dCode == 307 || dCode == 308) {
-                                String loc = conn.getHeaderField("Location");
-                                conn.disconnect();
-                                conn = null;
-                                if (loc == null || loc.trim().isEmpty()) break;
-                                String nextUrl = new URL(new URL(targetDriveUrl), loc.trim()).toString();
-                                targetDriveUrl = nextUrl;
-                                if (!nextUrl.contains("googleapis.com") && !nextUrl.contains("accounts.google.com")) {
-                                    sDriveRedirectCache.put(rKey, new DriveRedirectEntry(nextUrl, System.currentTimeMillis() + 600000L));
-                                }
-                                continue;
-                            }
-                            if (dCode == 200 || dCode == 206) {
-                                String upRange = conn.getHeaderField("Content-Range");
-                                long totalLen = parseTotalLenFromContentRange(upRange);
-                                String upMime = conn.getHeaderField("Content-Type");
-                                if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
-                                    upMime = "audio/flac";
-                                }
-                                byte[] hBytes = readBoundedBytes(conn.getInputStream(), 196608);
-                                if (hBytes.length > 0 && totalLen > 0) {
-                                    synchronized (driveHeadCache) {
-                                        driveHeadCache.put(driveFileId, new DriveHeadEntry(hBytes, totalLen, upMime, System.currentTimeMillis() + 600000L));
-                                    }
-                                }
-                                triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken);
-                            }
-                            if (conn != null) {
-                                conn.disconnect();
-                                conn = null;
-                            }
-                            break;
-                        }
-                    }
+                    prefetchDriveHeadAsync(driveFileId, driveToken, driveKey);
                 }
-                byte[] okBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
-                out.write(("HTTP/1.1 200 OK\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + okBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
-                out.write(okBytes);
+                out.write("HTTP/1.1 204 No Content\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
                 return;
             }
@@ -4832,10 +4940,8 @@ public class MainActivity extends Activity {
                 String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
                 int qDurSec = parseStreamDurationParam(uri);
                 String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
-                getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
-                byte[] okBytes = "{\\"ok\\":true,\\"cached\\":true}".getBytes(StandardCharsets.UTF_8);
-                out.write(("HTTP/1.1 200 OK\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + okBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
-                out.write(okBytes);
+                prefetchStreamAsync(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                out.write("HTTP/1.1 204 No Content\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
                 return;
             }
@@ -4919,7 +5025,7 @@ public class MainActivity extends Activity {
                     conn.setRequestProperty("User-Agent", fullStream.userAgent);
                     conn.setRequestProperty("Range", "bytes=" + tailOffset + "-" + (fullStream.totalContentLength - 1L));
                     conn.setRequestProperty("Accept", "*/*");
-                    conn.setRequestProperty("Connection", "close");
+                    conn.setRequestProperty("Connection", "keep-alive");
                     int tailCode = conn.getResponseCode();
                     if (tailCode == 200 || tailCode == 206) {
                         StringBuilder rsb = new StringBuilder();
@@ -4986,7 +5092,7 @@ public class MainActivity extends Activity {
                     conn.setRequestProperty("Range", rangeToSend);
                 }
                 conn.setRequestProperty("Accept", "*/*");
-                conn.setRequestProperty("Connection", "close");
+                conn.setRequestProperty("Connection", "keep-alive");
 
                 int code = conn.getResponseCode();
                 if (code == 200 || code == 206) {
@@ -5254,7 +5360,7 @@ public class MainActivity extends Activity {
     }
 
     private ResolvedStream getOrResolveFullStream(String cacheKey, String rawTrackId, String qTitle, String qArtist, int qDurationSec, String qQuality) {
-        String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist);
+        String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist, qDurationSec);
         String metaKey = metaNoQ.isEmpty() ? "" : (metaNoQ + "::" + qQuality);
         long now = System.currentTimeMillis();
         synchronized (fullStreamCache) {
@@ -5327,7 +5433,7 @@ public class MainActivity extends Activity {
             if (title.isEmpty()) return null;
             if (targetDur <= 0) targetDur = 200;
 
-            String metaNoQ = buildMetaCacheKeyNoQuality(title, artist);
+            String metaNoQ = buildMetaCacheKeyNoQuality(title, artist, targetDur);
             if (ytAllowed && !metaNoQ.isEmpty()) {
                 String cachedVid = lookupVideoIdForMeta(metaNoQ);
                 if (cachedVid != null) {
@@ -5345,19 +5451,20 @@ public class MainActivity extends Activity {
             String focusedQuery = (primaryArtist.isEmpty() ? strippedTitle : primaryArtist + " " + strippedTitle).trim();
 
             if (System.currentTimeMillis() >= ytBotCooldownUntilMs) {
-                // Race YouTube Music Songs (WEB_REMIX) & Standard YouTube (WEB) concurrently for instant resolution
+                // Race YouTube Music Songs (WEB_REMIX) & Standard YouTube (WEB) concurrently; short-circuit immediately on high-confidence hit
                 final String fQuery = focusedQuery;
                 final String sTitle = strippedTitle;
                 final String pArtist = primaryArtist;
                 final int tDur = targetDur;
                 final String ytPrimaryQuery = pArtist.isEmpty() ? sTitle + " audio" : fQuery + " audio";
-                Future<List<Candidate>> ytmFuture = streamRacePool.submit(new Callable<List<Candidate>>() {
+                CompletionService<List<Candidate>> searchEcs = new ExecutorCompletionService<List<Candidate>>(streamRacePool);
+                Future<List<Candidate>> ytmFuture = searchEcs.submit(new Callable<List<Candidate>>() {
                     @Override
                     public List<Candidate> call() {
                         return searchYtMusicSongs(fQuery, sTitle, pArtist, tDur);
                     }
                 });
-                Future<List<Candidate>> ytParallelFuture = streamRacePool.submit(new Callable<List<Candidate>>() {
+                Future<List<Candidate>> ytParallelFuture = searchEcs.submit(new Callable<List<Candidate>>() {
                     @Override
                     public List<Candidate> call() {
                         return searchStandardYoutube(ytPrimaryQuery, sTitle, pArtist, tDur);
@@ -5367,25 +5474,41 @@ public class MainActivity extends Activity {
                 List<Candidate> mergedCandidates = new ArrayList<Candidate>();
                 Set<String> seenVids = new HashSet<String>();
                 try {
-                    List<Candidate> ytmList = ytmFuture.get(4500L, TimeUnit.MILLISECONDS);
-                    if (ytmList != null) {
-                        for (int i = 0; i < Math.min(3, ytmList.size()); i++) {
-                            Candidate c = ytmList.get(i);
-                            if (seenVids.add(c.videoId)) mergedCandidates.add(c);
+                    Future<List<Candidate>> firstDone = searchEcs.poll(3500L, TimeUnit.MILLISECONDS);
+                    if (firstDone != null) {
+                        List<Candidate> firstList = firstDone.get();
+                        boolean highConfidence = false;
+                        if (firstList != null && !firstList.isEmpty()) {
+                            for (int i = 0; i < Math.min(3, firstList.size()); i++) {
+                                Candidate c = firstList.get(i);
+                                if (seenVids.add(c.videoId)) mergedCandidates.add(c);
+                            }
+                            highConfidence = firstList.get(0).score >= 16;
+                        }
+                        if (!highConfidence) {
+                            Future<List<Candidate>> secondDone = searchEcs.poll(1800L, TimeUnit.MILLISECONDS);
+                            if (secondDone != null) {
+                                List<Candidate> secondList = secondDone.get();
+                                if (secondList != null) {
+                                    for (int i = 0; i < Math.min(3, secondList.size()); i++) {
+                                        Candidate c = secondList.get(i);
+                                        if (seenVids.add(c.videoId)) mergedCandidates.add(c);
+                                    }
+                                }
+                            }
                         }
                     }
-                } catch (Exception ignoredYtm) {
+                } catch (Exception ignoredSearch) {
+                } finally {
+                    ytmFuture.cancel(true);
+                    ytParallelFuture.cancel(true);
                 }
-                try {
-                    List<Candidate> ytList = ytParallelFuture.get(4500L, TimeUnit.MILLISECONDS);
-                    if (ytList != null) {
-                        for (int i = 0; i < Math.min(3, ytList.size()); i++) {
-                            Candidate c = ytList.get(i);
-                            if (seenVids.add(c.videoId)) mergedCandidates.add(c);
-                        }
+                Collections.sort(mergedCandidates, new Comparator<Candidate>() {
+                    @Override
+                    public int compare(Candidate a, Candidate b) {
+                        return Integer.compare(b.score, a.score);
                     }
-                } catch (Exception ignoredYt) {
-                }
+                });
 
                 for (int i = 0; i < mergedCandidates.size(); i++) {
                     if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
@@ -5561,9 +5684,9 @@ public class MainActivity extends Activity {
                 }
                 if (durSec < 40) continue;
                 int score = scoreAudioCandidate(targetTitle, targetArtist, targetDurSec, candTitle, subText.toString(), durSec, true);
-                if (score >= 6) {
+                if (score >= 10) {
                     results.add(new Candidate(vid, score));
-                } else if (score >= 1 && durSec >= 45) {
+                } else if (score >= 6 && durSec >= 45) {
                     relaxed.add(new Candidate(vid, score));
                 }
             }
@@ -5613,9 +5736,9 @@ public class MainActivity extends Activity {
                 int durSec = parseDurationSec(lenText);
                 if (durSec < 40) continue;
                 int score = scoreAudioCandidate(targetTitle, targetArtist, targetDurSec, candTitle, candAuthor, durSec, false);
-                if (score >= 6) {
+                if (score >= 10) {
                     results.add(new Candidate(vid, score));
-                } else if (score >= 1 && durSec >= 45) {
+                } else if (score >= 6 && durSec >= 45) {
                     relaxed.add(new Candidate(vid, score));
                 }
             }
@@ -5638,11 +5761,11 @@ public class MainActivity extends Activity {
         try {
             conn = (HttpURLConnection) new URL(streamUrl).openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(2200);
-            conn.setReadTimeout(2800);
+            conn.setConnectTimeout(1600);
+            conn.setReadTimeout(2200);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", userAgent);
-            conn.setRequestProperty("Range", "bytes=0-65535");
+            conn.setRequestProperty("Range", "bytes=0-131071");
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Connection", "keep-alive");
             int code = conn.getResponseCode();
@@ -5653,7 +5776,7 @@ public class MainActivity extends Activity {
             }
             long parsedTotal = parseTotalLenFromContentRange(conn.getHeaderField("Content-Range"));
             if (parsedTotal <= 0L && knownContentLen > 0L) parsedTotal = knownContentLen;
-            byte[] head = readBoundedBytes(conn.getInputStream(), 65536);
+            byte[] head = readBoundedBytes(conn.getInputStream(), 131072);
             return new ProbeHeadResult(head.length >= 4096 || (parsedTotal > 0L && parsedTotal < 4096L && head.length > 0), head, parsedTotal);
         } catch (Exception ignored) {
             return new ProbeHeadResult(false, null, -1L);
@@ -6015,7 +6138,7 @@ public class MainActivity extends Activity {
                     conn.setRequestProperty("Range", rangeToSend);
                 }
                 conn.setRequestProperty("Accept", "*/*");
-                conn.setRequestProperty("Connection", "close");
+                conn.setRequestProperty("Connection", "keep-alive");
 
                 int code = conn.getResponseCode();
                 if (code == 200 || code == 206) {
@@ -6134,8 +6257,13 @@ public class MainActivity extends Activity {
         String rawNormTitle = normText(targetTitle);
         String candNorm = normText(candTitle);
         if (candNorm.isEmpty() || candDurSec < 40) return -100;
+        String candCombinedNorm = normText(candTitle + " " + candSubtext);
         if (hasDisallowedVersion(targetTitle, candTitle + " " + candSubtext)) {
-            return -50;
+            return -100;
+        }
+        if (!NON_STUDIO_VERSION_PATTERN.matcher(rawNormTitle).find()
+                && NON_STUDIO_VERSION_PATTERN.matcher(candCombinedNorm).find()) {
+            return -100;
         }
 
         List<String> tTokens = new ArrayList<String>();
@@ -6149,23 +6277,24 @@ public class MainActivity extends Activity {
             if (candNorm.contains(tTokens.get(i))) titleHits++;
         }
         double titleRatio = tTokens.isEmpty() ? 0.0 : (double) titleHits / (double) tTokens.size();
+        if (titleRatio < 0.6 && !candNorm.contains(rawNormTitle)) {
+            return -100;
+        }
 
         int score = 0;
         if (REMIX_PATTERN.matcher(rawNormTitle).find()) {
-            if (REMIX_PATTERN.matcher(normText(candTitle + " " + candSubtext)).find()) score += 8;
-            else score -= 6;
+            if (REMIX_PATTERN.matcher(candCombinedNorm).find()) score += 8;
+            else score -= 14;
         }
         if (candNorm.equals(rawNormTitle) || (!rawNormTitle.isEmpty() && candNorm.contains(rawNormTitle))) {
             score += 10;
         } else if (titleRatio >= 0.6) {
             score += 8;
-        } else if (titleRatio >= 0.35) {
-            score += 4;
         } else {
-            score -= 8;
+            score += 4;
         }
 
-        String combined = normText(candTitle + " " + candSubtext);
+        String combined = candCombinedNorm;
         List<String> aTokens = new ArrayList<String>();
         for (String tok : tokenizeNorm(targetArtist)) {
             if (tok.length() > 1) aTokens.add(tok);
@@ -6188,20 +6317,23 @@ public class MainActivity extends Activity {
                 artistHit = true;
             }
         }
-        if (artistHit) {
-            score += 6;
-        } else if (!aTokens.isEmpty()) {
-            score -= 6;
+        if (!aTokens.isEmpty()) {
+            if (artistHit) {
+                score += 6;
+            } else if (candNorm.equals(rawNormTitle) && Math.abs(candDurSec - targetDurSec) <= 3 && isYtMusicSong) {
+                score -= 12;
+            } else {
+                return -100;
+            }
         }
 
         int diff = Math.abs(candDurSec - targetDurSec);
         if (targetDurSec >= 45) {
-            int maxAllowedDiff = Math.max(40, (int) Math.round(targetDurSec * 0.45));
+            int maxAllowedDiff = Math.max(20, (int) Math.round(targetDurSec * 0.22));
             if (diff > maxAllowedDiff) return -100;
         }
         if (diff <= 8) score += 6;
         else if (diff <= 18) score += 3;
-        else if (diff > 45) score -= 12;
 
         if (isYtMusicSong) score += 2;
         return score;

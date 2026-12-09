@@ -182,7 +182,7 @@ describe('v0.36.26: Spotify Mobile Mini-Player, Floating Nav, Light Theme Polish
 
     // Android stream proxy speed & reliability
     expect(buildApkSrc).not.toContain('tailFuture');
-    expect(buildApkSrc).toContain('"bytes=0-65535"');
+    expect(buildApkSrc).toContain('"bytes=0-131071"');
     expect(buildApkSrc).toContain('"ANDROID_VR", "IOS", "ANDROID", "ANDROID_21"');
     expect(buildApkSrc).toContain('Math.min(2, orderedJson.size())');
     expect(buildApkSrc).toContain('searchStandardYoutube(ytPrimaryQuery');

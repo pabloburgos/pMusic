@@ -17,23 +17,23 @@ describe('v0.36.34: Silent NSIS Windows install (/S + relaunch) & instant auto-u
   });
 
   it('bumps version to 0.36.34 / versionCode 137 and configures silent NSIS install with auto-relaunch', () => {
-    expect(appUpdater.APP_VERSION).toBe('0.36.34');
+    expect(appUpdater.APP_VERSION).toBe('0.36.35');
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     );
-    expect(rootPkg.version).toBe('0.36.34');
+    expect(rootPkg.version).toBe('0.36.35');
 
     const buildApkSrc = readFileSync(
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(buildApkSrc).toContain('android:versionCode="137"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.34"');
+    expect(buildApkSrc).toContain('android:versionCode="138"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.35"');
 
     const tauriConf = JSON.parse(
       readFileSync(resolve(__dirname, '../../../desktop-tauri/src-tauri/tauri.conf.json'), 'utf-8')
     );
-    expect(tauriConf.version).toBe('0.36.34');
+    expect(tauriConf.version).toBe('0.36.35');
     expect(tauriConf.bundle?.windows?.nsis?.installMode).toBe('currentUser');
 
     const libRsSrc = readFileSync(

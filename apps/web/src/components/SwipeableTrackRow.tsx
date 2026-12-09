@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ListMusic, ListPlus } from 'lucide-react';
 import { triggerHaptic } from '../utils/haptics.ts';
 
@@ -10,8 +10,8 @@ interface SwipeableTrackRowProps {
   children: React.ReactNode;
 }
 
-const SWIPE_TRIGGER_PX = 64;
-const MAX_TRAVEL_PX = 96;
+const SWIPE_TRIGGER_PX = 52;
+const MAX_TRAVEL_PX = 92;
 const SNAP_BACK_TRANSITION = 'transform 260ms cubic-bezier(0.22, 1, 0.36, 1)';
 
 export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
@@ -26,6 +26,7 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
   const [revealSide, setRevealSide] = useState<'none' | 'left' | 'right'>('none');
   const [armedSide, setArmedSide] = useState<'left' | 'right' | null>(null);
 
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const queueIconRef = useRef<HTMLDivElement | null>(null);
   const playlistIconRef = useRef<HTMLDivElement | null>(null);
@@ -35,6 +36,13 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
   const revealSideRef = useRef<'none' | 'left' | 'right'>('none');
   const armedSideRef = useRef<'left' | 'right' | null>(null);
   const offsetRef = useRef(0);
+  const suppressNextClickRef = useRef(false);
+  const onSwipeLeftRef = useRef(onSwipeLeft);
+  const onSwipeRightRef = useRef(onSwipeRight);
+  const disabledRef = useRef(disabled);
+  onSwipeLeftRef.current = onSwipeLeft;
+  onSwipeRightRef.current = onSwipeRight;
+  disabledRef.current = disabled;
 
   const applyRowTransform = (dx: number, dragging: boolean) => {
     const row = rowRef.current;
@@ -69,6 +77,72 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
     }
   };
 
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onNativeTouchMove = (e: TouchEvent) => {
+      if (disabledRef.current || e.touches.length !== 1) return;
+      const t = e.touches[0]!;
+      const dx = t.clientX - startXRef.current;
+      const dy = t.clientY - startYRef.current;
+
+      if (!lockedAxisRef.current) {
+        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+        if (Math.abs(dx) >= 10 && Math.abs(dx) >= Math.abs(dy) * 1.05) {
+          lockedAxisRef.current = 'x';
+        } else if (Math.abs(dy) >= 12 && Math.abs(dy) > Math.abs(dx) * 1.25) {
+          lockedAxisRef.current = 'y';
+          return;
+        } else {
+          return;
+        }
+      }
+
+      if (lockedAxisRef.current !== 'x') return;
+      if (e.cancelable) {
+        e.preventDefault();
+      }
+
+      const swipeLeftFn = onSwipeLeftRef.current;
+      const swipeRightFn = onSwipeRightRef.current;
+      const allowedDx =
+        dx > 0 && !swipeRightFn
+          ? 0
+          : dx < 0 && !swipeLeftFn
+            ? 0
+            : Math.sign(dx) * Math.min(MAX_TRAVEL_PX, Math.abs(dx) * 0.92);
+
+      const nextReveal: 'none' | 'left' | 'right' =
+        allowedDx > 4 ? 'left' : allowedDx < -4 ? 'right' : 'none';
+      const nextSide: 'left' | 'right' | null =
+        allowedDx <= -SWIPE_TRIGGER_PX
+          ? 'left'
+          : allowedDx >= SWIPE_TRIGGER_PX
+            ? 'right'
+            : null;
+
+      if (nextSide && nextSide !== armedSideRef.current) {
+        triggerHaptic('light');
+      }
+      offsetRef.current = allowedDx;
+      applyRowTransform(allowedDx, true);
+      applyRailVisuals(allowedDx, nextSide);
+
+      if (nextReveal !== revealSideRef.current) {
+        revealSideRef.current = nextReveal;
+        setRevealSide(nextReveal);
+      }
+      if (nextSide !== armedSideRef.current) {
+        armedSideRef.current = nextSide;
+        setArmedSide(nextSide);
+      }
+    };
+    el.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    return () => {
+      el.removeEventListener('touchmove', onNativeTouchMove);
+    };
+  }, []);
+
   const handleTouchStart = (e: React.TouchEvent<HTMLDivElement>) => {
     if (disabled || e.touches.length !== 1) return;
     const t = e.touches[0]!;
@@ -79,60 +153,15 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
     offsetRef.current = 0;
   };
 
-  const handleTouchMove = (e: React.TouchEvent<HTMLDivElement>) => {
-    if (disabled || e.touches.length !== 1) return;
-    const t = e.touches[0]!;
-    const dx = t.clientX - startXRef.current;
-    const dy = t.clientY - startYRef.current;
-
-    if (!lockedAxisRef.current) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      if (Math.abs(dx) > Math.abs(dy) * 1.25) {
-        lockedAxisRef.current = 'x';
-      } else {
-        lockedAxisRef.current = 'y';
-        return;
-      }
-    }
-
-    if (lockedAxisRef.current !== 'x') return;
-
-    const allowedDx =
-      dx > 0 && !onSwipeRight
-        ? 0
-        : dx < 0 && !onSwipeLeft
-          ? 0
-          : Math.sign(dx) * Math.min(MAX_TRAVEL_PX, Math.abs(dx) * 0.88);
-
-    const nextReveal: 'none' | 'left' | 'right' =
-      allowedDx > 4 ? 'left' : allowedDx < -4 ? 'right' : 'none';
-    const nextSide: 'left' | 'right' | null =
-      allowedDx <= -SWIPE_TRIGGER_PX
-        ? 'left'
-        : allowedDx >= SWIPE_TRIGGER_PX
-          ? 'right'
-          : null;
-
-    if (nextSide && nextSide !== armedSideRef.current) {
-      triggerHaptic('light');
-    }
-    offsetRef.current = allowedDx;
-    applyRowTransform(allowedDx, true);
-    applyRailVisuals(allowedDx, nextSide);
-
-    if (nextReveal !== revealSideRef.current) {
-      revealSideRef.current = nextReveal;
-      setRevealSide(nextReveal);
-    }
-    if (nextSide !== armedSideRef.current) {
-      armedSideRef.current = nextSide;
-      setArmedSide(nextSide);
-    }
-  };
-
   const handleTouchEnd = () => {
     if (lockedAxisRef.current === 'x') {
       const finalOffset = offsetRef.current;
+      suppressNextClickRef.current = Math.abs(finalOffset) > 14;
+      if (suppressNextClickRef.current) {
+        setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 250);
+      }
       if (finalOffset <= -SWIPE_TRIGGER_PX && onSwipeLeft) {
         triggerHaptic('confirm');
         onSwipeLeft();
@@ -153,12 +182,19 @@ export const SwipeableTrackRow: React.FC<SwipeableTrackRowProps> = ({
 
   return (
     <div
+      ref={containerRef}
       data-testid="swipeable-track-row"
-      style={wrapperStyle}
+      style={{ touchAction: 'pan-y', ...wrapperStyle }}
       onTouchStart={handleTouchStart}
-      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
       onTouchCancel={resetGesture}
+      onClickCapture={(e) => {
+        if (suppressNextClickRef.current) {
+          e.preventDefault();
+          e.stopPropagation();
+          suppressNextClickRef.current = false;
+        }
+      }}
       className={`relative rounded-[10px] ${activeReveal ? 'overflow-hidden' : 'overflow-visible'}`}
     >
       {/* Minimalist Icon-Only Action Rails */}

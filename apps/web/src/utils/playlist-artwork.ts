@@ -121,10 +121,8 @@ export function pickDeterministicCollageCovers(
 
 /**
  * Resolves the canonical display cover for any playlist:
- * 1) explicit custom `coverUrl`
- * 2) frozen `collageUrls` 2x2 mosaic created with the playlist
- * 3) deterministic fallback from `tracks` (4-cover mosaic if >=2 distinct covers, or single track thumb)
- * 4) empty url when playlist has 0 tracks (rendered as neutral obsidian surface in PlaylistCoverArt)
+ * 1) explicit custom `coverUrl` (custom upload, URL, or pMusic Designer artwork)
+ * 2) unified single-icon default cover (`url: ''`, `hasCustomCover: false`) — no 4-song collages or random track thumbnails
  */
 export function resolvePlaylistCoverInfo(
   pl: {
@@ -158,12 +156,7 @@ export function resolvePlaylistCoverInfo(
         (t.thumbnailUrl ?? '').trim() === plCoverRaw ||
         (t.thumbnailHighUrl ?? '').trim() === plCoverRaw
     );
-    const distinctTrackCovers = collectUniqueTrackCovers(pl.tracks);
-    if (
-      plCoverRaw.startsWith('data:') ||
-      !matchesTrackThumb ||
-      distinctTrackCovers.length < 2
-    ) {
+    if (plCoverRaw.startsWith('data:') || !matchesTrackThumb) {
       return {
         url: plCoverRaw,
         hasCustomCover: true,
@@ -172,48 +165,6 @@ export function resolvePlaylistCoverInfo(
     }
   }
 
-  const storedCollageRaw =
-    app && app.collageUrls !== undefined ? app.collageUrls : pl.collageUrls;
-  const storedCollage = Array.isArray(storedCollageRaw)
-    ? storedCollageRaw.map((u) => (typeof u === 'string' ? u.trim() : '')).filter(Boolean)
-    : [];
-  if (storedCollage.length >= 2) {
-    const tiles = normalizeCollageTileCount(storedCollage, 4);
-    return {
-      url: tiles[0]!,
-      collageUrls: tiles,
-      hasCustomCover: false,
-      fallbackTrackId: undefined,
-    };
-  }
-  if (storedCollage.length === 1) {
-    return {
-      url: storedCollage[0]!,
-      hasCustomCover: false,
-      fallbackTrackId: pl.tracks[0]?.id,
-    };
-  }
-
-  const firstTrack = pl.tracks[0];
-  const firstThumb = (firstTrack?.thumbnailHighUrl ?? firstTrack?.thumbnailUrl ?? '').trim();
-  if (pl.tracks.length >= 2) {
-    const tiles = pickDeterministicCollageCovers(pl.id || pl.name, pl.tracks, 4);
-    if (tiles.length >= 2) {
-      return {
-        url: tiles[0]!,
-        collageUrls: tiles,
-        hasCustomCover: false,
-        fallbackTrackId: firstTrack?.id,
-      };
-    }
-  }
-  if (firstThumb) {
-    return {
-      url: firstThumb,
-      hasCustomCover: false,
-      fallbackTrackId: firstTrack?.id,
-    };
-  }
   return {
     url: '',
     hasCustomCover: false,

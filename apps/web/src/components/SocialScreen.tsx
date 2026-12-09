@@ -361,7 +361,7 @@ export const SocialScreen: React.FC = React.memo(() => {
     <div
       className={
         isChatView
-          ? 'pm-page-enter relative isolate flex h-full min-h-0 flex-col gap-4'
+          ? 'pm-page-enter relative isolate flex h-full min-h-0 flex-1 flex-col gap-2.5 md:gap-4'
           : 'pm-page-enter relative isolate space-y-6'
       }
     >
@@ -372,7 +372,7 @@ export const SocialScreen: React.FC = React.memo(() => {
       >
         <div className="pm-home-thematic-aurora" />
       </div>
-      <div className="flex shrink-0 flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className={`flex shrink-0 flex-col sm:flex-row sm:items-center sm:justify-between ${isChatView ? 'gap-2.5 sm:gap-4' : 'gap-4'}`}>
         <div className="flex items-center gap-3.5">
           <UserAvatar
             src={userProfile?.avatarUrl ?? authState.avatarUrl}
@@ -384,7 +384,7 @@ export const SocialScreen: React.FC = React.memo(() => {
             <h1 className="pm-liner-heading text-[26px] leading-tight sm:text-[30px]">
               Tu <span className="pm-liner-heading-accent">social</span>
             </h1>
-            <p className="truncate text-xs pm-text-secondary">
+            <p className={`truncate text-xs pm-text-secondary ${isChatView ? 'hidden sm:block' : ''}`}>
               {userProfile?.username ? `@${userProfile.username}` : authState.email} · Jam en directo, amigos y listas compartidas
             </p>
           </div>
@@ -1129,7 +1129,7 @@ export const SocialScreen: React.FC = React.memo(() => {
 
       {/* 2B. MENSAJES DIRECTOS CON AMIGOS */}
       {socialSubTab === 'mensajes' && (
-        <div className="min-h-0 flex-1">
+        <div className="flex min-h-0 flex-1 flex-col">
           <FriendChatPanel />
         </div>
       )}

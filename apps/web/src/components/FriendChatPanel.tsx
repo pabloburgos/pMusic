@@ -254,7 +254,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
   return (
     <div
       data-testid="friend-chat-panel"
-      className="grid h-[calc(100dvh-235px)] min-h-[380px] grid-cols-1 gap-3 md:h-full md:min-h-0 md:grid-cols-[260px_minmax(0,1fr)]"
+      className="grid h-full min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[260px_minmax(0,1fr)]"
     >
       {/* Conversations List */}
       <aside

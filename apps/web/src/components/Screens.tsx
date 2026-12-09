@@ -709,7 +709,7 @@ export const TrackListRow: React.FC<{
         if (!touch) return;
         const dx = Math.abs(touch.clientX - touchOriginRef.current.x);
         const dy = Math.abs(touch.clientY - touchOriginRef.current.y);
-        if (dx > 10 || dy > 10) {
+        if (dx > 6 || dy > 6) {
           clearTimeout(longPressTimerRef.current);
           longPressTimerRef.current = null;
         }
@@ -4123,6 +4123,12 @@ const activeArtistLatestAppearanceCandidate = (() => {
           <Palette className="h-5 w-5 text-white" />
           <span className="hidden text-[10px] font-bold text-white sm:inline">Personalizar</span>
         </button>
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white/90 md:hidden"
+        >
+          <Palette className="h-3 w-3" />
+        </span>
       </div>
     );
 
