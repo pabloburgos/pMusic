@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="139"
-    android:versionName="0.36.36">
+    android:versionCode="140"
+    android:versionName="0.36.37">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.36";
+    private static final String NATIVE_APP_VERSION = "0.36.37";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {

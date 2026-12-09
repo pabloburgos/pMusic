@@ -32,18 +32,18 @@ describe('v0.36.33: Global artist banner corner/badge fix, borderless Social & C
   });
 
   it('bumps version to 0.36.33 / versionCode 136 and defines .pm-artist-banner-card in index.css', () => {
-    expect(APP_VERSION).toBe('0.36.36');
+    expect(APP_VERSION).toBe('0.36.37');
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     );
-    expect(rootPkg.version).toBe('0.36.36');
+    expect(rootPkg.version).toBe('0.36.37');
 
     const buildApkSrc = readFileSync(
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(buildApkSrc).toContain('android:versionCode="139"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.36"');
+    expect(buildApkSrc).toContain('android:versionCode="140"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.37"');
 
     const cssSrc = readFileSync(resolve(__dirname, '../styles/index.css'), 'utf-8');
     expect(cssSrc).toContain('.pm-artist-banner-card');

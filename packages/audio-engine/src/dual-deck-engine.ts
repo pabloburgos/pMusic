@@ -354,6 +354,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private inactiveDeckEpoch = 0;
   private isLoadingTrack = false;
   private preloadRequestSeq = 0;
+  private preloadedSrcByDeck: Record<string, { trackId: string; src: string }> = {};
   private hasPlayedAnyTrack = false;
   private seamlessReloadActive = false;
   private preloadInflight: { trackId: string; promise: Promise<string> } | null = null;
@@ -1173,6 +1174,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       // 0ms instant deck swap when requested track is already preloaded on the inactive deck
       const hasPreloadedTrack =
         otherDeck.track?.id === track.id &&
+        this.isDeckPreloadedFor(otherDeckId, track.id) &&
         Boolean(otherDeck.audio.src) &&
         !otherDeck.audio.error &&
         typeof (otherDeck.audio as { readyState?: unknown }).readyState === 'number' &&
@@ -1587,6 +1589,12 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
   }
 
+  /** True only when `deckId` really holds the audio source loaded for `trackId` (never a stale label). */
+  private isDeckPreloadedFor(deckId: DeckId, trackId: string): boolean {
+    const rec = this.preloadedSrcByDeck[deckId];
+    return Boolean(rec) && rec!.trackId === trackId && this.getDeck(deckId).audio.src === rec!.src;
+  }
+
   public clearPreloadedNextDeck(): void {
     ++this.inactiveDeckEpoch;
     this.preloadInflight = null;
@@ -1598,6 +1606,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       // ignore
     }
     inactive.track = null;
+    delete this.preloadedSrcByDeck[this.getInactiveDeckId()];
     this.resetDeckDsp(inactive, 0);
     if (typeof inactive.audio.removeAttribute === 'function') {
       inactive.audio.removeAttribute('src');
@@ -1613,16 +1622,14 @@ export class DualDeckAudioEngine implements IAudioEngine {
 
   public async preloadNextDeck(track: Track, startSec = 0, retryAttempt = 0): Promise<void> {
     const requestSeq = retryAttempt === 0 ? ++this.preloadRequestSeq : this.preloadRequestSeq;
-    const scheduleRetry = (): void => {
+    const scheduleRetry = async (): Promise<void> => {
       if (retryAttempt >= 8 || typeof setTimeout !== 'function') return;
-      setTimeout(() => {
-        if (requestSeq !== this.preloadRequestSeq) return;
-        void this.preloadNextDeck(track, startSec, retryAttempt + 1);
-      }, 600);
+      await new Promise<void>((resolve) => setTimeout(resolve, 600));
+      if (requestSeq !== this.preloadRequestSeq) return;
+      await this.preloadNextDeck(track, startSec, retryAttempt + 1);
     };
     if (this.isLoadingTrack || this.isTransitioning || this.seamlessReloadActive) {
-      scheduleRetry();
-      return;
+      return scheduleRetry();
     }
     if (!this.deckA || !this.deckB || !this.audioUnlockAttached) {
       await this.init();
@@ -1634,8 +1641,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       !this.deckA ||
       !this.deckB
     ) {
-      scheduleRetry();
-      return;
+      return scheduleRetry();
     }
     if (this.getDeck(this.activeDeck).track?.id === track.id) {
       return;
@@ -1644,7 +1650,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     const nextDeck = this.getDeck(targetDeckId);
     const safeStart = Math.max(0, startSec);
 
-    if (nextDeck.track?.id === track.id && nextDeck.audio.src) {
+    if (nextDeck.track?.id === track.id && nextDeck.audio.src && this.isDeckPreloadedFor(targetDeckId, track.id)) {
       this.resetDeckDsp(nextDeck, 0);
       if (
         safeStart > 0.1 &&
@@ -1668,6 +1674,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     const myLoadGen = this.loadGeneration;
     const myInactiveEpoch = ++this.inactiveDeckEpoch;
     nextDeck.track = track;
+    delete this.preloadedSrcByDeck[targetDeckId];
     this.resetDeckDsp(nextDeck, 0);
     const urlPromise = this.resolveStreamUrlFn(track);
     this.preloadInflight = { trackId: track.id, promise: urlPromise };
@@ -1701,6 +1708,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     if (nextDeck.audio.src !== streamUrl) {
       nextDeck.audio.src = streamUrl;
     }
+    this.preloadedSrcByDeck[targetDeckId] = { trackId: track.id, src: nextDeck.audio.src };
     if (safeStart > 0.1) {
       try {
         nextDeck.audio.currentTime = safeStart;
@@ -1718,28 +1726,6 @@ export class DualDeckAudioEngine implements IAudioEngine {
           },
           { once: true }
         );
-      }
-    } else if (
-      typeof navigator !== 'undefined' &&
-      /Android/i.test(navigator.userAgent || '') &&
-      typeof nextDeck.audio.addEventListener === 'function'
-    ) {
-      // Android WebView downgrades inactive <audio preload=auto> to metadata-only: a tiny seek forces
-      // the decoder to fetch & decode the first frames so the crossfade starts with readyState >= 2.
-      const primeInactiveDeck = (): void => {
-        try {
-          if (nextDeck.track?.id !== track.id || this.activeDeck === targetDeckId) return;
-          if ((nextDeck.audio.currentTime || 0) < 0.0005) {
-            nextDeck.audio.currentTime = 0.001;
-          }
-        } catch {
-          // ignore
-        }
-      };
-      if (nextDeck.audio.readyState >= 1) {
-        primeInactiveDeck();
-      } else {
-        nextDeck.audio.addEventListener('loadedmetadata', primeInactiveDeck, { once: true });
       }
     }
   }

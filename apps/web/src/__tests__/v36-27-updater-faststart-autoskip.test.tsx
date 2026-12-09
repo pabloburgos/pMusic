@@ -65,7 +65,7 @@ describe('v0.36.27: Auto-synced Updater Version, Fast-Start Progressive Quality 
     expect(APP_VERSION).toBe(rootPkg.version);
     expect(APP_VERSION).toBe(tauriConf.version);
     expect(buildApkSrc).toContain(`NATIVE_APP_VERSION = "${APP_VERSION}"`);
-    expect(buildApkSrc).toContain('android:versionCode="139"');
+    expect(buildApkSrc).toContain('android:versionCode="140"');
     expect(compareSemver(APP_VERSION, rootPkg.version)).toBe(0);
 
     // Same-version remote manifest must NEVER trigger an update prompt

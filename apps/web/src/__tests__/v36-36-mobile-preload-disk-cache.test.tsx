@@ -9,12 +9,12 @@ function readRepoFile(relPath: string): string {
   return readFileSync(resolve(__dirname, '../../../..', relPath), 'utf-8');
 }
 
-describe('v0.36.36: mobile next-track disk cache, retrying preload & Android deck priming', () => {
-  it('bumps version to 0.36.36 / versionCode 139', () => {
-    expect(appUpdater.APP_VERSION).toBe('0.36.36');
+describe('v0.36.37: mobile next-track disk cache, retrying preload & Android deck priming', () => {
+  it('bumps version to 0.36.37 / versionCode 139', () => {
+    expect(appUpdater.APP_VERSION).toBe('0.36.37');
     const buildApkSrc = readRepoFile('apps/mobile/scripts/build-apk.mjs');
-    expect(buildApkSrc).toContain('android:versionCode="139"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.36"');
+    expect(buildApkSrc).toContain('android:versionCode="140"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.37"');
   });
 
   it('caches prefetched streams fully on disk and serves them with Range from the Android loopback proxy', () => {
@@ -30,12 +30,14 @@ describe('v0.36.36: mobile next-track disk cache, retrying preload & Android dec
     expect(src).not.toContain('buildMetaCacheKeyNoQuality(qTitle, qArtist);');
   });
 
-  it('retries next-deck preload when blocked by a load/transition and primes the inactive deck on Android', () => {
+  it('retries next-deck preload (awaiting it) and never reuses a deck whose label does not match its loaded source', () => {
     const engineSrc = readRepoFile('packages/audio-engine/src/dual-deck-engine.ts');
     expect(engineSrc).toContain('preloadRequestSeq');
     expect(engineSrc).toContain('retryAttempt');
-    expect(engineSrc).toContain('/Android/i.test(navigator.userAgent');
-    expect(engineSrc).toContain('primeInactiveDeck');
+    expect(engineSrc).toContain('return scheduleRetry();');
+    expect(engineSrc).toContain('isDeckPreloadedFor');
+    expect(engineSrc).toContain('preloadedSrcByDeck');
+    expect(engineSrc).not.toContain('primeInactiveDeck');
     expect(typeof DualDeckAudioEngine.prototype.preloadNextDeck).toBe('function');
   });
 });
