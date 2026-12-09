@@ -44,20 +44,20 @@ describe('v0.36.32: Track album links, reliable EP classification & cache bump, 
   });
 
   it('bumps version to 0.36.32 / versionCode 135 and bumps ARTIST_DETAIL_PERSIST_KEY to v2', () => {
-    expect(APP_VERSION).toBe('0.36.35');
+    expect(APP_VERSION).toBe('0.36.36');
     expect(ARTIST_DETAIL_PERSIST_KEY).toBe('pmusic_artist_detail_cache_v2');
 
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     );
-    expect(rootPkg.version).toBe('0.36.35');
+    expect(rootPkg.version).toBe('0.36.36');
 
     const buildApkSrc = readFileSync(
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(buildApkSrc).toContain('android:versionCode="138"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.35"');
+    expect(buildApkSrc).toContain('android:versionCode="139"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.36"');
   });
 
   it('allows clicking and prefetching the album name inside TrackListRow', () => {

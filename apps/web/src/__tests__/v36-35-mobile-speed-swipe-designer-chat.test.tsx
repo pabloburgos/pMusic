@@ -32,21 +32,21 @@ function mkTrack(n: number, overrides?: Partial<Track>): Track {
   };
 }
 
-describe('v0.36.35: Strict mobile track match, 0s prefetch, Drive auto-sync, swipe gestures, unified playlist icon + designer, mobile chat lock & hidden scrollbars', () => {
+describe('v0.36.36: Strict mobile track match, 0s prefetch, Drive auto-sync, swipe gestures, unified playlist icon + designer, mobile chat lock & hidden scrollbars', () => {
   afterEach(() => {
     cleanup();
     vi.restoreAllMocks();
   });
 
-  it('bumps version to 0.36.35 / versionCode 138 and configures strict Android stream matching, non-blocking 204 prefetch, loopback drive-list & hidden scrollbars', () => {
-    expect(appUpdater.APP_VERSION).toBe('0.36.35');
+  it('bumps version to 0.36.36 / versionCode 138 and configures strict Android stream matching, non-blocking 204 prefetch, loopback drive-list & hidden scrollbars', () => {
+    expect(appUpdater.APP_VERSION).toBe('0.36.36');
     const rootPkg = JSON.parse(readRepoFile('package.json'));
-    expect(rootPkg.version).toBe('0.36.35');
+    expect(rootPkg.version).toBe('0.36.36');
 
     const buildApkSrc = readRepoFile('apps/mobile/scripts/build-apk.mjs');
-    expect(buildApkSrc).toContain('android:versionCode="138"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.35"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.35"');
+    expect(buildApkSrc).toContain('android:versionCode="139"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.36"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.36"');
 
     // Strict matching & stale vid cache reset
     expect(buildApkSrc).toContain('NON_STUDIO_VERSION_PATTERN');

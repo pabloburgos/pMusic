@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="138"
-    android:versionName="0.36.35">
+    android:versionCode="139"
+    android:versionName="0.36.36">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.35";
+    private static final String NATIVE_APP_VERSION = "0.36.36";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3849,7 +3849,7 @@ public class MainActivity extends Activity {
 
                         String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
                         if ("1".equals(uri.getQueryParameter("fresh"))) {
-                            String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist);
+                            String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist, qDurSec);
                             synchronized (fullStreamCache) {
                                 fullStreamCache.remove(cacheKey);
                                 if (!metaNoQ.isEmpty()) metaStreamCache.remove(metaNoQ + "::" + qQuality);
@@ -4323,6 +4323,212 @@ public class MainActivity extends Activity {
     private static final ConcurrentHashMap<String, Boolean> sDriveCacheInFlight = new ConcurrentHashMap<String, Boolean>();
     private static final long DRIVE_CACHE_MAX_BYTES = 150L * 1024L * 1024L;
 
+    private static final class StreamDiskEntry {
+        final File file;
+        final long totalLength;
+        final String mime;
+        final String codec;
+        final long bitrate;
+        final Double loudnessLufs;
+
+        StreamDiskEntry(File file, long totalLength, String mime, String codec, long bitrate, Double loudnessLufs) {
+            this.file = file;
+            this.totalLength = totalLength;
+            this.mime = mime;
+            this.codec = codec != null ? codec : "";
+            this.bitrate = bitrate;
+            this.loudnessLufs = loudnessLufs;
+        }
+    }
+    private static final ConcurrentHashMap<String, StreamDiskEntry> sStreamDiskIndex = new ConcurrentHashMap<String, StreamDiskEntry>();
+    private static final ConcurrentHashMap<String, Boolean> sStreamDiskInFlight = new ConcurrentHashMap<String, Boolean>();
+    private static final long STREAM_DISK_MAX_BYTES = 120L * 1024L * 1024L;
+    private static final long STREAM_DISK_MAX_TRACK_BYTES = 48L * 1024L * 1024L;
+    private final ExecutorService diskCachePool = Executors.newFixedThreadPool(3);
+
+    private File getStreamDiskCacheDir() {
+        File dir = new File(getCacheDir(), "pmusic-stream-cache");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private StreamDiskEntry lookupStreamDiskEntry(String cacheKey) {
+        if (cacheKey == null) return null;
+        StreamDiskEntry e = sStreamDiskIndex.get(cacheKey);
+        if (e == null) return null;
+        if (!e.file.exists() || e.file.length() != e.totalLength) {
+            sStreamDiskIndex.remove(cacheKey);
+            return null;
+        }
+        e.file.setLastModified(System.currentTimeMillis());
+        return e;
+    }
+
+    private void pruneStreamDiskCache(File dir) {
+        try {
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            long total = 0L;
+            List<File> audios = new ArrayList<File>();
+            for (File f : files) {
+                if (f.isFile() && f.getName().endsWith(".aud")) {
+                    total += f.length();
+                    audios.add(f);
+                }
+            }
+            if (total <= STREAM_DISK_MAX_BYTES) return;
+            Collections.sort(audios, new Comparator<File>() {
+                @Override
+                public int compare(File a, File b) {
+                    return Long.compare(a.lastModified(), b.lastModified());
+                }
+            });
+            for (File f : audios) {
+                if (total <= (long) (STREAM_DISK_MAX_BYTES * 0.75)) break;
+                long len = f.length();
+                if (f.delete()) total -= len;
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void triggerStreamDiskCache(final String cacheKey, final ResolvedStream stream) {
+        if (cacheKey == null || stream == null || stream.url == null) return;
+        final long total = stream.totalContentLength;
+        if (total <= 65536L || total > STREAM_DISK_MAX_TRACK_BYTES) return;
+        if (lookupStreamDiskEntry(cacheKey) != null) return;
+        if (sStreamDiskInFlight.putIfAbsent(cacheKey, Boolean.TRUE) != null) return;
+        diskCachePool.execute(new Runnable() {
+            @Override
+            public void run() {
+                File tmp = null;
+                try {
+                    File dir = getStreamDiskCacheDir();
+                    String base = Integer.toHexString(cacheKey.hashCode()) + "_" + Long.toHexString(total);
+                    File finalFile = new File(dir, base + ".aud");
+                    tmp = new File(dir, base + "." + System.currentTimeMillis() + ".part");
+                    FileOutputStream fos = new FileOutputStream(tmp);
+                    boolean ok = true;
+                    long offset = 0L;
+                    final long chunk = 1048576L;
+                    byte[] buf = new byte[65536];
+                    try {
+                        while (offset < total) {
+                            long end = Math.min(total - 1L, offset + chunk - 1L);
+                            HttpURLConnection c = null;
+                            try {
+                                c = (HttpURLConnection) new URL(stream.url).openConnection();
+                                c.setRequestMethod("GET");
+                                c.setConnectTimeout(8000);
+                                c.setReadTimeout(15000);
+                                c.setInstanceFollowRedirects(true);
+                                c.setRequestProperty("User-Agent", stream.userAgent);
+                                c.setRequestProperty("Range", "bytes=" + offset + "-" + end);
+                                c.setRequestProperty("Accept", "*/*");
+                                int code = c.getResponseCode();
+                                if (code != 206) {
+                                    ok = false;
+                                    break;
+                                }
+                                InputStream in = c.getInputStream();
+                                long want = end - offset + 1L;
+                                long got = 0L;
+                                int n;
+                                while (got < want && (n = in.read(buf, 0, (int) Math.min((long) buf.length, want - got))) != -1) {
+                                    fos.write(buf, 0, n);
+                                    got += n;
+                                }
+                                in.close();
+                                if (got != want) {
+                                    ok = false;
+                                    break;
+                                }
+                                offset = end + 1L;
+                            } finally {
+                                if (c != null) c.disconnect();
+                            }
+                        }
+                    } finally {
+                        fos.flush();
+                        fos.close();
+                    }
+                    if (ok && offset >= total && tmp.length() == total) {
+                        if (finalFile.exists()) finalFile.delete();
+                        if (tmp.renameTo(finalFile)) {
+                            sStreamDiskIndex.put(cacheKey, new StreamDiskEntry(finalFile, total, stream.mime, stream.codec, stream.bitrate, stream.loudnessLufs));
+                            tmp = null;
+                            pruneStreamDiskCache(dir);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    if (tmp != null && tmp.exists()) tmp.delete();
+                    sStreamDiskInFlight.remove(cacheKey);
+                }
+            }
+        });
+    }
+
+    private boolean serveStreamFromDisk(OutputStream out, StreamDiskEntry e, String method, String clientRange, String qQuality) throws IOException {
+        boolean isHead = "HEAD".equals(method);
+        long totalLen = e.totalLength;
+        long start = 0L;
+        long end = totalLen - 1L;
+        boolean isPartial = false;
+        if (clientRange != null && !clientRange.trim().isEmpty()) {
+            long[] b = parseByteRangeStartEnd(clientRange, totalLen);
+            if (b != null) {
+                if (b[0] >= totalLen) {
+                    out.write(("HTTP/1.1 416 Range Not Satisfiable\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Range: bytes */" + totalLen + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    return true;
+                }
+                start = b[0];
+                end = Math.min(totalLen - 1L, b[1]);
+                isPartial = true;
+            }
+        }
+        long chunkLen = Math.max(0L, end - start + 1L);
+        StringBuilder sb = new StringBuilder();
+        sb.append("HTTP/1.1 ").append(isPartial ? "206 Partial Content" : "200 OK").append("\\r\\n");
+        sb.append("Access-Control-Allow-Origin: *\\r\\n");
+        sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+        sb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+        sb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+        sb.append("Accept-Ranges: bytes\\r\\n");
+        sb.append("Cache-Control: no-cache\\r\\n");
+        sb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+        if (!e.codec.isEmpty()) sb.append("X-PMusic-Stream-Codec: ").append(e.codec).append("\\r\\n");
+        if (e.bitrate > 0L) sb.append("X-PMusic-Stream-Bitrate: ").append(e.bitrate).append("\\r\\n");
+        if (e.loudnessLufs != null) sb.append("X-PMusic-Loudness-Lufs: ").append(e.loudnessLufs).append("\\r\\n");
+        sb.append("Content-Type: ").append(e.mime).append("\\r\\n");
+        sb.append("Content-Length: ").append(chunkLen).append("\\r\\n");
+        if (isPartial) {
+            sb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(totalLen).append("\\r\\n");
+        }
+        sb.append("Connection: close\\r\\n\\r\\n");
+        out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
+        if (!isHead && chunkLen > 0L) {
+            RandomAccessFile raf = new RandomAccessFile(e.file, "r");
+            try {
+                raf.seek(start);
+                byte[] fbuf = new byte[65536];
+                long rem = chunkLen;
+                while (rem > 0L) {
+                    int toRead = (int) Math.min((long) fbuf.length, rem);
+                    int n = raf.read(fbuf, 0, toRead);
+                    if (n == -1) break;
+                    out.write(fbuf, 0, n);
+                    rem -= n;
+                }
+            } finally {
+                raf.close();
+            }
+        }
+        out.flush();
+        return true;
+    }
+
     private File getDriveFlacCacheDir() {
         File dir = new File(getCacheDir(), "pmusic-flac-cache");
         if (!dir.exists()) dir.mkdirs();
@@ -4358,10 +4564,22 @@ public class MainActivity extends Activity {
     }
 
     private void triggerBackgroundDriveDiskCache(final String driveFileId, final String resolvedUrl, final String driveToken) {
+        triggerBackgroundDriveDiskCache(driveFileId, resolvedUrl, driveToken, 0L);
+    }
+
+    private void triggerBackgroundDriveDiskCache(final String driveFileId, final String resolvedUrl, final String driveToken, final long startDelayMs) {
         if (sDriveCacheInFlight.putIfAbsent(driveFileId, Boolean.TRUE) != null) return;
-        streamExecutor.execute(new Runnable() {
+        diskCachePool.execute(new Runnable() {
             @Override
             public void run() {
+                if (startDelayMs > 0L) {
+                    try {
+                        Thread.sleep(startDelayMs);
+                    } catch (InterruptedException ie) {
+                        sDriveCacheInFlight.remove(driveFileId);
+                        return;
+                    }
+                }
                 HttpURLConnection bgConn = null;
                 File tmpFile = null;
                 try {
@@ -4550,14 +4768,18 @@ public class MainActivity extends Activity {
         if (cacheKey == null || cacheKey.isEmpty()) return;
         synchronized (fullStreamCache) {
             ResolvedStream cached = fullStreamCache.get(cacheKey);
-            if (cached != null && cached.expiresAtMs > System.currentTimeMillis() + 60000L) return;
+            if (cached != null && cached.expiresAtMs > System.currentTimeMillis() + 60000L) {
+                triggerStreamDiskCache(cacheKey, cached);
+                return;
+            }
         }
         if (!sInFlightStreamPrefetches.add(cacheKey)) return;
         prefetchPool.execute(new Runnable() {
             @Override
             public void run() {
                 try {
-                    getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                    ResolvedStream prefetched = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                    triggerStreamDiskCache(cacheKey, prefetched);
                 } catch (Throwable ignored) {
                 } finally {
                     sInFlightStreamPrefetches.remove(cacheKey);
@@ -4871,7 +5093,7 @@ public class MainActivity extends Activity {
                     if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
                         upMime = "audio/flac";
                     }
-                    triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken);
+                    triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken, 15000L);
                     String dReason = dCode == 206 ? "Partial Content" : "OK";
                     StringBuilder dsb = new StringBuilder();
                     dsb.append("HTTP/1.1 ").append(dCode).append(' ').append(dReason).append("\\r\\n");
@@ -4959,7 +5181,7 @@ public class MainActivity extends Activity {
 
             String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
             if ("1".equals(uri.getQueryParameter("fresh"))) {
-                String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist);
+                String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist, qDurSec);
                 synchronized (fullStreamCache) {
                     fullStreamCache.remove(cacheKey);
                     if (!metaNoQ.isEmpty()) metaStreamCache.remove(metaNoQ + "::" + qQuality);
@@ -4968,6 +5190,12 @@ public class MainActivity extends Activity {
                     synchronized (videoIdByMetaCache) {
                         videoIdByMetaCache.remove(metaNoQ);
                     }
+                }
+            }
+            StreamDiskEntry diskHit = lookupStreamDiskEntry(cacheKey);
+            if (diskHit != null && !"1".equals(uri.getQueryParameter("fresh"))) {
+                if (serveStreamFromDisk(out, diskHit, method, getHeaderIgnoreCase(reqHeaders, "range"), qQuality)) {
+                    return;
                 }
             }
             ResolvedStream fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);

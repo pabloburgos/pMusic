@@ -353,6 +353,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private loadGeneration = 0;
   private inactiveDeckEpoch = 0;
   private isLoadingTrack = false;
+  private preloadRequestSeq = 0;
   private hasPlayedAnyTrack = false;
   private seamlessReloadActive = false;
   private preloadInflight: { trackId: string; promise: Promise<string> } | null = null;
@@ -1610,8 +1611,17 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
   }
 
-  public async preloadNextDeck(track: Track, startSec = 0): Promise<void> {
+  public async preloadNextDeck(track: Track, startSec = 0, retryAttempt = 0): Promise<void> {
+    const requestSeq = retryAttempt === 0 ? ++this.preloadRequestSeq : this.preloadRequestSeq;
+    const scheduleRetry = (): void => {
+      if (retryAttempt >= 8 || typeof setTimeout !== 'function') return;
+      setTimeout(() => {
+        if (requestSeq !== this.preloadRequestSeq) return;
+        void this.preloadNextDeck(track, startSec, retryAttempt + 1);
+      }, 600);
+    };
     if (this.isLoadingTrack || this.isTransitioning || this.seamlessReloadActive) {
+      scheduleRetry();
       return;
     }
     if (!this.deckA || !this.deckB || !this.audioUnlockAttached) {
@@ -1624,6 +1634,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       !this.deckA ||
       !this.deckB
     ) {
+      scheduleRetry();
       return;
     }
     if (this.getDeck(this.activeDeck).track?.id === track.id) {
@@ -1707,6 +1718,28 @@ export class DualDeckAudioEngine implements IAudioEngine {
           },
           { once: true }
         );
+      }
+    } else if (
+      typeof navigator !== 'undefined' &&
+      /Android/i.test(navigator.userAgent || '') &&
+      typeof nextDeck.audio.addEventListener === 'function'
+    ) {
+      // Android WebView downgrades inactive <audio preload=auto> to metadata-only: a tiny seek forces
+      // the decoder to fetch & decode the first frames so the crossfade starts with readyState >= 2.
+      const primeInactiveDeck = (): void => {
+        try {
+          if (nextDeck.track?.id !== track.id || this.activeDeck === targetDeckId) return;
+          if ((nextDeck.audio.currentTime || 0) < 0.0005) {
+            nextDeck.audio.currentTime = 0.001;
+          }
+        } catch {
+          // ignore
+        }
+      };
+      if (nextDeck.audio.readyState >= 1) {
+        primeInactiveDeck();
+      } else {
+        nextDeck.audio.addEventListener('loadedmetadata', primeInactiveDeck, { once: true });
       }
     }
   }
