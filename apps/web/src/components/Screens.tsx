@@ -8702,6 +8702,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
     playHistory,
     offlineEntries,
     offlineTrackMeta,
+    offlineTrackQualityMap,
     searchResults,
     homeShelves,
     queue,
@@ -8742,6 +8743,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
       playHistory: s.playHistory,
       offlineEntries: s.offlineEntries,
       offlineTrackMeta: s.offlineTrackMeta,
+      offlineTrackQualityMap: s.offlineTrackQualityMap,
       searchResults: s.searchResults,
       homeShelves: s.homeShelves,
       queue: s.queue,
@@ -9044,6 +9046,31 @@ export const LibraryScreen: React.FC = React.memo(() => {
       entry.sizeBytes > 1024 * 1024
         ? `${(entry.sizeBytes / (1024 * 1024)).toFixed(1)} MB`
         : `${Math.max(1, Math.round(entry.sizeBytes / 1024))} KB`;
+    const savedQuality = offlineTrackQualityMap[entry.trackId];
+    const qIsFlac = savedQuality?.tier === 'hires' || savedQuality?.tier === 'lossless';
+    const qLabel = !savedQuality
+      ? null
+      : savedQuality.tier === 'hires'
+        ? 'FLAC Hi-Res'
+        : savedQuality.tier === 'lossless'
+          ? 'FLAC'
+          : savedQuality.tier === 'low'
+            ? 'Ahorro'
+            : savedQuality.tier === 'medium'
+              ? 'Media'
+              : 'Alta';
+    const qDetail = !savedQuality
+      ? ''
+      : qIsFlac
+        ? [
+            savedQuality.bitDepth ? `${savedQuality.bitDepth}-bit` : null,
+            savedQuality.sampleRateHz
+              ? `${Number((savedQuality.sampleRateHz / 1000).toFixed(1))} kHz`
+              : null,
+          ]
+            .filter(Boolean)
+            .join(' · ')
+        : savedQuality.codec ?? '';
     return (
       <div
         key={entry.trackId}
@@ -9081,6 +9108,19 @@ export const LibraryScreen: React.FC = React.memo(() => {
               <span className="truncate">
                 {displayArtist} · {sizeLabel}
               </span>
+              {qLabel && (
+                <span
+                  data-testid={`offline-quality-${entry.trackId}`}
+                  title={qDetail ? `${qLabel} · ${qDetail}` : qLabel}
+                  className={`shrink-0 rounded-[5px] px-1.5 py-[1px] text-[9.5px] font-black uppercase leading-[14px] tracking-[0.06em] ${
+                    qIsFlac
+                      ? 'bg-cyan-400/15 text-cyan-300'
+                      : 'bg-white/10 text-white/60'
+                  }`}
+                >
+                  {qLabel}
+                </span>
+              )}
             </div>
           </div>
         </button>
