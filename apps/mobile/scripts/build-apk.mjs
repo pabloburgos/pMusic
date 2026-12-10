@@ -6010,7 +6010,7 @@ public class MainActivity extends Activity {
             conn.setReadTimeout(2200);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", userAgent);
-            conn.setRequestProperty("Range", "bytes=0-131071");
+            conn.setRequestProperty("Range", "bytes=0-524287");
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Connection", "keep-alive");
             int code = conn.getResponseCode();
@@ -6021,7 +6021,7 @@ public class MainActivity extends Activity {
             }
             long parsedTotal = parseTotalLenFromContentRange(conn.getHeaderField("Content-Range"));
             if (parsedTotal <= 0L && knownContentLen > 0L) parsedTotal = knownContentLen;
-            byte[] head = readBoundedBytes(conn.getInputStream(), 131072);
+            byte[] head = readBoundedBytes(conn.getInputStream(), 524288);
             return new ProbeHeadResult(head.length >= 4096 || (parsedTotal > 0L && parsedTotal < 4096L && head.length > 0), head, parsedTotal);
         } catch (Exception ignored) {
             return new ProbeHeadResult(false, null, -1L);
