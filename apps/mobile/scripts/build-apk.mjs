@@ -6368,6 +6368,25 @@ public class MainActivity extends Activity {
         }
         boolean isHead = "HEAD".equalsIgnoreCase(method);
 
+        if (!isHead
+                && stream.headBytes != null
+                && stream.headBytes.length > 0
+                && stream.totalContentLength > stream.headBytes.length
+                && hasClientRange
+                && clientRange.trim().startsWith("bytes=0-")) {
+            Map<String, String> respHeaders = new HashMap<String, String>(baseCorsHeaders);
+            respHeaders.put("Accept-Ranges", "bytes");
+            respHeaders.put("Cache-Control", "no-cache");
+            respHeaders.put("X-PMusic-Stream-Source", "youtube-head-cache");
+            respHeaders.put("X-PMusic-Stream-Quality", qQuality);
+            if (!stream.codec.isEmpty()) respHeaders.put("X-PMusic-Stream-Codec", stream.codec);
+            if (stream.bitrate > 0L) respHeaders.put("X-PMusic-Stream-Bitrate", String.valueOf(stream.bitrate));
+            if (stream.loudnessLufs != null) respHeaders.put("X-PMusic-Loudness-Lufs", String.valueOf(stream.loudnessLufs));
+            respHeaders.put("Content-Length", String.valueOf(stream.headBytes.length));
+            respHeaders.put("Content-Range", "bytes 0-" + (stream.headBytes.length - 1) + "/" + stream.totalContentLength);
+            return new WebResourceResponse(stream.mime, null, 206, "Partial Content", respHeaders, new ByteArrayInputStream(stream.headBytes));
+        }
+
         ResolvedStream active = stream;
         for (int attempt = 0; attempt < 2; attempt++) {
             HttpURLConnection conn = null;
