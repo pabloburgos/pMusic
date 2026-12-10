@@ -4962,8 +4962,8 @@ public class MainActivity extends Activity {
                     }
                     if (dHead != null && dHead.expiresAtMs > System.currentTimeMillis() && dHead.headBytes != null && dHead.headBytes.length > 0) {
                         long[] rangeBounds = parseByteRangeStartEnd(clientRange, dHead.totalLength);
-                        if (rangeBounds != null && rangeBounds[0] == 0L && dHead.totalLength > dHead.headBytes.length) {
-                            long sliceEnd = Math.min((long) dHead.headBytes.length - 1L, rangeBounds[1]);
+                        if (rangeBounds != null && rangeBounds[0] == 0L && rangeBounds[1] < dHead.headBytes.length && dHead.totalLength > dHead.headBytes.length) {
+                            long sliceEnd = rangeBounds[1];
                             int sliceLen = (int) (sliceEnd - rangeBounds[0] + 1L);
                             if (sliceLen > 0) {
                                 StringBuilder dsb = new StringBuilder();
