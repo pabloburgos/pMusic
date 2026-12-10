@@ -6443,39 +6443,66 @@ public class MainActivity extends Activity {
             InputStream tailStream = new InputStream() {
                 private HttpURLConnection conn;
                 private InputStream inner;
-                private boolean opened = false;
+                private long nextOffset = resumeOffset;
+                private final long totalLen = fStream.totalContentLength;
+                private final long chunkSize = isLowQ ? 262144L : 2097152L;
                 private boolean closed = false;
 
-                private void ensureOpen() throws IOException {
-                    if (opened || closed) return;
-                    opened = true;
-                    conn = (HttpURLConnection) new URL(fStream.url).openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(isLowQ ? 18000 : 10000);
-                    conn.setReadTimeout(isLowQ ? 45000 : 25000);
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("User-Agent", fStream.userAgent);
-                    conn.setRequestProperty("Range", "bytes=" + resumeOffset + "-");
-                    conn.setRequestProperty("Accept", "*/*");
-                    conn.setRequestProperty("Connection", "keep-alive");
-                    int code = conn.getResponseCode();
-                    if (code != 200 && code != 206) {
-                        conn.disconnect();
-                        throw new IOException("Upstream HTTP " + code);
+                private boolean openNextChunk() throws IOException {
+                    if (closed || nextOffset >= totalLen) return false;
+                    long chunkEnd = Math.min(totalLen - 1L, nextOffset + chunkSize - 1L);
+                    IOException last = null;
+                    for (int attempt = 0; attempt < 2; attempt++) {
+                        try {
+                            conn = (HttpURLConnection) new URL(fStream.url).openConnection();
+                            conn.setRequestMethod("GET");
+                            conn.setConnectTimeout(isLowQ ? 18000 : 10000);
+                            conn.setReadTimeout(isLowQ ? 45000 : 25000);
+                            conn.setInstanceFollowRedirects(true);
+                            conn.setRequestProperty("User-Agent", fStream.userAgent);
+                            conn.setRequestProperty("Range", "bytes=" + nextOffset + "-" + chunkEnd);
+                            conn.setRequestProperty("Accept", "*/*");
+                            conn.setRequestProperty("Connection", "keep-alive");
+                            int code = conn.getResponseCode();
+                            if (code != 200 && code != 206) {
+                                conn.disconnect();
+                                throw new IOException("Upstream HTTP " + code);
+                            }
+                            if (code == 200 && nextOffset > 0L) {
+                                conn.disconnect();
+                                throw new IOException("Upstream ignored range");
+                            }
+                            inner = conn.getInputStream();
+                            nextOffset = chunkEnd + 1L;
+                            return true;
+                        } catch (IOException ioe) {
+                            last = ioe;
+                            if (conn != null) { try { conn.disconnect(); } catch (Exception ignored) {} }
+                        }
                     }
-                    inner = conn.getInputStream();
+                    throw last != null ? last : new IOException("chunk open failed");
                 }
 
                 @Override
                 public int read() throws IOException {
-                    ensureOpen();
-                    return inner != null ? inner.read() : -1;
+                    byte[] one = new byte[1];
+                    int n = read(one, 0, 1);
+                    return n <= 0 ? -1 : (one[0] & 0xFF);
                 }
 
                 @Override
                 public int read(byte[] b, int off, int len) throws IOException {
-                    ensureOpen();
-                    return inner != null ? inner.read(b, off, len) : -1;
+                    while (true) {
+                        if (closed) return -1;
+                        if (inner == null) {
+                            if (!openNextChunk()) return -1;
+                        }
+                        int n = inner.read(b, off, len);
+                        if (n >= 0) return n;
+                        try { inner.close(); } catch (Exception ignored) {}
+                        try { if (conn != null) conn.disconnect(); } catch (Exception ignored) {}
+                        inner = null;
+                    }
                 }
 
                 @Override
