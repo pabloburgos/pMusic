@@ -2536,7 +2536,7 @@ export interface PMusicStoreState {
     hint?: { title?: string; author?: string; thumbnailUrl?: string; trackCount?: number }
   ) => Promise<void>;
   prefetchPlaylistDetail: (playlistId: string) => void;
-  prefetchTrackStream: (track: Track, immediate?: boolean) => void;
+  prefetchTrackStream: (track: Track, immediate?: boolean, disk?: boolean) => void;
   cancelPrefetchTrackStream: (trackId?: string) => void;
   openEditorialMixDetail: (playlist: PlaylistDetail['playlist'], tracks: Track[]) => void;
   fetchTrackCredits: (track: Track) => Promise<TrackCredits | null>;
@@ -8251,7 +8251,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
     });
     if (!get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-      for (const tr of (data.topSongs ?? []).slice(0, 4)) {
+      for (const tr of (data.topSongs ?? []).slice(0, 1)) {
         get().prefetchTrackStream(tr, true);
       }
     }
@@ -8392,7 +8392,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         };
       });
       if (cached.tracks?.length && !get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-        for (const tr of cached.tracks.slice(0, 4)) {
+        for (const tr of cached.tracks.slice(0, 1)) {
           get().prefetchTrackStream(tr, true);
         }
       }
@@ -8503,7 +8503,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
     });
     if (!get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-      for (const tr of (data.tracks ?? []).slice(0, 4)) {
+      for (const tr of (data.tracks ?? []).slice(0, 1)) {
         get().prefetchTrackStream(tr, true);
       }
     }
@@ -8648,8 +8648,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       hoverStreamPrefetchTrackId = null;
     }
   },
-  prefetchTrackStream: (track, immediate = false) => {
+  prefetchTrackStream: (track, immediate = false, disk = false) => {
     if (!track?.id || typeof fetch !== 'function') return;
+    const pfKey = disk ? `${track.id}#disk` : track.id;
     const st = get();
     const offlineNow =
       st.isOfflineNetwork || (typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -8660,11 +8661,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     ) {
       return;
     }
-    const lastPrefetchedAt = prefetchedStreamMap.get(track.id);
+    const lastPrefetchedAt = prefetchedStreamMap.get(pfKey);
     if (lastPrefetchedAt && Date.now() - lastPrefetchedAt < STREAM_PREFETCH_TTL_MS) {
       return;
     }
-    if (inFlightStreamPrefetch.has(track.id)) return;
+    if (inFlightStreamPrefetch.has(pfKey)) return;
 
     const triggerPrefetch = () => {
       const curState = get();
@@ -8672,8 +8673,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         curState.isOfflineNetwork ||
         (typeof navigator !== 'undefined' && navigator.onLine === false);
       if (stillOffline) return;
-      if (inFlightStreamPrefetch.has(track.id)) return;
-      inFlightStreamPrefetch.add(track.id);
+      if (inFlightStreamPrefetch.has(pfKey)) return;
+      inFlightStreamPrefetch.add(pfKey);
       const quality = resolveEffectiveStreamQuality(curState.streamQuality);
       const driveMatch = shouldPreferDriveFlacForQuality(
         curState.streamQuality,
@@ -8710,6 +8711,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             if (token) {
               driveParams.set('token', token);
             }
+            if (disk) driveParams.set('disk', '1');
             url = `${cleanBase}/api/drive-prefetch/${encodeURIComponent(
               driveMatch.fileId
             )}?${driveParams.toString()}`;
@@ -8721,10 +8723,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             )}?title=${encodeURIComponent(track.title)}&artist=${encodeURIComponent(
               artist
             )}&duration=${duration}&durationSec=${duration}&quality=${encodeURIComponent(quality)}${
+              disk ? '&disk=1' : ''
+            }${
               token ? `&token=${encodeURIComponent(token)}` : ''
             }`;
           }
-          prefetchedStreamMap.set(track.id, Date.now());
+          prefetchedStreamMap.set(pfKey, Date.now());
           if (prefetchedStreamMap.size > 200) {
             const oldest = prefetchedStreamMap.keys().next().value;
             if (oldest !== undefined) prefetchedStreamMap.delete(oldest);
@@ -8733,7 +8737,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         })
         .catch(() => {})
         .finally(() => {
-          inFlightStreamPrefetch.delete(track.id);
+          inFlightStreamPrefetch.delete(pfKey);
         });
     };
 
@@ -8770,7 +8774,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
     });
     if (!get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-      for (const tr of tracks.slice(0, 4)) {
+      for (const tr of tracks.slice(0, 1)) {
         get().prefetchTrackStream(tr, true);
       }
     }
@@ -8793,7 +8797,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
     if (targetPl) {
       if (!get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-        for (const tr of targetPl.tracks.slice(0, 4)) {
+        for (const tr of targetPl.tracks.slice(0, 1)) {
           get().prefetchTrackStream(tr, true);
         }
       }
@@ -8826,7 +8830,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
     });
     if (targetShared?.tracks?.length && !get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-      for (const tr of targetShared.tracks.slice(0, 4)) {
+      for (const tr of targetShared.tracks.slice(0, 1)) {
         get().prefetchTrackStream(tr, true);
       }
     }
@@ -9560,22 +9564,22 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         ) {
           const stAfterPlay = get();
           const upcomingToWarm: Track[] = [];
-          for (let offset = 1; offset <= 3; offset++) {
+          for (let offset = 1; offset <= 2; offset++) {
             const qTrack = stAfterPlay.queue[stAfterPlay.queueIndex + offset] ?? null;
             if (qTrack && qTrack.id !== track.id && !upcomingToWarm.some((u) => u.id === qTrack.id)) {
               upcomingToWarm.push(qTrack);
             }
           }
-          if (upcomingToWarm.length < 3 && stAfterPlay.recommendedQueue.length > 0) {
+          if (upcomingToWarm.length < 2 && stAfterPlay.recommendedQueue.length > 0) {
             for (const recT of stAfterPlay.recommendedQueue) {
-              if (upcomingToWarm.length >= 3) break;
+              if (upcomingToWarm.length >= 2) break;
               if (recT.id !== track.id && !upcomingToWarm.some((u) => u.id === recT.id)) {
                 upcomingToWarm.push(recT);
               }
             }
           }
           for (const up of upcomingToWarm) {
-            stAfterPlay.prefetchTrackStream(up, true);
+            stAfterPlay.prefetchTrackStream(up, true, true);
           }
         }
         void recomputeActiveDjPlan();
@@ -11281,7 +11285,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         isSearching: false,
       });
       if (!get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-        for (const tr of bundle.songs.slice(0, 3)) {
+        for (const tr of bundle.songs.slice(0, 1)) {
           get().prefetchTrackStream(tr, true);
         }
       }

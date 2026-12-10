@@ -17,23 +17,23 @@ describe('v0.36.34: Silent NSIS Windows install (/S + relaunch) & instant auto-u
   });
 
   it('bumps version to 0.36.34 / versionCode 137 and configures silent NSIS install with auto-relaunch', () => {
-    expect(appUpdater.APP_VERSION).toBe('0.36.37');
+    expect(appUpdater.APP_VERSION).toBe('0.36.38');
     const rootPkg = JSON.parse(
       readFileSync(resolve(__dirname, '../../../../package.json'), 'utf-8')
     );
-    expect(rootPkg.version).toBe('0.36.37');
+    expect(rootPkg.version).toBe('0.36.38');
 
     const buildApkSrc = readFileSync(
       resolve(__dirname, '../../../mobile/scripts/build-apk.mjs'),
       'utf-8'
     );
-    expect(buildApkSrc).toContain('android:versionCode="140"');
-    expect(buildApkSrc).toContain('android:versionName="0.36.37"');
+    expect(buildApkSrc).toContain('android:versionCode="141"');
+    expect(buildApkSrc).toContain('android:versionName="0.36.38"');
 
     const tauriConf = JSON.parse(
       readFileSync(resolve(__dirname, '../../../desktop-tauri/src-tauri/tauri.conf.json'), 'utf-8')
     );
-    expect(tauriConf.version).toBe('0.36.37');
+    expect(tauriConf.version).toBe('0.36.38');
     expect(tauriConf.bundle?.windows?.nsis?.installMode).toBe('currentUser');
 
     const libRsSrc = readFileSync(
@@ -49,14 +49,14 @@ describe('v0.36.34: Silent NSIS Windows install (/S + relaunch) & instant auto-u
     const applySpy = vi
       .spyOn(appUpdater, 'applyAvailableUpdate')
       .mockImplementation(async (_info, onProgress) => {
-        onProgress?.({ percent: 55, message: 'Descargando pMusic v0.36.37…' });
+        onProgress?.({ percent: 55, message: 'Descargando pMusic v0.36.38…' });
         return new Promise(() => {});
       });
 
     render(
       <UpdateModal
         update={{
-          version: '0.36.37',
+          version: '0.36.38',
           channel: 'tauri',
           exeUrl: 'https://example.com/setup.exe',
         }}
@@ -78,7 +78,7 @@ describe('v0.36.34: Silent NSIS Windows install (/S + relaunch) & instant auto-u
     render(
       <UpdateModal
         update={{
-          version: '0.36.37',
+          version: '0.36.38',
           channel: 'tauri',
           exeUrl: 'https://example.com/setup.exe',
         }}

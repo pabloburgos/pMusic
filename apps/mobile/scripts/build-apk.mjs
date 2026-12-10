@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="140"
-    android:versionName="0.36.37">
+    android:versionCode="141"
+    android:versionName="0.36.38">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2498,7 +2498,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.37";
+    private static final String NATIVE_APP_VERSION = "0.36.38";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2748,7 +2748,7 @@ public class MainActivity extends Activity {
     private volatile boolean streamServerRunning = false;
     private final ExecutorService streamExecutor = Executors.newCachedThreadPool();
     private final ExecutorService streamRacePool = Executors.newFixedThreadPool(16);
-    private final ExecutorService prefetchPool = Executors.newFixedThreadPool(4);
+    private final ExecutorService prefetchPool = Executors.newFixedThreadPool(2);
     private final Object streamCacheLock = new Object();
     private volatile long ytBotCooldownUntilMs = 0L;
     private String lastStreamId;
@@ -3836,7 +3836,7 @@ public class MainActivity extends Activity {
                         String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
                         int qDurSec = parseStreamDurationParam(uri);
                         String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
-                        prefetchStreamAsync(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                        prefetchStreamAsync(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, "1".equals(uri.getQueryParameter("disk")));
                         return new WebResourceResponse("application/json", "UTF-8", 204, "No Content", corsHeaders, new ByteArrayInputStream(new byte[0]));
                     }
 
@@ -4343,6 +4343,7 @@ public class MainActivity extends Activity {
     private static final ConcurrentHashMap<String, StreamDiskEntry> sStreamDiskIndex = new ConcurrentHashMap<String, StreamDiskEntry>();
     private static final ConcurrentHashMap<String, Boolean> sStreamDiskInFlight = new ConcurrentHashMap<String, Boolean>();
     private static final long STREAM_DISK_MAX_BYTES = 120L * 1024L * 1024L;
+    private static final java.util.concurrent.atomic.AtomicInteger sActivePlaybackResolves = new java.util.concurrent.atomic.AtomicInteger(0);
     private static final long STREAM_DISK_MAX_TRACK_BYTES = 48L * 1024L * 1024L;
     private final ExecutorService diskCachePool = Executors.newFixedThreadPool(3);
 
@@ -4764,22 +4765,32 @@ public class MainActivity extends Activity {
         return new DriveListResult(200, resultJson);
     }
 
-    private void prefetchStreamAsync(final String cacheKey, final String rawTrackId, final String qTitle, final String qArtist, final int qDurSec, final String qQuality) {
+    private void prefetchStreamAsync(final String cacheKey, final String rawTrackId, final String qTitle, final String qArtist, final int qDurSec, final String qQuality, final boolean diskCache) {
         if (cacheKey == null || cacheKey.isEmpty()) return;
         synchronized (fullStreamCache) {
             ResolvedStream cached = fullStreamCache.get(cacheKey);
             if (cached != null && cached.expiresAtMs > System.currentTimeMillis() + 60000L) {
-                triggerStreamDiskCache(cacheKey, cached);
+                if (diskCache) triggerStreamDiskCache(cacheKey, cached);
                 return;
             }
         }
+        if (System.currentTimeMillis() < ytBotCooldownUntilMs) return;
         if (!sInFlightStreamPrefetches.add(cacheKey)) return;
         prefetchPool.execute(new Runnable() {
             @Override
             public void run() {
                 try {
+                    // Playback always has priority: never compete with a track the user is waiting for
+                    for (int w = 0; w < 40 && sActivePlaybackResolves.get() > 0; w++) {
+                        try {
+                            Thread.sleep(100L);
+                        } catch (InterruptedException ie) {
+                            return;
+                        }
+                    }
+                    if (sActivePlaybackResolves.get() > 0 || System.currentTimeMillis() < ytBotCooldownUntilMs) return;
                     ResolvedStream prefetched = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
-                    triggerStreamDiskCache(cacheKey, prefetched);
+                    if (diskCache) triggerStreamDiskCache(cacheKey, prefetched);
                 } catch (Throwable ignored) {
                 } finally {
                     sInFlightStreamPrefetches.remove(cacheKey);
@@ -4788,7 +4799,7 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void prefetchDriveHeadAsync(final String driveFileId, final String driveToken, final String driveKey) {
+    private void prefetchDriveHeadAsync(final String driveFileId, final String driveToken, final String driveKey, final boolean fullCache) {
         if (driveFileId == null || driveFileId.isEmpty()) return;
         File cachedFlac = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
         if (cachedFlac.exists() && cachedFlac.length() > 32768L) return;
@@ -4850,7 +4861,7 @@ public class MainActivity extends Activity {
                                     driveHeadCache.put(driveFileId, new DriveHeadEntry(hBytes, totalLen, upMime, System.currentTimeMillis() + 600000L));
                                 }
                             }
-                            triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken);
+                            if (fullCache) triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken);
                         }
                         break;
                     }
@@ -4925,7 +4936,7 @@ public class MainActivity extends Activity {
                 String driveToken = uri.getQueryParameter("accessToken");
                 String driveKey = uri.getQueryParameter("apiKey");
                 if (!driveFileId.isEmpty()) {
-                    prefetchDriveHeadAsync(driveFileId, driveToken, driveKey);
+                    prefetchDriveHeadAsync(driveFileId, driveToken, driveKey, "1".equals(uri.getQueryParameter("disk")));
                 }
                 out.write("HTTP/1.1 204 No Content\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
@@ -5162,7 +5173,7 @@ public class MainActivity extends Activity {
                 String qQuality = normalizeStreamQuality(uri.getQueryParameter("quality"));
                 int qDurSec = parseStreamDurationParam(uri);
                 String cacheKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + qQuality;
-                prefetchStreamAsync(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                prefetchStreamAsync(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, "1".equals(uri.getQueryParameter("disk")));
                 out.write("HTTP/1.1 204 No Content\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
                 out.flush();
                 return;
@@ -5198,7 +5209,13 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
-            ResolvedStream fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+            ResolvedStream fullStream;
+            sActivePlaybackResolves.incrementAndGet();
+            try {
+                fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+            } finally {
+                sActivePlaybackResolves.decrementAndGet();
+            }
             if (fullStream == null) {
                 out.write("HTTP/1.1 503 Service Unavailable\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: 30\\r\\nConnection: close\\r\\n\\r\\n{\\"error\\":\\"stream_unavailable\\"}".getBytes(StandardCharsets.UTF_8));
                 out.flush();

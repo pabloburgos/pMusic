@@ -593,7 +593,7 @@ export const TrackListRow: React.FC<{
       draggable={false}
       onMouseEnter={() => prefetchTrackStream(track)}
       onPointerDown={(e) => {
-        prefetchTrackStream(track, true);
+        if (e.pointerType === 'mouse') prefetchTrackStream(track, true);
         if (
           e.pointerType === 'touch' ||
           (e.pointerType && e.pointerType !== 'mouse') ||
