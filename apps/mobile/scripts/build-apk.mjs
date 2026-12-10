@@ -4343,6 +4343,7 @@ public class MainActivity extends Activity {
     private static final ConcurrentHashMap<String, StreamDiskEntry> sStreamDiskIndex = new ConcurrentHashMap<String, StreamDiskEntry>();
     private static final ConcurrentHashMap<String, Boolean> sStreamDiskInFlight = new ConcurrentHashMap<String, Boolean>();
     private static final long STREAM_DISK_MAX_BYTES = 120L * 1024L * 1024L;
+    private static final java.util.concurrent.atomic.AtomicInteger sActiveLiveDriveStreams = new java.util.concurrent.atomic.AtomicInteger(0);
     private static final java.util.concurrent.atomic.AtomicInteger sActivePlaybackResolves = new java.util.concurrent.atomic.AtomicInteger(0);
     private static final long STREAM_DISK_MAX_TRACK_BYTES = 48L * 1024L * 1024L;
     private final ExecutorService diskCachePool = Executors.newFixedThreadPool(3);
@@ -4607,6 +4608,9 @@ public class MainActivity extends Activity {
                         int n;
                         long written = 0L;
                         while ((n = is.read(buf)) != -1) {
+                            while (sActiveLiveDriveStreams.get() > 0) {
+                                try { Thread.sleep(80L); } catch (InterruptedException ie2) { throw new IOException("interrupted"); }
+                            }
                             fos.write(buf, 0, n);
                             written += n;
                         }
@@ -5104,7 +5108,6 @@ public class MainActivity extends Activity {
                     if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
                         upMime = "audio/flac";
                     }
-                    triggerBackgroundDriveDiskCache(driveFileId, targetDriveUrl, driveToken, 15000L);
                     String dReason = dCode == 206 ? "Partial Content" : "OK";
                     StringBuilder dsb = new StringBuilder();
                     dsb.append("HTTP/1.1 ").append(dCode).append(' ').append(dReason).append("\\r\\n");
@@ -5120,13 +5123,74 @@ public class MainActivity extends Activity {
                     dsb.append("Connection: close\\r\\n\\r\\n");
                     out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
                     if (!isHead) {
-                        InputStream din = conn.getInputStream();
-                        byte[] dbuf = new byte[65536];
-                        int dr;
-                        while ((dr = din.read(dbuf)) != -1) {
-                            out.write(dbuf, 0, dr);
+                        // Tee the live stream into the disk cache (single Drive connection, no duplicate download)
+                        long fullLen = -1L;
+                        try {
+                            if (dCode == 200 && upLen != null) {
+                                fullLen = Long.parseLong(upLen.trim());
+                            } else if (dCode == 206 && upRange != null) {
+                                Matcher rm = Pattern.compile("bytes\\\\s+0-(\\\\d+)/(\\\\d+)").matcher(upRange.trim());
+                                if (rm.find() && Long.parseLong(rm.group(1)) + 1L == Long.parseLong(rm.group(2))) {
+                                    fullLen = Long.parseLong(rm.group(2));
+                                }
+                            }
+                        } catch (Exception ignoredLen) {
+                            fullLen = -1L;
                         }
-                        din.close();
+                        File teeFinal = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
+                        boolean teeOwner = false;
+                        FileOutputStream teeOut = null;
+                        File teeTmp = null;
+                        long teeWritten = 0L;
+                        if (fullLen > 32768L && !(teeFinal.exists() && teeFinal.length() > 32768L)
+                                && sDriveCacheInFlight.putIfAbsent(driveFileId, Boolean.TRUE) == null) {
+                            teeOwner = true;
+                            try {
+                                teeTmp = new File(getDriveFlacCacheDir(), driveFileId + "." + System.currentTimeMillis() + ".part");
+                                teeOut = new FileOutputStream(teeTmp);
+                            } catch (Throwable teeErr) {
+                                teeOut = null;
+                            }
+                        }
+                        sActiveLiveDriveStreams.incrementAndGet();
+                        boolean completed = false;
+                        try {
+                            InputStream din = conn.getInputStream();
+                            byte[] dbuf = new byte[65536];
+                            int dr;
+                            while ((dr = din.read(dbuf)) != -1) {
+                                out.write(dbuf, 0, dr);
+                                if (teeOut != null) {
+                                    try {
+                                        teeOut.write(dbuf, 0, dr);
+                                        teeWritten += dr;
+                                    } catch (Throwable teeIo) {
+                                        try { teeOut.close(); } catch (Throwable ignoredClose) {}
+                                        teeOut = null;
+                                    }
+                                }
+                            }
+                            completed = true;
+                            din.close();
+                        } finally {
+                            sActiveLiveDriveStreams.decrementAndGet();
+                            if (teeOut != null) {
+                                try { teeOut.close(); } catch (Throwable ignoredClose2) {}
+                            }
+                            if (teeOwner) {
+                                try {
+                                    if (completed && teeTmp != null && teeWritten == fullLen) {
+                                        if (teeFinal.exists()) teeFinal.delete();
+                                        teeTmp.renameTo(teeFinal);
+                                        pruneDriveFlacCache(getDriveFlacCacheDir());
+                                    } else if (teeTmp != null && teeTmp.exists()) {
+                                        teeTmp.delete();
+                                    }
+                                } catch (Throwable ignoredTee) {
+                                }
+                                sDriveCacheInFlight.remove(driveFileId);
+                            }
+                        }
                     }
                     out.flush();
                     conn.disconnect();
