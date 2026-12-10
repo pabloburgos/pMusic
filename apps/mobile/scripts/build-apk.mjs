@@ -6372,19 +6372,71 @@ public class MainActivity extends Activity {
                 && stream.headBytes != null
                 && stream.headBytes.length > 0
                 && stream.totalContentLength > stream.headBytes.length
-                && hasClientRange
-                && clientRange.trim().startsWith("bytes=0-")) {
+                && (!hasClientRange || "bytes=0-".equals(clientRange.trim()))) {
+            final ResolvedStream fStream = stream;
+            final long resumeOffset = stream.headBytes.length;
+            final boolean isLowQ = isLowQuality;
+            InputStream tailStream = new InputStream() {
+                private HttpURLConnection conn;
+                private InputStream inner;
+                private boolean opened = false;
+                private boolean closed = false;
+
+                private void ensureOpen() throws IOException {
+                    if (opened || closed) return;
+                    opened = true;
+                    conn = (HttpURLConnection) new URL(fStream.url).openConnection();
+                    conn.setRequestMethod("GET");
+                    conn.setConnectTimeout(isLowQ ? 18000 : 10000);
+                    conn.setReadTimeout(isLowQ ? 45000 : 25000);
+                    conn.setInstanceFollowRedirects(true);
+                    conn.setRequestProperty("User-Agent", fStream.userAgent);
+                    conn.setRequestProperty("Range", "bytes=" + resumeOffset + "-");
+                    conn.setRequestProperty("Accept", "*/*");
+                    conn.setRequestProperty("Connection", "keep-alive");
+                    int code = conn.getResponseCode();
+                    if (code != 200 && code != 206) {
+                        conn.disconnect();
+                        throw new IOException("Upstream HTTP " + code);
+                    }
+                    inner = conn.getInputStream();
+                }
+
+                @Override
+                public int read() throws IOException {
+                    ensureOpen();
+                    return inner != null ? inner.read() : -1;
+                }
+
+                @Override
+                public int read(byte[] b, int off, int len) throws IOException {
+                    ensureOpen();
+                    return inner != null ? inner.read(b, off, len) : -1;
+                }
+
+                @Override
+                public void close() throws IOException {
+                    closed = true;
+                    if (inner != null) try { inner.close(); } catch (Exception ignored) {}
+                    if (conn != null) try { conn.disconnect(); } catch (Exception ignored) {}
+                }
+            };
             Map<String, String> respHeaders = new HashMap<String, String>(baseCorsHeaders);
             respHeaders.put("Accept-Ranges", "bytes");
             respHeaders.put("Cache-Control", "no-cache");
-            respHeaders.put("X-PMusic-Stream-Source", "youtube-head-cache");
+            respHeaders.put("X-PMusic-Stream-Source", "youtube-head-cache-continuous");
             respHeaders.put("X-PMusic-Stream-Quality", qQuality);
             if (!stream.codec.isEmpty()) respHeaders.put("X-PMusic-Stream-Codec", stream.codec);
             if (stream.bitrate > 0L) respHeaders.put("X-PMusic-Stream-Bitrate", String.valueOf(stream.bitrate));
             if (stream.loudnessLufs != null) respHeaders.put("X-PMusic-Loudness-Lufs", String.valueOf(stream.loudnessLufs));
-            respHeaders.put("Content-Length", String.valueOf(stream.headBytes.length));
-            respHeaders.put("Content-Range", "bytes 0-" + (stream.headBytes.length - 1) + "/" + stream.totalContentLength);
-            return new WebResourceResponse(stream.mime, null, 206, "Partial Content", respHeaders, new ByteArrayInputStream(stream.headBytes));
+            respHeaders.put("Content-Length", String.valueOf(stream.totalContentLength));
+            int outStatus = hasClientRange ? 206 : 200;
+            String outReason = hasClientRange ? "Partial Content" : "OK";
+            if (hasClientRange) {
+                respHeaders.put("Content-Range", "bytes 0-" + (stream.totalContentLength - 1L) + "/" + stream.totalContentLength);
+            }
+            InputStream combined = new java.io.SequenceInputStream(new ByteArrayInputStream(stream.headBytes), tailStream);
+            return new WebResourceResponse(stream.mime, null, outStatus, outReason, respHeaders, combined);
         }
 
         ResolvedStream active = stream;
