@@ -13688,6 +13688,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           overrideDownloadQuality: fallbackStdQuality,
         });
         res = await fetch(url, { headers });
+      } else if ((!res.ok || res.status >= 400) && url.includes('/api/stream/') && !url.includes('fresh=1')) {
+        const sep = url.includes('?') ? '&' : '?';
+        res = await fetch(`${url}${sep}fresh=1`, { headers });
       }
       if (!res.ok) throw new Error('stream');
       const contentType = (res.headers.get('content-type') ?? 'audio/mp4').toLowerCase();
