@@ -501,9 +501,38 @@ const NowPlayingSheetInner: React.FC = () => {
   const [isRealFullscreen, setIsRealFullscreen] = useState(false);
   const [coverControlsPinned, setCoverControlsPinned] = useState(false);
   const [mobileQueuePeek, setMobileQueuePeek] = useState(false);
+  const [mobileStageDragY, setMobileStageDragY] = useState(0);
+  const [mobilePeekDragY, setMobilePeekDragY] = useState(0);
+  const [isMobileBackdrop, setIsMobileBackdrop] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    if (window.location?.hostname === 'appassets.pmusic.local') return true;
+    return (
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)').matches
+    );
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)');
+    const update = () => {
+      setIsMobileBackdrop(
+        window.location?.hostname === 'appassets.pmusic.local' || mq.matches
+      );
+    };
+    update();
+    if (typeof mq.addEventListener === 'function') {
+      mq.addEventListener('change', update);
+      return () => mq.removeEventListener('change', update);
+    }
+    return undefined;
+  }, []);
+
   const handleCloseNowPlaying = () => {
     setCoverControlsPinned(false);
     setMobileQueuePeek(false);
+    setMobileStageDragY(0);
+    setMobilePeekDragY(0);
     if (typeof window !== 'undefined' && window.innerWidth < 768) {
       setNowPlayingMusicOnlyMode(false);
     }
@@ -515,6 +544,8 @@ const NowPlayingSheetInner: React.FC = () => {
     if (!nowPlayingOpen) {
       setCoverControlsPinned(false);
       setMobileQueuePeek(false);
+      setMobileStageDragY(0);
+      setMobilePeekDragY(0);
       if (typeof window !== 'undefined' && window.innerWidth < 768 && nowPlayingCleanPrefs.musicOnlyMode) {
         setNowPlayingMusicOnlyMode(false);
       }
@@ -537,6 +568,7 @@ const NowPlayingSheetInner: React.FC = () => {
     shouldUseDarkInkOnBackdrop({
       ...getLiveCoverBrightness(),
       backdropStyle: nowPlayingBackdropStyle,
+      isMobile: isMobileBackdrop,
     })
   );
 
@@ -549,9 +581,16 @@ const NowPlayingSheetInner: React.FC = () => {
         brightFraction: coverBrightness.brightFraction,
         backdropStyle: nowPlayingBackdropStyle,
         currentlyLight: prev,
+        solidBg: coverBrightness.solidBg,
+        isMobile: isMobileBackdrop,
       })
     );
-  }, [coverBrightness, nowPlayingBackdropStyle]);
+  }, [coverBrightness, nowPlayingBackdropStyle, isMobileBackdrop]);
+
+  const activeSolidMobileBg =
+    isMobileBackdrop && coverBrightness.solidBg?.isSolid
+      ? coverBrightness.solidBg
+      : null;
 
   useEffect(() => {
     let active = true;
@@ -604,31 +643,6 @@ const NowPlayingSheetInner: React.FC = () => {
   const sheetManualSeekAtMsRef = useRef<number>(0);
   const sheetScrubbingRef = useRef<boolean>(false);
   const sheetPreviewSecRef = useRef<number | null>(null);
-
-  const [isMobileBackdrop, setIsMobileBackdrop] = useState<boolean>(() => {
-    if (typeof window === 'undefined') return false;
-    if (window.location?.hostname === 'appassets.pmusic.local') return true;
-    return (
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)').matches
-    );
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const mq = window.matchMedia('(max-width: 767px), (hover: none) and (pointer: coarse)');
-    const update = () => {
-      setIsMobileBackdrop(
-        window.location?.hostname === 'appassets.pmusic.local' || mq.matches
-      );
-    };
-    update();
-    if (typeof mq.addEventListener === 'function') {
-      mq.addEventListener('change', update);
-      return () => mq.removeEventListener('change', update);
-    }
-    return undefined;
-  }, []);
 
   // Pre-warm pooled WebGL ink-bleed context & shaders during idle time after sheet opens (0ms t=0 crossfade stall!)
   useEffect(() => {
@@ -1767,8 +1781,14 @@ const NowPlayingSheetInner: React.FC = () => {
             }
           }
         }}
-        className={`${useShowcaseCleanLayout ? 'group/npcover cursor-pointer rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.68)]' : 'rounded-[16px] shadow-[0_26px_64px_rgba(0,0,0,0.58)]'} relative aspect-square overflow-hidden bg-[#111115] ${
-          reducedMotionPref ? '' : 'transition-all duration-300 ease-out '
+        className={`${
+          activeSolidMobileBg
+            ? 'rounded-[18px] shadow-none'
+            : useShowcaseCleanLayout
+              ? 'group/npcover cursor-pointer rounded-[22px] shadow-[0_32px_90px_rgba(0,0,0,0.68)]'
+              : 'rounded-[16px] shadow-[0_26px_64px_rgba(0,0,0,0.58)]'
+        } relative aspect-square overflow-hidden ${
+          reducedMotionPref ? '' : 'transition-[transform,opacity,box-shadow] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform '
         }${
           compact
             ? useShowcaseCleanLayout
@@ -1777,7 +1797,16 @@ const NowPlayingSheetInner: React.FC = () => {
             : useShowcaseCleanLayout
               ? 'w-[min(86vw,430px,54dvh)] md:w-[min(76vw,480px,58dvh)] xl:w-[min(74vw,540px,62dvh)]'
               : 'w-[min(74vw,300px,33dvh)] md:w-[min(70vw,310px,35dvh)] xl:w-[min(74vw,380px,42dvh)]'
-        } ${isPlaying || reducedMotionPref ? 'scale-100' : 'scale-[0.96]'}`}
+        } ${
+          isMobileBackdrop && mobileQueuePeek && !musicOnlyActive && !compact
+            ? 'scale-[0.84] -translate-y-2'
+            : isPlaying || reducedMotionPref
+              ? 'scale-100'
+              : 'scale-[0.96]'
+        }`}
+        style={{
+          backgroundColor: activeSolidMobileBg ? activeSolidMobileBg.hex : '#111115',
+        }}
       >
         <TrackArtwork
           trackId={currentTrack.id}
@@ -2582,9 +2611,12 @@ const NowPlayingSheetInner: React.FC = () => {
       aria-label="Reproduciendo ahora"
       data-testid="now-playing-sheet"
       data-light-backdrop={isLightBackdrop ? 'true' : 'false'}
+      data-solid-mobile-bg={activeSolidMobileBg ? activeSolidMobileBg.hex : ''}
       style={
         {
-          background: 'color-mix(in srgb, var(--pm-ambient-3, #0A0A10) 42%, #070709)',
+          background: activeSolidMobileBg
+            ? activeSolidMobileBg.hex
+            : 'color-mix(in srgb, var(--pm-ambient-3, #0A0A10) 42%, #070709)',
           '--pm-ink-transition-ms': `${cfActiveBackdrop ? Math.min(900, Math.round(cfDurBackdropSec * 350)) : 450}ms`,
         } as React.CSSProperties
       }
@@ -2592,7 +2624,7 @@ const NowPlayingSheetInner: React.FC = () => {
         if (e.currentTarget.scrollTop !== 0) e.currentTarget.scrollTop = 0;
         if (e.currentTarget.scrollLeft !== 0) e.currentTarget.scrollLeft = 0;
       }}
-      className={`pm-sheet-spring-in pm-dark-sliders fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden bg-[#070709] text-[#F5F5F7] ${
+      className={`pm-sheet-spring-in pm-dark-sliders fixed inset-0 z-50 flex h-dvh w-screen flex-col overflow-hidden bg-[#070709] text-[#F5F5F7] transition-[background-color] duration-500 ${
         isLightBackdrop ? 'pm-np-light-surface' : ''
       }`}
     >
@@ -2601,20 +2633,21 @@ const NowPlayingSheetInner: React.FC = () => {
         data-testid="live-backdrop-container"
         data-backdrop-style={nowPlayingBackdropStyle}
         aria-hidden="true"
-        className={`pointer-events-none fixed -inset-16 z-0 overflow-hidden ${
+        className={`pointer-events-none fixed -inset-16 z-0 overflow-hidden transition-[background] duration-500 ${
           !ambientMotionEnabled || reducedMotionPref ? 'pm-backdrop-static' : ''
         }`}
         style={{
           contain: 'strict',
           transform: 'translateZ(0)',
-          background:
-            nowPlayingBackdropStyle === 'minimal'
+          background: activeSolidMobileBg
+            ? activeSolidMobileBg.hex
+            : nowPlayingBackdropStyle === 'minimal'
               ? 'radial-gradient(ellipse at 50% 24%, color-mix(in srgb, var(--pm-ambient-1) 30%, #070709) 0%, color-mix(in srgb, var(--pm-ambient-3) 38%, #070709) 55%, #070709 100%)'
               : '#070709',
         }}
       >
         {/* Zero-Blur GPU-Composited Fluid Canvas (Desktop + Mobile) & Un-throttled Exotic Shaders */}
-        {nowPlayingBackdropStyle === 'fluid' && !isAppHidden && (
+        {nowPlayingBackdropStyle === 'fluid' && !isAppHidden && !activeSolidMobileBg && (
           <div
             className="pointer-events-none absolute inset-16"
             style={{ zIndex: 2 }}
@@ -2640,54 +2673,85 @@ const NowPlayingSheetInner: React.FC = () => {
         {nowPlayingBackdropStyle === 'ambient' && (
           <div
             data-testid="np-ambient-fullbleed-backdrop"
-            className="pointer-events-none absolute inset-16 overflow-hidden"
+            className="pointer-events-none absolute inset-16 overflow-hidden transition-[background] duration-500"
             style={{
               zIndex: 4,
-              background:
-                'linear-gradient(180deg, color-mix(in srgb, var(--pm-ambient-1) 24%, #08080C) 0%, color-mix(in srgb, var(--pm-ambient-3) 56%, #07070A) 62%, color-mix(in srgb, var(--pm-ambient-3) 40%, #050507) 100%)',
+              background: activeSolidMobileBg
+                ? activeSolidMobileBg.hex
+                : 'linear-gradient(180deg, color-mix(in srgb, var(--pm-ambient-1) 24%, #08080C) 0%, color-mix(in srgb, var(--pm-ambient-3) 56%, #07070A) 62%, color-mix(in srgb, var(--pm-ambient-3) 40%, #050507) 100%)',
             }}
           >
             {isMobileBackdrop ? (
-              <>
-                <div
-                  className={`relative overflow-hidden transition-[height,transform] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
-                    nowPlayingTab !== 'Portada'
-                      ? 'h-[56dvh] w-full blur-[20px] brightness-[0.36]'
-                      : mobileQueuePeek && !musicOnlyActive
-                        ? 'aspect-square w-full max-h-[46dvh]'
-                        : 'h-[56dvh] w-full'
-                  }`}
-                  style={
-                    nowPlayingTab === 'Portada'
-                      ? {
-                          maskImage:
-                            mobileQueuePeek && !musicOnlyActive
-                              ? 'linear-gradient(180deg, #000 0%, #000 72%, rgba(0,0,0,0.55) 88%, transparent 100%)'
-                              : 'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
-                          WebkitMaskImage:
-                            mobileQueuePeek && !musicOnlyActive
-                              ? 'linear-gradient(180deg, #000 0%, #000 72%, rgba(0,0,0,0.55) 88%, transparent 100%)'
-                              : 'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
-                        }
-                      : undefined
-                  }
-                >
-                  <img
-                    src={currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl}
-                    alt=""
-                    decoding="sync"
-                    className="h-full w-full object-cover object-center"
-                  />
-                </div>
-                {/* Soft dark gradient ONLY behind status bar so white system icons/clock stay crisp on light covers */}
-                <div
-                  className="pointer-events-none absolute inset-x-0 top-0 h-[calc(3.4rem+var(--pm-safe-top,env(safe-area-inset-top)))]"
-                  style={{
-                    background:
-                      'linear-gradient(180deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.16) 58%, transparent 100%)',
-                  }}
-                />
-              </>
+              (() => {
+                const isPeeked = mobileQueuePeek && !musicOnlyActive;
+                const dragProgress =
+                  !isPeeked && mobileStageDragY < 0
+                    ? Math.min(1, Math.abs(mobileStageDragY) / 72)
+                    : 0;
+                const coverScale = isPeeked
+                  ? 0.8
+                  : 1 - dragProgress * 0.12;
+                const coverShiftYPct = isPeeked
+                  ? -8
+                  : -dragProgress * 5;
+                return (
+                  <>
+                    <div
+                      className={`relative h-[56dvh] w-full overflow-hidden origin-top ${
+                        mobileStageDragY !== 0
+                          ? ''
+                          : 'transition-[transform,opacity,filter,border-radius] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] '
+                      }will-change-transform ${
+                        nowPlayingTab !== 'Portada'
+                          ? 'scale-[1.06] blur-[20px] brightness-[0.36] opacity-75'
+                          : isPeeked
+                            ? 'rounded-[22px]'
+                            : ''
+                      }`}
+                      style={{
+                        transform:
+                          nowPlayingTab === 'Portada'
+                            ? `translate3d(0, ${coverShiftYPct}%, 0) scale(${coverScale.toFixed(3)})`
+                            : undefined,
+                        ...(nowPlayingTab === 'Portada' && !activeSolidMobileBg
+                          ? {
+                              maskImage: isPeeked
+                                ? 'linear-gradient(180deg, #000 0%, #000 84%, rgba(0,0,0,0.6) 94%, transparent 100%)'
+                                : 'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
+                              WebkitMaskImage: isPeeked
+                                ? 'linear-gradient(180deg, #000 0%, #000 84%, rgba(0,0,0,0.6) 94%, transparent 100%)'
+                                : 'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)',
+                            }
+                          : nowPlayingTab === 'Portada' && activeSolidMobileBg
+                            ? {
+                                maskImage:
+                                  'linear-gradient(180deg, #000 0%, #000 88%, rgba(0,0,0,0.85) 95%, transparent 100%)',
+                                WebkitMaskImage:
+                                  'linear-gradient(180deg, #000 0%, #000 88%, rgba(0,0,0,0.85) 95%, transparent 100%)',
+                              }
+                            : {}),
+                      }}
+                    >
+                      <img
+                        src={currentTrack.thumbnailHighUrl ?? currentTrack.thumbnailUrl}
+                        alt=""
+                        decoding="sync"
+                        className="h-full w-full object-cover object-center"
+                      />
+                    </div>
+                    {/* Soft dark gradient ONLY behind status bar on dark/photo backdrops */}
+                    {!(activeSolidMobileBg && activeSolidMobileBg.isLight) && (
+                      <div
+                        className="pointer-events-none absolute inset-x-0 top-0 h-[calc(3.4rem+var(--pm-safe-top,env(safe-area-inset-top)))]"
+                        style={{
+                          background:
+                            'linear-gradient(180deg, rgba(0,0,0,0.50) 0%, rgba(0,0,0,0.16) 58%, transparent 100%)',
+                        }}
+                      />
+                    )}
+                  </>
+                );
+              })()
             ) : (
               <>
                 <img
@@ -2712,6 +2776,7 @@ const NowPlayingSheetInner: React.FC = () => {
         )}
 
         {!isAppHidden &&
+          !activeSolidMobileBg &&
           (nowPlayingBackdropStyle === 'paint' ||
             nowPlayingBackdropStyle === 'pulse') && (
           <div className="pointer-events-none absolute inset-16" style={{ zIndex: 3 }}>
@@ -2745,8 +2810,9 @@ const NowPlayingSheetInner: React.FC = () => {
         }
         className="pointer-events-none fixed inset-0 z-0 transition-[background] duration-500"
         style={{
-          background:
-            nowPlayingBackdropStyle === 'ambient'
+          background: activeSolidMobileBg
+            ? 'none'
+            : nowPlayingBackdropStyle === 'ambient'
               ? 'none'
               : isLightBackdrop
                 ? 'linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.10) 36%, rgba(255, 255, 255, 0.24) 100%)'
@@ -2803,13 +2869,13 @@ const NowPlayingSheetInner: React.FC = () => {
           </div>
         ) : (
           /* Mobile Letras / Cola: compact top mini-track header matching Apple Music style */
-          <div className="flex w-full items-center justify-between gap-2.5 py-1 md:hidden">
+          <div className="pm-np-mini-header-in flex w-full items-center justify-between gap-2.5 py-1 md:hidden">
             <button
               type="button"
               onClick={() => setNowPlayingTab('Portada')}
               className="flex min-w-0 flex-1 items-center gap-2.5 bg-transparent text-left"
             >
-              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-[8px] shadow-md">
+              <div className={`h-10 w-10 shrink-0 overflow-hidden rounded-[8px] ${activeSolidMobileBg ? 'shadow-none' : 'shadow-md'}`}>
                 <TrackArtwork
                   trackId={currentTrack.id}
                   src={currentTrack.thumbnailUrl}
@@ -3049,7 +3115,6 @@ const NowPlayingSheetInner: React.FC = () => {
           <div
             key="np-portada"
             data-testid="np-mobile-gesture-stage"
-            style={{ touchAction: 'pan-x' }}
             onTouchStart={(e) => {
               const target = e.target as HTMLElement | null;
               if (target?.closest('input, [role="slider"], [data-testid="np-mobile-queue-peek-scroll"]')) {
@@ -3057,7 +3122,10 @@ const NowPlayingSheetInner: React.FC = () => {
                 return;
               }
               const t = e.touches[0];
-              if (t) mobileStageSwipeRef.current = { x: t.clientX, y: t.clientY, committed: false };
+              if (t) {
+                mobileStageSwipeRef.current = { x: t.clientX, y: t.clientY, committed: false };
+                setMobileStageDragY(0);
+              }
             }}
             onTouchMove={(e) => {
               const start = mobileStageSwipeRef.current;
@@ -3067,8 +3135,12 @@ const NowPlayingSheetInner: React.FC = () => {
               if (!isMob || !start || start.committed || !t) return;
               const dx = t.clientX - start.x;
               const dy = t.clientY - start.y;
+              if (Math.abs(dy) > 6 && Math.abs(dy) > Math.abs(dx)) {
+                setMobileStageDragY(Math.max(-72, Math.min(48, Math.round(dy * 0.45))));
+              }
               if (Math.abs(dy) >= 36 && Math.abs(dy) > Math.abs(dx) * 1.25) {
                 start.committed = true;
+                setMobileStageDragY(0);
                 if (dy > 0) {
                   if (mobileQueuePeek) {
                     setMobileQueuePeek(false);
@@ -3087,6 +3159,7 @@ const NowPlayingSheetInner: React.FC = () => {
             onTouchEnd={(e) => {
               const start = mobileStageSwipeRef.current;
               mobileStageSwipeRef.current = null;
+              setMobileStageDragY(0);
               const t = e.changedTouches[0];
               const isMob =
                 isMobileBackdrop || (typeof window !== 'undefined' && window.innerWidth < 768);
@@ -3109,15 +3182,29 @@ const NowPlayingSheetInner: React.FC = () => {
                 }
               }
             }}
+            onTouchCancel={() => {
+              mobileStageSwipeRef.current = null;
+              setMobileStageDragY(0);
+            }}
             className={`${
               sheetTabAnimEnabled ? 'pm-view-transition ' : ''
-            }flex h-full min-h-full items-center justify-center transition-transform duration-200 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-transform ${
+            }flex h-full min-h-full items-center justify-center ${
+              mobileStageDragY !== 0
+                ? ''
+                : 'transition-transform duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] '
+            }will-change-transform ${
               isMobileBackdrop && mobileQueuePeek && !musicOnlyActive
                 ? nowPlayingBackdropStyle === 'ambient'
-                  ? '-translate-y-[18dvh]'
-                  : '-translate-y-[21dvh] scale-[0.95]'
+                  ? '-translate-y-[16dvh]'
+                  : '-translate-y-[20dvh] scale-[0.94]'
                 : ''
             }`}
+            style={{
+              touchAction: 'pan-x',
+              ...(mobileStageDragY !== 0 && !(isMobileBackdrop && mobileQueuePeek && !musicOnlyActive)
+                ? { transform: `translate3d(0, ${mobileStageDragY}px, 0)` }
+                : {}),
+            }}
           >
             {PlayerDeckColumn(false)}
           </div>
@@ -3142,7 +3229,10 @@ const NowPlayingSheetInner: React.FC = () => {
                   return;
                 }
                 const t = e.touches[0];
-                if (t) mobilePeekSwipeRef.current = { x: t.clientX, y: t.clientY, committed: false };
+                if (t) {
+                  mobilePeekSwipeRef.current = { x: t.clientX, y: t.clientY, committed: false };
+                  setMobilePeekDragY(0);
+                }
               }}
               onTouchMove={(e) => {
                 const start = mobilePeekSwipeRef.current;
@@ -3150,14 +3240,19 @@ const NowPlayingSheetInner: React.FC = () => {
                 if (!start || start.committed || !t) return;
                 const dx = t.clientX - start.x;
                 const dy = t.clientY - start.y;
+                if (dy > 4 && Math.abs(dy) > Math.abs(dx)) {
+                  setMobilePeekDragY(Math.min(180, Math.round(dy * 0.72)));
+                }
                 if (dy >= 36 && Math.abs(dy) > Math.abs(dx) * 1.15) {
                   start.committed = true;
+                  setMobilePeekDragY(0);
                   setMobileQueuePeek(false);
                 }
               }}
               onTouchEnd={(e) => {
                 const start = mobilePeekSwipeRef.current;
                 mobilePeekSwipeRef.current = null;
+                setMobilePeekDragY(0);
                 const t = e.changedTouches[0];
                 if (!start || start.committed || !t) return;
                 const dx = t.clientX - start.x;
@@ -3166,15 +3261,23 @@ const NowPlayingSheetInner: React.FC = () => {
                   setMobileQueuePeek(false);
                 }
               }}
-              className="pm-hud-dark pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-40 flex h-[38dvh] min-h-[240px] max-h-[45dvh] flex-col rounded-t-[24px] bg-[#0e0e14]/94 px-4 pt-2.5 pb-[max(1.1rem,calc(0.5rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] text-white shadow-[0_-18px_56px_rgba(0,0,0,0.82)] backdrop-blur-2xl md:hidden"
+              onTouchCancel={() => {
+                mobilePeekSwipeRef.current = null;
+                setMobilePeekDragY(0);
+              }}
+              className={`${
+                activeSolidMobileBg?.isLight ? 'text-[#111114]' : 'pm-hud-dark text-white'
+              } pm-bottom-sheet-enter fixed inset-x-0 bottom-0 z-40 flex h-[39dvh] min-h-[248px] max-h-[46dvh] flex-col rounded-t-[24px] border-0 shadow-none px-4 pt-2.5 pb-[max(1.1rem,calc(0.5rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] md:hidden`}
               style={{
                 touchAction: 'pan-x',
-                ...(nowPlayingBackdropStyle === 'ambient'
-                  ? {
-                      background:
-                        'color-mix(in srgb, var(--pm-ambient-3) 48%, rgba(10, 10, 14, 0.94))',
-                    }
+                ...(mobilePeekDragY > 0
+                  ? { transform: `translate3d(0, ${mobilePeekDragY}px, 0)` }
                   : {}),
+                background: activeSolidMobileBg
+                  ? activeSolidMobileBg.hex
+                  : nowPlayingBackdropStyle === 'ambient'
+                    ? 'color-mix(in srgb, var(--pm-ambient-3) 56%, rgba(8, 8, 12, 0.96))'
+                    : 'color-mix(in srgb, var(--pm-ambient-3, #0b0b10) 48%, rgba(8, 8, 12, 0.96))',
               }}
             >
               <div className="mb-2 flex items-center justify-between gap-2">
@@ -3266,7 +3369,7 @@ const NowPlayingSheetInner: React.FC = () => {
                             zIndex: isDraggingThis ? 30 : undefined,
                           }}
                           className={`flex items-center justify-between gap-2 rounded-[12px] px-2 py-1.5 transition-colors hover:bg-white/[0.08] ${
-                            isDraggingThis ? 'bg-white/[0.14] shadow-lg' : ''
+                            isDraggingThis ? 'bg-white/[0.14]' : ''
                           }`}
                         >
                           <button
@@ -3431,7 +3534,7 @@ const NowPlayingSheetInner: React.FC = () => {
                                 zIndex: isRecDragging ? 30 : undefined,
                               }}
                               className={`flex items-center justify-between gap-2 rounded-[12px] px-2 py-1.5 transition-colors hover:bg-white/[0.08] ${
-                                isRecDragging ? 'bg-white/[0.14] shadow-lg' : 'opacity-90'
+                                isRecDragging ? 'bg-white/[0.14]' : 'opacity-90'
                               }`}
                             >
                               <button

@@ -1391,8 +1391,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="153"
-    android:versionName="0.36.50">
+    android:versionCode="154"
+    android:versionName="0.36.51">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2615,7 +2615,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.50";
+    private static final String NATIVE_APP_VERSION = "0.36.51";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -4339,6 +4339,13 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         dispatchAppBackgroundedToJs(true);
+        if (webView != null && PMusicPlaybackService.isCurrentlyPlaying()) {
+            try {
+                webView.onResume();
+                webView.resumeTimers();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void applySystemBarsAppearance(final boolean darkStatusIcons, final boolean darkNavIcons, final String statusBarHex, final String navBarHex) {
@@ -4580,6 +4587,479 @@ public class MainActivity extends Activity {
     private static final java.util.concurrent.atomic.AtomicInteger sActivePlaybackResolves = new java.util.concurrent.atomic.AtomicInteger(0);
     private static final long STREAM_DISK_MAX_TRACK_BYTES = 48L * 1024L * 1024L;
     private final ExecutorService diskCachePool = Executors.newFixedThreadPool(3);
+    private static final ExecutorService activeDownloadPool = Executors.newFixedThreadPool(4);
+    private static final ConcurrentHashMap<String, ActiveTrackDownload> sActiveDownloads = new ConcurrentHashMap<String, ActiveTrackDownload>();
+
+    private static final class ActiveTrackDownload {
+        final String key;
+        final File partFile;
+        final File finalCacheFile;
+        final boolean isDrive;
+        final Object dataLock = new Object();
+        volatile long bytesAvailable = 0L;
+        volatile long totalLength = -1L;
+        volatile String mime = "audio/mp4";
+        volatile String codec = "";
+        volatile long bitrate = 0L;
+        volatile Double loudnessLufs = null;
+        volatile boolean finished = false;
+        volatile boolean failed = false;
+        volatile long lastAccessMs = System.currentTimeMillis();
+
+        ActiveTrackDownload(String key, File partFile, File finalCacheFile, boolean isDrive) {
+            this.key = key;
+            this.partFile = partFile;
+            this.finalCacheFile = finalCacheFile;
+            this.isDrive = isDrive;
+        }
+
+        File openReadableFile() {
+            if (partFile.exists()) return partFile;
+            return finalCacheFile;
+        }
+    }
+
+    private static String safeStreamCacheKey(String key) {
+        if (key == null) return "empty";
+        return Integer.toHexString(key.hashCode()) + "_" + Math.abs((long) key.length());
+    }
+
+    private ActiveTrackDownload startOrJoinStreamDownload(
+            final String cacheKey,
+            final String rawTrackId,
+            final String qTitle,
+            final String qArtist,
+            final int qDurSec,
+            final String qQuality,
+            final ResolvedStream initialStream,
+            final byte[] cachedHead
+    ) {
+        final long total = initialStream.totalContentLength;
+        final String dlKey = "stream::" + cacheKey + "::" + total;
+        ActiveTrackDownload existing = sActiveDownloads.get(dlKey);
+        if (existing != null && !existing.failed) {
+            existing.lastAccessMs = System.currentTimeMillis();
+            return existing;
+        }
+
+        File dir = getStreamDiskCacheDir();
+        String base = safeStreamCacheKey(cacheKey) + "_" + Long.toHexString(total);
+        File finalFile = new File(dir, base + ".aud");
+        File partFile = new File(dir, base + ".active." + System.currentTimeMillis() + ".part");
+        final ActiveTrackDownload dl = new ActiveTrackDownload(dlKey, partFile, finalFile, false);
+        dl.totalLength = total;
+        dl.mime = initialStream.mime;
+        dl.codec = initialStream.codec != null ? initialStream.codec : "";
+        dl.bitrate = initialStream.bitrate;
+        dl.loudnessLufs = initialStream.loudnessLufs;
+
+        long seeded = 0L;
+        FileOutputStream initFos = null;
+        try {
+            initFos = new FileOutputStream(partFile);
+            if (cachedHead != null && cachedHead.length > 0 && isValidAudioHeader(cachedHead, Math.min(cachedHead.length, 64))) {
+                initFos.write(cachedHead, 0, cachedHead.length);
+                initFos.flush();
+                seeded = cachedHead.length;
+                dl.bytesAvailable = seeded;
+            }
+        } catch (Throwable seedErr) {
+            try { if (initFos != null) initFos.close(); } catch (Throwable ignoredC) {}
+            try { partFile.delete(); } catch (Throwable ignoredD) {}
+            dl.failed = true;
+            return dl;
+        }
+
+        ActiveTrackDownload prev = sActiveDownloads.putIfAbsent(dlKey, dl);
+        if (prev != null && !prev.failed) {
+            try { initFos.close(); } catch (Throwable ignoredC2) {}
+            try { partFile.delete(); } catch (Throwable ignoredD2) {}
+            prev.lastAccessMs = System.currentTimeMillis();
+            return prev;
+        }
+        sActiveDownloads.put(dlKey, dl);
+
+        final FileOutputStream fos = initFos;
+        final long startOffset = seeded;
+        activeDownloadPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                ResolvedStream active = initialStream;
+                long offset = startOffset;
+                byte[] buf = new byte[32768];
+                boolean completed = false;
+                try {
+                    try {
+                        while (offset < total) {
+                            long chunkSpan = offset < 1048576L ? 524288L : 1048576L;
+                            long chunkEnd = Math.min(total - 1L, offset + chunkSpan - 1L);
+                            boolean chunkOk = false;
+                            for (int attempt = 0; attempt < 4 && !chunkOk; attempt++) {
+                                HttpURLConnection c = null;
+                                try {
+                                    c = (HttpURLConnection) new URL(active.url).openConnection();
+                                    c.setRequestMethod("GET");
+                                    c.setConnectTimeout("low".equals(qQuality) ? 14000 : 9000);
+                                    c.setReadTimeout("low".equals(qQuality) ? 30000 : 20000);
+                                    c.setInstanceFollowRedirects(true);
+                                    c.setRequestProperty("User-Agent", active.userAgent);
+                                    c.setRequestProperty("Range", "bytes=" + offset + "-" + chunkEnd);
+                                    c.setRequestProperty("Accept", "*/*");
+                                    c.setRequestProperty("Connection", "keep-alive");
+                                    int code = c.getResponseCode();
+                                    String upCt = c.getContentType();
+                                    boolean isHtml = upCt != null && upCt.toLowerCase(Locale.ROOT).contains("text/html");
+                                    if ((code == 206 || (code == 200 && offset == 0L)) && !isHtml) {
+                                        InputStream in = c.getInputStream();
+                                        long want = chunkEnd - offset + 1L;
+                                        long got = 0L;
+                                        int n;
+                                        long notifyAccum = 0L;
+                                        while (got < want && (n = in.read(buf, 0, (int) Math.min((long) buf.length, want - got))) != -1) {
+                                            if (offset == 0L && got == 0L && n >= 12 && !isValidAudioHeader(buf, Math.min(n, 64))) {
+                                                throw new IOException("invalid_audio_header");
+                                            }
+                                            fos.write(buf, 0, n);
+                                            got += n;
+                                            offset += n;
+                                            notifyAccum += n;
+                                            if (notifyAccum >= 16384L || got >= want) {
+                                                fos.flush();
+                                                dl.bytesAvailable = offset;
+                                                synchronized (dl.dataLock) {
+                                                    dl.dataLock.notifyAll();
+                                                }
+                                                notifyAccum = 0L;
+                                            }
+                                        }
+                                        try { in.close(); } catch (Exception ignoredIn) {}
+                                        if (got > 0L) {
+                                            fos.flush();
+                                            dl.bytesAvailable = offset;
+                                            synchronized (dl.dataLock) {
+                                                dl.dataLock.notifyAll();
+                                            }
+                                        }
+                                        if (got == want || offset >= total) {
+                                            chunkOk = true;
+                                            break;
+                                        }
+                                    }
+                                } catch (IOException ioe) {
+                                    // retry with backoff / refreshed stream below
+                                } finally {
+                                    if (c != null) { try { c.disconnect(); } catch (Exception ignoredDc) {} }
+                                }
+                                if (!chunkOk && attempt < 3) {
+                                    try {
+                                        Thread.sleep(attempt == 0 ? 150L : (attempt == 1 ? 400L : 800L));
+                                    } catch (InterruptedException ie) {
+                                        break;
+                                    }
+                                    synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
+                                    ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                                    if (refreshed != null) active = refreshed;
+                                }
+                            }
+                            if (!chunkOk) {
+                                break;
+                            }
+                        }
+                    } finally {
+                        try { fos.flush(); } catch (Throwable ignoredF) {}
+                        try { fos.close(); } catch (Throwable ignoredCl) {}
+                    }
+                    if (offset >= total && partFile.exists() && partFile.length() == total) {
+                        completed = true;
+                        dl.bytesAvailable = total;
+                        dl.finished = true;
+                        synchronized (dl.dataLock) {
+                            dl.dataLock.notifyAll();
+                        }
+                        if (total <= STREAM_DISK_MAX_TRACK_BYTES) {
+                            if (finalFile.exists()) finalFile.delete();
+                            if (partFile.renameTo(finalFile)) {
+                                sStreamDiskIndex.put(cacheKey, new StreamDiskEntry(finalFile, total, dl.mime, dl.codec, dl.bitrate, dl.loudnessLufs));
+                                pruneStreamDiskCache(dir);
+                            }
+                        } else {
+                            partFile.delete();
+                        }
+                    }
+                } catch (Throwable ignoredErr) {
+                } finally {
+                    if (!completed) {
+                        dl.failed = true;
+                        synchronized (dl.dataLock) {
+                            dl.dataLock.notifyAll();
+                        }
+                        if (partFile.exists()) partFile.delete();
+                    } else {
+                        if (partFile.exists() && finalFile.exists()) partFile.delete();
+                    }
+                    sActiveDownloads.remove(dlKey, dl);
+                }
+            }
+        });
+        return dl;
+    }
+
+    private ActiveTrackDownload startOrJoinDriveDownload(
+            final String driveFileId,
+            final String driveToken,
+            final String driveKey,
+            final String baseDriveUrl,
+            final String rKey,
+            final DriveHeadEntry dHead
+    ) {
+        final String dlKey = "drive::" + driveFileId;
+        ActiveTrackDownload existing = sActiveDownloads.get(dlKey);
+        if (existing != null && !existing.failed) {
+            existing.lastAccessMs = System.currentTimeMillis();
+            return existing;
+        }
+
+        File dir = getDriveFlacCacheDir();
+        File finalFile = new File(dir, driveFileId + ".flac");
+        File partFile = new File(dir, driveFileId + ".active." + System.currentTimeMillis() + ".part");
+        final ActiveTrackDownload dl = new ActiveTrackDownload(dlKey, partFile, finalFile, true);
+        dl.mime = (dHead != null && dHead.mime != null && !dHead.mime.isEmpty()) ? dHead.mime : "audio/flac";
+        if (dHead != null && dHead.totalLength > 0L) {
+            dl.totalLength = dHead.totalLength;
+        }
+
+        long seeded = 0L;
+        FileOutputStream initFos = null;
+        try {
+            initFos = new FileOutputStream(partFile);
+            if (dHead != null && dHead.headBytes != null && dHead.headBytes.length > 0) {
+                initFos.write(dHead.headBytes, 0, dHead.headBytes.length);
+                initFos.flush();
+                seeded = dHead.headBytes.length;
+                dl.bytesAvailable = seeded;
+            }
+        } catch (Throwable seedErr) {
+            try { if (initFos != null) initFos.close(); } catch (Throwable ignoredC) {}
+            try { partFile.delete(); } catch (Throwable ignoredD) {}
+            dl.failed = true;
+            return dl;
+        }
+
+        ActiveTrackDownload prev = sActiveDownloads.putIfAbsent(dlKey, dl);
+        if (prev != null && !prev.failed) {
+            try { initFos.close(); } catch (Throwable ignoredC2) {}
+            try { partFile.delete(); } catch (Throwable ignoredD2) {}
+            prev.lastAccessMs = System.currentTimeMillis();
+            return prev;
+        }
+        sActiveDownloads.put(dlKey, dl);
+
+        final FileOutputStream fos = initFos;
+        final long startOffset = seeded;
+        activeDownloadPool.execute(new Runnable() {
+            @Override
+            public void run() {
+                long offset = startOffset;
+                byte[] buf = new byte[32768];
+                boolean completed = false;
+                try {
+                    try {
+                        // Continue reading continuously in resilient chunked Range requests
+                        while (dl.totalLength <= 0L || offset < dl.totalLength) {
+                            long chunkSpan = offset == 0L ? 524288L : 1048576L;
+                            long targetEnd = (dl.totalLength > 0L)
+                                    ? Math.min(dl.totalLength - 1L, offset + chunkSpan - 1L)
+                                    : (offset + chunkSpan - 1L);
+                            boolean chunkOk = false;
+                            for (int attempt = 0; attempt < 4 && !chunkOk; attempt++) {
+                                DriveRedirectEntry cachedRedir = sDriveRedirectCache.get(rKey);
+                                String targetUrl = (cachedRedir != null && cachedRedir.expiresAt > System.currentTimeMillis())
+                                        ? cachedRedir.finalUrl
+                                        : baseDriveUrl;
+                                HttpURLConnection conn = null;
+                                try {
+                                    int dCode = 0;
+                                    for (int hop = 0; hop < 5; hop++) {
+                                        conn = (HttpURLConnection) new URL(targetUrl).openConnection();
+                                        conn.setRequestMethod("GET");
+                                        conn.setConnectTimeout(10000);
+                                        conn.setReadTimeout(30000);
+                                        conn.setInstanceFollowRedirects(false);
+                                        conn.setRequestProperty("User-Agent", YT_WEB_UA);
+                                        if (driveToken != null && !driveToken.trim().isEmpty() && targetUrl.contains("googleapis.com")) {
+                                            conn.setRequestProperty("Authorization", "Bearer " + driveToken.trim());
+                                        }
+                                        conn.setRequestProperty("Range", "bytes=" + offset + "-" + targetEnd);
+                                        conn.setRequestProperty("Accept", "*/*");
+                                        conn.setRequestProperty("Connection", "keep-alive");
+                                        dCode = conn.getResponseCode();
+                                        if (dCode == 301 || dCode == 302 || dCode == 303 || dCode == 307 || dCode == 308) {
+                                            String loc = conn.getHeaderField("Location");
+                                            conn.disconnect();
+                                            conn = null;
+                                            if (loc == null || loc.trim().isEmpty()) break;
+                                            String nextUrl = new URL(new URL(targetUrl), loc.trim()).toString();
+                                            targetUrl = nextUrl;
+                                            if (!nextUrl.contains("googleapis.com") && !nextUrl.contains("accounts.google.com")) {
+                                                sDriveRedirectCache.put(rKey, new DriveRedirectEntry(nextUrl, System.currentTimeMillis() + 600000L));
+                                            }
+                                            continue;
+                                        }
+                                        if ((dCode == 401 || dCode == 403 || dCode == 410) && !targetUrl.equals(baseDriveUrl)) {
+                                            sDriveRedirectCache.remove(rKey);
+                                            conn.disconnect();
+                                            conn = null;
+                                            targetUrl = baseDriveUrl;
+                                            continue;
+                                        }
+                                        break;
+                                    }
+
+                                    if (conn != null && (dCode == 206 || (dCode == 200 && offset == 0L))) {
+                                        String upMime = conn.getHeaderField("Content-Type");
+                                        String lowerMime = upMime != null ? upMime.toLowerCase(Locale.ROOT) : "";
+                                        if (lowerMime.contains("text/html") || lowerMime.contains("application/json")) {
+                                            throw new IOException("drive_html_or_json_error");
+                                        }
+                                        if (upMime != null && !upMime.isEmpty() && !upMime.startsWith("application/")) {
+                                            dl.mime = upMime;
+                                        }
+                                        if (dl.totalLength <= 0L) {
+                                            long parsedTotal = parseTotalLenFromContentRange(conn.getHeaderField("Content-Range"));
+                                            if (parsedTotal > 0L) {
+                                                dl.totalLength = parsedTotal;
+                                            } else if (dCode == 200) {
+                                                String upLen = conn.getHeaderField("Content-Length");
+                                                if (upLen != null) {
+                                                    try {
+                                                        long full = Long.parseLong(upLen.trim());
+                                                        if (full > 0L) dl.totalLength = full;
+                                                    } catch (Exception ignoredLen) {}
+                                                }
+                                            }
+                                        }
+                                        InputStream in = conn.getInputStream();
+                                        long want = dCode == 200
+                                                ? Long.MAX_VALUE
+                                                : (dl.totalLength > 0L ? (Math.min(dl.totalLength - 1L, targetEnd) - offset + 1L) : (targetEnd - offset + 1L));
+                                        long got = 0L;
+                                        int n;
+                                        long notifyAccum = 0L;
+                                        while (got < want && (n = in.read(buf, 0, (int) Math.min((long) buf.length, want - got))) != -1) {
+                                            fos.write(buf, 0, n);
+                                            got += n;
+                                            offset += n;
+                                            notifyAccum += n;
+                                            if (notifyAccum >= 16384L || (want != Long.MAX_VALUE && got >= want)) {
+                                                fos.flush();
+                                                dl.bytesAvailable = offset;
+                                                synchronized (dl.dataLock) {
+                                                    dl.dataLock.notifyAll();
+                                                }
+                                                notifyAccum = 0L;
+                                            }
+                                        }
+                                        try { in.close(); } catch (Exception ignoredIn) {}
+                                        if (got > 0L) {
+                                            fos.flush();
+                                            dl.bytesAvailable = offset;
+                                            synchronized (dl.dataLock) {
+                                                dl.dataLock.notifyAll();
+                                            }
+                                        }
+                                        if (dCode == 200 && offset > 32768L) {
+                                            if (dl.totalLength <= 0L) dl.totalLength = offset;
+                                            chunkOk = true;
+                                            break;
+                                        }
+                                        if ((want != Long.MAX_VALUE && got == want) || (dl.totalLength > 0L && offset >= dl.totalLength)) {
+                                            chunkOk = true;
+                                            break;
+                                        }
+                                    }
+                                } catch (IOException ioe) {
+                                    if (attempt < 3) {
+                                        sDriveRedirectCache.remove(rKey);
+                                    }
+                                } finally {
+                                    if (conn != null) { try { conn.disconnect(); } catch (Exception ignoredDc) {} }
+                                }
+                                if (!chunkOk && attempt < 3) {
+                                    try {
+                                        Thread.sleep(attempt == 0 ? 180L : (attempt == 1 ? 450L : 900L));
+                                    } catch (InterruptedException ie) {
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!chunkOk) break;
+                        }
+                    } finally {
+                        try { fos.flush(); } catch (Throwable ignoredF) {}
+                        try { fos.close(); } catch (Throwable ignoredCl) {}
+                    }
+                    if (dl.totalLength > 32768L && offset >= dl.totalLength && partFile.exists() && partFile.length() == dl.totalLength) {
+                        completed = true;
+                        dl.bytesAvailable = dl.totalLength;
+                        dl.finished = true;
+                        synchronized (dl.dataLock) {
+                            dl.dataLock.notifyAll();
+                        }
+                        if (finalFile.exists()) finalFile.delete();
+                        if (partFile.renameTo(finalFile)) {
+                            pruneDriveFlacCache(dir);
+                        }
+                    }
+                } catch (Throwable ignoredErr) {
+                } finally {
+                    if (!completed) {
+                        dl.failed = true;
+                        synchronized (dl.dataLock) {
+                            dl.dataLock.notifyAll();
+                        }
+                        if (partFile.exists()) partFile.delete();
+                    } else {
+                        if (partFile.exists() && finalFile.exists()) partFile.delete();
+                    }
+                    sActiveDownloads.remove(dlKey, dl);
+                }
+            }
+        });
+        return dl;
+    }
+
+    private byte[] readActiveDownloadSlice(ActiveTrackDownload dl, long offset, int wantLen) throws IOException {
+        if (dl == null || wantLen <= 0) return null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            File f = dl.openReadableFile();
+            if (!f.exists()) {
+                f = dl.finalCacheFile;
+                if (!f.exists()) return null;
+            }
+            RandomAccessFile raf = null;
+            try {
+                raf = new RandomAccessFile(f, "r");
+                raf.seek(offset);
+                byte[] buf = new byte[wantLen];
+                int totalRead = 0;
+                while (totalRead < wantLen) {
+                    int r = raf.read(buf, totalRead, wantLen - totalRead);
+                    if (r == -1) break;
+                    totalRead += r;
+                }
+                if (totalRead <= 0) return null;
+                if (totalRead == wantLen) return buf;
+                return Arrays.copyOf(buf, totalRead);
+            } catch (java.io.FileNotFoundException raceEx) {
+                // partFile was atomically renamed to finalCacheFile mid-read: retry against finalCacheFile
+            } finally {
+                if (raf != null) {
+                    try { raf.close(); } catch (IOException ignoredClose) {}
+                }
+            }
+        }
+        return null;
+    }
 
     private File getStreamDiskCacheDir() {
         File dir = new File(getCacheDir(), "pmusic-stream-cache");
@@ -5035,6 +5515,7 @@ public class MainActivity extends Activity {
     }
 
     private void triggerBackgroundDriveDiskCache(final String driveFileId, final String resolvedUrl, final String driveToken, final long startDelayMs) {
+        if (sActiveDownloads.containsKey("drive::" + driveFileId)) return;
         if (sDriveCacheInFlight.putIfAbsent(driveFileId, Boolean.TRUE) != null) return;
         diskCachePool.execute(new Runnable() {
             @Override
@@ -5501,8 +5982,19 @@ public class MainActivity extends Activity {
         if (totalLen > 0L) {
             if (reqEnd < reqStart) reqEnd = totalLen - 1L;
 
-            // FAST BOUNDED HTTP 206 SLICES FOR <audio> STREAMING (prevents socket mid-stream EOF & 2s cutoffs!)
+            // PROGRESSIVE FILE-BACKED STREAM-THROUGH CACHE + BOUNDED 206 SLICES FOR ZERO-CUT <audio>
             if (hasClientRange) {
+                ActiveTrackDownload dl = startOrJoinStreamDownload(
+                        cacheKey,
+                        rawTrackId,
+                        qTitle,
+                        qArtist,
+                        qDurSec,
+                        qQuality,
+                        active,
+                        cachedHead
+                );
+
                 if (cachedHead != null && cachedHead.length > 0 && reqStart < cachedHead.length) {
                     long sliceEnd = Math.min(reqEnd, (long) (cachedHead.length - 1));
                     long sliceLen = sliceEnd - reqStart + 1L;
@@ -5530,7 +6022,53 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                long sliceSpan = isLowQ ? 393215L : 786431L;
+                // Serve sequentially from the continuously-buffered ActiveTrackDownload unless user seeked far ahead (> 1.5 MB)
+                boolean farSeekAhead = reqStart > (dl.bytesAvailable + 1572864L);
+                if (!farSeekAhead && !dl.failed) {
+                    long deadlineMs = System.currentTimeMillis() + 25000L;
+                    synchronized (dl.dataLock) {
+                        while (!dl.failed && !dl.finished && dl.bytesAvailable <= reqStart) {
+                            long remMs = deadlineMs - System.currentTimeMillis();
+                            if (remMs <= 0L) break;
+                            try {
+                                dl.dataLock.wait(Math.min(250L, remMs));
+                            } catch (InterruptedException ie) {
+                                break;
+                            }
+                        }
+                    }
+                    long avail = dl.bytesAvailable;
+                    if (avail > reqStart) {
+                        long maxSliceEnd = Math.min(reqEnd, Math.min(avail - 1L, reqStart + 524287L));
+                        int wantLen = (int) Math.max(0L, maxSliceEnd - reqStart + 1L);
+                        byte[] diskSlice = readActiveDownloadSlice(dl, reqStart, wantLen);
+                        if (diskSlice != null && diskSlice.length > 0) {
+                            long actualEnd = reqStart + (long) diskSlice.length - 1L;
+                            StringBuilder ssb = new StringBuilder();
+                            ssb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                            ssb.append("Access-Control-Allow-Origin: *\\r\\n");
+                            ssb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                            ssb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                            ssb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+                            ssb.append("Accept-Ranges: bytes\\r\\n");
+                            ssb.append("Cache-Control: no-cache\\r\\n");
+                            ssb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                            if (!active.codec.isEmpty()) ssb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
+                            if (active.bitrate > 0L) ssb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
+                            if (active.loudnessLufs != null) ssb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
+                            ssb.append("Content-Type: ").append(active.mime).append("\\r\\n");
+                            ssb.append("Content-Length: ").append(diskSlice.length).append("\\r\\n");
+                            ssb.append("Content-Range: bytes ").append(reqStart).append('-').append(actualEnd).append('/').append(totalLen).append("\\r\\n");
+                            ssb.append("Connection: close\\r\\n\\r\\n");
+                            out.write(ssb.toString().getBytes(StandardCharsets.US_ASCII));
+                            out.write(diskSlice);
+                            out.flush();
+                            return true;
+                        }
+                    }
+                }
+
+                long sliceSpan = farSeekAhead ? 262143L : (isLowQ ? 393215L : 524287L);
                 long boundedEnd = Math.min(reqEnd, reqStart + sliceSpan);
                 byte[] verifiedSlice = null;
                 byte[] chunkBuf = new byte[32768];
@@ -5910,38 +6448,6 @@ public class MainActivity extends Activity {
                 boolean isHead = "HEAD".equals(method);
                 String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
 
-                // 0. Instant RAM head hit for prefetched Drive FLAC
-                if (!isHead && clientRange != null && clientRange.toLowerCase(Locale.ROOT).startsWith("bytes=")) {
-                    DriveHeadEntry dHead;
-                    synchronized (driveHeadCache) {
-                        dHead = driveHeadCache.get(driveFileId);
-                    }
-                    if (dHead != null && dHead.expiresAtMs > System.currentTimeMillis() && dHead.headBytes != null && dHead.headBytes.length > 0) {
-                        long[] rangeBounds = parseByteRangeStartEnd(clientRange, dHead.totalLength);
-                        if (rangeBounds != null && rangeBounds[0] == 0L && dHead.totalLength > dHead.headBytes.length) {
-                            long sliceEnd = Math.min(rangeBounds[1], (long) (dHead.headBytes.length - 1));
-                            int sliceLen = (int) (sliceEnd - rangeBounds[0] + 1L);
-                            if (sliceLen > 0) {
-                                StringBuilder dsb = new StringBuilder();
-                                dsb.append("HTTP/1.1 206 Partial Content\\r\\n");
-                                dsb.append("Access-Control-Allow-Origin: *\\r\\n");
-                                dsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
-                                dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                                dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
-                                dsb.append("Accept-Ranges: bytes\\r\\n");
-                                dsb.append("Content-Type: ").append(dHead.mime).append("\\r\\n");
-                                dsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
-                                dsb.append("Content-Range: bytes 0-").append(sliceEnd).append('/').append(dHead.totalLength).append("\\r\\n");
-                                dsb.append("Connection: close\\r\\n\\r\\n");
-                                out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
-                                out.write(dHead.headBytes, 0, sliceLen);
-                                out.flush();
-                                return;
-                            }
-                        }
-                    }
-                }
-
                 // 1. Instant local disk cache hit for zero-latency playback & instant seeking
                 File cachedFlac = new File(getDriveFlacCacheDir(), driveFileId + ".flac");
                 if (cachedFlac.exists() && cachedFlac.length() > 32768L) {
@@ -6012,6 +6518,148 @@ public class MainActivity extends Activity {
                     baseDriveUrl = "https://drive.usercontent.google.com/download?id=" + Uri.encode(driveFileId) + "&export=download&confirm=t";
                 }
                 String rKey = driveFileId + ":" + (driveKey != null && !driveKey.trim().isEmpty() ? "k" : (driveToken != null && !driveToken.trim().isEmpty() ? "t" : "p"));
+
+                DriveHeadEntry activeHead = null;
+                synchronized (driveHeadCache) {
+                    activeHead = driveHeadCache.get(driveFileId);
+                }
+                if (activeHead != null && activeHead.expiresAtMs <= System.currentTimeMillis()) {
+                    activeHead = null;
+                }
+
+                // 2b. Unified progressive file-backed stream-through coordinator for zero-cut Drive FLAC
+                if (!isHead) {
+                    ActiveTrackDownload dl = startOrJoinDriveDownload(driveFileId, driveToken, driveKey, baseDriveUrl, rKey, activeHead);
+                    boolean hasRangeSpec = clientRange != null && clientRange.toLowerCase(Locale.ROOT).startsWith("bytes=");
+                    long reqStart = 0L;
+                    long reqEndExplicit = -1L;
+                    if (hasRangeSpec) {
+                        String spec = clientRange.substring(6).trim();
+                        int dash = spec.indexOf('-');
+                        if (dash >= 0) {
+                            String sPart = spec.substring(0, dash).trim();
+                            String ePart = spec.substring(dash + 1).trim();
+                            if (!sPart.isEmpty()) {
+                                try { reqStart = Math.max(0L, Long.parseLong(sPart)); } catch (Exception ignoredS) {}
+                            }
+                            if (!ePart.isEmpty()) {
+                                try { reqEndExplicit = Long.parseLong(ePart); } catch (Exception ignoredE) {}
+                            }
+                        }
+                    }
+
+                    // Instant prefetched head response at t=0 while ActiveTrackDownload keeps downloading past it
+                    if (hasRangeSpec && activeHead != null && activeHead.headBytes != null && activeHead.headBytes.length > 0
+                            && reqStart < activeHead.headBytes.length && activeHead.totalLength > activeHead.headBytes.length) {
+                        long maxEnd = reqEndExplicit >= reqStart ? Math.min(reqEndExplicit, (long) (activeHead.headBytes.length - 1)) : (long) (activeHead.headBytes.length - 1);
+                        int sliceLen = (int) Math.max(0L, maxEnd - reqStart + 1L);
+                        if (sliceLen > 0) {
+                            StringBuilder dsb = new StringBuilder();
+                            dsb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                            dsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                            dsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                            dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                            dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
+                            dsb.append("Accept-Ranges: bytes\\r\\n");
+                            dsb.append("Content-Type: ").append(activeHead.mime).append("\\r\\n");
+                            dsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
+                            dsb.append("Content-Range: bytes ").append(reqStart).append('-').append(reqStart + sliceLen - 1L).append('/').append(activeHead.totalLength).append("\\r\\n");
+                            dsb.append("Connection: close\\r\\n\\r\\n");
+                            out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
+                            out.write(activeHead.headBytes, (int) reqStart, sliceLen);
+                            out.flush();
+                            return;
+                        }
+                    }
+
+                    boolean farSeekAhead = hasRangeSpec && reqStart > (dl.bytesAvailable + 1572864L);
+                    if (!farSeekAhead && !dl.failed) {
+                        long deadlineMs = System.currentTimeMillis() + 25000L;
+                        synchronized (dl.dataLock) {
+                            while (!dl.failed && !dl.finished && (dl.totalLength <= 0L || dl.bytesAvailable <= reqStart)) {
+                                long remMs = deadlineMs - System.currentTimeMillis();
+                                if (remMs <= 0L) break;
+                                try {
+                                    dl.dataLock.wait(Math.min(250L, remMs));
+                                } catch (InterruptedException ie) {
+                                    break;
+                                }
+                            }
+                        }
+                        if (dl.totalLength > 0L && dl.bytesAvailable > reqStart) {
+                            long totalLen = dl.totalLength;
+                            if (reqStart >= totalLen) {
+                                out.write(("HTTP/1.1 416 Range Not Satisfiable\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Range: bytes */" + totalLen + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                                out.flush();
+                                return;
+                            }
+                            if (hasRangeSpec) {
+                                long reqEnd = reqEndExplicit >= reqStart ? Math.min(totalLen - 1L, reqEndExplicit) : (totalLen - 1L);
+                                long maxSliceEnd = Math.min(reqEnd, Math.min(dl.bytesAvailable - 1L, reqStart + 524287L));
+                                int wantLen = (int) Math.max(0L, maxSliceEnd - reqStart + 1L);
+                                byte[] diskSlice = readActiveDownloadSlice(dl, reqStart, wantLen);
+                                if (diskSlice != null && diskSlice.length > 0) {
+                                    long actualEnd = reqStart + (long) diskSlice.length - 1L;
+                                    StringBuilder dsb = new StringBuilder();
+                                    dsb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                                    dsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                                    dsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                                    dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                                    dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
+                                    dsb.append("Accept-Ranges: bytes\\r\\n");
+                                    dsb.append("Cache-Control: private, max-age=3600\\r\\n");
+                                    dsb.append("Content-Type: ").append(dl.mime).append("\\r\\n");
+                                    dsb.append("Content-Length: ").append(diskSlice.length).append("\\r\\n");
+                                    dsb.append("Content-Range: bytes ").append(reqStart).append('-').append(actualEnd).append('/').append(totalLen).append("\\r\\n");
+                                    dsb.append("Connection: close\\r\\n\\r\\n");
+                                    out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
+                                    out.write(diskSlice);
+                                    out.flush();
+                                    return;
+                                }
+                            } else {
+                                // Full non-Range GET (e.g. offline download): stream complete file from growing disk cache
+                                StringBuilder dsb = new StringBuilder();
+                                dsb.append("HTTP/1.1 200 OK\\r\\n");
+                                dsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                                dsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                                dsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                                dsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
+                                dsb.append("Accept-Ranges: bytes\\r\\n");
+                                dsb.append("Cache-Control: private, max-age=3600\\r\\n");
+                                dsb.append("Content-Type: ").append(dl.mime).append("\\r\\n");
+                                dsb.append("Content-Length: ").append(totalLen).append("\\r\\n");
+                                dsb.append("Connection: close\\r\\n\\r\\n");
+                                out.write(dsb.toString().getBytes(StandardCharsets.US_ASCII));
+                                long cursor = 0L;
+                                while (cursor < totalLen) {
+                                    long streamWaitDeadline = System.currentTimeMillis() + 25000L;
+                                    synchronized (dl.dataLock) {
+                                        while (!dl.failed && !dl.finished && dl.bytesAvailable <= cursor) {
+                                            long remMs = streamWaitDeadline - System.currentTimeMillis();
+                                            if (remMs <= 0L) break;
+                                            try {
+                                                dl.dataLock.wait(Math.min(250L, remMs));
+                                            } catch (InterruptedException ie) {
+                                                break;
+                                            }
+                                        }
+                                    }
+                                    long avail = dl.bytesAvailable;
+                                    if (avail <= cursor) break;
+                                    int wantLen = (int) Math.min(65536L, avail - cursor);
+                                    byte[] diskChunk = readActiveDownloadSlice(dl, cursor, wantLen);
+                                    if (diskChunk == null || diskChunk.length == 0) break;
+                                    out.write(diskChunk);
+                                    cursor += diskChunk.length;
+                                }
+                                out.flush();
+                                return;
+                            }
+                        }
+                    }
+                }
+
                 DriveRedirectEntry cachedRedir = sDriveRedirectCache.get(rKey);
                 String targetDriveUrl = (cachedRedir != null && cachedRedir.expiresAt > System.currentTimeMillis()) ? cachedRedir.finalUrl : baseDriveUrl;
 
@@ -6220,6 +6868,14 @@ public class MainActivity extends Activity {
                 synchronized (fullStreamCache) {
                     fullStreamCache.remove(cacheKey);
                     if (!metaNoQ.isEmpty()) metaStreamCache.remove(metaNoQ + "::" + qQuality);
+                }
+                for (Iterator<Map.Entry<String, ActiveTrackDownload>> it = sActiveDownloads.entrySet().iterator(); it.hasNext(); ) {
+                    Map.Entry<String, ActiveTrackDownload> ent = it.next();
+                    if (ent.getKey().startsWith("stream::" + cacheKey + "::")) {
+                        ent.getValue().failed = true;
+                        synchronized (ent.getValue().dataLock) { ent.getValue().dataLock.notifyAll(); }
+                        it.remove();
+                    }
                 }
                 if (!metaNoQ.isEmpty()) {
                     synchronized (videoIdByMetaCache) {

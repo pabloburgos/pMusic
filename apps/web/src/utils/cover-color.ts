@@ -35,6 +35,15 @@ const FALLBACK_PALETTES_RGB: readonly PaletteTriplet[] = [
   ],
 ];
 
+export interface SolidCoverBgInfo {
+  isSolid: boolean;
+  rgb: RgbTriple;
+  hex: string;
+  isLight: boolean;
+  borderCoverage: number;
+  totalCoverage: number;
+}
+
 const paletteCache = new Map<
   string,
   {
@@ -43,6 +52,7 @@ const paletteCache = new Map<
     luma: number;
     perceptualLuma: number;
     brightFraction: number;
+    solidBg: SolidCoverBgInfo | null;
   }
 >();
 
@@ -61,23 +71,35 @@ let liveLuminance = 0.45;
 export interface CoverBrightnessMetrics {
   perceptualLuma: number;
   brightFraction: number;
+  solidBg: SolidCoverBgInfo | null;
 }
 let liveCoverBrightness: CoverBrightnessMetrics = {
   perceptualLuma: 0.22,
   brightFraction: 0.1,
+  solidBg: null,
 };
 const coverBrightnessListeners = new Set<(metrics: CoverBrightnessMetrics) => void>();
 
-function updateLiveCoverBrightness(perceptualLuma: number, brightFraction: number): void {
+function updateLiveCoverBrightness(
+  perceptualLuma: number,
+  brightFraction: number,
+  solidBg: SolidCoverBgInfo | null = null
+): void {
   const nextLuma = Math.max(0, Math.min(1, Number.isFinite(perceptualLuma) ? perceptualLuma : 0.22));
   const nextFrac = Math.max(0, Math.min(1, Number.isFinite(brightFraction) ? brightFraction : 0.1));
+  const prevSolid = liveCoverBrightness.solidBg;
+  const solidChanged =
+    Boolean(prevSolid?.isSolid) !== Boolean(solidBg?.isSolid) ||
+    (prevSolid?.hex ?? '') !== (solidBg?.hex ?? '') ||
+    Boolean(prevSolid?.isLight) !== Boolean(solidBg?.isLight);
   if (
+    !solidChanged &&
     Math.abs(nextLuma - liveCoverBrightness.perceptualLuma) < 0.005 &&
     Math.abs(nextFrac - liveCoverBrightness.brightFraction) < 0.005
   ) {
     return;
   }
-  liveCoverBrightness = { perceptualLuma: nextLuma, brightFraction: nextFrac };
+  liveCoverBrightness = { perceptualLuma: nextLuma, brightFraction: nextFrac, solidBg };
   for (const listener of coverBrightnessListeners) {
     try {
       listener(liveCoverBrightness);
@@ -105,7 +127,12 @@ export function shouldUseDarkInkOnBackdrop(params: {
   brightFraction: number;
   backdropStyle: 'ambient' | 'fluid' | 'paint' | 'pulse' | 'minimal';
   currentlyLight?: boolean;
+  solidBg?: SolidCoverBgInfo | null;
+  isMobile?: boolean;
 }): boolean {
+  if (params.isMobile && params.solidBg?.isSolid) {
+    return params.solidBg.isLight;
+  }
   if (params.backdropStyle === 'minimal' || params.backdropStyle === 'ambient') return false;
   const h = params.currentlyLight ? 0.05 : 0;
   if (params.backdropStyle === 'fluid') {
@@ -270,6 +297,7 @@ function setPaletteCacheEntry(
     luma: number;
     perceptualLuma: number;
     brightFraction: number;
+    solidBg: SolidCoverBgInfo | null;
   }
 ): void {
   const keys = new Set<string>();
@@ -823,6 +851,179 @@ function srgbChannelToLinear(c: number): number {
   return n <= 0.03928 ? n / 12.92 : Math.pow((n + 0.055) / 1.055, 2.4);
 }
 
+/**
+ * Detects covers that have a uniform solid-color perimeter (e.g., white/cream/colored background
+ * with centered text, logo, or artwork) so mobile Now Playing can extend that exact color edge-to-edge.
+ */
+export function detectSolidCoverBackground(
+  data: Uint8ClampedArray,
+  width = 32,
+  height = 32
+): SolidCoverBgInfo {
+  const safeW = Math.max(4, Math.floor(width));
+  const safeH = Math.max(4, Math.floor(height));
+  const pixelCount = Math.min(safeW * safeH, Math.floor(data.length / 4));
+  const bandX = Math.max(2, Math.min(4, Math.floor(safeW * 0.1)));
+  const bandY = Math.max(2, Math.min(4, Math.floor(safeH * 0.1)));
+
+  const perimIndices: number[] = [];
+  const buckets = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>();
+
+  for (let p = 0; p < pixelCount; p++) {
+    const off = p * 4;
+    const a = data[off + 3] ?? 255;
+    if (a < 160) continue;
+    const x = p % safeW;
+    const y = Math.floor(p / safeW);
+    const isBorder =
+      x < bandX || x >= safeW - bandX || y < bandY || y >= safeH - bandY;
+    if (!isBorder) continue;
+    perimIndices.push(p);
+    const r = data[off] ?? 0;
+    const g = data[off + 1] ?? 0;
+    const b = data[off + 2] ?? 0;
+    const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+    const prev = buckets.get(key);
+    if (prev) {
+      prev.count++;
+      prev.sumR += r;
+      prev.sumG += g;
+      prev.sumB += b;
+    } else {
+      buckets.set(key, { count: 1, sumR: r, sumG: g, sumB: b });
+    }
+  }
+
+  if (perimIndices.length === 0 || buckets.size === 0) {
+    return {
+      isSolid: false,
+      rgb: [0, 0, 0],
+      hex: '#000000',
+      isLight: false,
+      borderCoverage: 0,
+      totalCoverage: 0,
+    };
+  }
+
+  let bestBucket = { count: 0, sumR: 0, sumG: 0, sumB: 0 };
+  for (const bucket of buckets.values()) {
+    if (bucket.count > bestBucket.count) bestBucket = bucket;
+  }
+  const seedR = bestBucket.sumR / bestBucket.count;
+  const seedG = bestBucket.sumG / bestBucket.count;
+  const seedB = bestBucket.sumB / bestBucket.count;
+
+  let refR = 0;
+  let refG = 0;
+  let refB = 0;
+  let refCount = 0;
+  for (const p of perimIndices) {
+    const off = p * 4;
+    const r = data[off] ?? 0;
+    const g = data[off + 1] ?? 0;
+    const b = data[off + 2] ?? 0;
+    const dist = Math.hypot(r - seedR, g - seedG, b - seedB);
+    if (dist <= 32) {
+      refR += r;
+      refG += g;
+      refB += b;
+      refCount++;
+    }
+  }
+
+  const cr = Math.round(refCount > 0 ? refR / refCount : seedR);
+  const cg = Math.round(refCount > 0 ? refG / refCount : seedG);
+  const cb = Math.round(refCount > 0 ? refB / refCount : seedB);
+
+  let perimMatches = 0;
+  let sqDistSum = 0;
+  let topAll = 0, topMatch = 0;
+  let botAll = 0, botMatch = 0;
+  let leftAll = 0, leftMatch = 0;
+  let rightAll = 0, rightMatch = 0;
+
+  for (const p of perimIndices) {
+    const off = p * 4;
+    const r = data[off] ?? 0;
+    const g = data[off + 1] ?? 0;
+    const b = data[off + 2] ?? 0;
+    const dist = Math.hypot(r - cr, g - cg, b - cb);
+    const match = dist <= 34;
+    if (match) {
+      perimMatches++;
+      sqDistSum += dist * dist;
+    }
+    const x = p % safeW;
+    const y = Math.floor(p / safeW);
+    if (y < bandY) {
+      topAll++;
+      if (match) topMatch++;
+    }
+    if (y >= safeH - bandY) {
+      botAll++;
+      if (match) botMatch++;
+    }
+    if (x < bandX) {
+      leftAll++;
+      if (match) leftMatch++;
+    }
+    if (x >= safeW - bandX) {
+      rightAll++;
+      if (match) rightMatch++;
+    }
+  }
+
+  let opaqueTotal = 0;
+  let totalMatches = 0;
+  for (let p = 0; p < pixelCount; p++) {
+    const off = p * 4;
+    if ((data[off + 3] ?? 255) < 160) continue;
+    opaqueTotal++;
+    const r = data[off] ?? 0;
+    const g = data[off + 1] ?? 0;
+    const b = data[off + 2] ?? 0;
+    if (Math.hypot(r - cr, g - cg, b - cb) <= 36) {
+      totalMatches++;
+    }
+  }
+
+  const borderCoverage = perimMatches / perimIndices.length;
+  const totalCoverage = opaqueTotal > 0 ? totalMatches / opaqueTotal : 0;
+  const stdDev = perimMatches > 0 ? Math.sqrt(sqDistSum / perimMatches) : 999;
+  const topCov = topAll > 0 ? topMatch / topAll : 0;
+  const bottomCov = botAll > 0 ? botMatch / botAll : 0;
+  const leftCov = leftAll > 0 ? leftMatch / leftAll : 0;
+  const rightCov = rightAll > 0 ? rightMatch / rightAll : 0;
+
+  const isSolid =
+    borderCoverage >= 0.78 &&
+    topCov >= 0.65 &&
+    bottomCov >= 0.65 &&
+    leftCov >= 0.65 &&
+    rightCov >= 0.65 &&
+    totalCoverage >= 0.40 &&
+    stdDev <= 24;
+
+  const hex =
+    '#' +
+    [cr, cg, cb]
+      .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0'))
+      .join('');
+  const relLuma =
+    0.2126 * srgbChannelToLinear(cr) +
+    0.7152 * srgbChannelToLinear(cg) +
+    0.0722 * srgbChannelToLinear(cb);
+
+  return {
+    isSolid,
+    rgb: [cr, cg, cb],
+    hex,
+    isLight: relLuma >= 0.48,
+    borderCoverage,
+    totalCoverage,
+  };
+}
+
 export function extractVividBackgroundOrBlendColor(
   data: Uint8ClampedArray,
   width = 32,
@@ -970,9 +1171,11 @@ export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
   avgL: number;
   perceptualLuma: number;
   brightFraction: number;
+  solidBg: SolidCoverBgInfo;
 } {
   const side = Math.max(1, Math.round(Math.sqrt(Math.floor(data.length / 4))));
   const vividOrBlend = extractVividBackgroundOrBlendColor(data, side, side);
+  const solidBg = detectSolidCoverBackground(data, side, side);
   const buckets = new Map<
     number,
     { sumR: number; sumG: number; sumB: number; count: number }
@@ -1032,6 +1235,7 @@ export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
       avgL: 0.45,
       perceptualLuma: 0.22,
       brightFraction: 0.1,
+      solidBg,
     };
   }
 
@@ -1112,7 +1316,7 @@ export function extractCoverEssenceQuad(data: Uint8ClampedArray): {
     others[2] ?? others[1] ?? others[0] ?? baseTone,
     deepest,
   ];
-  return { quad, avgL, perceptualLuma, brightFraction };
+  return { quad, avgL, perceptualLuma, brightFraction, solidBg };
 }
 
 function sampleImageIntoQuad(img: HTMLImageElement) {
@@ -1144,20 +1348,20 @@ export function animateAmbientPaletteFromCover(track: Track | null, durationMs =
   activePaletteTrackKey = track ? `${track.id}::${rawHigh || rawThumb || imgUrl}` : '';
 
   if (!imgUrl) {
-    updateLiveCoverBrightness(0.22, 0.1);
+    updateLiveCoverBrightness(0.22, 0.1, null);
     transitionToPalette(fallback, fastDuration);
     return;
   }
 
   const cached = getPaletteCacheEntry(imgUrl, rawHigh, rawThumb);
   if (cached) {
-    updateLiveCoverBrightness(cached.perceptualLuma, cached.brightFraction);
+    updateLiveCoverBrightness(cached.perceptualLuma, cached.brightFraction, cached.solidBg);
     transitionToPalette(cached.triplet, fastDuration, cached.luma, cached.quad);
     return;
   }
 
   if (typeof Image === 'undefined') {
-    updateLiveCoverBrightness(0.22, 0.1);
+    updateLiveCoverBrightness(0.22, 0.1, null);
     transitionToPalette(fallback, fastDuration);
     return;
   }
@@ -1179,7 +1383,7 @@ export function animateAmbientPaletteFromCover(track: Track | null, durationMs =
       try {
         const sampled = sampleImageIntoQuad(img);
         if (!sampled) return;
-        const { quad, avgL, perceptualLuma, brightFraction } = sampled;
+        const { quad, avgL, perceptualLuma, brightFraction, solidBg } = sampled;
         const extracted: PaletteTriplet = [quad[0], quad[1], quad[3]];
         setPaletteCacheEntry([imgUrl, rawHigh, rawThumb], {
           triplet: extracted,
@@ -1187,11 +1391,12 @@ export function animateAmbientPaletteFromCover(track: Track | null, durationMs =
           luma: avgL,
           perceptualLuma,
           brightFraction,
+          solidBg,
         });
-        updateLiveCoverBrightness(perceptualLuma, brightFraction);
+        updateLiveCoverBrightness(perceptualLuma, brightFraction, solidBg);
         transitionToPalette(extracted, remainingMs, avgL, quad);
       } catch {
-        updateLiveCoverBrightness(0.22, 0.1);
+        updateLiveCoverBrightness(0.22, 0.1, null);
         transitionToPalette(fallback, remainingMs);
       }
     },
@@ -1205,7 +1410,7 @@ export function animateAmbientPaletteFromCover(track: Track | null, durationMs =
           : isLongCrossfade
             ? Math.max(280, durationMs - elapsed)
             : Math.max(140, Math.min(260, durationMs));
-      updateLiveCoverBrightness(0.22, 0.1);
+      updateLiveCoverBrightness(0.22, 0.1, null);
       transitionToPalette(fallback, remainingMs);
     }
   );
@@ -1246,7 +1451,7 @@ export function prefetchAmbientPaletteFromCover(imgUrl?: string | null): void {
       try {
         const sampled = sampleImageIntoQuad(img);
         if (!sampled) return;
-        const { quad, avgL, perceptualLuma, brightFraction } = sampled;
+        const { quad, avgL, perceptualLuma, brightFraction, solidBg } = sampled;
         const extracted: PaletteTriplet = [quad[0], quad[1], quad[3]];
         setPaletteCacheEntry([sampleUrl, rawUrl], {
           triplet: extracted,
@@ -1254,6 +1459,7 @@ export function prefetchAmbientPaletteFromCover(imgUrl?: string | null): void {
           luma: avgL,
           perceptualLuma,
           brightFraction,
+          solidBg,
         });
       } catch {
         // ignore tainted prefetch

@@ -365,7 +365,11 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private lastObservedTime = -1;
   private lastProgressWallMs = 0;
   private lastRecoveryNudgeWallMs = 0;
+  private lastHardSeekRecoveryWallMs = 0;
+  private lastAudioCtxResumeWallMs = 0;
   private lastHiddenEmitMs = 0;
+  private disposed = false;
+  private audioCtxStateHandler: (() => void) | null = null;
   private readonly streamRetryCount = new Map<string, number>();
   private audioUnlockAttached = false;
   private audioUnlockCleanup: (() => void) | null = null;
@@ -503,6 +507,23 @@ export class DualDeckAudioEngine implements IAudioEngine {
           ctx = new AudioCtxCtor();
         }
         this.audioCtx = ctx;
+        if (typeof ctx.addEventListener === 'function') {
+          this.audioCtxStateHandler = () => {
+            if (
+              !this.disposed &&
+              (this.isPlaying || this.isTransitioning) &&
+              this.audioCtx &&
+              this.audioCtx.state !== 'running'
+            ) {
+              try {
+                void this.audioCtx.resume().catch(() => {});
+              } catch {
+                // ignore
+              }
+            }
+          };
+          ctx.addEventListener('statechange', this.audioCtxStateHandler);
+        }
 
         this.userEqNodes = USER_EQ_FREQUENCIES_HZ.map((freq, idx) => {
           const biquad = ctx.createBiquadFilter();
@@ -635,8 +656,22 @@ export class DualDeckAudioEngine implements IAudioEngine {
         const curTime = realDur > 0 ? Math.min(rawTime, realDur) : rawTime;
         this.positionSec = curTime;
 
-        const curSrc = audio.src || deck.track?.id || '';
         const nowMs = Date.now();
+        if (
+          this.audioCtx &&
+          this.audioCtx.state !== 'running' &&
+          (this.isPlaying || this.isTransitioning) &&
+          nowMs - this.lastAudioCtxResumeWallMs >= 1000
+        ) {
+          this.lastAudioCtxResumeWallMs = nowMs;
+          try {
+            void this.audioCtx.resume().catch(() => {});
+          } catch {
+            // ignore
+          }
+        }
+
+        const curSrc = audio.src || deck.track?.id || '';
         if (curSrc !== this.lastObservedSrc || Math.abs(curTime - this.lastObservedTime) >= 0.04) {
           this.lastObservedSrc = curSrc;
           this.lastObservedTime = curTime;
@@ -680,16 +715,30 @@ export class DualDeckAudioEngine implements IAudioEngine {
           realDur > 12 &&
           curTime > 1 &&
           curTime < realDur - 4.5 &&
-          ((audio.paused && stalledMs >= 1000) || stalledMs >= 2400) &&
+          audio.paused &&
+          stalledMs >= 1200 &&
           nowMs - this.lastRecoveryNudgeWallMs >= 3500
         ) {
           this.lastRecoveryNudgeWallMs = nowMs;
-          if (stalledMs >= 2400 && !audio.paused && audio.readyState < 2) {
-            try {
-              audio.currentTime = curTime;
-            } catch {
-              // ignore
-            }
+          void audio.play()?.catch?.(() => {});
+        } else if (
+          !audio.ended &&
+          !audio.seeking &&
+          this.isPlaying &&
+          !this.isTransitioning &&
+          realDur > 12 &&
+          curTime > 1 &&
+          curTime < realDur - 4.5 &&
+          !audio.paused &&
+          audio.readyState < 2 &&
+          stalledMs >= 8000 &&
+          nowMs - this.lastHardSeekRecoveryWallMs >= 8000
+        ) {
+          this.lastHardSeekRecoveryWallMs = nowMs;
+          try {
+            audio.currentTime = curTime;
+          } catch {
+            // ignore
           }
           void audio.play()?.catch?.(() => {});
         }
@@ -3189,6 +3238,15 @@ export class DualDeckAudioEngine implements IAudioEngine {
   }
 
   public async dispose(): Promise<void> {
+    this.disposed = true;
+    if (this.audioCtx && this.audioCtxStateHandler && typeof this.audioCtx.removeEventListener === 'function') {
+      try {
+        this.audioCtx.removeEventListener('statechange', this.audioCtxStateHandler);
+      } catch {
+        // ignore
+      }
+      this.audioCtxStateHandler = null;
+    }
     if (this.loudnessTimer) {
       clearInterval(this.loudnessTimer);
       this.loudnessTimer = null;
