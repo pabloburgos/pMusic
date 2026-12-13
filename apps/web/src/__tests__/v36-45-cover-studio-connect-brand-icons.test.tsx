@@ -95,7 +95,7 @@ describe('v0.36.45 Connect vector branding, PC Cover Studio, desktop notificatio
 
     render(<PlaylistAppearanceModal />);
     const modal = screen.getByTestId('playlist-appearance-modal');
-    expect(modal.className).toContain('max-w-[900px]');
+    expect(modal.className).toContain('max-w-[980px]');
     expect(modal.textContent).not.toContain('Etiqueta rápida');
     expect(modal.textContent).not.toContain('Icono de esquina');
 
