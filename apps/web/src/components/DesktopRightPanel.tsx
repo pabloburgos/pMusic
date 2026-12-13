@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Check,
   ChevronRight,
-  Download,
   Infinity as InfinityIcon,
   ListStart,
   Loader2,
@@ -21,6 +20,7 @@ import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { getMiddleClickQueueProps } from '../utils/middle-click-queue.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
+import { AnimatedDownloadIcon } from './AnimatedDownloadIcon.tsx';
 import { MarqueeText } from './MarqueeText.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
@@ -440,8 +440,8 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                     aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
                     onClick={() => void toggleLike(currentTrack)}
                     tabIndex={rightPanelOpen ? undefined : -1}
-                    className={`pm-icon-btn inline-flex h-8 w-8 items-center justify-center ${
-                      isLiked ? '!text-rose-500' : ''
+                    className={`pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center ${
+                      isLiked ? '!text-[var(--pm-text-primary)]' : ''
                     }`}
                   >
                     <LiquidHeartIcon liked={isLiked} className="h-4 w-4" />
@@ -451,15 +451,9 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                     aria-label="Descargar canción offline"
                     onClick={() => void downloadTrackOffline(currentTrack)}
                     tabIndex={rightPanelOpen ? undefined : -1}
-                    className="pm-icon-btn inline-flex h-8 w-8 items-center justify-center"
+                    className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center"
                   >
-                    {dlStatus === 'downloading' ? (
-                      <Loader2 className="h-4 w-4 animate-spin pm-text-primary" />
-                    ) : dlStatus === 'downloaded' ? (
-                      <Check className="h-4 w-4 text-emerald-500" />
-                    ) : (
-                      <Download className="h-4 w-4" />
-                    )}
+                    <AnimatedDownloadIcon status={dlStatus} size="sm" />
                   </button>
                   <button
                     type="button"

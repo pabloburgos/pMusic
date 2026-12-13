@@ -18,9 +18,9 @@ import {
   Trash2,
   UserPlus,
   Users,
-  Wifi,
   X,
 } from 'lucide-react';
+import { ConnectMarkIcon } from './ConnectLogo.tsx';
 import { formatDurationSec } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { PMusicSwitch } from './PMusicSwitch.tsx';
@@ -332,7 +332,7 @@ const MobileHubPageInner: React.FC = () => {
               >
                 <div className="flex min-w-0 items-center gap-3">
                   <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-emerald-500/20 text-emerald-400">
-                    <Wifi className="h-4.5 w-4.5" />
+                    <ConnectMarkIcon className="h-[18px] w-[18px]" />
                   </span>
                   <div className="min-w-0">
                     <div className="text-sm font-bold pm-text-primary">Dispositivos conectados</div>

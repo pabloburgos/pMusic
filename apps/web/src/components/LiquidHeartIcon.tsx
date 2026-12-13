@@ -87,7 +87,7 @@ export const LiquidHeartIcon: React.FC<LiquidHeartIconProps> = ({
         d={HEART_PATH}
         fill="none"
         stroke={strokeColor}
-        strokeWidth="2"
+        strokeWidth="2.35"
         strokeLinecap="round"
         strokeLinejoin="round"
       />

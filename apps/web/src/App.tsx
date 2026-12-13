@@ -32,9 +32,9 @@ import {
   Users,
   Volume2,
   VolumeX,
-  Wifi,
   X,
 } from 'lucide-react';
+import { ConnectMarkIcon } from './components/ConnectLogo.tsx';
 import {
   AnimatedShuffleIcon,
   AnimatedSkipBackIcon,
@@ -548,6 +548,7 @@ const PMusicMainApp: React.FC<{
     playNextInQueue,
     joinJamInApp,
     openJamJoinPrompt,
+    notificationsPanelOpen,
     setNotificationsPanelOpen,
     openTrackMenu,
     showToast,
@@ -665,6 +666,7 @@ const PMusicMainApp: React.FC<{
       playNextInQueue: s.playNextInQueue,
       joinJamInApp: s.joinJamInApp,
       openJamJoinPrompt: s.openJamJoinPrompt,
+      notificationsPanelOpen: s.notificationsPanelOpen,
       setNotificationsPanelOpen: s.setNotificationsPanelOpen,
       openTrackMenu: s.openTrackMenu,
       showToast: s.showToast,
@@ -733,6 +735,9 @@ const PMusicMainApp: React.FC<{
   const [dockHoverVisible, setDockHoverVisible] = useState<boolean>(false);
   const [dockTransportAnim, setDockTransportAnim] = useState<
     'prev' | 'next' | 'play' | 'shuffle' | 'repeat' | null
+  >(null);
+  const [dockUtilityAnim, setDockUtilityAnim] = useState<
+    'eq' | 'connect' | 'lyrics' | 'expand' | 'panel' | 'bell' | null
   >(null);
   const [smoothDockPosSec, setSmoothDockPosSec] = useState<number>(initialDockPosSec);
   const [dockDisplayDurSec, setDockDisplayDurSec] = useState<number>(durationSec);
@@ -865,6 +870,7 @@ const PMusicMainApp: React.FC<{
   const dockColorWaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockRecedePrevTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockAnimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dockUtilityTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dockClockRef = useRef({
     posSec: initialDockPosSec,
     renderedPosSec: initialDockPosSec,
@@ -1319,6 +1325,22 @@ const PMusicMainApp: React.FC<{
     } else {
       setDockTransportAnim(kind);
       dockAnimTimerRef.current = setTimeout(() => setDockTransportAnim(null), 660);
+    }
+  };
+
+  const triggerDockUtilityAnim = (
+    kind: 'eq' | 'connect' | 'lyrics' | 'expand' | 'panel' | 'bell'
+  ) => {
+    setDockUtilityAnim(null);
+    if (dockUtilityTimerRef.current) clearTimeout(dockUtilityTimerRef.current);
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        setDockUtilityAnim(kind);
+        dockUtilityTimerRef.current = setTimeout(() => setDockUtilityAnim(null), 660);
+      });
+    } else {
+      setDockUtilityAnim(kind);
+      dockUtilityTimerRef.current = setTimeout(() => setDockUtilityAnim(null), 660);
     }
   };
 
@@ -2093,11 +2115,23 @@ const PMusicMainApp: React.FC<{
               type="button"
               data-testid="desktop-notifications-btn"
               aria-label="Novedades de tus artistas"
+              aria-pressed={notificationsPanelOpen}
               title="Novedades de tus artistas"
-              onClick={() => setNotificationsPanelOpen(true)}
-              className="pm-no-drag pm-icon-btn pm-pressable relative inline-flex h-8 w-8 items-center justify-center"
+              onClick={() => {
+                triggerDockUtilityAnim('bell');
+                setNotificationsPanelOpen(!notificationsPanelOpen);
+              }}
+              className={`pm-no-drag pm-icon-btn pm-pressable relative inline-flex h-8 w-8 items-center justify-center ${
+                notificationsPanelOpen ? '!text-[var(--pm-text-primary)]' : ''
+              }`}
             >
-              <Bell className="h-[17px] w-[17px]" strokeWidth={1.85} />
+              <span
+                className={`inline-flex ${
+                  dockUtilityAnim === 'bell' && !reducedMotionPref ? 'pm-bell-ring-pop' : ''
+                }`}
+              >
+                <Bell className="h-[17px] w-[17px]" strokeWidth={2.25} />
+              </span>
               {unreadReleaseCount > 0 && (
                 <span
                   data-testid="desktop-notifications-badge"
@@ -2329,14 +2363,23 @@ const PMusicMainApp: React.FC<{
               type="button"
               data-testid="mobile-notifications-btn"
               aria-label="Novedades de tus artistas"
-              onClick={() => setNotificationsPanelOpen(true)}
+              onClick={() => {
+                triggerDockUtilityAnim('bell');
+                setNotificationsPanelOpen(!notificationsPanelOpen);
+              }}
               className={`pm-pressable relative inline-flex h-9 w-9 items-center justify-center ${
                 isFullBleedHeroView
                   ? 'pm-icon-btn-hero'
                   : 'pm-icon-btn !text-[var(--pm-text-primary)]'
               }`}
             >
-              <Bell className="h-4.5 w-4.5" />
+              <span
+                className={`inline-flex ${
+                  dockUtilityAnim === 'bell' && !reducedMotionPref ? 'pm-bell-ring-pop' : ''
+                }`}
+              >
+                <Bell className="h-[18px] w-[18px]" strokeWidth={2.25} />
+              </span>
               {unreadReleaseCount > 0 && (
                 <span
                   data-testid="mobile-notifications-badge"
@@ -3046,9 +3089,11 @@ const PMusicMainApp: React.FC<{
                     title="Dispositivos"
                     aria-label="Dispositivos"
                     onClick={() => setDevicesSheetOpen(true)}
-                    className="pm-icon-btn pm-pressable mx-auto flex h-9 w-9 items-center justify-center !text-emerald-400"
+                    className={`pm-icon-btn pm-pressable mx-auto flex h-9 w-9 items-center justify-center ${
+                      remoteControlledDeviceId ? '!text-emerald-400' : ''
+                    }`}
                   >
-                    <Wifi className="h-4 w-4 shrink-0" />
+                    <ConnectMarkIcon className="h-[17px] w-[17px]" />
                   </button>
 
                   <button
@@ -3134,9 +3179,11 @@ const PMusicMainApp: React.FC<{
                       title="Dispositivos"
                       aria-label="Dispositivos"
                       onClick={() => setDevicesSheetOpen(true)}
-                      className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center !text-emerald-400"
+                      className={`pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center ${
+                        remoteControlledDeviceId ? '!text-emerald-400' : ''
+                      }`}
                     >
-                      <Wifi className="h-4 w-4" />
+                      <ConnectMarkIcon className="h-[17px] w-[17px]" />
                     </button>
                     <button
                       type="button"
@@ -3784,10 +3831,10 @@ const PMusicMainApp: React.FC<{
                 aria-pressed={isLiked}
                 onClick={() => void toggleLike(currentTrack)}
                 className={`pm-icon-btn pm-pressable inline-flex h-8 w-8 shrink-0 items-center justify-center ${
-                  isLiked ? '!text-rose-500' : ''
+                  isLiked ? '!text-[var(--pm-text-primary)]' : ''
                 }`}
               >
-                <LiquidHeartIcon liked={isLiked} className="h-4 w-4" />
+                <LiquidHeartIcon liked={isLiked} className="h-[17px] w-[17px]" />
               </button>
             </div>
             )}
@@ -3817,7 +3864,7 @@ const PMusicMainApp: React.FC<{
                 }`}
               >
                 <AnimatedShuffleIcon
-                  className="h-4 w-4"
+                  className="h-[17px] w-[17px]"
                   animate={dockTransportAnim === 'shuffle' && !reducedMotionPref}
                 />
                 {shuffleEnabled && (
@@ -3927,9 +3974,9 @@ const PMusicMainApp: React.FC<{
                   }`}
                 >
                   {repeatMode === 'one' ? (
-                    <Repeat1 className="h-4 w-4" />
+                    <Repeat1 className="h-[17px] w-[17px]" strokeWidth={2.35} />
                   ) : (
-                    <Repeat className="h-4 w-4" />
+                    <Repeat className="h-[17px] w-[17px]" strokeWidth={2.35} />
                   )}
                 </span>
                 {repeatMode !== 'off' && (
@@ -4167,8 +4214,8 @@ const PMusicMainApp: React.FC<{
                             : 'bg-white/[0.06] pm-text-secondary hover:bg-white/[0.12] hover:text-[var(--pm-text-primary)]'
                         }`}
                       >
-                        <Wifi
-                          className={`h-4 w-4 ${
+                        <ConnectMarkIcon
+                          className={`h-[17px] w-[17px] ${
                             remoteControlledDeviceId || onlineDevices.length > 1
                               ? 'text-emerald-400'
                               : ''
@@ -4192,9 +4239,9 @@ const PMusicMainApp: React.FC<{
                         className="pm-pressable flex items-center justify-center gap-1.5 bg-transparent px-2 py-1 text-[11px] font-semibold pm-text-secondary transition-colors hover:text-[var(--pm-text-primary)]"
                       >
                         {rightPanelOpen ? (
-                          <PanelRightClose className="h-3.5 w-3.5" />
+                          <PanelRightClose className="h-[15px] w-[15px]" strokeWidth={2.3} />
                         ) : (
-                          <PanelRightOpen className="h-3.5 w-3.5" />
+                          <PanelRightOpen className="h-[15px] w-[15px]" strokeWidth={2.3} />
                         )}
                         <span>{rightPanelOpen ? 'Ocultar cola' : 'Ver cola'}</span>
                       </button>
@@ -4225,27 +4272,45 @@ const PMusicMainApp: React.FC<{
                 title="Estudio de audio y EQ"
                 aria-label="Estudio de audio y ecualizador"
                 aria-pressed={eqSheetOpen || djPopoverOpen}
-                onClick={() => setEqSheetOpen(!(eqSheetOpen || djPopoverOpen))}
+                onClick={() => {
+                  triggerDockUtilityAnim('eq');
+                  setEqSheetOpen(!(eqSheetOpen || djPopoverOpen));
+                }}
                 className={`pm-icon-btn pm-pressable relative inline-flex h-8 w-8 items-center justify-center rounded-[10px] ${
-                  eqSheetOpen || djPopoverOpen ? '!bg-white/[0.14] !text-[var(--pm-text-primary)]' : ''
+                  eqSheetOpen || djPopoverOpen ? '!text-[var(--pm-text-primary)]' : ''
                 }`}
               >
-                <SlidersHorizontal className="h-[16px] w-[16px]" />
+                <span
+                  className={`inline-flex ${
+                    dockUtilityAnim === 'eq' && !reducedMotionPref ? 'pm-eq-sliders-pop' : ''
+                  }`}
+                >
+                  <SlidersHorizontal className="h-[17px] w-[17px]" strokeWidth={2.3} />
+                </span>
               </button>
 
               <button
                 type="button"
                 data-testid="dock-connect-btn"
-                aria-label="Dispositivos conectados (pMusic Connect)"
+                aria-label="Dispositivos conectados (connect)"
                 aria-pressed={devicesSheetOpen || Boolean(remoteControlledDeviceId)}
-                onClick={() => setDevicesSheetOpen(!devicesSheetOpen)}
+                onClick={() => {
+                  triggerDockUtilityAnim('connect');
+                  setDevicesSheetOpen(!devicesSheetOpen);
+                }}
                 className={`pm-icon-btn pm-pressable relative hidden h-8 w-8 items-center justify-center gap-1.5 rounded-[10px] text-[11px] font-bold min-[980px]:inline-flex xl:w-auto xl:px-1.5 ${
-                  remoteControlledDeviceId || onlineDevices.length > 1
+                  remoteControlledDeviceId
                     ? '!text-emerald-400'
-                    : ''
+                    : devicesSheetOpen
+                      ? '!text-[var(--pm-text-primary)]'
+                      : ''
                 }`}
               >
-                <Wifi className="h-[16px] w-[16px]" />
+                <ConnectMarkIcon
+                  className="h-[18px] w-[18px]"
+                  animate={dockUtilityAnim === 'connect' && !reducedMotionPref}
+                  active={devicesSheetOpen || Boolean(remoteControlledDeviceId)}
+                />
                 {remoteControlledDeviceId && (
                   <span className="hidden max-w-[110px] truncate xl:inline">
                     {remoteDeviceSnapshot?.deviceName ?? 'Conectado'}
@@ -4263,12 +4328,19 @@ const PMusicMainApp: React.FC<{
                 type="button"
                 aria-label="Letras sincronizadas"
                 onClick={() => {
+                  triggerDockUtilityAnim('lyrics');
                   setNowPlayingOpen(true);
                   setNowPlayingTab('Letras');
                 }}
                 className="pm-icon-btn pm-pressable hidden h-8 w-8 items-center justify-center rounded-[10px] min-[980px]:inline-flex"
               >
-                <Mic2 className="h-[16px] w-[16px]" />
+                <span
+                  className={`inline-flex ${
+                    dockUtilityAnim === 'lyrics' && !reducedMotionPref ? 'pm-mic-nod-pop' : ''
+                  }`}
+                >
+                  <Mic2 className="h-[17px] w-[17px]" strokeWidth={2.3} />
+                </span>
               </button>
 
               <VolumeHoverPopover
@@ -4281,10 +4353,19 @@ const PMusicMainApp: React.FC<{
               <button
                 type="button"
                 aria-label="Expandir reproductor"
-                onClick={() => setNowPlayingOpen(true)}
+                onClick={() => {
+                  triggerDockUtilityAnim('expand');
+                  setNowPlayingOpen(true);
+                }}
                 className="pm-icon-btn pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-[10px]"
               >
-                <Maximize2 className="h-[15px] w-[15px]" />
+                <span
+                  className={`inline-flex ${
+                    dockUtilityAnim === 'expand' && !reducedMotionPref ? 'pm-expand-pop' : ''
+                  }`}
+                >
+                  <Maximize2 className="h-[16px] w-[16px]" strokeWidth={2.3} />
+                </span>
               </button>
 
               <button
@@ -4292,16 +4373,26 @@ const PMusicMainApp: React.FC<{
                 aria-label={
                   rightPanelOpen ? 'Ocultar panel de cola' : 'Mostrar panel de cola'
                 }
-                onClick={() => setRightPanelOpen(!rightPanelOpen)}
+                aria-pressed={rightPanelOpen}
+                onClick={() => {
+                  triggerDockUtilityAnim('panel');
+                  setRightPanelOpen(!rightPanelOpen);
+                }}
                 className={`pm-icon-btn pm-pressable hidden h-8 w-8 items-center justify-center rounded-[10px] min-[1140px]:inline-flex ${
                   rightPanelOpen ? '!text-[var(--pm-text-primary)]' : ''
                 }`}
               >
-                {rightPanelOpen ? (
-                  <PanelRightClose className="h-[16px] w-[16px]" />
-                ) : (
-                  <PanelRightOpen className="h-[16px] w-[16px]" />
-                )}
+                <span
+                  className={`inline-flex ${
+                    dockUtilityAnim === 'panel' && !reducedMotionPref ? 'pm-panel-toggle-pop' : ''
+                  }`}
+                >
+                  {rightPanelOpen ? (
+                    <PanelRightClose className="h-[17px] w-[17px]" strokeWidth={2.3} />
+                  ) : (
+                    <PanelRightOpen className="h-[17px] w-[17px]" strokeWidth={2.3} />
+                  )}
+                </span>
               </button>
             </div>
             )}
@@ -4349,7 +4440,7 @@ const PMusicMainApp: React.FC<{
                 className="mb-1.5 flex w-full items-center justify-between gap-2 rounded-xl bg-emerald-500/15 px-2.5 py-1 text-[11px] font-bold text-emerald-400"
               >
                 <span className="inline-flex min-w-0 items-center gap-1.5 truncate">
-                  <Wifi className="h-3 w-3 shrink-0" />
+                  <ConnectMarkIcon className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">
                     Escuchando en {remoteDeviceSnapshot?.deviceName ?? 'otro dispositivo'}
                   </span>

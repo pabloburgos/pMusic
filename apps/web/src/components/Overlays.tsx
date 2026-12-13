@@ -8,7 +8,6 @@ import {
   Clock,
   Copy,
   Disc3,
-  Download,
   Eye,
   EyeOff,
   Image as ImageIcon,
@@ -39,9 +38,9 @@ import {
   Volume2,
   VolumeX,
   Waves,
-  Wifi,
   X,
 } from 'lucide-react';
+import { ConnectWordmark } from './ConnectLogo.tsx';
 import {
   AnimatedShuffleIcon,
   AnimatedSkipBackIcon,
@@ -50,6 +49,7 @@ import {
   RoundedPlayIcon,
 } from './TransportIcons.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
+import { AnimatedDownloadIcon } from './AnimatedDownloadIcon.tsx';
 import {
   InkBleedCoverTransition,
   prefetchInkCoverImage,
@@ -1825,7 +1825,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   aria-pressed={isLiked}
                   onClick={() => void toggleLike(currentTrack)}
                   className={`pm-pressable flex h-8 w-8 items-center justify-center bg-transparent transition-transform duration-150 hover:scale-110 active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)] ${
-                    isLiked ? 'text-[#FB7185]' : 'text-white/90 hover:text-white'
+                    isLiked ? 'text-white' : 'text-white/55 hover:text-white'
                   }`}
                 >
                   <LiquidHeartIcon liked={isLiked} className="h-5 w-5" />
@@ -1840,13 +1840,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   onClick={() => void downloadTrackOffline(currentTrack)}
                   className="pm-pressable flex h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
                 >
-                  {dlStatus === 'downloading' ? (
-                    <Loader2 className="h-4.5 w-4.5 animate-spin text-white" />
-                  ) : dlStatus === 'downloaded' ? (
-                    <Check className="h-4.5 w-4.5 text-[#34D399]" />
-                  ) : (
-                    <Download className="h-4.5 w-4.5" />
-                  )}
+                  <AnimatedDownloadIcon status={dlStatus} size="md" />
                 </button>
                 <button
                   type="button"
@@ -2043,9 +2037,9 @@ const NowPlayingSheetInner: React.FC = () => {
                   }`}
                 >
                   {repeatMode === 'one' ? (
-                    <Repeat1 className="h-4 w-4" />
+                    <Repeat1 className="h-4 w-4" strokeWidth={2.35} />
                   ) : (
-                    <Repeat className="h-4 w-4" />
+                    <Repeat className="h-4 w-4" strokeWidth={2.35} />
                   )}
                   {repeatMode !== 'off' && (
                     <span
@@ -2157,7 +2151,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   aria-pressed={isLiked}
                   onClick={() => void toggleLike(currentTrack)}
                   className={`pm-pressable relative flex h-8 w-8 items-center justify-center rounded-full transition-colors hover:bg-white/[0.10] ${
-                    isLiked ? 'text-[#FB7185]' : 'text-white/85 hover:text-white'
+                    isLiked ? 'text-white' : 'text-white/55 hover:text-white'
                   }`}
                 >
                   <LiquidHeartIcon liked={isLiked} className="h-5 w-5" />
@@ -2172,13 +2166,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   onClick={() => void downloadTrackOffline(currentTrack)}
                   className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/[0.10] hover:text-white"
                 >
-                  {dlStatus === 'downloading' ? (
-                    <Loader2 className="h-4.5 w-4.5 animate-spin text-white" />
-                  ) : dlStatus === 'downloaded' ? (
-                    <Check className="h-4.5 w-4.5 text-[#34D399]" />
-                  ) : (
-                    <Download className="h-4.5 w-4.5" />
-                  )}
+                  <AnimatedDownloadIcon status={dlStatus} size="md" />
                 </button>
                 <button
                   type="button"
@@ -2263,7 +2251,7 @@ const NowPlayingSheetInner: React.FC = () => {
                     void toggleLike(currentTrack);
                   }}
                   className={`pm-pressable relative flex h-8 w-8 items-center justify-center overflow-visible rounded-full transition-colors hover:bg-white/[0.10] ${
-                    isLiked ? 'text-[#FB7185]' : 'text-white/85 hover:text-white'
+                    isLiked ? 'text-white' : 'text-white/55 hover:text-white'
                   }`}
                 >
                   <LiquidHeartIcon
@@ -2309,13 +2297,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   onClick={() => void downloadTrackOffline(currentTrack)}
                   className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/80 transition-colors hover:bg-white/[0.10] hover:text-white"
                 >
-                  {dlStatus === 'downloading' ? (
-                    <Loader2 className="h-4.5 w-4.5 animate-spin text-white" />
-                  ) : dlStatus === 'downloaded' ? (
-                    <Check className="h-4.5 w-4.5 text-[#34D399]" />
-                  ) : (
-                    <Download className="h-4.5 w-4.5" />
-                  )}
+                  <AnimatedDownloadIcon status={dlStatus} size="md" />
                 </button>
 
                 <button
@@ -2524,9 +2506,9 @@ const NowPlayingSheetInner: React.FC = () => {
             }`}
           >
             {repeatMode === 'one' ? (
-              <Repeat1 className="h-[14px] w-[14px] md:h-[18px] md:w-[18px]" />
+              <Repeat1 className="h-[15px] w-[15px] md:h-[18px] md:w-[18px]" strokeWidth={2.35} />
             ) : (
-              <Repeat className="h-[14px] w-[14px] md:h-[18px] md:w-[18px]" />
+              <Repeat className="h-[15px] w-[15px] md:h-[18px] md:w-[18px]" strokeWidth={2.35} />
             )}
           </span>
           {repeatMode !== 'off' && (
@@ -4542,7 +4524,7 @@ const AudioStudioSheetInner: React.FC = () => {
         className={
           isMobileViewport
             ? 'pm-canvas pm-page-enter fixed inset-0 z-[95] flex flex-col overflow-y-auto px-4 pb-[max(2.25rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
-            : `pm-liner-menu pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[24px] px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[18px] sm:p-4 ${
+            : `pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[24px] !border-0 bg-[#141418]/96 px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_24px_70px_rgba(0,0,0,0.84)] backdrop-blur-2xl pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[20px] sm:p-4 ${
                 nowPlayingOpen
                   ? 'sm:right-6 sm:bottom-[74px]'
                   : playerBarStyle === 'floating-island'
@@ -5176,7 +5158,6 @@ const DevicesConnectSheetInner: React.FC = () => {
     setDeviceName,
     signInSupabase,
     signUpSupabase,
-    pairDemoCompanionDevice,
     setSettingsOpen,
     nowPlayingOpen,
     playerBarStyle,
@@ -5206,7 +5187,6 @@ const DevicesConnectSheetInner: React.FC = () => {
       setDeviceName: s.setDeviceName,
       signInSupabase: s.signInSupabase,
       signUpSupabase: s.signUpSupabase,
-      pairDemoCompanionDevice: s.pairDemoCompanionDevice,
       setSettingsOpen: s.setSettingsOpen,
       nowPlayingOpen: s.nowPlayingOpen,
       playerBarStyle: s.playerBarStyle,
@@ -5330,7 +5310,7 @@ const DevicesConnectSheetInner: React.FC = () => {
         className={
           isMobileViewport
             ? 'pm-canvas pm-page-enter fixed inset-0 z-[95] flex flex-col overflow-y-auto px-4 pb-[max(2.25rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar'
-            : `pm-liner-menu pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[24px] px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[18px] sm:p-4 ${
+            : `pm-hud-dark pm-popover-enter fixed inset-x-0 bottom-0 z-[65] max-h-[82dvh] overflow-y-auto rounded-t-[24px] !border-0 bg-[#141418]/96 px-5 pt-3 pb-[max(1.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] shadow-[0_24px_70px_rgba(0,0,0,0.84)] backdrop-blur-2xl pm-no-scrollbar sm:inset-x-auto sm:mx-0 sm:w-[376px] sm:max-h-[calc(100dvh-160px)] sm:rounded-[20px] sm:p-4 ${
                 nowPlayingOpen
                   ? 'sm:right-6 sm:bottom-[74px]'
                   : playerBarStyle === 'floating-island'
@@ -5366,20 +5346,18 @@ const DevicesConnectSheetInner: React.FC = () => {
           </div>
         )}
 
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-3">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/15 bg-white/[0.08] text-white">
-              <Wifi className="h-4 w-4" />
-              <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-[#070709] animate-pulse" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="truncate text-[15px] font-bold leading-tight">
-                pMusic Connect
-              </h2>
-              <p className="mt-0.5 truncate text-[11px] opacity-70">
-                {onlineDevices.length} {onlineDevices.length === 1 ? 'dispositivo activo' : 'dispositivos en vivo'} · al milisegundo
-              </p>
+        <div className="flex items-center justify-between gap-2 pb-2.5">
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <ConnectWordmark className="h-[21px] w-auto text-white" />
+              <span
+                aria-hidden="true"
+                className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)] animate-pulse"
+              />
             </div>
+            <p className="mt-1 truncate text-[11px] text-white/60">
+              {onlineDevices.length} {onlineDevices.length === 1 ? 'dispositivo activo' : 'dispositivos en vivo'} · al milisegundo
+            </p>
           </div>
           <button
             type="button"
@@ -5414,7 +5392,7 @@ const DevicesConnectSheetInner: React.FC = () => {
             value={joinCodeDraft}
             onChange={(e) => setJoinCodeDraft(e.target.value.toUpperCase())}
             placeholder="Código Jam de un amigo (ej. AB3K9P)"
-            className="min-w-0 flex-1 rounded-full border border-white/12 bg-white/[0.06] px-3 py-1.5 text-[11px] text-white placeholder:text-white/40 focus:border-white/35 focus:outline-none"
+            className="min-w-0 flex-1 rounded-full bg-white/[0.07] px-3.5 py-2 text-[11px] text-white placeholder:text-white/40 transition-colors focus:bg-white/[0.11] focus:outline-none"
           />
           <button
             type="submit"
@@ -5425,7 +5403,7 @@ const DevicesConnectSheetInner: React.FC = () => {
         </form>
 
         {lastTransferBanner && (
-          <div className="mt-3 flex items-center justify-between gap-2 rounded-[12px] border border-emerald-400/35 bg-emerald-500/15 px-3 py-2 text-[11.5px] font-semibold text-emerald-200">
+          <div className="mt-3 flex items-center justify-between gap-2 rounded-[14px] bg-emerald-500/15 px-3.5 py-2.5 text-[11.5px] font-semibold text-emerald-200">
             <span className="truncate">{lastTransferBanner}</span>
             {remoteControlledDeviceId && (
               <button
@@ -5441,7 +5419,7 @@ const DevicesConnectSheetInner: React.FC = () => {
 
         {/* Inline Account Connect card when not signed in */}
         {!authState.connected && (
-          <div className="mt-3 space-y-2.5 rounded-[14px] border border-white/10 bg-white/[0.06] p-3">
+          <div className="mt-3 space-y-2.5 rounded-[16px] bg-white/[0.05] p-3.5">
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-xs font-bold leading-tight">
@@ -5482,14 +5460,14 @@ const DevicesConnectSheetInner: React.FC = () => {
                 placeholder="tu@email.com"
                 value={quickEmail}
                 onChange={(e) => setQuickEmail(e.target.value)}
-                className="w-full rounded-[10px] border border-white/12 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-white/35 focus:outline-none"
+                className="w-full rounded-[12px] bg-white/[0.07] px-3 py-2 text-xs text-white placeholder:text-white/40 focus:bg-white/[0.11] focus:outline-none"
               />
               <input
                 type="password"
                 placeholder="Contraseña (mín. 6 caracteres)"
                 value={quickPassword}
                 onChange={(e) => setQuickPassword(e.target.value)}
-                className="w-full rounded-[10px] border border-white/12 bg-white/[0.06] px-3 py-1.5 text-xs text-white placeholder:text-white/40 focus:border-white/35 focus:outline-none"
+                className="w-full rounded-[12px] bg-white/[0.07] px-3 py-2 text-xs text-white placeholder:text-white/40 focus:bg-white/[0.11] focus:outline-none"
               />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -5520,7 +5498,7 @@ const DevicesConnectSheetInner: React.FC = () => {
             <div className="text-[10.5px] font-bold uppercase tracking-wider opacity-60">
               Este dispositivo
             </div>
-            <div className="flex items-center justify-between gap-2.5 rounded-[14px] border border-emerald-400/30 bg-white/[0.06] p-3">
+            <div className="flex items-center justify-between gap-2.5 rounded-[16px] bg-emerald-500/[0.10] p-3">
               <div className="flex min-w-0 flex-1 items-center gap-2.5">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/18 text-emerald-400">
                   {selfDevice.platform === 'android' ? (
@@ -5536,7 +5514,7 @@ const DevicesConnectSheetInner: React.FC = () => {
                         type="text"
                         value={nameDraft}
                         onChange={(e) => setNameDraft(e.target.value)}
-                        className="w-36 rounded-lg border border-white/15 bg-white/[0.08] px-2 py-1 text-xs text-white focus:outline-none"
+                        className="w-36 rounded-lg bg-white/[0.09] px-2.5 py-1 text-xs text-white focus:outline-none"
                       />
                       <button
                         type="button"
@@ -5587,7 +5565,7 @@ const DevicesConnectSheetInner: React.FC = () => {
           </div>
 
           {peerDevices.length === 0 ? (
-            <div className="rounded-[12px] border border-white/10 bg-white/[0.05] p-3 text-center text-[11px] opacity-75">
+            <div className="rounded-[16px] bg-white/[0.045] p-3.5 text-center text-[11px] text-white/65">
               Abre pMusic en tu PC o móvil con la misma cuenta para verlos aparecer aquí.
             </div>
           ) : (
@@ -5629,10 +5607,10 @@ const DevicesConnectSheetInner: React.FC = () => {
               return (
                 <div
                   key={dev.device_id}
-                  className={`flex flex-col gap-2.5 rounded-[14px] border p-3 transition-all ${
+                  className={`flex flex-col gap-2.5 rounded-[16px] p-3 transition-all ${
                     isRemoteTarget
-                      ? 'border-emerald-400/60 bg-emerald-500/10'
-                      : 'border-white/10 bg-white/[0.06]'
+                      ? 'bg-emerald-500/[0.14]'
+                      : 'bg-white/[0.05]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2">
@@ -5680,7 +5658,7 @@ const DevicesConnectSheetInner: React.FC = () => {
                   {/* Spotify Connect Style Remote Player Controls, Live Seekbar & Volume */}
                   <div
                     data-testid="connect-remote-player"
-                    className="space-y-2.5 rounded-[12px] border border-white/10 bg-black/30 p-2.5"
+                    className="space-y-2.5 rounded-[14px] bg-black/35 p-2.5"
                   >
                     <div className="flex items-center gap-2.5">
                       {snap?.thumbnailUrl ? (
@@ -5794,33 +5772,24 @@ const DevicesConnectSheetInner: React.FC = () => {
           )}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-          <div className="min-w-0 flex-1 truncate text-[11px] opacity-75">
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 pt-2">
+          <div className="min-w-0 flex-1 truncate text-[11px] text-white/60">
             {authState.connected && syncMode === 'supabase'
               ? authState.email
               : syncMode === 'supabase'
                 ? 'Inicia sesión'
                 : 'Local activo'}
           </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => pairDemoCompanionDevice()}
-              className="rounded-full bg-white/[0.08] px-2.5 py-1 text-[10.5px] font-semibold hover:bg-white/[0.15]"
-            >
-              Demo local
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDevicesSheetOpen(false);
-                setSettingsOpen(true);
-              }}
-              className="rounded-full bg-white px-2.5 py-1 text-[10.5px] font-bold text-[#070709]"
-            >
-              Cuenta
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setDevicesSheetOpen(false);
+              setSettingsOpen(true);
+            }}
+            className="rounded-full bg-white px-3.5 py-1.5 text-[11px] font-bold text-[#070709] transition-opacity hover:opacity-90"
+          >
+            Cuenta
+          </button>
         </div>
       </div>
     </>

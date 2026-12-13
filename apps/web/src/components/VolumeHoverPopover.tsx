@@ -24,7 +24,9 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
     const [vpWidth, setVpWidth] = useState<number>(getViewportWidth);
     const [popoverOpen, setPopoverOpen] = useState(false);
     const [dragging, setDragging] = useState(false);
+    const [muteAnim, setMuteAnim] = useState(false);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const animTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const trackRef = useRef<HTMLDivElement | null>(null);
 
     useEffect(() => {
@@ -37,6 +39,7 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
     useEffect(() => {
       return () => {
         if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+        if (animTimerRef.current) clearTimeout(animTimerRef.current);
       };
     }, []);
 
@@ -93,11 +96,11 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
 
     const VolumeGlyph =
       volumePct === 0 ? (
-        <VolumeX className="h-[18px] w-[18px]" />
+        <VolumeX className="h-[18px] w-[18px]" strokeWidth={2.3} />
       ) : volumePct < 50 ? (
-        <Volume1 className="h-[18px] w-[18px]" />
+        <Volume1 className="h-[18px] w-[18px]" strokeWidth={2.3} />
       ) : (
-        <Volume2 className="h-[18px] w-[18px]" />
+        <Volume2 className="h-[18px] w-[18px]" strokeWidth={2.3} />
       );
 
     return (
@@ -116,7 +119,20 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
           data-testid="dock-volume-btn"
           aria-label={volumePct === 0 ? 'Activar sonido' : 'Silenciar'}
           aria-expanded={!showInlineSlider ? popoverOpen : undefined}
-          onClick={() => onToggleMute()}
+          onClick={() => {
+            setMuteAnim(false);
+            if (animTimerRef.current) clearTimeout(animTimerRef.current);
+            if (typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => {
+                setMuteAnim(true);
+                animTimerRef.current = setTimeout(() => setMuteAnim(false), 480);
+              });
+            } else {
+              setMuteAnim(true);
+              animTimerRef.current = setTimeout(() => setMuteAnim(false), 480);
+            }
+            onToggleMute();
+          }}
           onFocus={() => {
             if (!showInlineSlider) openNow();
           }}
@@ -127,7 +143,9 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
             !showInlineSlider && popoverOpen ? '!text-[var(--pm-text-primary)]' : ''
           }`}
         >
-          {VolumeGlyph}
+          <span className={`inline-flex ${muteAnim ? 'pm-volume-pulse-pop' : ''}`}>
+            {VolumeGlyph}
+          </span>
         </button>
 
         {showInlineSlider ? (
@@ -151,7 +169,7 @@ export const VolumeHoverPopover: React.FC<VolumeHoverPopoverProps> = React.memo(
               onMouseLeave={scheduleClose}
               className="pm-volume-pop pm-dock-interactive pointer-events-auto absolute bottom-[calc(100%+8px)] left-1/2 z-50 -translate-x-1/2 pb-2"
             >
-              <div className="w-[48px] rounded-[18px] border border-white/14 bg-[#141418]/95 p-[5px] shadow-[0_14px_34px_rgba(0,0,0,0.82)] backdrop-blur-xl">
+              <div className="w-[48px] rounded-[18px] bg-[#141418]/95 p-[5px] shadow-[0_14px_34px_rgba(0,0,0,0.82)] backdrop-blur-xl">
                 <div
                   ref={trackRef}
                   role="slider"

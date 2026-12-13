@@ -62,6 +62,7 @@ import {
 } from '../services/social-service.ts';
 import { UserAvatar } from './UserAvatar.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
+import { AnimatedDownloadIcon } from './AnimatedDownloadIcon.tsx';
 import {
   formatPlaylistDuration,
   generatePlaylistBannerDataUrl,
@@ -890,9 +891,9 @@ export const TrackListRow: React.FC<{
           }
           aria-pressed={isLiked}
           onClick={() => void usePMusicStore.getState().toggleLike(track)}
-          className={`flex items-center justify-center rounded-full p-2 ${
+          className={`pm-pressable flex items-center justify-center rounded-full p-2 transition-colors ${
             isLiked
-              ? 'text-rose-500'
+              ? 'pm-text-primary'
               : 'pm-text-tertiary hover:bg-[var(--pm-hover-tint)] hover:text-[var(--pm-text-primary)]'
           }`}
         >
@@ -909,15 +910,9 @@ export const TrackListRow: React.FC<{
           onClick={() => void usePMusicStore.getState().downloadTrackOffline(track)}
           className={`${
             dlStatus === 'downloaded' || dlStatus === 'downloading' ? 'flex' : 'hidden md:flex'
-          } items-center justify-center rounded-full p-2 pm-text-tertiary hover:bg-[var(--pm-hover-tint)] hover:text-[var(--pm-text-primary)]`}
+          } pm-pressable items-center justify-center rounded-full p-2 pm-text-tertiary hover:bg-[var(--pm-hover-tint)] hover:text-[var(--pm-text-primary)]`}
         >
-          {dlStatus === 'downloading' ? (
-            <Loader2 className="h-4 w-4 animate-spin pm-text-primary" />
-          ) : dlStatus === 'downloaded' ? (
-            <Check className="h-4 w-4 text-emerald-500" />
-          ) : (
-            <Download className="h-4 w-4" />
-          )}
+          <AnimatedDownloadIcon status={dlStatus} size="sm" />
         </button>
 
         {playlistId && (
@@ -3295,16 +3290,10 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 }}
                 className="text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] hover:text-white"
               >
-                {isDownloadingAlbum ? (
-                  <Loader2 className="h-6 w-6 animate-spin text-emerald-300 sm:h-7 sm:w-7" />
-                ) : allAlbumDownloaded ? (
-                  <Check
-                    strokeWidth={2.5}
-                    className="h-6 w-6 text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)] sm:h-7 sm:w-7"
-                  />
-                ) : (
-                  <Download className="h-6 w-6 sm:h-7 sm:w-7" />
-                )}
+                <AnimatedDownloadIcon
+                  status={isDownloadingAlbum ? 'downloading' : allAlbumDownloaded ? 'downloaded' : 'idle'}
+                  size="lg"
+                />
               </HeroIconAction>
 
               <div className="relative">
@@ -3548,16 +3537,10 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 }}
                 className="text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] hover:text-white"
               >
-                {isDownloadingThis ? (
-                  <Loader2 className="h-6 w-6 animate-spin text-emerald-300 sm:h-7 sm:w-7" />
-                ) : allDownloaded ? (
-                  <Check
-                    strokeWidth={2.5}
-                    className="h-6 w-6 text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)] sm:h-7 sm:w-7"
-                  />
-                ) : (
-                  <Download className="h-6 w-6 sm:h-7 sm:w-7" />
-                )}
+                <AnimatedDownloadIcon
+                  status={isDownloadingThis ? 'downloading' : allDownloaded ? 'downloaded' : 'idle'}
+                  size="lg"
+                />
               </HeroIconAction>
 
               <div className="relative">
@@ -4319,16 +4302,10 @@ const activeArtistLatestAppearanceCandidate = (() => {
                 }}
                 className="text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] hover:text-white"
               >
-                {isDownloadingThis ? (
-                  <Loader2 className="h-6 w-6 animate-spin text-emerald-300 sm:h-7 sm:w-7" />
-                ) : allDownloaded ? (
-                  <Check
-                    strokeWidth={2.5}
-                    className="h-6 w-6 text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)] sm:h-7 sm:w-7"
-                  />
-                ) : (
-                  <Download className="h-6 w-6 sm:h-7 sm:w-7" />
-                )}
+                <AnimatedDownloadIcon
+                  status={isDownloadingThis ? 'downloading' : allDownloaded ? 'downloaded' : 'idle'}
+                  size="lg"
+                />
               </HeroIconAction>
 
               <HeroIconAction
@@ -4768,16 +4745,10 @@ const activeArtistLatestAppearanceCandidate = (() => {
               }}
               className="text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] hover:text-white"
             >
-              {isDownloadingThis ? (
-                <Loader2 className="h-6 w-6 animate-spin text-emerald-300 sm:h-7 sm:w-7" />
-              ) : allDownloaded ? (
-                <Check
-                  strokeWidth={2.5}
-                  className="h-6 w-6 text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)] sm:h-7 sm:w-7"
-                />
-              ) : (
-                <Download className="h-6 w-6 sm:h-7 sm:w-7" />
-              )}
+              <AnimatedDownloadIcon
+                status={isDownloadingThis ? 'downloading' : allDownloaded ? 'downloaded' : 'idle'}
+                size="lg"
+              />
             </HeroIconAction>
 
             <HeroIconAction

@@ -3550,6 +3550,286 @@ html.pm-reduced-transparency .pm-mobile-glass-header {
   animation: pmSparkleDot 520ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+/* ── Unified pMusic Utility Icons & Download Micro-Animations ── */
+@keyframes pmConnectSpinFlip {
+  0% {
+    transform: perspective(420px) rotate(0deg) rotateY(0deg) scale(1);
+  }
+  42% {
+    transform: perspective(420px) rotate(195deg) rotateY(180deg) scale(1.2);
+  }
+  100% {
+    transform: perspective(420px) rotate(360deg) rotateY(360deg) scale(1);
+  }
+}
+
+.pm-connect-spin-flip {
+  transform-origin: center;
+  animation: pmConnectSpinFlip 560ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pmQualityBarWave {
+  0%, 100% {
+    transform: scaleY(1);
+  }
+  38% {
+    transform: scaleY(0.42);
+  }
+  72% {
+    transform: scaleY(1.22);
+  }
+}
+
+.pm-quality-bars-pop .pm-qbar-1 {
+  transform-origin: bottom;
+  animation: pmQualityBarWave 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 0ms both;
+}
+
+.pm-quality-bars-pop .pm-qbar-2 {
+  transform-origin: bottom;
+  animation: pmQualityBarWave 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 75ms both;
+}
+
+.pm-quality-bars-pop .pm-qbar-3 {
+  transform-origin: bottom;
+  animation: pmQualityBarWave 460ms cubic-bezier(0.34, 1.56, 0.64, 1) 150ms both;
+}
+
+@keyframes pmEqSlidersPop {
+  0% {
+    transform: scale(1) rotate(0deg);
+  }
+  35% {
+    transform: scale(1.18) rotate(-8deg);
+  }
+  70% {
+    transform: scale(0.94) rotate(6deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.pm-eq-sliders-pop {
+  transform-origin: center;
+  animation: pmEqSlidersPop 440ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pmMicNodPop {
+  0% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  35% {
+    transform: translateY(-2.5px) rotate(-14deg) scale(1.16);
+  }
+  70% {
+    transform: translateY(0.5px) rotate(8deg) scale(0.97);
+  }
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+}
+
+.pm-mic-nod-pop {
+  transform-origin: bottom center;
+  animation: pmMicNodPop 440ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pmVolumePulsePop {
+  0% {
+    transform: scale(1);
+  }
+  32% {
+    transform: scale(1.22) rotate(-6deg);
+  }
+  68% {
+    transform: scale(0.92) rotate(4deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+  }
+}
+
+.pm-volume-pulse-pop {
+  transform-origin: center;
+  animation: pmVolumePulsePop 420ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pmExpandPop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.26);
+  }
+  75% {
+    transform: scale(0.94);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.pm-expand-pop {
+  transform-origin: center;
+  animation: pmExpandPop 400ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pmPanelTogglePop {
+  0% {
+    transform: translateX(0) scale(1);
+  }
+  35% {
+    transform: translateX(3px) scale(1.12);
+  }
+  72% {
+    transform: translateX(-1.5px) scale(0.96);
+  }
+  100% {
+    transform: translateX(0) scale(1);
+  }
+}
+
+.pm-panel-toggle-pop {
+  transform-origin: center;
+  animation: pmPanelTogglePop 400ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pmBellRingPop {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  20% {
+    transform: rotate(-18deg) scale(1.14);
+  }
+  45% {
+    transform: rotate(16deg) scale(1.14);
+  }
+  70% {
+    transform: rotate(-10deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(0deg) scale(1);
+  }
+}
+
+.pm-bell-ring-pop {
+  transform-origin: top center;
+  animation: pmBellRingPop 520ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.pm-dl-idle-icon {
+  transition: transform 200ms var(--ease-out);
+}
+
+button:hover .pm-dl-idle-icon {
+  transform: translateY(1.5px);
+}
+
+@keyframes pmDlArrowBob {
+  0%, 100% {
+    transform: translateY(-0.8px);
+  }
+  50% {
+    transform: translateY(1.8px);
+  }
+}
+
+.pm-dl-arrow-bob {
+  animation: pmDlArrowBob 0.9s ease-in-out infinite;
+}
+
+@keyframes pmDlCompletePop {
+  0% {
+    transform: scale(0.38) rotate(-22deg);
+    opacity: 0.45;
+  }
+  55% {
+    transform: scale(1.22) rotate(5deg);
+    opacity: 1;
+  }
+  80% {
+    transform: scale(0.94) rotate(-2deg);
+  }
+  100% {
+    transform: scale(1) rotate(0deg);
+    opacity: 1;
+  }
+}
+
+.pm-dl-complete-pop {
+  transform-origin: center;
+  animation: pmDlCompletePop 540ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@keyframes pmDlCheckDraw {
+  0% {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 1;
+  }
+  100% {
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+  }
+}
+
+.pm-dl-check-draw {
+  stroke-dasharray: 1;
+  animation: pmDlCheckDraw 360ms cubic-bezier(0.22, 1, 0.36, 1) 120ms both;
+}
+
+@keyframes pmDlHaloBurst {
+  0% {
+    transform: scale(0.8);
+    opacity: 0.72;
+  }
+  100% {
+    transform: scale(2.05);
+    opacity: 0;
+  }
+}
+
+.pm-dl-halo-burst {
+  transform-origin: center;
+  animation: pmDlHaloBurst 620ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+html.pm-reduced-motion .pm-connect-spin-flip,
+html.pm-reduced-motion .pm-quality-bars-pop .pm-qbar-1,
+html.pm-reduced-motion .pm-quality-bars-pop .pm-qbar-2,
+html.pm-reduced-motion .pm-quality-bars-pop .pm-qbar-3,
+html.pm-reduced-motion .pm-eq-sliders-pop,
+html.pm-reduced-motion .pm-mic-nod-pop,
+html.pm-reduced-motion .pm-volume-pulse-pop,
+html.pm-reduced-motion .pm-expand-pop,
+html.pm-reduced-motion .pm-panel-toggle-pop,
+html.pm-reduced-motion .pm-bell-ring-pop,
+html.pm-reduced-motion .pm-dl-arrow-bob,
+html.pm-reduced-motion .pm-dl-complete-pop,
+html.pm-reduced-motion .pm-dl-check-draw,
+html.pm-reduced-motion .pm-dl-halo-burst {
+  animation: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pm-connect-spin-flip,
+  .pm-quality-bars-pop .pm-qbar-1,
+  .pm-quality-bars-pop .pm-qbar-2,
+  .pm-quality-bars-pop .pm-qbar-3,
+  .pm-eq-sliders-pop,
+  .pm-mic-nod-pop,
+  .pm-volume-pulse-pop,
+  .pm-expand-pop,
+  .pm-panel-toggle-pop,
+  .pm-bell-ring-pop,
+  .pm-dl-arrow-bob,
+  .pm-dl-complete-pop,
+  .pm-dl-check-draw,
+  .pm-dl-halo-burst {
+    animation: none !important;
+  }
+}
+
 @keyframes pmCoverSlideNext {
   0% {
     opacity: 0.35;

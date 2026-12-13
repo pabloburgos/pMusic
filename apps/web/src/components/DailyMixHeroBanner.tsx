@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Clock, Download, Loader2, MoreHorizontal, Music2 } from 'lucide-react';
+import { Clock, MoreHorizontal, Music2 } from 'lucide-react';
+import { AnimatedDownloadIcon } from './AnimatedDownloadIcon.tsx';
 import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import {
@@ -490,16 +491,10 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
               }
               className="pm-pressable relative inline-flex h-10 w-10 items-center justify-center rounded-full bg-transparent text-white/85 drop-shadow-[0_3px_12px_rgba(0,0,0,0.6)] transition-transform duration-150 hover:scale-105 hover:text-white active:scale-90 focus:outline-none"
             >
-              {isDownloadingThis ? (
-                <Loader2 className="h-6 w-6 animate-spin text-emerald-300 sm:h-7 sm:w-7" />
-              ) : allDownloaded ? (
-                <Check
-                  strokeWidth={2.5}
-                  className="h-6 w-6 text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.6)] sm:h-7 sm:w-7"
-                />
-              ) : (
-                <Download className="h-6 w-6 sm:h-7 sm:w-7" />
-              )}
+              <AnimatedDownloadIcon
+                status={isDownloadingThis ? 'downloading' : allDownloaded ? 'downloaded' : 'idle'}
+                size="lg"
+              />
               {isDownloadingThis && downloadProgress && (
                 <span className="tabular-nums absolute -bottom-1 rounded-full bg-black/75 px-1 text-[9px] font-bold text-white">
                   {downloadProgress.completed}/{downloadProgress.total}

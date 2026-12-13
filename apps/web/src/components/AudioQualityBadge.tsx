@@ -33,7 +33,9 @@ const QUALITY_OPTIONS: ReadonlyArray<{
 export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
   ({ quality, align = 'left' }) => {
     const [open, setOpen] = useState(false);
+    const [barsBounce, setBarsBounce] = useState(false);
     const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const bounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
     const { streamQuality, setStreamQuality, themeId } = usePMusicStore(
       useShallow((s) => ({
         streamQuality: s.streamQuality,
@@ -155,33 +157,59 @@ export const AudioQualityBadge: React.FC<AudioQualityBadgeProps> = React.memo(
           data-testid="audio-quality-badge"
           aria-label={`${headline}. ${specsLine}`}
           aria-expanded={open}
-          onClick={() => setOpen((v) => !v)}
+          onClick={() => {
+            setOpen((v) => !v);
+            setBarsBounce(false);
+            if (bounceTimerRef.current) clearTimeout(bounceTimerRef.current);
+            if (typeof requestAnimationFrame === 'function') {
+              requestAnimationFrame(() => {
+                setBarsBounce(true);
+                bounceTimerRef.current = setTimeout(() => setBarsBounce(false), 520);
+              });
+            } else {
+              setBarsBounce(true);
+              bounceTimerRef.current = setTimeout(() => setBarsBounce(false), 520);
+            }
+          }}
           style={{
             color: accent,
-            textShadow:
+            filter:
               !isLight && isHires
-                ? '0 0 12px rgba(255, 212, 50, 0.4)'
+                ? 'drop-shadow(0 0 8px rgba(255, 212, 50, 0.35))'
                 : !isLight && isLossless
-                  ? '0 0 10px rgba(51, 255, 238, 0.35)'
+                  ? 'drop-shadow(0 0 7px rgba(51, 255, 238, 0.3))'
                   : undefined,
           }}
-          className="inline-flex h-6 items-center gap-1 px-1.5 text-[10.5px] font-black uppercase leading-none tracking-[0.06em] opacity-90 transition-all duration-150 hover:scale-105 hover:opacity-100 active:scale-95"
+          className="pm-pressable inline-flex h-8 w-8 items-center justify-center rounded-full opacity-90 transition-all duration-150 hover:scale-110 hover:opacity-100 active:scale-90"
         >
-          <span aria-hidden="true" className="inline-flex items-end gap-[1.5px] h-2.5">
+          <span
+            aria-hidden="true"
+            className={`inline-flex h-[14px] items-end gap-[2.5px] ${
+              barsBounce ? 'pm-quality-bars-pop' : ''
+            }`}
+          >
             <span
-              className="w-[1.5px] rounded-full"
-              style={{ height: '4px', background: accent, opacity: 0.7 }}
+              className="pm-qbar-1 w-[3px] rounded-full"
+              style={{ height: '6px', background: accent, opacity: 0.72 }}
             />
             <span
-              className="w-[1.5px] rounded-full"
-              style={{ height: '7px', background: accent, opacity: 0.88 }}
+              className="pm-qbar-2 w-[3px] rounded-full"
+              style={{
+                height: isEco ? '6px' : isMedium ? '9px' : '10px',
+                background: accent,
+                opacity: isEco ? 0.45 : 0.88,
+              }}
             />
             <span
-              className="w-[1.5px] rounded-full"
-              style={{ height: isFlac ? '10px' : '6px', background: accent }}
+              className="pm-qbar-3 w-[3px] rounded-full"
+              style={{
+                height: isFlac ? '14px' : isEco ? '6px' : isMedium ? '10px' : '12px',
+                background: accent,
+                opacity: isEco ? 0.32 : 1,
+              }}
             />
           </span>
-          <span>{tag}</span>
+          <span className="sr-only">{tag}</span>
         </button>
 
         {open && (
