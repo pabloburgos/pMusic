@@ -23,6 +23,7 @@ import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
 import { MarqueeText } from './MarqueeText.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
 import { UserAvatar } from './UserAvatar.tsx';
+import { VirtualizedTrackList } from './VirtualizedTrackList.tsx';
 import {
   clearDraggedTrack,
   getDraggedTrack,
@@ -156,6 +157,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
       rowHeight: number;
       insideList: boolean;
     } | null>(null);
+    const rightAsideRef = useRef<HTMLElement | null>(null);
     const sidebarQueueRef = useRef<HTMLDivElement | null>(null);
     const [sidebarQueueDropPos, setSidebarQueueDropPos] = useState<{
       idx: number;
@@ -213,10 +215,8 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
     const upNextTracks = useMemo(
       () =>
         isGuestInJam
-          ? activeJamSession!.queue
-              .filter((t) => t.id !== (activeJamSession?.currentTrack?.id ?? ''))
-              .slice(0, 24)
-          : queue.slice(queueIndex + 1, queueIndex + 25),
+          ? activeJamSession!.queue.filter((t) => t.id !== (activeJamSession?.currentTrack?.id ?? ''))
+          : queue.slice(queueIndex + 1),
       [isGuestInJam, activeJamSession, queue, queueIndex]
     );
 
@@ -239,6 +239,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
 
     return (
       <aside
+        ref={rightAsideRef}
         data-testid="desktop-right-panel"
         data-panel-open={rightPanelOpen ? 'true' : 'false'}
         aria-hidden={!rightPanelOpen}
@@ -478,8 +479,8 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
               onDragOver={(e) => {
                 const hasExtTrack =
                   Boolean(getDraggedTrack()) ||
-                  e.dataTransfer.types.includes('application/x-pmusic-track') ||
-                  e.dataTransfer.types.includes('application/x-pmusic-tracks');
+                  Boolean(e.dataTransfer?.types?.includes('application/x-pmusic-track')) ||
+                  Boolean(e.dataTransfer?.types?.includes('application/x-pmusic-tracks'));
                 if (!hasExtTrack) return;
                 e.preventDefault();
                 e.dataTransfer.dropEffect = 'copy';
@@ -520,6 +521,11 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                     ? `Cola de Jam · ${activeJamSession.code}`
                     : 'A continuación'}
                 </span>
+                {upNextTracks.length > 0 && (
+                  <span className="shrink-0 text-[10.5px] font-semibold pm-text-tertiary">
+                    ({upNextTracks.length})
+                  </span>
+                )}
                 {activeJamSession?.active && (
                   <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-400 animate-pulse" />
                 )}
@@ -672,301 +678,283 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
             )}
 
             <div ref={sidebarQueueRef} className="space-y-1">
-              {upNextTracks.map((track, offset) => {
-                const realIdx = queueIndex + 1 + offset;
-                const rowKey = stableUpNextKeys[offset] ?? `${track.id}#${offset}`;
-                const isSidebarPtrDragging = sidebarPointerDragShift?.key === rowKey;
-                const sidebarShiftY = (() => {
-                  if (
-                    !sidebarPointerDragShift ||
-                    isSidebarPtrDragging ||
-                    !sidebarPointerDragShift.insideList
-                  ) {
-                    return 0;
-                  }
-                  const { fromIdx, targetIdx, rowHeight } = sidebarPointerDragShift;
-                  if (fromIdx < targetIdx && realIdx > fromIdx && realIdx <= targetIdx) {
-                    return -rowHeight;
-                  }
-                  if (fromIdx > targetIdx && realIdx >= targetIdx && realIdx < fromIdx) {
-                    return rowHeight;
-                  }
-                  return 0;
-                })();
-                const extDropEdge =
-                  sidebarQueueDropPos?.idx === realIdx ? sidebarQueueDropPos.edge : null;
-
-                return (
-                  <div
-                    key={rowKey}
-                    data-testid={`sidebar-queue-item-${track.id}`}
-                    data-sidebar-q-idx={realIdx}
-                    style={
-                      isSidebarPtrDragging
-                        ? {
-                            opacity: 0,
-                            pointerEvents: 'none',
-                            transition: 'opacity 90ms ease',
-                          }
-                        : sidebarPointerDragShift
-                          ? {
-                              transform: `translate3d(0, ${sidebarShiftY}px, 0)`,
-                              transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
-                            }
-                          : undefined
+              <VirtualizedTrackList
+                listKey={isGuestInJam ? 'jam-q' : 'main-q'}
+                items={upNextTracks}
+                scrollContainerRef={rightAsideRef}
+                rowHeight={52}
+                overscan={8}
+                initialChunk={20}
+                getKey={(_, offset) => stableUpNextKeys[offset] ?? `${upNextTracks[offset]?.id ?? 'q'}#${offset}`}
+                className="space-y-1"
+                renderRow={(track, offset) => {
+                  const realIdx = queueIndex + 1 + offset;
+                  const rowKey = stableUpNextKeys[offset] ?? `${track.id}#${offset}`;
+                  const isSidebarPtrDragging = sidebarPointerDragShift?.key === rowKey;
+                  const sidebarShiftY = (() => {
+                    if (
+                      !sidebarPointerDragShift ||
+                      isSidebarPtrDragging ||
+                      !sidebarPointerDragShift.insideList
+                    ) {
+                      return 0;
                     }
-                    onDragOver={(e) => {
-                      const hasExtTrack =
-                        Boolean(getDraggedTrack()) ||
-                        e.dataTransfer.types.includes('application/x-pmusic-track') ||
-                        e.dataTransfer.types.includes('application/x-pmusic-tracks');
-                      if (!hasExtTrack) return;
-                      e.preventDefault();
-                      e.dataTransfer.dropEffect = 'copy';
-                      const r = e.currentTarget.getBoundingClientRect();
-                      const edge: 'top' | 'bottom' =
-                        e.clientY - r.top < r.height * 0.5 ? 'top' : 'bottom';
-                      if (
-                        sidebarQueueDropPos?.idx !== realIdx ||
-                        sidebarQueueDropPos?.edge !== edge
-                      ) {
-                        setSidebarQueueDropPos({ idx: realIdx, edge });
+                    const { fromIdx, targetIdx, rowHeight } = sidebarPointerDragShift;
+                    if (fromIdx < targetIdx && realIdx > fromIdx && realIdx <= targetIdx) {
+                      return -rowHeight;
+                    }
+                    if (fromIdx > targetIdx && realIdx >= targetIdx && realIdx < fromIdx) {
+                      return rowHeight;
+                    }
+                    return 0;
+                  })();
+                  const extDropEdge =
+                    sidebarQueueDropPos?.idx === realIdx ? sidebarQueueDropPos.edge : null;
+
+                  return (
+                    <div
+                      data-testid={`sidebar-queue-item-${track.id}`}
+                      data-sidebar-q-idx={realIdx}
+                      style={
+                        isSidebarPtrDragging
+                          ? {
+                              opacity: 0,
+                              pointerEvents: 'none',
+                              transition: 'opacity 90ms ease',
+                            }
+                          : sidebarPointerDragShift
+                            ? {
+                                transform: `translate3d(0, ${sidebarShiftY}px, 0)`,
+                                transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+                              }
+                            : undefined
                       }
-                      if (sidebarQueueHeaderDrop) setSidebarQueueHeaderDrop(false);
-                      if (sidebarQueueEndDrop) setSidebarQueueEndDrop(false);
-                    }}
-                    onDragLeave={(e) => {
-                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-                      if (sidebarQueueDropPos?.idx === realIdx) setSidebarQueueDropPos(null);
-                    }}
-                    onDrop={(e) => {
-                      setSidebarQueueDropPos(null);
-                      setSidebarQueueHeaderDrop(false);
-                      setSidebarQueueEndDrop(false);
-                      const dropped = readTracksFromDropEvent(e);
-                      if (dropped.length === 0) return;
-                      e.preventDefault();
-                      const r = e.currentTarget.getBoundingClientRect();
-                      const edge: 'top' | 'bottom' =
-                        e.clientY - r.top < r.height * 0.5 ? 'top' : 'bottom';
-                      const targetIdx = edge === 'top' ? realIdx : realIdx + 1;
-                      if (isGuestInJam) {
-                        if (!activeJamSession?.allowGuestDirectAdd) {
-                          showToast('Solo el anfitrión permite añadir temas');
-                          return;
+                      onDragOver={(e) => {
+                        const hasExtTrack =
+                          Boolean(getDraggedTrack()) ||
+                          Boolean(e.dataTransfer?.types?.includes('application/x-pmusic-track')) ||
+                          Boolean(e.dataTransfer?.types?.includes('application/x-pmusic-tracks'));
+                        if (!hasExtTrack) return;
+                        e.preventDefault();
+                        if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const edge: 'top' | 'bottom' =
+                          e.clientY - r.top < r.height * 0.5 ? 'top' : 'bottom';
+                        if (
+                          sidebarQueueDropPos?.idx !== realIdx ||
+                          sidebarQueueDropPos?.edge !== edge
+                        ) {
+                          setSidebarQueueDropPos({ idx: realIdx, edge });
                         }
-                        for (const tr of dropped) {
-                          void addTrackToActiveJam(tr, offset === 0 && edge === 'top');
+                        if (sidebarQueueHeaderDrop) setSidebarQueueHeaderDrop(false);
+                        if (sidebarQueueEndDrop) setSidebarQueueEndDrop(false);
+                      }}
+                      onDragLeave={(e) => {
+                        if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                        if (sidebarQueueDropPos?.idx === realIdx) setSidebarQueueDropPos(null);
+                      }}
+                      onDrop={(e) => {
+                        setSidebarQueueDropPos(null);
+                        setSidebarQueueHeaderDrop(false);
+                        setSidebarQueueEndDrop(false);
+                        const dropped = readTracksFromDropEvent(e);
+                        if (dropped.length === 0) return;
+                        e.preventDefault();
+                        const r = e.currentTarget.getBoundingClientRect();
+                        const edge: 'top' | 'bottom' =
+                          e.clientY - r.top < r.height * 0.5 ? 'top' : 'bottom';
+                        const targetIdx = edge === 'top' ? realIdx : realIdx + 1;
+                        if (isGuestInJam) {
+                          if (!activeJamSession?.allowGuestDirectAdd) {
+                            showToast('Solo el anfitrión permite añadir temas');
+                            return;
+                          }
+                          for (const tr of dropped) {
+                            void addTrackToActiveJam(tr, offset === 0 && edge === 'top');
+                          }
+                        } else {
+                          insertTracksIntoQueueAt(dropped, targetIdx);
+                          clearTrackSelection();
                         }
-                      } else {
-                        insertTracksIntoQueueAt(dropped, targetIdx);
-                        clearTrackSelection();
-                      }
-                    }}
-                    onPointerDown={(e) => {
-                      if (e.pointerType === 'mouse' && e.button !== 0) return;
-                      const el = e.target as HTMLElement | null;
-                      if (el?.closest('[data-queue-remove-btn="true"]')) return;
-                      const rowHost = e.currentTarget;
-                      const activeKey = rowKey;
-                      const startX = e.clientX;
-                      const startY = e.clientY;
-                      let activated = false;
-                      let targetIdx = realIdx;
-                      let insideList = true;
-                      let rowHeight = 52;
-                      let scrollTopAtStart = 0;
-                      let scrollHost: HTMLElement | null = null;
-                      let rowMidpoints: Array<{ idx: number; midY: number; height: number }> = [];
+                      }}
+                      onPointerDown={(e) => {
+                        if (e.pointerType === 'mouse' && e.button !== 0) return;
+                        const el = e.target as HTMLElement | null;
+                        if (el?.closest('[data-queue-remove-btn="true"]')) return;
+                        const rowHost = e.currentTarget;
+                        const activeKey = rowKey;
+                        const startX = e.clientX;
+                        const startY = e.clientY;
+                        let activated = false;
+                        let targetIdx = realIdx;
+                        let insideList = true;
+                        let rowHeight = 52;
+                        let scrollTopAtStart = 0;
+                        let scrollHost: HTMLElement | null = null;
+                        let rowMidpoints: Array<{ idx: number; midY: number; height: number }> = [];
 
-                      const beginDrag = (curX: number, curY: number) => {
-                        if (activated) return;
-                        activated = true;
-                        rowHost.dataset.dragActivated = '1';
-                        try {
-                          window.getSelection()?.removeAllRanges();
-                        } catch {
-                          // ignore
-                        }
-                        const rowRect = rowHost.getBoundingClientRect();
-                        const listEl = sidebarQueueRef.current;
-                        scrollHost = listEl?.closest('aside') ?? null;
-                        scrollTopAtStart = scrollHost?.scrollTop ?? 0;
-                        if (listEl) {
-                          const nodes = Array.from(
-                            listEl.querySelectorAll<HTMLElement>('[data-sidebar-q-idx]')
-                          );
-                          rowMidpoints = nodes
-                            .map((n) => {
-                              const idxVal = Number(n.dataset.sidebarQIdx);
-                              const r = n.getBoundingClientRect();
-                              return { idx: idxVal, midY: r.top + r.height * 0.5, height: r.height };
-                            })
-                            .filter((item) => Number.isFinite(item.idx) && item.idx > queueIndex)
-                            .sort((a, b) => a.idx - b.idx);
-                          rowHeight = rowMidpoints.find((r) => r.idx === realIdx)?.height ?? (rowRect.height || 52);
-                        }
-                        setSidebarPointerDragShift({
-                          key: activeKey,
-                          fromIdx: realIdx,
-                          targetIdx: realIdx,
-                          rowHeight,
-                          insideList: true,
-                        });
-                        startFreeTrackDrag({
-                          tracks: [track],
-                          x: curX,
-                          y: curY,
-                          sourceIsQueue: true,
-                          presentation: 'full-row',
-                          fullRowWidth: rowRect.width > 0 ? rowRect.width : 260,
-                          fullRowHeight: rowRect.height > 0 ? rowRect.height : 52,
-                          anchorOffsetX: rowRect.width > 0 ? curX - rowRect.left : 28,
-                          anchorOffsetY: rowRect.height > 0 ? curY - rowRect.top : 24,
-                        });
-                        document.body.style.cursor = 'grabbing';
-                      };
+                        const beginDrag = (curX: number, curY: number) => {
+                          if (activated) return;
+                          activated = true;
+                          rowHost.dataset.dragActivated = '1';
+                          try {
+                            window.getSelection()?.removeAllRanges();
+                          } catch {
+                            // ignore
+                          }
+                          const rowRect = rowHost.getBoundingClientRect();
+                          const listEl = sidebarQueueRef.current;
+                          scrollHost = listEl?.closest('aside') ?? null;
+                          scrollTopAtStart = scrollHost?.scrollTop ?? 0;
+                          if (listEl) {
+                            const nodes = Array.from(
+                              listEl.querySelectorAll<HTMLElement>('[data-sidebar-q-idx]')
+                            );
+                            rowMidpoints = nodes
+                              .map((n) => {
+                                const idxVal = Number(n.dataset.sidebarQIdx);
+                                const r = n.getBoundingClientRect();
+                                return { idx: idxVal, midY: r.top + r.height * 0.5, height: r.height };
+                              })
+                              .filter((item) => Number.isFinite(item.idx) && item.idx > queueIndex)
+                              .sort((a, b) => a.idx - b.idx);
+                            rowHeight = rowMidpoints.find((r) => r.idx === realIdx)?.height ?? (rowRect.height || 52);
+                          }
+                          setSidebarPointerDragShift({
+                            key: activeKey,
+                            fromIdx: realIdx,
+                            targetIdx: realIdx,
+                            rowHeight,
+                            insideList: true,
+                          });
+                          startFreeTrackDrag({
+                            tracks: [track],
+                            x: curX,
+                            y: curY,
+                            sourceIsQueue: true,
+                            presentation: 'full-row',
+                            fullRowWidth: rowRect.width > 0 ? rowRect.width : 260,
+                            fullRowHeight: rowRect.height > 0 ? rowRect.height : 52,
+                            anchorOffsetX: rowRect.width > 0 ? curX - rowRect.left : 28,
+                            anchorOffsetY: rowRect.height > 0 ? curY - rowRect.top : 24,
+                          });
+                          document.body.style.cursor = 'grabbing';
+                        };
 
-                      let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-                        holdTimer = null;
-                        beginDrag(startX, startY);
-                      }, 160);
+                        let holdTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
+                          holdTimer = null;
+                          beginDrag(startX, startY);
+                        }, 160);
 
-                      const onMove = (ev: PointerEvent) => {
-                        if (!activated) {
-                          if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+                        const onMove = (ev: PointerEvent) => {
+                          if (!activated) {
+                            if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+                            if (holdTimer) {
+                              clearTimeout(holdTimer);
+                              holdTimer = null;
+                            }
+                            beginDrag(ev.clientX, ev.clientY);
+                          }
+                          ev.preventDefault();
+                          const provisionalHit = hitTestTrackDropTarget(ev.clientX, ev.clientY);
+                          const listEl = sidebarQueueRef.current;
+                          const listRect = listEl?.getBoundingClientRect();
+                          const nextInside =
+                            !provisionalHit.playlistId &&
+                            !provisionalHit.liked &&
+                            Boolean(
+                              listRect &&
+                                ev.clientX >= listRect.left - 48 &&
+                                ev.clientX <= listRect.right + 48 &&
+                                ev.clientY >= listRect.top - 40 &&
+                                ev.clientY <= listRect.bottom + 40
+                            );
+                          updateFreeTrackDrag(ev.clientX, ev.clientY, null, {
+                            presentation: nextInside ? 'full-row' : 'compact',
+                          });
+
+                          let nextTarget = realIdx;
+                          if (nextInside && rowMidpoints.length > 0) {
+                            const curScrollTop = scrollHost?.scrollTop ?? 0;
+                            const yAdjusted = ev.clientY + (curScrollTop - scrollTopAtStart);
+                            let bestDist = Infinity;
+                            for (const r of rowMidpoints) {
+                              const d = Math.abs(yAdjusted - r.midY);
+                              if (d < bestDist) {
+                                bestDist = d;
+                                nextTarget = r.idx;
+                              }
+                            }
+                          }
+
+                          if (nextInside !== insideList || nextTarget !== targetIdx) {
+                            insideList = nextInside;
+                            targetIdx = nextTarget;
+                            setSidebarPointerDragShift({
+                              key: activeKey,
+                              fromIdx: realIdx,
+                              targetIdx: insideList ? targetIdx : realIdx,
+                              rowHeight,
+                              insideList,
+                            });
+                          }
+                        };
+                        const onEnd = (ev?: PointerEvent | Event) => {
                           if (holdTimer) {
                             clearTimeout(holdTimer);
                             holdTimer = null;
                           }
-                          beginDrag(ev.clientX, ev.clientY);
-                        }
-                        ev.preventDefault();
-                        const provisionalHit = hitTestTrackDropTarget(ev.clientX, ev.clientY);
-                        const listEl = sidebarQueueRef.current;
-                        const listRect = listEl?.getBoundingClientRect();
-                        const nextInside =
-                          !provisionalHit.playlistId &&
-                          !provisionalHit.liked &&
-                          Boolean(
-                            listRect &&
-                              ev.clientX >= listRect.left - 48 &&
-                              ev.clientX <= listRect.right + 48 &&
-                              ev.clientY >= listRect.top - 40 &&
-                              ev.clientY <= listRect.bottom + 40
-                          );
-                        updateFreeTrackDrag(ev.clientX, ev.clientY, null, {
-                          presentation: nextInside ? 'full-row' : 'compact',
-                        });
-
-                        let nextTarget = realIdx;
-                        if (nextInside && rowMidpoints.length > 0) {
-                          const curScrollTop = scrollHost?.scrollTop ?? 0;
-                          const yAdjusted = ev.clientY + (curScrollTop - scrollTopAtStart);
-                          let bestDist = Infinity;
-                          for (const r of rowMidpoints) {
-                            const d = Math.abs(yAdjusted - r.midY);
-                            if (d < bestDist) {
-                              bestDist = d;
-                              nextTarget = r.idx;
-                            }
-                          }
-                        }
-
-                        if (nextInside !== insideList || nextTarget !== targetIdx) {
-                          insideList = nextInside;
-                          targetIdx = nextTarget;
-                          setSidebarPointerDragShift({
-                            key: activeKey,
-                            fromIdx: realIdx,
-                            targetIdx: insideList ? targetIdx : realIdx,
-                            rowHeight,
-                            insideList,
-                          });
-                        }
-                      };
-                      const onEnd = (ev?: PointerEvent | Event) => {
-                        if (holdTimer) {
-                          clearTimeout(holdTimer);
-                          holdTimer = null;
-                        }
-                        window.removeEventListener('pointermove', onMove);
-                        window.removeEventListener('pointerup', onEnd);
-                        window.removeEventListener('pointercancel', onEnd);
-                        if (activated) {
-                          document.body.style.cursor = '';
-                          setSidebarPointerDragShift(null);
-                          endFreeTrackDrag();
-                          const dropHit =
-                            ev instanceof PointerEvent
-                              ? hitTestTrackDropTarget(ev.clientX, ev.clientY)
-                              : { playlistId: null, playlistName: null, liked: false };
-                          if (dropHit.playlistId) {
-                            void addTracksToPlaylistBatch(dropHit.playlistId, [track]);
-                          } else if (dropHit.liked) {
-                            void likeTrackIfNeeded(track);
-                          } else if (insideList && targetIdx !== realIdx && targetIdx > queueIndex) {
-                            if (isGuestInJam) {
-                              const fromOff = realIdx - (queueIndex + 1);
-                              const toOff = targetIdx - (queueIndex + 1);
-                              const item = upNextTracks[fromOff];
-                              if (item) {
-                                void modifyJamQueueAsGuest('move', item.id, Math.max(0, toOff));
+                          window.removeEventListener('pointermove', onMove);
+                          window.removeEventListener('pointerup', onEnd);
+                          window.removeEventListener('pointercancel', onEnd);
+                          if (activated) {
+                            document.body.style.cursor = '';
+                            setSidebarPointerDragShift(null);
+                            endFreeTrackDrag();
+                            const dropHit =
+                              ev instanceof PointerEvent
+                                ? hitTestTrackDropTarget(ev.clientX, ev.clientY)
+                                : { playlistId: null, playlistName: null, liked: false };
+                            if (dropHit.playlistId) {
+                              void addTracksToPlaylistBatch(dropHit.playlistId, [track]);
+                            } else if (dropHit.liked) {
+                              void likeTrackIfNeeded(track);
+                            } else if (insideList && targetIdx !== realIdx && targetIdx > queueIndex) {
+                              if (isGuestInJam) {
+                                const fromOff = realIdx - (queueIndex + 1);
+                                const toOff = targetIdx - (queueIndex + 1);
+                                const item = upNextTracks[fromOff];
+                                if (item) {
+                                  void modifyJamQueueAsGuest('move', item.id, Math.max(0, toOff));
+                                }
+                              } else {
+                                moveQueueItem(realIdx, targetIdx);
                               }
-                            } else {
-                              moveQueueItem(realIdx, targetIdx);
                             }
                           }
-                        }
-                      };
-                      window.addEventListener('pointermove', onMove, { passive: false });
-                      window.addEventListener('pointerup', onEnd, { once: true });
-                      window.addEventListener('pointercancel', onEnd, { once: true });
-                    }}
-                    onClickCapture={(e) => {
-                      if (e.currentTarget.dataset.dragActivated === '1') {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        delete e.currentTarget.dataset.dragActivated;
-                      }
-                    }}
-                    className={`pm-hover group/q flex w-full cursor-grab active:cursor-grabbing items-center gap-2 rounded-[8px] p-1.5 transition-colors ${
-                      extDropEdge === 'top'
-                        ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
-                        : extDropEdge === 'bottom'
-                          ? 'shadow-[inset_0_-2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
-                          : ''
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      aria-label={`Reproducir ${track.title}`}
-                      onClick={() => {
-                        if (isGuestInJam) {
-                          showToast('Solo el jefe de la Jam controla la reproducción');
-                          return;
-                        }
-                        void playTrack(track, queue.slice(realIdx), undefined, 'next', {
-                          preserveQueueOrder: true,
-                        });
+                        };
+                        window.addEventListener('pointermove', onMove, { passive: false });
+                        window.addEventListener('pointerup', onEnd, { once: true });
+                        window.addEventListener('pointercancel', onEnd, { once: true });
                       }}
-                      className="h-9 w-9 shrink-0 overflow-hidden rounded-[6px]"
+                      onClickCapture={(e) => {
+                        if (e.currentTarget.dataset.dragActivated === '1') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          delete e.currentTarget.dataset.dragActivated;
+                        }
+                      }}
+                      className={`pm-hover group/q flex w-full cursor-grab active:cursor-grabbing items-center gap-2 rounded-[8px] p-1.5 transition-colors ${
+                        extDropEdge === 'top'
+                          ? 'shadow-[inset_0_2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
+                          : extDropEdge === 'bottom'
+                            ? 'shadow-[inset_0_-2px_0_0_rgba(255,255,255,0.85)] bg-white/[0.08]'
+                            : ''
+                      }`}
                     >
-                      <TrackArtwork
-                        trackId={track.id}
-                        src={track.thumbnailUrl}
-                        title={track.title}
-                        artistName={track.artists[0]?.name}
-                        artistId={track.artists[0]?.id}
-                        alt={track.title}
-                        variant="mini"
-                        draggable={false}
-                        imgClassName="pointer-events-none h-full w-full select-none object-cover"
-                      />
-                    </button>
-                    <div className="min-w-0 flex-1">
                       <button
                         type="button"
+                        aria-label={`Reproducir ${track.title}`}
                         onClick={() => {
                           if (isGuestInJam) {
                             showToast('Solo el jefe de la Jam controla la reproducción');
@@ -976,57 +964,84 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                             preserveQueueOrder: true,
                           });
                         }}
-                        className="block max-w-full truncate text-left text-[12.5px] font-medium pm-text-primary hover:underline"
+                        className="h-9 w-9 shrink-0 overflow-hidden rounded-[6px]"
                       >
-                        {track.title}
-                      </button>
-                      <div className="flex items-center gap-1 truncate text-[11px] pm-text-tertiary">
-                        <ArtistLinks
-                          artists={track.artists}
-                          className="flex !py-0 !leading-[1.25]"
-                          linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
+                        <TrackArtwork
+                          trackId={track.id}
+                          src={track.thumbnailUrl}
+                          title={track.title}
+                          artistName={track.artists[0]?.name}
+                          artistId={track.artists[0]?.id}
+                          alt={track.title}
+                          variant="list"
+                          draggable={false}
+                          imgClassName="pointer-events-none h-full w-full select-none object-cover"
                         />
-                        {activeJamSession?.active && track.addedBy?.displayName && (
-                          <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[9.5px] font-semibold pm-text-secondary">
-                            <UserAvatar
-                              src={track.addedBy.avatarUrl}
-                              name={track.addedBy.displayName}
-                              size="xs"
-                              className="!h-3.5 !w-3.5 !text-[8px]"
-                            />
-                            <span className="max-w-[58px] truncate">
-                              {track.addedBy.displayName}
+                      </button>
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isGuestInJam) {
+                              showToast('Solo el jefe de la Jam controla la reproducción');
+                              return;
+                            }
+                            void playTrack(track, queue.slice(realIdx), undefined, 'next', {
+                              preserveQueueOrder: true,
+                            });
+                          }}
+                          className="block max-w-full truncate text-left text-[12.5px] font-medium pm-text-primary hover:underline"
+                        >
+                          {track.title}
+                        </button>
+                        <div className="flex items-center gap-1 truncate text-[11px] pm-text-tertiary">
+                          <ArtistLinks
+                            artists={track.artists}
+                            className="flex !py-0 !leading-[1.25]"
+                            linkClassName="hover:underline hover:text-[var(--pm-text-primary)]"
+                          />
+                          {activeJamSession?.active && track.addedBy?.displayName && (
+                            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[9.5px] font-semibold pm-text-secondary">
+                              <UserAvatar
+                                src={track.addedBy.avatarUrl}
+                                name={track.addedBy.displayName}
+                                size="xs"
+                                className="!h-3.5 !w-3.5 !text-[8px]"
+                              />
+                              <span className="max-w-[58px] truncate">
+                                {track.addedBy.displayName}
+                              </span>
                             </span>
-                          </span>
-                        )}
+                          )}
+                        </div>
                       </div>
+                      <button
+                        type="button"
+                        data-queue-remove-btn="true"
+                        aria-label={`Quitar ${track.title} de la cola`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (isGuestInJam) {
+                            void modifyJamQueueAsGuest('remove', track.id);
+                          } else {
+                            removeQueueItem(realIdx);
+                          }
+                        }}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full pm-text-tertiary opacity-0 transition-opacity hover:bg-white/10 hover:text-[var(--pm-text-primary)] group-hover/q:opacity-100"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      data-queue-remove-btn="true"
-                      aria-label={`Quitar ${track.title} de la cola`}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        if (isGuestInJam) {
-                          void modifyJamQueueAsGuest('remove', track.id);
-                        } else {
-                          removeQueueItem(realIdx);
-                        }
-                      }}
-                      className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full pm-text-tertiary opacity-0 transition-opacity hover:bg-white/10 hover:text-[var(--pm-text-primary)] group-hover/q:opacity-100"
-                    >
-                      <X className="h-3 w-3" />
-                    </button>
-                  </div>
-                );
-              })}
+                  );
+                }}
+              />
 
               <div
                 onDragOver={(e) => {
                   const hasExtTrack =
                     Boolean(getDraggedTrack()) ||
-                    e.dataTransfer.types.includes('application/x-pmusic-track') ||
-                    e.dataTransfer.types.includes('application/x-pmusic-tracks');
+                    Boolean(e.dataTransfer?.types?.includes('application/x-pmusic-track')) ||
+                    Boolean(e.dataTransfer?.types?.includes('application/x-pmusic-tracks'));
                   if (!hasExtTrack) return;
                   e.preventDefault();
                   e.dataTransfer.dropEffect = 'copy';

@@ -110,19 +110,24 @@ describe('Resource optimization (Phase A + Phase B + Phase C)', () => {
     await engine.dispose();
   });
 
-  it('wires Phase A desktop WebView2 flags, memory trim, minified sidecar, and lazy modals', () => {
+  it('wires Phase A-D desktop WebView2 flags, memory trim, minified sidecar, lazy modals, and full virtualized right queue', () => {
     const tauriConf = readRepoFile('apps/desktop-tauri/src-tauri/tauri.conf.json');
-    expect(tauriConf).toContain('--max-old-space-size=320');
+    expect(tauriConf).toContain('--max-old-space-size=224');
     expect(tauriConf).toContain('--disable-background-networking');
 
     const libRs = readRepoFile('apps/desktop-tauri/src-tauri/src/lib.rs');
     expect(libRs).toContain('SetMemoryUsageTargetLevel');
     expect(libRs).toContain('SetProcessWorkingSetSize');
     expect(libRs).toContain('--max-old-space-size=128');
+    expect(libRs).toContain('WindowEvent::Focused(false)');
 
     const appTsx = readRepoFile('apps/web/src/App.tsx');
     expect(appTsx).toContain("import('./components/SettingsModal.tsx')");
     expect(appTsx).toContain("import('./components/SpotlightSearchModal.tsx')");
     expect(appTsx).toContain("import('./components/TrackInfoModal.tsx')");
+
+    const rightPanelTsx = readRepoFile('apps/web/src/components/DesktopRightPanel.tsx');
+    expect(rightPanelTsx).toContain('<VirtualizedTrackList');
+    expect(rightPanelTsx).not.toContain('queue.slice(queueIndex + 1, queueIndex + 25)');
   });
 });

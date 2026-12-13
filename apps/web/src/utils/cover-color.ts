@@ -203,7 +203,7 @@ export function toCoverProxyUrl(srcUrl: string): string {
   return `${apiBase.replace(/\/+$/, '')}/api/cover-proxy?url=${encodeURIComponent(srcUrl)}`;
 }
 
-const MAX_SHARED_CORS_COVER_CACHE = 24;
+const MAX_SHARED_CORS_COVER_CACHE = 8;
 const sharedCorsCoverCache = new Map<string, HTMLImageElement>();
 const corsBlockedHosts = new Set<string>();
 const sharedCorsCoverWaiters = new Map<
@@ -284,7 +284,7 @@ function setPaletteCacheEntry(
     paletteCache.delete(k);
     paletteCache.set(k, entry);
   }
-  while (paletteCache.size > 64) {
+  while (paletteCache.size > 48) {
     const oldest = paletteCache.keys().next().value;
     if (!oldest) break;
     paletteCache.delete(oldest);

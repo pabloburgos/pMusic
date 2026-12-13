@@ -1,4 +1,4 @@
-import React, { startTransition, useEffect, useMemo, useRef, useState } from 'react';
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import {
@@ -88,7 +88,7 @@ import { ArtistLinks } from './ArtistLinks.tsx';
 import { DailyMixHeroBanner } from './DailyMixHeroBanner.tsx';
 import { LinerDailyMixCard } from './LinerDailyMixCard.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
-import { VirtualizedTrackList } from './VirtualizedTrackList.tsx';
+import { VirtualizedTrackList, isListRecentlyScrolling } from './VirtualizedTrackList.tsx';
 import {
   registerVisibleCollection,
   registerVisibleTrack,
@@ -486,24 +486,6 @@ export const TrackListRow: React.FC<{
     hasAnySelection,
     dlStatus,
     isOfflineNetwork,
-    playTrack,
-    prefetchTrackStream,
-    cancelPrefetchTrackStream,
-    togglePlayPause,
-    toggleLike,
-    likeTrackIfNeeded,
-    downloadTrackOffline,
-    addToQueue,
-    addTracksToPlaylistBatch,
-    removeTrackFromPlaylist,
-    openTrackMenu,
-    setAddToPlaylistModalTrack,
-    recordPlaylistPlay,
-    selectTrackExplorer,
-    clearTrackSelection,
-    openAlbumDetail,
-    prefetchAlbumDetail,
-    showToast,
   } = usePMusicStore(
     useShallow((s) => {
       const cur = s.currentTrack?.id === track.id;
@@ -515,29 +497,10 @@ export const TrackListRow: React.FC<{
         hasAnySelection: s.selectedTrackIds.length > 0,
         dlStatus: s.offlineDownloads[track.id] ?? 'idle',
         isOfflineNetwork: s.isOfflineNetwork,
-        playTrack: s.playTrack,
-        prefetchTrackStream: s.prefetchTrackStream,
-        cancelPrefetchTrackStream: s.cancelPrefetchTrackStream,
-        togglePlayPause: s.togglePlayPause,
-        toggleLike: s.toggleLike,
-        likeTrackIfNeeded: s.likeTrackIfNeeded,
-        downloadTrackOffline: s.downloadTrackOffline,
-        addToQueue: s.addToQueue,
-        addTracksToPlaylistBatch: s.addTracksToPlaylistBatch,
-        removeTrackFromPlaylist: s.removeTrackFromPlaylist,
-        openTrackMenu: s.openTrackMenu,
-        setAddToPlaylistModalTrack: s.setAddToPlaylistModalTrack,
-        recordPlaylistPlay: s.recordPlaylistPlay,
-        selectTrackExplorer: s.selectTrackExplorer,
-        clearTrackSelection: s.clearTrackSelection,
-        openAlbumDetail: s.openAlbumDetail,
-        prefetchAlbumDetail: s.prefetchAlbumDetail,
-        showToast: s.showToast,
       };
     })
   );
 
-  registerVisibleTrack(track);
   const [dragOver, setDragOver] = useState(false);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchOriginRef = useRef<{ x: number; y: number } | null>(null);
@@ -553,14 +516,15 @@ export const TrackListRow: React.FC<{
   const isUnavailableOffline = isOfflineNetwork && dlStatus !== 'downloaded';
 
   const handleRowPlay = () => {
+    const store = usePMusicStore.getState();
     if (isCurrent) {
-      void togglePlayPause();
+      void store.togglePlayPause();
     } else {
       if (playlistId) {
-        const pl = usePMusicStore.getState().playlists.find((p) => p.id === playlistId);
-        if (pl) recordPlaylistPlay(pl);
+        const pl = store.playlists.find((p) => p.id === playlistId);
+        if (pl) store.recordPlaylistPlay(pl);
       }
-      void playTrack(track, queueContext);
+      void store.playTrack(track, queueContext);
     }
   };
 
@@ -579,8 +543,8 @@ export const TrackListRow: React.FC<{
 
   return (
     <SwipeableTrackRow
-      onSwipeRight={() => addToQueue(track)}
-      onSwipeLeft={() => setAddToPlaylistModalTrack(track)}
+      onSwipeRight={() => usePMusicStore.getState().addToQueue(track)}
+      onSwipeLeft={() => usePMusicStore.getState().setAddToPlaylistModalTrack(track)}
       wrapperStyle={rowDragStyle}
     >
       <div
@@ -591,9 +555,15 @@ export const TrackListRow: React.FC<{
       data-pl-row-idx={typeof index === 'number' ? index : undefined}
       data-track-selected={isSelected ? 'true' : undefined}
       draggable={false}
-      onMouseEnter={() => prefetchTrackStream(track)}
+      onMouseEnter={() => {
+        if (!isListRecentlyScrolling()) {
+          usePMusicStore.getState().prefetchTrackStream(track);
+        }
+      }}
       onPointerDown={(e) => {
-        if (e.pointerType === 'mouse') prefetchTrackStream(track, true);
+        if (e.pointerType === 'mouse' && !isListRecentlyScrolling()) {
+          usePMusicStore.getState().prefetchTrackStream(track, true);
+        }
         if (
           e.pointerType === 'touch' ||
           (e.pointerType && e.pointerType !== 'mouse') ||
@@ -625,14 +595,16 @@ export const TrackListRow: React.FC<{
             suppressPointerClickRef.current = true;
           },
           onDropPlaylist: (plId, trs) => {
-            void addTracksToPlaylistBatch(plId, trs);
+            void usePMusicStore.getState().addTracksToPlaylistBatch(plId, trs);
           },
           onDropLiked: (trs) => {
-            for (const tr of trs) void likeTrackIfNeeded(tr);
+            const likeFn = usePMusicStore.getState().likeTrackIfNeeded;
+            for (const tr of trs) void likeFn(tr);
           },
           onDropQueue: (trs) => {
-            for (const tr of trs) addToQueue(tr);
-            showToast(
+            const stDrop = usePMusicStore.getState();
+            for (const tr of trs) stDrop.addToQueue(tr);
+            stDrop.showToast(
               trs.length === 1
                 ? `«${trs[0]!.title}» añadida a la cola`
                 : `${trs.length} canciones añadidas a la cola`
@@ -640,8 +612,8 @@ export const TrackListRow: React.FC<{
           },
         });
       }}
-      onMouseLeave={() => cancelPrefetchTrackStream(track.id)}
-      onFocus={() => prefetchTrackStream(track)}
+      onMouseLeave={() => usePMusicStore.getState().cancelPrefetchTrackStream(track.id)}
+      onFocus={() => usePMusicStore.getState().prefetchTrackStream(track)}
       onDragStart={(e) => {
         e.stopPropagation();
         const stNow = usePMusicStore.getState();
@@ -683,7 +655,7 @@ export const TrackListRow: React.FC<{
       }}
       onContextMenu={(e) => {
         e.preventDefault();
-        openTrackMenu(track, e.clientX, e.clientY, playlistId);
+        usePMusicStore.getState().openTrackMenu(track, e.clientX, e.clientY, playlistId);
       }}
       onTouchStart={(e) => {
         if (typeof window === 'undefined' || window.innerWidth >= 768) return;
@@ -700,7 +672,7 @@ export const TrackListRow: React.FC<{
           } catch {
             // ignore
           }
-          openTrackMenu(track, touch.clientX, touch.clientY, playlistId);
+          usePMusicStore.getState().openTrackMenu(track, touch.clientX, touch.clientY, playlistId);
         }, 440);
       }}
       onTouchMove={(e) => {
@@ -745,7 +717,7 @@ export const TrackListRow: React.FC<{
           if (el?.closest('.pm-row-actions, [data-row-action="true"]')) return;
           e.preventDefault();
           e.stopPropagation();
-          selectTrackExplorer(track, queueContext ?? [track], {
+          usePMusicStore.getState().selectTrackExplorer(track, queueContext ?? [track], {
             ctrl: e.ctrlKey || e.metaKey,
             shift: e.shiftKey,
             playlistId,
@@ -765,7 +737,7 @@ export const TrackListRow: React.FC<{
         onClick={(e) => {
           if (e.ctrlKey || e.metaKey || e.shiftKey) {
             e.preventDefault();
-            selectTrackExplorer(track, queueContext ?? [track], {
+            usePMusicStore.getState().selectTrackExplorer(track, queueContext ?? [track], {
               ctrl: e.ctrlKey || e.metaKey,
               shift: e.shiftKey,
               playlistId,
@@ -775,7 +747,7 @@ export const TrackListRow: React.FC<{
           const el = e.target as HTMLElement | null;
           if (el?.closest('button, a, [role="link"]')) return;
           if (hasAnySelection) {
-            clearTrackSelection();
+            usePMusicStore.getState().clearTrackSelection();
             return;
           }
           handleRowPlay();
@@ -795,7 +767,6 @@ export const TrackListRow: React.FC<{
             artistId={track.artists[0]?.id}
             alt={track.title}
             variant="list"
-            loading="eager"
             draggable={false}
             imgClassName="pointer-events-none h-full w-full select-none object-cover"
           />
@@ -848,7 +819,7 @@ export const TrackListRow: React.FC<{
                   onClick={(e) => {
                     e.stopPropagation();
                     if (track.album?.id) {
-                      void openAlbumDetail(track.album.id, {
+                      void usePMusicStore.getState().openAlbumDetail(track.album.id, {
                         title: track.album.name,
                         artist: track.artists[0]?.name,
                         thumbnailUrl: track.thumbnailHighUrl || track.thumbnailUrl,
@@ -856,8 +827,8 @@ export const TrackListRow: React.FC<{
                     }
                   }}
                   onMouseEnter={() => {
-                    if (track.album?.id) {
-                      void prefetchAlbumDetail(track.album.id, {
+                    if (track.album?.id && !isListRecentlyScrolling()) {
+                      void usePMusicStore.getState().prefetchAlbumDetail(track.album.id, {
                         title: track.album.name,
                         artist: track.artists[0]?.name,
                         thumbnailUrl: track.thumbnailHighUrl || track.thumbnailUrl,
@@ -892,7 +863,7 @@ export const TrackListRow: React.FC<{
         <button
           type="button"
           aria-label={`Añadir ${track.title} a la cola`}
-          onClick={() => addToQueue(track)}
+          onClick={() => usePMusicStore.getState().addToQueue(track)}
           className="hidden items-center justify-center rounded-full p-2 pm-text-tertiary opacity-0 transition-opacity hover:bg-[var(--pm-hover-tint)] hover:text-[var(--pm-text-primary)] group-hover:opacity-100 focus-visible:opacity-100 sm:flex"
         >
           <ListPlus className="h-4 w-4" />
@@ -906,7 +877,7 @@ export const TrackListRow: React.FC<{
               : `Añadir ${track.title} a Me gusta`
           }
           aria-pressed={isLiked}
-          onClick={() => void toggleLike(track)}
+          onClick={() => void usePMusicStore.getState().toggleLike(track)}
           className={`flex items-center justify-center rounded-full p-2 ${
             isLiked
               ? 'text-rose-500'
@@ -923,7 +894,7 @@ export const TrackListRow: React.FC<{
               ? `${track.title} descargada offline`
               : `Descargar ${track.title} offline`
           }
-          onClick={() => void downloadTrackOffline(track)}
+          onClick={() => void usePMusicStore.getState().downloadTrackOffline(track)}
           className={`${
             dlStatus === 'downloaded' || dlStatus === 'downloading' ? 'flex' : 'hidden md:flex'
           } items-center justify-center rounded-full p-2 pm-text-tertiary hover:bg-[var(--pm-hover-tint)] hover:text-[var(--pm-text-primary)]`}
@@ -941,7 +912,7 @@ export const TrackListRow: React.FC<{
           <button
             type="button"
             aria-label={`Quitar ${track.title} de esta playlist`}
-            onClick={() => void removeTrackFromPlaylist(playlistId, track.id)}
+            onClick={() => void usePMusicStore.getState().removeTrackFromPlaylist(playlistId, track.id)}
             className="hidden items-center justify-center rounded-full p-2 pm-text-tertiary opacity-0 transition-opacity hover:bg-rose-500/15 hover:text-rose-500 group-hover:opacity-100 focus-visible:opacity-100 sm:flex"
           >
             <Trash2 className="h-4 w-4" />
@@ -953,7 +924,7 @@ export const TrackListRow: React.FC<{
           aria-label={`Más opciones para ${track.title}`}
           onClick={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
-            openTrackMenu(track, rect.left - 180, rect.bottom + 6, playlistId);
+            usePMusicStore.getState().openTrackMenu(track, rect.left - 180, rect.bottom + 6, playlistId);
           }}
           className="flex items-center justify-center rounded-full p-2 pm-text-tertiary opacity-100 transition-opacity hover:bg-[var(--pm-hover-tint)] hover:text-[var(--pm-text-primary)] sm:opacity-70 sm:group-hover:opacity-100"
         >
@@ -2109,6 +2080,27 @@ export const DetailViewPanel: React.FC = React.memo(() => {
 
   const activeLocalPlaylistId =
     activeDetailView?.kind === 'local_playlist' ? activeDetailView.playlistId : null;
+  const handlePlaylistRowPointerDownRef = useRef(handlePlaylistRowPointerDown);
+  handlePlaylistRowPointerDownRef.current = handlePlaylistRowPointerDown;
+  const stableLocalRowPointerDown = useCallback(
+    (
+      ev: React.PointerEvent<HTMLElement>,
+      idx: number,
+      rowTrack: Track,
+      onAct: () => void
+    ) => {
+      if (!activeLocalPlaylistId) return;
+      handlePlaylistRowPointerDownRef.current(ev, activeLocalPlaylistId, idx, rowTrack, onAct);
+    },
+    [activeLocalPlaylistId]
+  );
+  const stableLocalRowDropReorder = useCallback(
+    (from: number, to: number) => {
+      if (!activeLocalPlaylistId) return;
+      void reorderPlaylistTrack(activeLocalPlaylistId, from, to);
+    },
+    [activeLocalPlaylistId, reorderPlaylistTrack]
+  );
   const activeSharedPlaylistId =
     activeDetailView?.kind === 'shared_playlist' ? activeDetailView.sharedId : null;
   const activeLocalPlaylist = activeLocalPlaylistId
@@ -5269,41 +5261,39 @@ const activeArtistLatestAppearanceCandidate = (() => {
                           Boolean(plDragState?.draggedIndices.includes(originalIndex))
                         }
                         hasActivePointerDrag={Boolean(allowManualReorder && plDragState)}
-                        pointerShiftY={(() => {
-                          if (!allowManualReorder || !plDragState || !plDragState.insideList) return 0;
-                          const { fromIdx, draggedIndices, totalCount, targetIdx, rowHeight } = plDragState;
-                          if (draggedIndices.includes(originalIndex)) return 0;
-                          if (targetIdx === fromIdx) return 0;
-                          if (draggedIndices.length <= 1) {
-                            if (fromIdx < targetIdx && originalIndex > fromIdx && originalIndex <= targetIdx) {
-                              return -rowHeight;
-                            }
-                            if (fromIdx > targetIdx && originalIndex >= targetIdx && originalIndex < fromIdx) {
-                              return rowHeight;
-                            }
-                            return 0;
-                          }
-                          const { uniqueSorted, remainingIndices, insertAt } = computeBlockInsertionSlot(
-                            Math.max(totalCount, localPl.tracks.length),
-                            draggedIndices,
-                            targetIdx,
-                            fromIdx
-                          );
-                          const remPos = remainingIndices.indexOf(originalIndex);
-                          if (remPos < 0) return 0;
-                          const newSlot = remPos < insertAt ? remPos : remPos + uniqueSorted.length;
-                          return (newSlot - originalIndex) * rowHeight;
-                        })()}
+                        pointerShiftY={
+                          !allowManualReorder || !plDragState || !plDragState.insideList
+                            ? 0
+                            : (() => {
+                                const { fromIdx, draggedIndices, totalCount, targetIdx, rowHeight } = plDragState;
+                                if (draggedIndices.includes(originalIndex)) return 0;
+                                if (targetIdx === fromIdx) return 0;
+                                if (draggedIndices.length <= 1) {
+                                  if (fromIdx < targetIdx && originalIndex > fromIdx && originalIndex <= targetIdx) {
+                                    return -rowHeight;
+                                  }
+                                  if (fromIdx > targetIdx && originalIndex >= targetIdx && originalIndex < fromIdx) {
+                                    return rowHeight;
+                                  }
+                                  return 0;
+                                }
+                                const { uniqueSorted, remainingIndices, insertAt } = computeBlockInsertionSlot(
+                                  Math.max(totalCount, localPl.tracks.length),
+                                  draggedIndices,
+                                  targetIdx,
+                                  fromIdx
+                                );
+                                const remPos = remainingIndices.indexOf(originalIndex);
+                                if (remPos < 0) return 0;
+                                const newSlot = remPos < insertAt ? remPos : remPos + uniqueSorted.length;
+                                return (newSlot - originalIndex) * rowHeight;
+                              })()
+                        }
                         onRowPointerDragDown={
-                          allowManualReorder
-                            ? (ev, idx, rowTrack, onAct) =>
-                                handlePlaylistRowPointerDown(ev, localPl.id, idx, rowTrack, onAct)
-                            : undefined
+                          allowManualReorder ? stableLocalRowPointerDown : undefined
                         }
                         onDropReorder={
-                          allowManualReorder
-                            ? (from, to) => void reorderPlaylistTrack(localPl.id, from, to)
-                            : undefined
+                          allowManualReorder ? stableLocalRowDropReorder : undefined
                         }
                       />
                     )}

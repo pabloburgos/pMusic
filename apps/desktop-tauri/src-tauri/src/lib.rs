@@ -50,7 +50,9 @@ struct AppState {
     webview_browser_pid: Arc<AtomicU32>,
     is_quitting: Arc<AtomicBool>,
     is_window_hidden: Arc<AtomicBool>,
+    is_window_focused: Arc<AtomicBool>,
     memory_trim_gen: Arc<AtomicU64>,
+    unfocused_gen: Arc<AtomicU64>,
     last_maximized: Arc<AtomicBool>,
     pending_auth_callback: Arc<Mutex<Option<String>>>,
     vault_cache: Arc<Mutex<Option<HashMap<String, String>>>>,
@@ -842,7 +844,9 @@ pub fn run() {
         webview_browser_pid: Arc::new(AtomicU32::new(0)),
         is_quitting: Arc::new(AtomicBool::new(false)),
         is_window_hidden: Arc::new(AtomicBool::new(false)),
+        is_window_focused: Arc::new(AtomicBool::new(true)),
         memory_trim_gen: Arc::new(AtomicU64::new(0)),
+        unfocused_gen: Arc::new(AtomicU64::new(0)),
         last_maximized: Arc::new(AtomicBool::new(false)),
         pending_auth_callback: Arc::new(Mutex::new(None)),
         vault_cache: Arc::new(Mutex::new(None)),
@@ -996,9 +1000,29 @@ pub fn run() {
                     }
                 }
                 WindowEvent::Focused(true) => {
+                    state.is_window_focused.store(true, Ordering::SeqCst);
+                    state.unfocused_gen.fetch_add(1, Ordering::SeqCst);
                     if state.is_window_hidden.load(Ordering::SeqCst) {
                         exit_background_memory_mode(app);
+                    } else {
+                        set_webview_memory_target_low(app, false);
                     }
+                }
+                WindowEvent::Focused(false) => {
+                    state.is_window_focused.store(false, Ordering::SeqCst);
+                    let u_gen = state.unfocused_gen.fetch_add(1, Ordering::SeqCst) + 1;
+                    let app_clone = app.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_secs(12));
+                        let st = app_clone.state::<AppState>();
+                        if st.is_quitting.load(Ordering::SeqCst)
+                            || st.is_window_focused.load(Ordering::SeqCst)
+                            || st.unfocused_gen.load(Ordering::SeqCst) != u_gen
+                        {
+                            return;
+                        }
+                        set_webview_memory_target_low(&app_clone, true);
+                    });
                 }
                 _ => {}
             }

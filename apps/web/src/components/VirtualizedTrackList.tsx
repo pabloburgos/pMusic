@@ -13,11 +13,24 @@ export interface VirtualizedTrackListProps<T> {
   testId?: string;
 }
 
-const CHUNK_STEP = 6;
+const CHUNK_STEP = 8;
 
 const SLOT_PERF_STYLE: React.CSSProperties = {
-  contain: 'style',
+  contain: 'layout style',
 };
+
+let lastListScrollMs = 0;
+
+export function markListScrolling(): void {
+  lastListScrollMs =
+    typeof performance !== 'undefined' ? performance.now() : Date.now();
+}
+
+export function isListRecentlyScrolling(windowMs = 180): boolean {
+  if (lastListScrollMs <= 0) return false;
+  const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return now - lastListScrollMs < windowMs;
+}
 
 const VirtualRowSlot = React.memo(
   ({ node }: { node: React.ReactNode }) => (
@@ -161,6 +174,7 @@ export function VirtualizedTrackList<T>({
     };
 
     const onScroll = () => {
+      markListScrolling();
       if (rafIdRef.current === null) {
         measure();
         scheduleFrame();

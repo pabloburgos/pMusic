@@ -142,9 +142,7 @@ export function optimizeArtworkUrl(
     if (slot === 'thumb') {
       spec = dataSaver
         ? '56x56-000000-75-0-0'
-        : compactThumb
-          ? '120x120-000000-80-0-0'
-          : '250x250-000000-80-0-0';
+        : '120x120-000000-80-0-0';
     } else if (slot === 'row') {
       spec = dataSaver ? '56x56-000000-80-0-0' : '250x250-000000-80-0-0';
     } else if (slot === 'card' || slot === 'avatar') {
@@ -196,7 +194,7 @@ export function optimizeArtworkUrl(
             ? 'w240-h240-l75-rj'
             : 'w320-h320-l75-rj';
     } else if (slot === 'thumb') {
-      param = compactThumb ? 'w128-h128-l75-rj' : 'w240-h240-l85-rj';
+      param = compactThumb ? 'w120-h120-l75-rj' : 'w120-h120-l85-rj';
     } else if (slot === 'row') {
       param = 'w256-h256-l85-rj';
     } else if (slot === 'card' || slot === 'avatar') {
@@ -217,9 +215,7 @@ export function optimizeArtworkUrl(
     const dim = dataSaver
       ? '200x200bb'
       : slot === 'thumb'
-        ? compactThumb
-          ? '140x140bb'
-          : '250x250bb'
+        ? '120x120bb'
         : slot === 'nowplaying' || slot === 'banner'
           ? constrained
             ? '600x600bb'

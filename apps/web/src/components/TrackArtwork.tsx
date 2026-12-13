@@ -191,7 +191,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
   const [failed, setFailed] = useState<boolean>(false);
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [artistArtUrl, setArtistArtUrl] = useState<string | null>(() =>
-    artistName ? getCachedArtistArtwork(artistName) : null
+    cleanSrc || !artistName ? null : getCachedArtistArtwork(artistName)
   );
   const [artistArtFailed, setArtistArtFailed] = useState<boolean>(false);
   const hdHealAttemptedRef = useRef<Set<string>>(new Set());
@@ -376,7 +376,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
   useEffect(() => {
     setArtistArtFailed(false);
     if (!needsFallback || !primaryArtist || isOfflineNetwork || isDataSaver) {
-      setArtistArtUrl(primaryArtist ? getCachedArtistArtwork(primaryArtist) : null);
+      setArtistArtUrl(null);
       return;
     }
     const cached = getCachedArtistArtwork(primaryArtist);
@@ -719,7 +719,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
         src={renderSrc}
         alt={alt}
         loading={effectiveLoading}
-        decoding={isEagerVariant ? 'sync' : 'async'}
+        decoding={variant === 'nowplaying' ? 'sync' : 'async'}
         fetchPriority={variant === 'nowplaying' ? 'high' : 'low'}
         draggable={draggable}
         onLoad={handleImgLoad}

@@ -2628,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "pmusic-desktop-tauri"
-version = "0.36.40"
+version = "0.36.41"
 dependencies = [
  "raw-window-handle",
  "serde",

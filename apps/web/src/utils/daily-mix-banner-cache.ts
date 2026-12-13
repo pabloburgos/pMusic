@@ -3,7 +3,7 @@ import { MIX_LOGO_SPECS } from './mix-logos.ts';
 
 const DB_NAME = 'pmusic_daily_banner_cache_v1';
 const STORE_NAME = 'banners';
-const MAX_MEM_ENTRIES = 12;
+const MAX_MEM_ENTRIES = 6;
 
 interface StoredBannerRecord {
   cacheKey: string;

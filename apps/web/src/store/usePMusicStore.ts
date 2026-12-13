@@ -7847,6 +7847,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       spotlightOpen: false,
       ...buildNavPatch(s, tab, null),
     }));
+    trimOfflineCoversMemory(24);
     if (tab === 'Explorar') {
       const stNow = get();
       if (stNow.exploreSimilarTracks.length === 0) {
@@ -8882,7 +8883,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
     });
   },
-  closeDetailView: () =>
+  closeDetailView: () => {
+    trimOfflineCoversMemory(24);
     set((s) => {
       if (s.detailViewHistory.length > 0) {
         const nextHistory = s.detailViewHistory.slice(0, -1);
@@ -8898,7 +8900,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         detailViewHistory: [],
         ...buildNavPatch(s, s.activeTab, null),
       };
-    }),
+    });
+  },
   navigateBack: () => {
     const s = get();
     if (s.navHistoryIndex <= 0) {
