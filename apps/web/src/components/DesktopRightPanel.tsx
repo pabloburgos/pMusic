@@ -51,6 +51,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
       queue,
       queueIndex,
       recommendedQueue,
+      isLoadingRecommendedQueue,
       autoplayEnabled,
       likedTracks,
       offlineDownloads,
@@ -82,6 +83,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
       setJamInviteModalOpen,
       searchTracksForPlaylist,
       promoteRecommendedTrack,
+      loadMoreRecommendedQueue,
       dismissRecommendedTrack,
       moveRecommendedQueueItem,
       showToast,
@@ -93,6 +95,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
         queue: s.queue,
         queueIndex: s.queueIndex,
         recommendedQueue: s.recommendedQueue,
+        isLoadingRecommendedQueue: s.isLoadingRecommendedQueue,
         autoplayEnabled: s.autoplayEnabled,
         likedTracks: s.likedTracks,
         offlineDownloads: s.offlineDownloads,
@@ -124,6 +127,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
         setJamInviteModalOpen: s.setJamInviteModalOpen,
         searchTracksForPlaylist: s.searchTracksForPlaylist,
         promoteRecommendedTrack: s.promoteRecommendedTrack,
+        loadMoreRecommendedQueue: s.loadMoreRecommendedQueue,
         dismissRecommendedTrack: s.dismissRecommendedTrack,
         moveRecommendedQueueItem: s.moveRecommendedQueueItem,
         showToast: s.showToast,
@@ -220,12 +224,33 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
       [isGuestInJam, activeJamSession, queue, queueIndex]
     );
 
+    const infiniteSentinelRef = useRef<HTMLDivElement | null>(null);
+    const lastInfLoadTriggerMsRef = useRef<number>(0);
+
     const infiniteQueueTracks = useMemo(() => {
       if (isGuestInJam || !autoplayEnabled || recommendedQueue.length === 0) return [];
       const inQueueIds = new Set<string>(queue.slice(queueIndex).map((t) => t.id));
       inQueueIds.add(currentTrack.id);
-      return recommendedQueue.filter((r) => !inQueueIds.has(r.id)).slice(0, 12);
+      return recommendedQueue.filter((r) => !inQueueIds.has(r.id));
     }, [isGuestInJam, autoplayEnabled, recommendedQueue, queue, queueIndex, currentTrack.id]);
+
+    useEffect(() => {
+      if (isGuestInJam || !autoplayEnabled) return;
+      const sentinel = infiniteSentinelRef.current;
+      if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+      const obs = new IntersectionObserver(
+        (entries) => {
+          if (!entries.some((e) => e.isIntersecting)) return;
+          const now = Date.now();
+          if (now - lastInfLoadTriggerMsRef.current < 700) return;
+          lastInfLoadTriggerMsRef.current = now;
+          void loadMoreRecommendedQueue();
+        },
+        { root: rightAsideRef.current, rootMargin: '280px 0px' }
+      );
+      obs.observe(sentinel);
+      return () => obs.disconnect();
+    }, [isGuestInJam, autoplayEnabled, loadMoreRecommendedQueue, infiniteQueueTracks.length]);
 
     // Stable occurrence-based keys so shifting queueIndex=0 -> 1 never unmounts/re-renders surviving rows
     const stableUpNextKeys = useMemo(() => {
@@ -1075,8 +1100,8 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
               </div>
             </div>
 
-            {/* Infinite Queue / Autoplay Suggestions */}
-            {infiniteQueueTracks.length > 0 && (
+            {/* Infinite Queue / Autoplay Endless Scroll */}
+            {!isGuestInJam && autoplayEnabled && (infiniteQueueTracks.length > 0 || isLoadingRecommendedQueue) && (
               <div
                 data-testid="sidebar-infinite-queue-section"
                 className="space-y-1.5 border-t border-white/[0.06] pt-2.5"
@@ -1087,8 +1112,16 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                     <span>Cola infinita</span>
                   </span>
                 </div>
-                <div className="space-y-0.5">
-                  {infiniteQueueTracks.map((rec, infIdx) => {
+                <VirtualizedTrackList
+                  listKey="sidebar-inf-q"
+                  items={infiniteQueueTracks}
+                  scrollContainerRef={rightAsideRef}
+                  rowHeight={52}
+                  overscan={8}
+                  initialChunk={16}
+                  getKey={(rec) => `sb-inf-${rec.id}`}
+                  className="space-y-0.5"
+                  renderRow={(rec, infIdx) => {
                     const isDraggingInf = sbInfDragState?.fromIdx === infIdx;
                     const infDragDelta = isDraggingInf ? sbInfDragState.deltaY : 0;
                     const infTargetIdx = sbInfDragState
@@ -1113,7 +1146,6 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                         : 0;
                     return (
                     <div
-                      key={`sb-inf-${rec.id}`}
                       data-testid={`sidebar-infinite-item-${rec.id}`}
                       data-sb-inf-row="true"
                       style={{
@@ -1152,7 +1184,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                           artistName={rec.artists[0]?.name}
                           artistId={rec.artists[0]?.id}
                           alt={rec.title}
-                          variant="mini"
+                          variant="list"
                           draggable={false}
                           imgClassName="pointer-events-none h-full w-full select-none object-cover"
                         />
@@ -1260,7 +1292,27 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                         </button>
                       </div>
                     </div>
-                  );})}
+                  );}}
+                />
+                <div
+                  ref={infiniteSentinelRef}
+                  data-testid="sidebar-infinite-sentinel"
+                  className="flex items-center justify-center py-2 text-[11px] pm-text-tertiary"
+                >
+                  {isLoadingRecommendedQueue ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                      <span>Cargando más recomendaciones…</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void loadMoreRecommendedQueue()}
+                      className="rounded-full px-2.5 py-1 text-[10.5px] font-medium hover:bg-white/10 hover:text-[var(--pm-text-primary)]"
+                    >
+                      Cargar más
+                    </button>
+                  )}
                 </div>
               </div>
             )}

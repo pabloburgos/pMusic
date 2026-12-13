@@ -247,6 +247,21 @@ fn enter_background_memory_mode(app: &AppHandle) {
             )
         };
         trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid]);
+
+        std::thread::sleep(Duration::from_secs(8));
+        let (wv_pid2, sidecar_pid2) = {
+            let st = app_clone.state::<AppState>();
+            if st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
+                || !st.is_window_hidden.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            (
+                st.webview_browser_pid.load(Ordering::Relaxed),
+                st.sidecar_pid.load(Ordering::Relaxed),
+            )
+        };
+        trim_process_tree_working_set(&[std::process::id(), wv_pid2, sidecar_pid2]);
     });
 }
 

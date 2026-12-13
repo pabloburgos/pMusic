@@ -50,7 +50,7 @@ function rememberMobileSmoothPair(
 ): void {
   mobileSmoothBakedCache.delete(cleanUrl);
   mobileSmoothBakedCache.set(cleanUrl, pair);
-  if (mobileSmoothBakedCache.size > 10) {
+  if (mobileSmoothBakedCache.size > 3) {
     const oldest = mobileSmoothBakedCache.keys().next().value;
     if (oldest) {
       const oldP = mobileSmoothBakedCache.get(oldest);
@@ -71,7 +71,7 @@ function rememberCorsBakedPair(
 ): void {
   corsBakedCache.delete(cleanUrl);
   corsBakedCache.set(cleanUrl, pair);
-  if (corsBakedCache.size > 10) {
+  if (corsBakedCache.size > 3) {
     const oldest = corsBakedCache.keys().next().value;
     if (oldest) {
       const oldP = corsBakedCache.get(oldest);
@@ -256,17 +256,21 @@ function buildMobileSmoothCoverPair(
 export function prefetchFluidBackdropCover(url?: string | null): void {
   const cleanUrl = url?.trim();
   if (!cleanUrl || typeof document === 'undefined' || typeof Image === 'undefined') return;
-  if (corsBakedCache.has(cleanUrl) && mobileSmoothBakedCache.has(cleanUrl)) return;
+  const isDesktopVp = typeof window !== 'undefined' && window.innerWidth >= 768;
+  if (isDesktopVp ? corsBakedCache.has(cleanUrl) : mobileSmoothBakedCache.has(cleanUrl)) return;
   loadSharedCorsCoverImage(
     cleanUrl,
     (img) => {
-      if (!corsBakedCache.has(cleanUrl)) {
-        const pair = buildCleanFluidPair(img);
-        if (pair) rememberCorsBakedPair(cleanUrl, pair);
-      }
-      if (!mobileSmoothBakedCache.has(cleanUrl)) {
-        const mobPair = buildMobileSmoothCoverPair(img);
-        if (mobPair) rememberMobileSmoothPair(cleanUrl, mobPair);
+      if (isDesktopVp) {
+        if (!corsBakedCache.has(cleanUrl)) {
+          const pair = buildCleanFluidPair(img);
+          if (pair) rememberCorsBakedPair(cleanUrl, pair);
+        }
+      } else {
+        if (!mobileSmoothBakedCache.has(cleanUrl)) {
+          const mobPair = buildMobileSmoothCoverPair(img);
+          if (mobPair) rememberMobileSmoothPair(cleanUrl, mobPair);
+        }
       }
       prebakeMobileBackdrop(cleanUrl, img);
     },
@@ -1151,7 +1155,7 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
         let cleanPair: [HTMLCanvasElement, HTMLCanvasElement] | null = null;
         if (img && img.naturalWidth > 0) {
           decodedCoverImgCache.set(cleanUrl, img);
-          if (decodedCoverImgCache.size > 24) {
+          if (decodedCoverImgCache.size > 6) {
             const oldest = decodedCoverImgCache.keys().next().value;
             if (oldest) decodedCoverImgCache.delete(oldest);
           }

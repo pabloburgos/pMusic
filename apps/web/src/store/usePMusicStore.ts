@@ -497,6 +497,7 @@ import {
   startDesktopOAuthLoopback,
   syncAndroidReleaseArtists,
   waitForLocalApiReady,
+  trimOfflineAudioMemory,
   writeDesktopPrefsFile,
   writeDesktopVaultItem,
 } from '../platform/web-bridge.ts';
@@ -642,7 +643,7 @@ function buildNavPatch(
     };
   }
   const base = s.navHistory.slice(0, s.navHistoryIndex + 1);
-  const nextHistory = [...base, nextEntry].slice(-40);
+  const nextHistory = [...base, nextEntry].slice(-14);
   const nextIndex = nextHistory.length - 1;
   return {
     navHistory: nextHistory,
@@ -825,8 +826,9 @@ function readClientCache<T>(map: Map<string, { at: number; data: T }>, key: stri
 }
 
 function writeClientCache<T>(map: Map<string, { at: number; data: T }>, key: string, data: T): void {
+  map.delete(key);
   map.set(key, { at: Date.now(), data });
-  if (map.size > 24) {
+  if (map.size > 10) {
     const oldest = map.keys().next().value;
     if (oldest !== undefined) map.delete(oldest);
   }
@@ -2186,6 +2188,9 @@ const sessionPlayedTrackIds = new Set<string>();
 const sessionPlayedTrackKeys = new Set<string>();
 const activePlaylistExcludedIds = new Set<string>();
 const activePlaylistExcludedKeys = new Set<string>();
+const infiniteSeedUsedIds = new Set<string>();
+const infiniteSearchUsedQueries = new Set<string>();
+let replenishQueueInflightPromise: Promise<void> | null = null;
 
 function recordSessionPlayedTrack(t: Track | null | undefined): void {
   if (!t?.id) return;
@@ -2199,6 +2204,8 @@ function clearSessionTrackMemory(): void {
   sessionPlayedTrackKeys.clear();
   activePlaylistExcludedIds.clear();
   activePlaylistExcludedKeys.clear();
+  infiniteSeedUsedIds.clear();
+  infiniteSearchUsedQueries.clear();
 }
 
 function isArtistAliasMatch(a: string, b: string): boolean {
@@ -2605,7 +2612,8 @@ export interface PMusicStoreState {
   playNextInQueue: (track: Track) => void;
   insertTracksIntoQueueAt: (tracks: Track[], targetRealIndex: number) => void;
   playQueueIndex: (index: number) => Promise<void>;
-  replenishRecommendedQueue: (force?: boolean) => Promise<void>;
+  replenishRecommendedQueue: (force?: boolean, opts?: { append?: boolean }) => Promise<void>;
+  loadMoreRecommendedQueue: () => Promise<void>;
   promoteRecommendedTrack: (trackId: string) => void;
   dismissRecommendedTrack: (trackId: string) => void;
   moveRecommendedQueueItem: (fromIndex: number, toIndex: number) => void;
@@ -3232,11 +3240,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       !engineState.isTransitioning &&
       !djAutoTransitionInFlight &&
       liveState.autoplayEnabled &&
-      liveState.recommendedQueue.length < 3 &&
+      liveState.recommendedQueue.length < 10 &&
       !liveState.isLoadingRecommendedQueue &&
       isLiveRuntime()
     ) {
-      void liveState.replenishRecommendedQueue();
+      void liveState.loadMoreRecommendedQueue();
     }
 
     if (
@@ -7911,6 +7919,17 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           hiddenCoverTrimTimer = null;
           if (get().isAppHidden) {
             trimOfflineCoversMemory(28);
+            artistClientCache.clear();
+            albumClientCache.clear();
+            playlistClientCache.clear();
+            clientSearchCache.clear();
+            prefetchedStreamMap.clear();
+            const stHide = get();
+            trimOfflineAudioMemory(
+              [stHide.currentTrack?.id, stHide.queue[stHide.queueIndex + 1]?.id].filter(
+                (id): id is string => Boolean(id)
+              )
+            );
           }
         }, 5000);
         (hiddenCoverTrimTimer as { unref?: () => void }).unref?.();
@@ -8081,7 +8100,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         return {
           detailViewHistory:
             prev && !(prev.kind === 'artist' && prev.data.artist.id === memCached.artist.id)
-              ? [...s.detailViewHistory, prev].slice(-12)
+              ? [...s.detailViewHistory, prev].slice(-6)
               : s.detailViewHistory,
           activeDetailView: nextView,
           spotlightOpen: false,
@@ -8100,7 +8119,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         return {
           detailViewHistory:
             prev && !(prev.kind === 'artist' && prev.data.artist.id === cachedData.artist.id)
-              ? [...s.detailViewHistory, prev].slice(-12)
+              ? [...s.detailViewHistory, prev].slice(-6)
               : s.detailViewHistory,
           activeDetailView: nextView,
           spotlightOpen: false,
@@ -8243,7 +8262,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'artist' && prev.data.artist.id === cleanId)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,
@@ -8409,7 +8428,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         return {
           detailViewHistory:
             prev && !(prev.kind === 'album' && prev.data.album.id === cached.album.id)
-              ? [...s.detailViewHistory, prev].slice(-12)
+              ? [...s.detailViewHistory, prev].slice(-6)
               : s.detailViewHistory,
           activeDetailView: nextView,
           albumTrackCountById: nextAlbumTrackCounts,
@@ -8493,7 +8512,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'album' && prev.data.album.id === cleanId)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,
@@ -8588,7 +8607,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         return {
           detailViewHistory:
             prev && !(prev.kind === 'playlist' && prev.data.playlist.id === cached.playlist.id)
-              ? [...s.detailViewHistory, prev].slice(-12)
+              ? [...s.detailViewHistory, prev].slice(-6)
               : s.detailViewHistory,
           activeDetailView: nextView,
           spotlightOpen: false,
@@ -8616,7 +8635,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'playlist' && prev.data.playlist.id === cleanId)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,
@@ -8792,7 +8811,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'playlist' && prev.data.playlist.id === playlist.id)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,
@@ -8814,7 +8833,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'local_playlist' && prev.playlistId === playlistId)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,
@@ -8848,7 +8867,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'shared_playlist' && prev.sharedId === sharedId)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,
@@ -8874,7 +8893,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'friend_playlist' && prev.playlist.id === playlist.id)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,
@@ -9742,6 +9761,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         await st.playTrack(st.currentTrack, st.queue, st.positionSec);
       } else {
         await audioEngine.play();
+        recordSessionPlayedTrack(st.currentTrack);
         set({ isPlaying: true });
         void syncEngine.updatePresence({ is_playing: true });
         syncDiscordPresenceState();
@@ -10359,14 +10379,35 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
   },
 
-  replenishRecommendedQueue: async (force = false) => {
+  loadMoreRecommendedQueue: async () => {
+    await get().replenishRecommendedQueue(false, { append: true });
+  },
+
+  replenishRecommendedQueue: async (force = false, opts?: { append?: boolean }) => {
+    const append = Boolean(opts?.append);
+    if (replenishQueueInflightPromise) {
+      await replenishQueueInflightPromise;
+      if (!force && !append) return;
+    }
     const st = get();
     if (st.isLoadingRecommendedQueue) return;
-    if (!force && (st.streamQuality === 'low' ? st.recommendedQueue.length >= 2 : st.recommendedQueue.length >= 6)) return;
+    if (
+      !force &&
+      !append &&
+      (st.streamQuality === 'low' ? st.recommendedQueue.length >= 2 : st.recommendedQueue.length >= 8)
+    ) {
+      return;
+    }
+    if (force) {
+      // Explicit refresh clears only seed cursor so fresh scenes appear, while keeping sessionPlayedTrackIds intact!
+      infiniteSeedUsedIds.clear();
+      infiniteSearchUsedQueries.clear();
+    }
     set({ isLoadingRecommendedQueue: true });
-    try {
+    const runTask = (async () => {
+      try {
       const queueWindowStart = Math.max(0, st.queueIndex - 50);
-      const queueWindowEnd = Math.min(st.queue.length, st.queueIndex + 250);
+      const queueWindowEnd = st.queue.length;
       const excludedIds = new Set<string>([st.currentTrack.id]);
       const excludedKeys = new Set<string>([normalizeTrackMetaKey(st.currentTrack)]);
       for (let i = queueWindowStart; i < queueWindowEnd; i++) {
@@ -10391,17 +10432,58 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         excludedKeys.add(normalizeTrackMetaKey(t));
       }
 
+      // Multi-hop rotating seeds: walk tail of recommended queue -> queue -> liked -> explore so infinite scroll stays fresh
+      const chosenSeeds: Track[] = [];
+      const chosenSeedArtists = new Set<string>();
+      const tryPickSeed = (cand: Track | undefined | null) => {
+        if (!cand?.id || infiniteSeedUsedIds.has(cand.id)) return;
+        const primaryArt = (cand.artists?.[0]?.name ?? '').trim().toLowerCase();
+        if (chosenSeeds.length > 0 && primaryArt && chosenSeedArtists.has(primaryArt)) return;
+        infiniteSeedUsedIds.add(cand.id);
+        chosenSeeds.push(cand);
+        if (primaryArt) chosenSeedArtists.add(primaryArt);
+      };
+
+      if (baseExisting.length === 0) {
+        tryPickSeed(st.currentTrack);
+      } else {
+        for (let i = baseExisting.length - 1; i >= 0 && chosenSeeds.length < 2; i--) {
+          tryPickSeed(baseExisting[i]);
+        }
+        if (chosenSeeds.length === 0) {
+          tryPickSeed(st.currentTrack);
+        }
+      }
+      if (chosenSeeds.length < 2) {
+        for (let i = st.queueIndex + 1; i < st.queue.length && chosenSeeds.length < 2; i++) {
+          tryPickSeed(st.queue[i]);
+        }
+      }
+      if (chosenSeeds.length < 2) {
+        for (let i = 0; i < st.likedTracks.length && i < 25 && chosenSeeds.length < 2; i++) {
+          tryPickSeed(st.likedTracks[i]?.track);
+        }
+      }
+      if (chosenSeeds.length === 0) {
+        chosenSeeds.push(baseExisting[baseExisting.length - 1] ?? st.currentTrack);
+      }
+
       const primaryFetched: Track[] = [];
       try {
-        const [relRes, upNextRes] = await Promise.allSettled([
-          musicProvider.getRelated(st.currentTrack.id),
-          musicProvider.getUpNext(st.currentTrack.id, true),
+        const seedRequests = chosenSeeds.slice(0, 2).flatMap((seed) => [
+          musicProvider.getRelated(seed.id),
+          musicProvider.getUpNext(seed.id, true),
         ]);
-        if (relRes.status === 'fulfilled') {
-          primaryFetched.push(...(relRes.value.tracks ?? []));
-        }
-        if (upNextRes.status === 'fulfilled') {
-          primaryFetched.push(...(upNextRes.value ?? []));
+        const settled = await Promise.allSettled(seedRequests);
+        for (let i = 0; i < settled.length; i++) {
+          const r = settled[i]!;
+          if (r.status !== 'fulfilled') continue;
+          if (i % 2 === 0) {
+            const relVal = r.value as { tracks?: Track[] };
+            primaryFetched.push(...(relVal?.tracks ?? []));
+          } else {
+            primaryFetched.push(...((r.value as Track[]) ?? []));
+          }
         }
       } catch {
         // ignore and search artist scene below
@@ -10414,38 +10496,59 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           !excludedKeys.has(normalizeTrackMetaKey(t))
       ).length;
 
-      if (freshPrimaryCount < 5) {
+      if (freshPrimaryCount < 10) {
+        const tailArtists = baseExisting
+          .slice(-8)
+          .flatMap((t) => t.artists?.map((a) => a.name) ?? []);
         const favNames = st.favoriteArtists.map((a) => a.artistName);
         const topNames = recommendationEngine
           .getAffinityProfile()
-          .slice(0, 6)
+          .slice(0, 12)
           .map((a) => a.artistName);
+        const likedArtists = st.likedTracks
+          .slice(0, 20)
+          .map((l) => l.track.artists?.[0]?.name ?? '');
         const seedArtist = st.currentTrack.artists[0]?.name?.trim();
-        const searchCandidates = Array.from(
-          new Set([
-            ...(seedArtist ? [seedArtist] : []),
-            ...favNames,
-            ...topNames,
-          ].filter(Boolean))
-        ).slice(0, 3);
-        const searches = await Promise.allSettled(
-          searchCandidates.map((q) => musicProvider.search(q, 'song'))
-        );
-        for (const sRes of searches) {
-          if (sRes.status === 'fulfilled') {
-            primaryFetched.push(...(sRes.value.songs ?? []));
+        const rawCandidates = [
+          ...tailArtists,
+          ...(seedArtist ? [seedArtist] : []),
+          ...favNames,
+          ...topNames,
+          ...likedArtists,
+        ]
+          .map((n) => n.trim())
+          .filter(Boolean);
+        const freshQueries: string[] = [];
+        const seenQueryNorm = new Set<string>();
+        for (const q of rawCandidates) {
+          const normQ = q.toLowerCase();
+          if (seenQueryNorm.has(normQ) || infiniteSearchUsedQueries.has(normQ)) continue;
+          seenQueryNorm.add(normQ);
+          freshQueries.push(q);
+          if (freshQueries.length >= 3) break;
+        }
+        for (const fq of freshQueries) {
+          infiniteSearchUsedQueries.add(fq.toLowerCase());
+        }
+        if (freshQueries.length > 0) {
+          const searches = await Promise.allSettled(
+            freshQueries.map((q) => musicProvider.search(q, 'song'))
+          );
+          for (const sRes of searches) {
+            if (sRes.status === 'fulfilled') {
+              primaryFetched.push(...(sRes.value.songs ?? []));
+            }
           }
         }
       }
 
-      const fallbackCushion =
-        primaryFetched.length < 6
-          ? [
-              ...get().exploreSimilarTracks,
-              ...get().homeShelves.flatMap((s) => s.tracks ?? []),
-              ...FALLBACK_TRACKS,
-            ]
-          : [];
+      const fallbackCushion: Track[] = [
+        ...get().exploreSimilarTracks,
+        ...get().homeShelves.flatMap((s) => s.tracks ?? []),
+        ...st.likedTracks.map((l) => l.track),
+        ...st.playlists.flatMap((p) => p.tracks ?? []).slice(0, 60),
+        ...(baseExisting.length === 0 ? FALLBACK_TRACKS : []),
+      ];
 
       const uniquePrimary: Track[] = [];
       const uniqueCushion: Track[] = [];
@@ -10468,18 +10571,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         uniquePrimary.length > 0
           ? recommendationEngine.rerankTracks(uniquePrimary, {
               maxPerArtistInWindow: 2,
-              limit: 24,
+              limit: 28,
             })
           : [];
       const rankedCushion =
-        rankedPrimary.length < 8 && uniqueCushion.length > 0
+        rankedPrimary.length < 14 && uniqueCushion.length > 0
           ? recommendationEngine.rerankTracks(uniqueCushion, {
               maxPerArtistInWindow: 2,
-              limit: 12,
+              limit: 16,
             })
           : [];
-      const rankedNew = [...rankedPrimary, ...rankedCushion].slice(0, 28);
+      const rankedNew = [...rankedPrimary, ...rankedCushion].slice(0, 34);
 
+      const tailArtistKey = (baseExisting[baseExisting.length - 1]?.artists?.[0]?.name ?? '')
+        .trim()
+        .toLowerCase();
       const curAlbumKey = (st.currentTrack.album?.name ?? '').trim().toLowerCase();
       const diversified: Track[] = [];
       const overflowSameAlbum: Track[] = [];
@@ -10487,6 +10593,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
       for (const candidate of rankedNew) {
         const albumKey = (candidate.album?.name ?? '').trim().toLowerCase();
+        const candArtistKey = (candidate.artists?.[0]?.name ?? '').trim().toLowerCase();
+        if (diversified.length === 0 && tailArtistKey && candArtistKey === tailArtistKey) {
+          overflowSameAlbum.push(candidate);
+          continue;
+        }
         if (curAlbumKey && albumKey === curAlbumKey) {
           overflowSameAlbum.push(candidate);
           continue;
@@ -10495,18 +10606,18 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         if (albumKey && count >= 3) continue;
         if (albumKey) albumCounts.set(albumKey, count + 1);
         diversified.push(candidate);
-        if (diversified.length >= 12) break;
+        if (diversified.length >= 16) break;
       }
 
-      if (overflowSameAlbum.length > 0 && diversified.length < 14) {
-        const sameCap = Math.min(2, overflowSameAlbum.length);
-        for (let i = 0; i < sameCap && diversified.length < 14; i++) {
-          const insertAt = Math.min(diversified.length, i === 0 ? 2 : 5);
+      if (overflowSameAlbum.length > 0 && diversified.length < 16) {
+        const sameCap = Math.min(3, overflowSameAlbum.length);
+        for (let i = 0; i < sameCap && diversified.length < 16; i++) {
+          const insertAt = Math.min(diversified.length, i === 0 ? 2 : 6);
           diversified.splice(insertAt, 0, overflowSameAlbum[i]!);
         }
       }
 
-      const merged = [...baseExisting, ...diversified].slice(0, 14);
+      const merged = [...baseExisting, ...diversified].slice(-360);
       set({
         recommendedQueue: merged,
         isLoadingRecommendedQueue: false,
@@ -10517,6 +10628,15 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     } catch {
       set({ isLoadingRecommendedQueue: false });
     }
+    })();
+    replenishQueueInflightPromise = runTask;
+    try {
+      await runTask;
+    } finally {
+      if (replenishQueueInflightPromise === runTask) {
+        replenishQueueInflightPromise = null;
+      }
+    }
   },
 
   promoteRecommendedTrack: (trackId) => {
@@ -10526,8 +10646,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const nextRec = st.recommendedQueue.filter((t) => t.id !== trackId);
     set({ recommendedQueue: nextRec });
     st.addToQueue(target);
-    if (nextRec.length < 6) {
-      void get().replenishRecommendedQueue();
+    if (nextRec.length < 10) {
+      void get().loadMoreRecommendedQueue();
     }
   },
 
@@ -11304,7 +11424,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         best,
         suggestions: [],
       });
-      if (clientSearchCache.size > 80) {
+      if (clientSearchCache.size > 16) {
         clientSearchCache.delete(clientSearchCache.keys().next().value as string);
       }
       set({
@@ -12526,7 +12646,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return {
         detailViewHistory:
           prev && !(prev.kind === 'friend_profile' && prev.userId === cleanId)
-            ? [...s.detailViewHistory, prev].slice(-12)
+            ? [...s.detailViewHistory, prev].slice(-6)
             : s.detailViewHistory,
         activeDetailView: nextView,
         spotlightOpen: false,

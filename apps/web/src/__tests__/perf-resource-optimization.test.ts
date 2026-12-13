@@ -8,6 +8,7 @@ import {
   saveOfflineCover,
   trimOfflineCoversMemory,
 } from '../utils/offline-covers.ts';
+import { createPlatformBridge, trimOfflineAudioMemory } from '../platform/web-bridge.ts';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { DualDeckAudioEngine } from '@pmusic/audio-engine';
 
@@ -129,5 +130,80 @@ describe('Resource optimization (Phase A + Phase B + Phase C)', () => {
     const rightPanelTsx = readRepoFile('apps/web/src/components/DesktopRightPanel.tsx');
     expect(rightPanelTsx).toContain('<VirtualizedTrackList');
     expect(rightPanelTsx).not.toContain('queue.slice(queueIndex + 1, queueIndex + 25)');
+    expect(rightPanelTsx).toContain('sidebar-infinite-sentinel');
+    expect(rightPanelTsx).toContain('loadMoreRecommendedQueue');
+
+    const bridgeTs = readRepoFile('apps/web/src/platform/web-bridge.ts');
+    expect(bridgeTs).toContain('MAX_ACTIVE_AUDIO_BLOB_URLS = 3');
+    expect(bridgeTs).toContain('trimMemoryCache');
+  });
+
+  it('caps offline audio blob URLs to 3 and revokes evicted audio blobs', async () => {
+    let seq = 0;
+    const created: string[] = [];
+    const revoked: string[] = [];
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => {
+      const url = `blob:https://pmusic.test/audio-${++seq}`;
+      created.push(url);
+      return url;
+    });
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation((url: string) => {
+      revoked.push(url);
+    });
+
+    const bridge = createPlatformBridge();
+    const buf = new Uint8Array(1024).fill(3).buffer;
+    for (let i = 1; i <= 5; i++) {
+      await bridge.offlineStorage.saveAudio(`tr_audio_${i}`, buf, 'audio/mp4');
+    }
+
+    expect(created).toHaveLength(5);
+    expect(revoked).toContain(created[0]);
+    expect(revoked).toContain(created[1]);
+    expect(revoked).not.toContain(created[4]);
+
+    await bridge.offlineStorage.clearAll();
+    trimOfflineAudioMemory();
+  });
+
+  it('appends infinite queue batches past 14 tracks without repeating session played songs', async () => {
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue({
+      ok: true,
+      json: async () => ({ tracks: [], songs: [] }),
+    } as unknown as Response);
+
+    const mockCatalog = Array.from({ length: 42 }, (_, idx) => ({
+      id: `inf_tr_${idx + 1}`,
+      title: `Infinite Song ${idx + 1}`,
+      artists: [{ id: `art_${(idx % 14) + 1}`, name: `Artist ${(idx % 14) + 1}` }],
+      album: { id: `alb_${(idx % 20) + 1}`, name: `Album ${(idx % 20) + 1}` },
+      durationSec: 185,
+      thumbnailUrl: 'https://cdn.example.com/c.jpg',
+      source: 'ytmusic' as const,
+    }));
+
+    const playedTrack = mockCatalog[0]!;
+    usePMusicStore.setState({
+      currentTrack: playedTrack,
+      queue: [playedTrack],
+      queueIndex: 0,
+      recommendedQueue: [],
+      exploreSimilarTracks: mockCatalog.slice(1),
+      autoplayEnabled: true,
+    });
+
+    await usePMusicStore.getState().playTrack(playedTrack, [playedTrack]);
+    await usePMusicStore.getState().loadMoreRecommendedQueue();
+    const firstBatch = usePMusicStore.getState().recommendedQueue;
+    expect(firstBatch.length).toBeGreaterThanOrEqual(10);
+    expect(firstBatch.some((t) => t.id === playedTrack.id)).toBe(false);
+
+    // Append a second batch (must grow beyond old 14-item cap without repeating playedTrack or batch 1)
+    await usePMusicStore.getState().loadMoreRecommendedQueue();
+    const secondBatch = usePMusicStore.getState().recommendedQueue;
+    expect(secondBatch.length).toBeGreaterThan(firstBatch.length);
+    const seenIds = new Set(secondBatch.map((t) => t.id));
+    expect(seenIds.size).toBe(secondBatch.length);
+    expect(seenIds.has(playedTrack.id)).toBe(false);
   });
 });

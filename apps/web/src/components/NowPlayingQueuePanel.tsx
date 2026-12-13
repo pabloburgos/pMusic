@@ -530,6 +530,7 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
   const insertTracksIntoQueueAt = usePMusicStore((s) => s.insertTracksIntoQueueAt);
   const clearTrackSelection = usePMusicStore((s) => s.clearTrackSelection);
   const replenishRecommendedQueue = usePMusicStore((s) => s.replenishRecommendedQueue);
+  const loadMoreRecommendedQueue = usePMusicStore((s) => s.loadMoreRecommendedQueue);
   const promoteRecommendedTrack = usePMusicStore((s) => s.promoteRecommendedTrack);
   const dismissRecommendedTrack = usePMusicStore((s) => s.dismissRecommendedTrack);
   const moveRecommendedQueueItem = usePMusicStore((s) => s.moveRecommendedQueueItem);
@@ -676,6 +677,25 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
     observer.observe(sentinel);
     return () => observer.disconnect();
   }, [visibleUpNextLimit, totalUpNextCount]);
+
+  const recInfiniteSentinelRef = useRef<HTMLDivElement | null>(null);
+  const lastRecInfTriggerMsRef = useRef<number>(0);
+  useEffect(() => {
+    const sentinel = recInfiniteSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        const now = Date.now();
+        if (now - lastRecInfTriggerMsRef.current < 700) return;
+        lastRecInfTriggerMsRef.current = now;
+        void loadMoreRecommendedQueue();
+      },
+      { root: listContainerRef.current, rootMargin: '280px 0px' }
+    );
+    obs.observe(sentinel);
+    return () => obs.disconnect();
+  }, [loadMoreRecommendedQueue, recommendedQueue.length]);
 
   const visibleUpNextTracks = useMemo(
     () =>
@@ -1710,6 +1730,26 @@ export const NowPlayingQueuePanel: React.FC = React.memo(() => {
               );
             })
           )}
+          <div
+            ref={recInfiniteSentinelRef}
+            data-testid="np-infinite-sentinel"
+            className="flex items-center justify-center pt-2 text-[11px] text-[#B4B4BE]"
+          >
+            {isLoadingRecommendedQueue && recommendedQueue.length > 0 ? (
+              <span className="inline-flex items-center gap-1.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-white" />
+                <span>Cargando más canciones…</span>
+              </span>
+            ) : recommendedQueue.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void loadMoreRecommendedQueue()}
+                className="pm-pressable rounded-full border border-white/12 bg-white/[0.05] px-3 py-1 text-[10.5px] font-semibold text-white/80 hover:bg-white/[0.12]"
+              >
+                Cargar más en cola infinita
+              </button>
+            ) : null}
+          </div>
         </section>
       </div>
     </div>

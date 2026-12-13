@@ -918,6 +918,7 @@ function openOfflineAudioDb(): Promise<IDBDatabase | null> {
 }
 
 class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
+  private static readonly MAX_ACTIVE_AUDIO_BLOB_URLS = 3;
   private readonly memoryStore = new Map<string, StoredOfflineBlobRecord>();
   private readonly objectUrls = new Map<string, string>();
   private readonly indexStorageKey = 'pmusic.offline.entries';
@@ -926,6 +927,55 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
 
   public constructor(prefs: IPreferencesStorageBridge) {
     this.prefs = prefs;
+  }
+
+  private putObjectUrl(trackId: string, url: string): void {
+    const existing = this.objectUrls.get(trackId);
+    if (existing && existing !== url && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      try {
+        URL.revokeObjectURL(existing);
+      } catch {
+        // ignore
+      }
+    }
+    this.objectUrls.delete(trackId);
+    this.objectUrls.set(trackId, url);
+    while (this.objectUrls.size > BrowserOfflineStorageBridge.MAX_ACTIVE_AUDIO_BLOB_URLS) {
+      const oldest = this.objectUrls.entries().next().value as [string, string] | undefined;
+      if (!oldest) break;
+      const [oldestId, oldestUrl] = oldest;
+      this.objectUrls.delete(oldestId);
+      if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try {
+          URL.revokeObjectURL(oldestUrl);
+        } catch {
+          // ignore
+        }
+      }
+    }
+  }
+
+  public trimMemoryCache(keepTrackIds?: Iterable<string>): void {
+    const keep = new Set<string>(keepTrackIds ?? []);
+    if (typeof indexedDB !== 'undefined') {
+      for (const id of Array.from(this.memoryStore.keys())) {
+        if (!keep.has(id)) {
+          this.memoryStore.delete(id);
+        }
+      }
+    }
+    for (const [id, url] of Array.from(this.objectUrls.entries())) {
+      if (!keep.has(id)) {
+        this.objectUrls.delete(id);
+        if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+          try {
+            URL.revokeObjectURL(url);
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
   }
 
   private getDb(): Promise<IDBDatabase | null> {
@@ -1026,19 +1076,18 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
       sizeBytes,
       data,
     };
-    this.memoryStore.set(trackId, record);
-    await this.idbPut(record);
-
-    const existingUrl = this.objectUrls.get(trackId);
-    if (existingUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
-      URL.revokeObjectURL(existingUrl);
+    const storedInIdb = await this.idbPut(record);
+    if (storedInIdb) {
+      this.memoryStore.delete(trackId);
+    } else {
+      this.memoryStore.set(trackId, record);
     }
 
     let uri = `/api/stream/${encodeURIComponent(trackId)}?offline=1`;
     if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
       const blob = new Blob([data], { type: mimeType });
       uri = URL.createObjectURL(blob);
-      this.objectUrls.set(trackId, uri);
+      this.putObjectUrl(trackId, uri);
     }
 
     const entries = await this.listOfflineIds();
@@ -1051,21 +1100,19 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
 
   public async getAudioUrl(trackId: string): Promise<string | null> {
     const cachedUrl = this.objectUrls.get(trackId);
-    if (cachedUrl) return cachedUrl;
-
-    let record = this.memoryStore.get(trackId) ?? null;
-    if (!record) {
-      record = await this.idbGet(trackId);
-      if (record) {
-        this.memoryStore.set(trackId, record);
-      }
+    if (cachedUrl) {
+      this.objectUrls.delete(trackId);
+      this.objectUrls.set(trackId, cachedUrl);
+      return cachedUrl;
     }
+
+    const record = this.memoryStore.get(trackId) ?? (await this.idbGet(trackId));
     if (record && record.data && record.data.byteLength > 0) {
       if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
         const blobUrl = URL.createObjectURL(
           new Blob([record.data], { type: record.mimeType || 'audio/mp4' })
         );
-        this.objectUrls.set(trackId, blobUrl);
+        this.putObjectUrl(trackId, blobUrl);
         return blobUrl;
       }
       return `/api/stream/${encodeURIComponent(trackId)}?offline=1`;
@@ -1350,6 +1397,13 @@ export function createPlatformBridge(): IPlatformBridge {
 }
 
 export const defaultPlatformBridge = createPlatformBridge();
+
+export function trimOfflineAudioMemory(keepTrackIds?: Iterable<string>): void {
+  const storage = defaultPlatformBridge.offlineStorage as unknown as {
+    trimMemoryCache?: (ids?: Iterable<string>) => void;
+  };
+  storage?.trimMemoryCache?.(keepTrackIds);
+}
 
 function isResilientFetchNetworkError(err: unknown): boolean {
   if (err instanceof DOMException && err.name === 'AbortError') return false;
