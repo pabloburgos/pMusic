@@ -166,7 +166,8 @@ describe('v0.36.45 Connect vector branding, PC Cover Studio, desktop notificatio
     rerender(<AnimatedDownloadIcon status="downloaded" size="lg" />);
     const doneEl = container.querySelector('[data-download-state="downloaded"]');
     expect(doneEl).toBeTruthy();
-    expect(doneEl?.getAttribute('class') ?? '').toContain('bg-emerald-500');
+    expect(doneEl?.getAttribute('class') ?? '').toContain('text-emerald-400');
+    expect(doneEl?.getAttribute('class') ?? '').not.toContain('bg-emerald-500');
     expect(doneEl?.getAttribute('class') ?? '').toContain('pm-dl-complete-pop');
     expect(container.querySelector('.pm-dl-check-draw')).toBeTruthy();
     expect(container.querySelector('.pm-dl-halo-burst')).toBeTruthy();

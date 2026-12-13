@@ -9,9 +9,8 @@ export interface AnimatedDownloadIconProps {
 }
 
 /**
- * Chunky pMusic download icon that animates cleanly on click/progress and morphs
- * with a scale-pop + draw-on checkmark + emerald halo burst into a solid green
- * badge circle when offline download completes.
+ * Chunky pMusic download icon that animates on click/progress and transitions cleanly
+ * (scale pop + draw-on stroke + brief emerald ring pulse) into the classic bare emerald checkmark.
  */
 export const AnimatedDownloadIcon: React.FC<AnimatedDownloadIconProps> = ({
   status,
@@ -42,48 +41,36 @@ export const AnimatedDownloadIcon: React.FC<AnimatedDownloadIconProps> = ({
         ? 'h-[19px] w-[19px]'
         : 'h-[16px] w-[16px]';
 
-  const circleBoxCls =
-    size === 'lg'
-      ? 'h-7 w-7 sm:h-[30px] sm:w-[30px]'
-      : size === 'md'
-        ? 'h-[21px] w-[21px]'
-        : 'h-[18px] w-[18px]';
-
-  const checkGlyphCls =
-    size === 'lg'
-      ? 'h-4 w-4 sm:h-[18px] sm:w-[18px]'
-      : size === 'md'
-        ? 'h-[12px] w-[12px]'
-        : 'h-[11px] w-[11px]';
-
   if (status === 'downloaded') {
     return (
       <span
         data-download-state="downloaded"
         data-download-animating={justCompleted ? 'true' : 'false'}
         aria-hidden="true"
-        className={`relative inline-flex items-center justify-center rounded-full bg-emerald-500 text-white shadow-[0_2px_10px_rgba(16,185,129,0.45)] ${circleBoxCls} ${
-          justCompleted ? 'pm-dl-complete-pop' : ''
-        } ${className}`}
+        className={`relative inline-flex items-center justify-center overflow-visible ${
+          size === 'lg'
+            ? 'text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.45)]'
+            : 'text-emerald-500'
+        } ${iconBoxCls} ${justCompleted ? 'pm-dl-complete-pop' : ''} ${className}`}
       >
         {justCompleted && (
           <span
             aria-hidden="true"
-            className="pm-dl-halo-burst pointer-events-none absolute inset-0 rounded-full bg-emerald-400/55"
+            className="pm-dl-halo-burst pointer-events-none absolute -inset-1 rounded-full border-2 border-emerald-400/75"
           />
         )}
         <svg
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
-          strokeWidth="3.1"
+          strokeWidth={size === 'lg' ? '2.65' : '2.75'}
           strokeLinecap="round"
           strokeLinejoin="round"
-          className={`relative z-10 ${checkGlyphCls}`}
+          className="relative z-10 h-full w-full"
         >
           <path
             pathLength={1}
-            d="M5.5 12.6 10 17.1 18.8 7.5"
+            d="M4.8 12.6 9.8 17.6 19.4 7.2"
             className={justCompleted ? 'pm-dl-check-draw' : ''}
           />
         </svg>
@@ -99,11 +86,7 @@ export const AnimatedDownloadIcon: React.FC<AnimatedDownloadIconProps> = ({
         aria-hidden="true"
         className={`relative inline-flex items-center justify-center ${iconBoxCls} ${className}`}
       >
-        <svg
-          viewBox="0 0 24 24"
-          fill="none"
-          className="h-full w-full overflow-visible"
-        >
+        <svg viewBox="0 0 24 24" fill="none" className="h-full w-full overflow-visible">
           <circle
             cx="12"
             cy="12"
@@ -152,7 +135,7 @@ export const AnimatedDownloadIcon: React.FC<AnimatedDownloadIconProps> = ({
         strokeWidth="2.35"
         strokeLinecap="round"
         strokeLinejoin="round"
-        className="h-full w-full pm-dl-idle-icon"
+        className="pm-dl-idle-icon h-full w-full"
       >
         <path d="M12 4.2v10.3" />
         <path d="m7.4 10.6 4.6 4.6 4.6-4.6" />

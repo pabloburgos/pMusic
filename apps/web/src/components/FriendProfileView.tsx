@@ -17,11 +17,11 @@ import {
   Play,
   Plus,
   Radio,
-  Settings,
   Sparkles,
   UserPlus,
   Users,
 } from 'lucide-react';
+import { PMusicSettingsIcon } from './PMusicUtilityIcons.tsx';
 import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import type { TopStatsWindow } from '../lib/wrapped-stats.ts';
@@ -638,7 +638,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                   isLightTheme ? 'text-[#1C1915]/85 hover:text-[#1C1915]' : 'text-white/85 hover:text-white'
                 }`}
               >
-                <Settings className="h-[22px] w-[22px]" strokeWidth={1.9} />
+                <PMusicSettingsIcon className="h-[21px] w-[21px]" />
               </button>
               <button
                 type="button"
