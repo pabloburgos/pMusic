@@ -51,6 +51,7 @@ const SpotlightSearchModalInner: React.FC = () => {
     prefetchTrackStream,
     cancelPrefetchTrackStream,
     openArtistDetail,
+    openAlbumDetail,
     prefetchArtistDetail,
     openTrackMenu,
     addRecentSearchTrack,
@@ -82,6 +83,7 @@ const SpotlightSearchModalInner: React.FC = () => {
       prefetchTrackStream: s.prefetchTrackStream,
       cancelPrefetchTrackStream: s.cancelPrefetchTrackStream,
       openArtistDetail: s.openArtistDetail,
+      openAlbumDetail: s.openAlbumDetail,
       prefetchArtistDetail: s.prefetchArtistDetail,
       openTrackMenu: s.openTrackMenu,
       addRecentSearchTrack: s.addRecentSearchTrack,
@@ -93,6 +95,7 @@ const SpotlightSearchModalInner: React.FC = () => {
 
   const trimmedQuery = searchQuery.trim();
   const hasQuery = trimmedQuery.length > 0;
+  const [spotlightFilter, setSpotlightFilter] = useState<'all' | 'songs' | 'artists' | 'albums'>('all');
 
   const spotBestArtistId = bestResult?.kind === 'artist' ? bestResult.item.id : null;
   const spotBestArtistName = bestResult?.kind === 'artist' ? bestResult.item.name : undefined;
@@ -117,10 +120,6 @@ const SpotlightSearchModalInner: React.FC = () => {
       : undefined;
   const bestArtistCompactListeners = formatCompactArtistListeners(bestArtistRawListeners);
 
-  const likedTrackIdSet = useMemo(
-    () => new Set(likedTracks.map((l) => l.trackId)),
-    [likedTracks]
-  );
   const recentTrackIdSet = useMemo(
     () =>
       new Set(
@@ -190,6 +189,7 @@ const SpotlightSearchModalInner: React.FC = () => {
       typingTimerRef.current = null;
     }
     if (!nextVal.trim()) {
+      setSpotlightFilter('all');
       startTransition(() => {
         void setSearchQuery(nextVal, true);
       });
@@ -261,10 +261,11 @@ const SpotlightSearchModalInner: React.FC = () => {
                   typingTimerRef.current = null;
                 }
                 setInputValue('');
+                setSpotlightFilter('all');
                 void setSearchQuery('', true);
                 inputRef.current?.focus();
               }}
-              className="pm-text-tertiary pm-hover flex h-7 w-7 items-center justify-center rounded-full"
+              className="pm-text-tertiary pm-hover pm-compact-btn flex h-7 w-7 items-center justify-center rounded-full"
             >
               <X className="h-3.5 w-3.5" />
             </button>
@@ -373,7 +374,7 @@ const SpotlightSearchModalInner: React.FC = () => {
                           </span>
                         </button>
 
-                        <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
                           <button
                             type="button"
                             onClick={() => {
@@ -381,11 +382,11 @@ const SpotlightSearchModalInner: React.FC = () => {
                               setSpotlightOpen(false);
                               void playTrack(t);
                             }}
-                            className="block max-w-full truncate text-left text-[14px] font-semibold pm-text-primary hover:underline"
+                            className="pm-text-btn block max-w-full truncate text-left text-[14px] font-semibold leading-[1.2] pm-text-primary hover:underline"
                           >
                             {t.title}
                           </button>
-                          <div className="flex items-center gap-1.5 truncate text-xs pm-text-tertiary">
+                          <div className="flex items-center gap-1.5 truncate text-xs leading-[1.2] pm-text-tertiary">
                             {t.isExplicit && (
                               <span
                                 aria-label="Explícita"
@@ -413,7 +414,7 @@ const SpotlightSearchModalInner: React.FC = () => {
                             const r = e.currentTarget.getBoundingClientRect();
                             openTrackMenu(t, r.left - 210, r.bottom + 6);
                           }}
-                          className="pm-text-tertiary pm-hover flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                          className="pm-text-tertiary pm-hover pm-compact-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
                         >
                           <MoreVertical className="h-3.5 w-3.5" />
                         </button>
@@ -422,7 +423,7 @@ const SpotlightSearchModalInner: React.FC = () => {
                           type="button"
                           aria-label={`Quitar ${t.title} de recientes`}
                           onClick={() => removeRecentSearchItem(item.id)}
-                          className="pm-text-tertiary pm-hover flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                          className="pm-text-tertiary pm-hover pm-compact-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
                         >
                           <X className="h-3.5 w-3.5" />
                         </button>
@@ -539,7 +540,7 @@ const SpotlightSearchModalInner: React.FC = () => {
                               <Play className="h-3.5 w-3.5 translate-x-[1px] fill-current text-white" />
                             </span>
                           </button>
-                          <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
                             <button
                               type="button"
                               onClick={() => {
@@ -547,11 +548,11 @@ const SpotlightSearchModalInner: React.FC = () => {
                                 setSpotlightOpen(false);
                                 void playTrack(t, recommendedTracks);
                               }}
-                              className="block max-w-full truncate text-left text-[13.5px] font-semibold pm-text-primary hover:underline"
+                              className="pm-text-btn block max-w-full truncate text-left text-[13.5px] font-semibold leading-[1.2] pm-text-primary hover:underline"
                             >
                               {t.title}
                             </button>
-                            <div className="truncate text-xs pm-text-tertiary">
+                            <div className="truncate text-xs leading-[1.2] pm-text-tertiary">
                               <ArtistLinks
                                 artists={t.artists}
                                 disableOnMobile
@@ -571,7 +572,38 @@ const SpotlightSearchModalInner: React.FC = () => {
             </div>
           ) : (
             <div className="space-y-3 p-1">
-              {bestResult && (
+              {/* Quick Category Filter Chips */}
+              <div
+                data-testid="spotlight-filter-tabs"
+                className="flex flex-wrap items-center gap-1.5 px-1.5 pb-0.5"
+              >
+                {(
+                  [
+                    { id: 'all', label: 'Todo' },
+                    { id: 'songs', label: 'Canciones' },
+                    { id: 'artists', label: 'Artistas' },
+                    { id: 'albums', label: 'Álbumes' },
+                  ] as const
+                ).map((chip) => {
+                  const active = spotlightFilter === chip.id;
+                  return (
+                    <button
+                      key={chip.id}
+                      type="button"
+                      onClick={() => setSpotlightFilter(chip.id)}
+                      className={`pm-compact-btn rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                        active
+                          ? 'bg-white text-[#08080A]'
+                          : 'bg-white/[0.06] pm-text-secondary hover:bg-white/[0.12] hover:pm-text-primary'
+                      }`}
+                    >
+                      {chip.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {spotlightFilter === 'all' && bestResult && (
                 <div>
                   <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide pm-text-tertiary">
                     MEJOR RESULTADO
@@ -709,7 +741,7 @@ const SpotlightSearchModalInner: React.FC = () => {
                               className="h-11 w-11 rounded-[8px] object-cover"
                             />
                           </button>
-                          <div className="min-w-0 flex-1">
+                          <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
                             <button
                               type="button"
                               onClick={() => {
@@ -717,11 +749,11 @@ const SpotlightSearchModalInner: React.FC = () => {
                                 setSpotlightOpen(false);
                                 void playTrack(bestResult.item, [bestResult.item]);
                               }}
-                              className="block max-w-full truncate text-left text-[14px] font-bold pm-text-primary hover:underline"
+                              className="pm-text-btn block max-w-full truncate text-left text-[14px] font-bold leading-[1.2] pm-text-primary hover:underline"
                             >
                               {bestResult.item.title}
                             </button>
-                            <div className="truncate text-xs pm-text-secondary">
+                            <div className="truncate text-xs leading-[1.2] pm-text-secondary">
                               Canción ·{' '}
                               <ArtistLinks
                                 artists={bestResult.item.artists}
@@ -748,30 +780,39 @@ const SpotlightSearchModalInner: React.FC = () => {
                 </div>
               )}
 
-              {searchResults.songs.length > 0 && (
+              {(spotlightFilter === 'all' || spotlightFilter === 'songs') &&
+                searchResults.songs.length > 0 && (
                 <div>
                   <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide pm-text-tertiary">
                     CANCIONES
                   </div>
                   <div role="list" className="space-y-0.5">
-                    {searchResults.songs.slice(0, 6).map((t) => (
+                    {searchResults.songs
+                      .slice(0, spotlightFilter === 'songs' ? 10 : 6)
+                      .map((t) => (
                       <div
                         key={t.id}
                         role="listitem"
                         onMouseEnter={() => prefetchTrackStream(t)}
                         onMouseLeave={() => cancelPrefetchTrackStream(t.id)}
                         onFocus={() => prefetchTrackStream(t)}
-                        className="pm-hover group flex h-14 items-center gap-2 rounded-[10px] px-2 transition-colors"
+                        onClick={() => {
+                          addRecentSearchTrack(t);
+                          setSpotlightOpen(false);
+                          void playTrack(t, [t]);
+                        }}
+                        className="pm-hover group flex h-14 cursor-pointer items-center gap-2.5 rounded-[10px] px-2 transition-colors"
                       >
                         <button
                           type="button"
                           aria-label={`Reproducir ${t.title}`}
-                          onClick={() => {
+                          onClick={(e) => {
+                            e.stopPropagation();
                             addRecentSearchTrack(t);
                             setSpotlightOpen(false);
                             void playTrack(t, [t]);
                           }}
-                          className="relative h-10 w-10 shrink-0 overflow-hidden rounded-[7px]"
+                          className="pm-compact-btn relative h-10 w-10 shrink-0 overflow-hidden rounded-[7px]"
                         >
                           <img
                             src={t.thumbnailUrl}
@@ -783,30 +824,27 @@ const SpotlightSearchModalInner: React.FC = () => {
                           </span>
                         </button>
 
-                        <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
                           <div className="flex items-center gap-1.5">
                             <button
                               type="button"
-                              onClick={() => {
+                              onClick={(e) => {
+                                e.stopPropagation();
                                 addRecentSearchTrack(t);
                                 setSpotlightOpen(false);
                                 void playTrack(t, [t]);
                               }}
-                              className="block max-w-full truncate text-left text-[14px] font-semibold pm-text-primary hover:underline"
+                              className="pm-text-btn block max-w-full truncate text-left text-[14px] font-semibold leading-[1.2] pm-text-primary hover:underline"
                             >
                               {t.title}
                             </button>
-                            {likedTrackIdSet.has(t.id) ? (
-                              <span className="shrink-0 rounded-full bg-white/[0.08] px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wider pm-text-secondary">
-                                Me gusta
-                              </span>
-                            ) : recentTrackIdSet.has(t.id) ? (
+                            {recentTrackIdSet.has(t.id) && (
                               <span className="shrink-0 rounded-full bg-white/[0.06] px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wider pm-text-tertiary">
                                 Buscado
                               </span>
-                            ) : null}
+                            )}
                           </div>
-                          <div className="flex items-center gap-1.5 truncate text-xs pm-text-tertiary">
+                          <div className="flex items-center gap-1.5 truncate text-xs leading-[1.2] pm-text-tertiary">
                             {t.isExplicit && (
                               <span
                                 aria-label="Explícita"
@@ -830,10 +868,11 @@ const SpotlightSearchModalInner: React.FC = () => {
                           type="button"
                           aria-label={`Más opciones para ${t.title}`}
                           onClick={(e) => {
+                            e.stopPropagation();
                             const r = e.currentTarget.getBoundingClientRect();
                             openTrackMenu(t, r.left - 210, r.bottom + 6);
                           }}
-                          className="pm-text-tertiary pm-hover flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
+                          className="pm-text-tertiary pm-hover pm-compact-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
                         >
                           <MoreVertical className="h-3.5 w-3.5" />
                         </button>
@@ -843,13 +882,16 @@ const SpotlightSearchModalInner: React.FC = () => {
                 </div>
               )}
 
-              {searchResults.artists.length > 0 && (
+              {(spotlightFilter === 'all' || spotlightFilter === 'artists') &&
+                searchResults.artists.length > 0 && (
                 <div>
                   <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide pm-text-tertiary">
                     ARTISTAS
                   </div>
                   <div role="list" className="space-y-0.5">
-                    {searchResults.artists.slice(0, 3).map((ar) => (
+                    {searchResults.artists
+                      .slice(0, spotlightFilter === 'artists' ? 6 : 3)
+                      .map((ar) => (
                       <button
                         key={ar.id}
                         type="button"
@@ -872,7 +914,10 @@ const SpotlightSearchModalInner: React.FC = () => {
                             thumbnailUrl: ar.thumbnailUrl,
                           });
                           setSpotlightOpen(false);
-                          void openArtistDetail(ar.id);
+                          void openArtistDetail(ar.id, {
+                            name: ar.name,
+                            thumbnailUrl: ar.thumbnailUrl,
+                          });
                         }}
                         className="pm-hover flex h-13 w-full items-center gap-3 rounded-[10px] px-2 text-left transition-colors"
                       >
@@ -881,16 +926,60 @@ const SpotlightSearchModalInner: React.FC = () => {
                           alt={ar.name}
                           className="h-9 w-9 shrink-0 rounded-full object-cover"
                         />
-                        <div className="min-w-0 flex-1">
+                        <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
                           <div className="truncate text-[13.5px] font-semibold pm-text-primary">
                             {ar.name}
                           </div>
                           <div className="truncate text-xs pm-text-tertiary">
-                            Artistas
+                            Artista
                           </div>
                         </div>
                       </button>
                     ))}
+                  </div>
+                </div>
+              )}
+
+              {(spotlightFilter === 'all' || spotlightFilter === 'albums') &&
+                searchResults.albums.length > 0 && (
+                <div>
+                  <div className="px-2.5 pb-1 text-[11px] font-semibold tracking-wide pm-text-tertiary">
+                    ÁLBUMES
+                  </div>
+                  <div role="list" className="space-y-0.5">
+                    {searchResults.albums
+                      .slice(0, spotlightFilter === 'albums' ? 6 : 3)
+                      .map((al) => {
+                        const albumArtistLabel = al.artists?.map((a) => a.name).filter(Boolean).join(', ');
+                        return (
+                          <button
+                            key={al.id}
+                            type="button"
+                            onClick={() => {
+                              setSpotlightOpen(false);
+                              void openAlbumDetail(al.id, {
+                                title: al.title,
+                                artist: al.artists?.[0]?.name,
+                              });
+                            }}
+                            className="pm-hover flex h-13 w-full items-center gap-3 rounded-[10px] px-2 text-left transition-colors"
+                          >
+                            <img
+                              src={al.thumbnailUrl}
+                              alt={al.title}
+                              className="h-9 w-9 shrink-0 rounded-[7px] object-cover"
+                            />
+                            <div className="flex min-w-0 flex-1 flex-col justify-center gap-0.5 leading-tight">
+                              <div className="truncate text-[13.5px] font-semibold pm-text-primary">
+                                {al.title}
+                              </div>
+                              <div className="truncate text-xs pm-text-tertiary">
+                                Álbum{albumArtistLabel ? ` · ${albumArtistLabel}` : ''}
+                              </div>
+                            </div>
+                          </button>
+                        );
+                      })}
                   </div>
                 </div>
               )}

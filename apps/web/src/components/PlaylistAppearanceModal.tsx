@@ -5,6 +5,7 @@ import {
   Image as ImageIcon,
   Palette,
   RotateCcw,
+  Settings2,
   Shuffle,
   Sparkles,
   Upload,
@@ -18,6 +19,7 @@ import {
   PlaylistCoverDesigner,
   type CoverDesignerTabMode,
 } from './PlaylistCoverDesigner.tsx';
+import { PlaylistBannerDesigner } from './PlaylistBannerDesigner.tsx';
 import {
   COVER_PHOTO_FILTERS,
   buildDesignedPlaylistCoverDataUrl,
@@ -26,6 +28,11 @@ import {
   randomizePlaylistCoverLettering,
   type PlaylistCoverDesignConfig,
 } from '../utils/playlist-cover-designer.ts';
+import {
+  buildDesignedPlaylistBannerDataUrl,
+  randomizePlaylistBannerDesign,
+  type PlaylistBannerDesignConfig,
+} from '../utils/playlist-banner-designer.ts';
 import {
   compressImageFileToDataUrl,
   formatPlaylistDuration,
@@ -39,8 +46,8 @@ export const PlaylistAppearanceModal: React.FC = React.memo(() => {
 });
 PlaylistAppearanceModal.displayName = 'PlaylistAppearanceModal';
 
-function clampNorm(v: number): number {
-  return Math.max(0.14, Math.min(0.86, v));
+function clampNorm(v: number, min = 0.14, max = 0.86): number {
+  return Math.max(min, Math.min(max, v));
 }
 
 function magneticSnap(v: number): { value: number; snapped: boolean } {
@@ -63,7 +70,7 @@ const PlaylistAppearanceModalInner: React.FC = () => {
   const [nameInput, setNameInput] = useState('');
   const [coverUrlInput, setCoverUrlInput] = useState('');
   const [bannerUrlInput, setBannerUrlInput] = useState('');
-  const [coverMode, setCoverMode] = useState<'designer' | 'upload'>('designer');
+  const [coverMode, setCoverMode] = useState<'designer' | 'banner' | 'upload'>('designer');
   const [designerTab, setDesignerTab] = useState<CoverDesignerTabMode>('quick');
   const [availablePhotos, setAvailablePhotos] = useState<string[]>([]);
   const [photoShuffleSeed, setPhotoShuffleSeed] = useState(0);
@@ -77,6 +84,7 @@ const PlaylistAppearanceModalInner: React.FC = () => {
   });
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const bannerStageRef = useRef<HTMLDivElement | null>(null);
   const coverFileRef = useRef<HTMLInputElement | null>(null);
   const bannerFileRef = useRef<HTMLInputElement | null>(null);
 
@@ -114,6 +122,18 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     titleScale: 1,
   }));
 
+  const [bannerConfig, setBannerConfig] = useState<PlaylistBannerDesignConfig>(() => ({
+    templateId: 'panoramic-aura',
+    filterId: 'natural',
+    focalX: 0.5,
+    focalY: 0.5,
+    blurAmount: 20,
+    paintAmount: 0,
+    inkBleedAmount: 0,
+    tintOpacity: 38,
+    grainEnabled: true,
+  }));
+
   useEffect(() => {
     if (!playlistAppearanceModal) return;
     setNameInput(activeName);
@@ -131,10 +151,8 @@ const PlaylistAppearanceModalInner: React.FC = () => {
       if (cancelled) return;
       setAvailablePhotos(dataUrls);
       if (dataUrls.length > 0) {
-        setDesignConfig((prev) => ({
-          ...prev,
-          photoDataUrls: dataUrls,
-        }));
+        setDesignConfig((prev) => ({ ...prev, photoDataUrls: dataUrls }));
+        setBannerConfig((prev) => ({ ...prev, photoDataUrls: dataUrls }));
       }
     });
     return () => {
@@ -152,6 +170,11 @@ const PlaylistAppearanceModalInner: React.FC = () => {
       if (dataUrls.length > 0) {
         setAvailablePhotos(dataUrls);
         setDesignConfig((prev) => ({
+          ...prev,
+          photoDataUrls: dataUrls,
+          selectedPhotoIndex: 0,
+        }));
+        setBannerConfig((prev) => ({
           ...prev,
           photoDataUrls: dataUrls,
           selectedPhotoIndex: 0,
@@ -178,6 +201,18 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     [availablePhotos, designConfig]
   );
 
+  const designedBannerUrl = useMemo(
+    () =>
+      buildDesignedPlaylistBannerDataUrl({
+        ...bannerConfig,
+        photoDataUrls:
+          bannerConfig.photoDataUrls && bannerConfig.photoDataUrls.length > 0
+            ? bannerConfig.photoDataUrls
+            : availablePhotos,
+      }),
+    [availablePhotos, bannerConfig]
+  );
+
   if (!playlistAppearanceModal || (!localPl && !sharedPl) || typeof document === 'undefined') {
     return null;
   }
@@ -198,14 +233,19 @@ const PlaylistAppearanceModalInner: React.FC = () => {
 
   const previewCoverSrc = coverMode === 'designer' ? designedPreviewUrl : coverInfo.url;
   const currentBanner =
-    savedApp?.bannerUrl ?? localPl?.bannerUrl ?? (previewCoverSrc || trackThumb);
+    coverMode === 'banner'
+      ? designedBannerUrl
+      : (savedApp?.bannerUrl ?? localPl?.bannerUrl ?? (previewCoverSrc || trackThumb));
   const totalDurLabel = formatPlaylistDuration(
     activeTracks.reduce((acc, t) => acc + (t.durationSec || 0), 0)
   );
   const activeBgSpec =
-    COVER_PHOTO_FILTERS.find((b) => b.id === (designConfig.filterId || designConfig.bgId)) ??
-    COVER_PHOTO_FILTERS[0]!;
-  const glowColor = designConfig.customColor1 ?? activeBgSpec.c2;
+    COVER_PHOTO_FILTERS.find((b) =>
+      b.id === (coverMode === 'banner' ? bannerConfig.filterId : designConfig.filterId || designConfig.bgId)
+    ) ?? COVER_PHOTO_FILTERS[0]!;
+  const glowColor =
+    (coverMode === 'banner' ? bannerConfig.customColor1 : designConfig.customColor1) ??
+    activeBgSpec.c2;
 
   const updateTextPositionFromPointer = (clientX: number, clientY: number) => {
     const el = stageRef.current;
@@ -224,6 +264,20 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     }));
   };
 
+  const updateBannerFocusFromPointer = (clientX: number, clientY: number) => {
+    const el = bannerStageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = clampNorm((clientX - rect.left) / rect.width, 0.15, 0.85);
+    const ny = clampNorm((clientY - rect.top) / rect.height, 0.15, 0.85);
+    setBannerConfig((prev) => ({
+      ...prev,
+      focalX: Number(nx.toFixed(3)),
+      focalY: Number(ny.toFixed(3)),
+    }));
+  };
+
   const handleSaveDesignedCover = async () => {
     if (savingCover) return;
     setSavingCover(true);
@@ -234,6 +288,22 @@ const PlaylistAppearanceModalInner: React.FC = () => {
         collageUrls: [],
       });
       showToast('Portada editorial guardada');
+      closePlaylistAppearanceModal();
+    } finally {
+      setSavingCover(false);
+    }
+  };
+
+  const handleSaveDesignedBanner = async () => {
+    if (savingCover) return;
+    setSavingCover(true);
+    try {
+      setBannerUrlInput('');
+      await updatePlaylistAppearance(kind, activeId, {
+        bannerUrl: designedBannerUrl,
+        bannerEnabled: true,
+      });
+      showToast('Banner guardado');
       closePlaylistAppearanceModal();
     } finally {
       setSavingCover(false);
@@ -274,7 +344,7 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     designConfig.textX !== undefined || designConfig.textY !== undefined;
 
   return createPortal(
-    <div className="fixed inset-0 z-[9998] flex items-start justify-center px-3 pt-[max(0.85rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(0.85rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-5">
+    <div className="fixed inset-0 z-[9998] flex items-start justify-center px-2.5 pt-[max(0.65rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(0.65rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-5">
       <div
         aria-hidden="true"
         onClick={closePlaylistAppearanceModal}
@@ -285,16 +355,16 @@ const PlaylistAppearanceModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Personalizar playlist"
         data-testid="playlist-appearance-modal"
-        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[calc(var(--pm-vvh,100dvh)-1.7rem)] w-full max-w-[980px] flex-col overflow-hidden rounded-[24px] bg-[#121216]/98 pm-text-primary shadow-[0_28px_84px_rgba(0,0,0,0.88)] sm:max-h-[90vh]"
+        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[calc(var(--pm-vvh,100dvh)-1.3rem)] w-full max-w-[980px] flex-col overflow-hidden rounded-[24px] bg-[#121216]/98 pm-text-primary shadow-[0_28px_84px_rgba(0,0,0,0.88)] sm:max-h-[90vh]"
       >
-        {/* Single Clean Header Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/[0.06] px-5 py-3.5">
-          <div className="min-w-0">
-            <h2 className="truncate text-[16px] font-extrabold text-white">
-              Estudio de portada · «{activeName}»
+        {/* Clean Single Header Bar: Title + 3-Mode Switch (Portada | Banner | Ajustes) + Close */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] px-4 py-3 sm:px-5 sm:py-3.5">
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-[15px] font-extrabold text-white sm:text-[16px]">
+              Estudio · «{activeName}»
             </h2>
-            <p className="text-[11px] text-white/50">
-              {activeTracks.length} pistas{totalDurLabel ? ` · ${totalDurLabel}` : ''} · Toca o arrastra sobre la portada
+            <p className="hidden text-[11px] text-white/50 sm:block">
+              {activeTracks.length} pistas{totalDurLabel ? ` · ${totalDurLabel}` : ''} · Toca o arrastra sobre la vista previa
             </p>
           </div>
 
@@ -304,27 +374,40 @@ const PlaylistAppearanceModalInner: React.FC = () => {
                 type="button"
                 data-testid="cover-mode-designer-btn"
                 onClick={() => setCoverMode('designer')}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11.5px] font-bold transition-colors ${
+                className={`pm-compact-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition-colors sm:px-3.5 sm:text-[11.5px] ${
                   coverMode === 'designer'
                     ? 'bg-white text-[#08080A]'
                     : 'text-white/70 hover:text-white'
                 }`}
               >
-                <Palette className="h-3.5 w-3.5" />
-                <span>Estudio</span>
+                <Palette className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                <span>Portada</span>
+              </button>
+              <button
+                type="button"
+                data-testid="cover-mode-banner-btn"
+                onClick={() => setCoverMode('banner')}
+                className={`pm-compact-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition-colors sm:px-3.5 sm:text-[11.5px] ${
+                  coverMode === 'banner'
+                    ? 'bg-white text-[#08080A]'
+                    : 'text-white/70 hover:text-white'
+                }`}
+              >
+                <ImageIcon className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                <span>Banner</span>
               </button>
               <button
                 type="button"
                 data-testid="cover-mode-upload-btn"
                 onClick={() => setCoverMode('upload')}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11.5px] font-bold transition-colors ${
+                className={`pm-compact-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition-colors sm:px-3.5 sm:text-[11.5px] ${
                   coverMode === 'upload'
                     ? 'bg-white text-[#08080A]'
                     : 'text-white/70 hover:text-white'
                 }`}
               >
-                <ImageIcon className="h-3.5 w-3.5" />
-                <span>Banner y ajustes</span>
+                <Settings2 className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                <span>Ajustes</span>
               </button>
             </div>
 
@@ -332,159 +415,263 @@ const PlaylistAppearanceModalInner: React.FC = () => {
               type="button"
               aria-label="Cerrar personalización"
               onClick={closePlaylistAppearanceModal}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white"
+              className="pm-compact-btn flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-white/[0.08] text-white/80 transition-colors hover:bg-white/[0.16] hover:text-white"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        {/* 2-Column Organized PC Studio Layout */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 pm-no-scrollbar md:grid-cols-[336px_1fr] md:overflow-hidden">
-          {/* LEFT STAGE: Large Interactive Cover Preview + Quick Actions */}
-          <div className="flex flex-col items-center gap-3.5 md:items-stretch">
-            <div className="relative flex w-full flex-col items-center justify-center overflow-hidden rounded-[22px] bg-white/[0.03] p-4">
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute h-56 w-56 rounded-full opacity-40 blur-3xl transition-colors duration-300"
-                style={{ background: glowColor }}
-              />
-
-              <div
-                ref={stageRef}
-                data-testid="cover-interactive-stage"
-                onPointerDown={(e) => {
-                  if (coverMode !== 'designer') return;
-                  setDraggingText(true);
-                  e.currentTarget.setPointerCapture?.(e.pointerId);
-                  updateTextPositionFromPointer(e.clientX, e.clientY);
-                }}
-                onPointerMove={(e) => {
-                  if (!draggingText || coverMode !== 'designer') return;
-                  updateTextPositionFromPointer(e.clientX, e.clientY);
-                }}
-                onPointerUp={() => {
-                  setDraggingText(false);
-                  setSnapGuides({ x: false, y: false });
-                }}
-                onPointerCancel={() => {
-                  setDraggingText(false);
-                  setSnapGuides({ x: false, y: false });
-                }}
-                className={`group relative z-10 h-52 w-52 overflow-hidden rounded-[18px] shadow-[0_20px_48px_rgba(0,0,0,0.75)] sm:h-60 sm:w-60 md:h-[286px] md:w-[286px] ${
-                  coverMode === 'designer'
-                    ? 'touch-none select-none cursor-grab active:cursor-grabbing'
-                    : ''
-                }`}
-              >
-                {coverMode === 'designer' ? (
-                  <>
+        {/* Studio Body: Pinned Top Preview on Mobile / Left Column on Desktop */}
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:grid md:grid-cols-[336px_1fr] md:gap-5 md:p-5">
+          {/* STAGE */}
+          <div className="shrink-0 border-b border-white/[0.06] bg-white/[0.015] px-4 py-3 md:flex md:flex-col md:items-stretch md:gap-3.5 md:border-b-0 md:bg-transparent md:p-0">
+            {coverMode === 'banner' ? (
+              <div className="flex flex-col gap-2.5 md:gap-3.5">
+                <div className="relative flex w-full flex-col items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.03] p-3 md:rounded-[22px] md:p-4">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute h-36 w-56 rounded-full opacity-40 blur-3xl transition-colors duration-300"
+                    style={{ background: glowColor }}
+                  />
+                  <div
+                    ref={bannerStageRef}
+                    data-testid="banner-interactive-stage"
+                    onPointerDown={(e) => {
+                      setDraggingText(true);
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      updateBannerFocusFromPointer(e.clientX, e.clientY);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!draggingText) return;
+                      updateBannerFocusFromPointer(e.clientX, e.clientY);
+                    }}
+                    onPointerUp={() => setDraggingText(false)}
+                    onPointerCancel={() => setDraggingText(false)}
+                    className="group relative z-10 aspect-[3/1] w-full max-w-[320px] touch-none select-none cursor-grab overflow-hidden rounded-[14px] shadow-[0_16px_40px_rgba(0,0,0,0.75)] active:cursor-grabbing"
+                  >
                     <img
-                      src={designedPreviewUrl}
-                      alt="Vista previa de portada"
+                      src={designedBannerUrl}
+                      alt="Vista previa del banner"
                       draggable={false}
                       className="pointer-events-none h-full w-full object-cover"
                     />
-                    {/* Magnetic Snap Guides during Drag */}
-                    {draggingText && snapGuides.x && (
+                    {draggingText && (
                       <div
                         aria-hidden="true"
-                        className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/65 shadow-[0_0_6px_rgba(255,255,255,0.6)]"
-                      />
-                    )}
-                    {draggingText && snapGuides.y && (
-                      <div
-                        aria-hidden="true"
-                        className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-white/65 shadow-[0_0_6px_rgba(255,255,255,0.6)]"
+                        style={{
+                          left: `${(bannerConfig.focalX ?? 0.5) * 100}%`,
+                          top: `${(bannerConfig.focalY ?? 0.5) * 100}%`,
+                        }}
+                        className="pointer-events-none absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white bg-black/40 shadow"
                       />
                     )}
                     <div
-                      className={`pointer-events-none absolute bottom-2.5 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-semibold text-white/90 backdrop-blur-sm transition-opacity ${
+                      className={`pointer-events-none absolute bottom-2 left-1/2 -translate-x-1/2 whitespace-nowrap rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-semibold text-white/90 transition-opacity ${
                         draggingText ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
                       }`}
                     >
-                      {draggingText
-                        ? snapGuides.x && snapGuides.y
-                          ? 'Centrado'
-                          : `${Math.round((designConfig.textX ?? 0.5) * 100)}% · ${Math.round((designConfig.textY ?? 0.5) * 100)}%`
-                        : 'Arrastra para mover el texto'}
+                      Arrastra el punto focal
                     </div>
-                  </>
-                ) : (
-                  <PlaylistCoverArt
-                    coverInfo={coverInfo}
-                    title={activeName}
-                    artistName={activeTracks[0]?.artists[0]?.name}
-                    variant="card"
-                    iconClassName="h-8 w-8"
-                  />
-                )}
-              </div>
+                  </div>
+                </div>
 
-              {coverMode === 'designer' && hasCustomTextPos && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDesignConfig((prev) => ({
-                      ...prev,
-                      textX: undefined,
-                      textY: undefined,
-                    }))
-                  }
-                  className="relative z-10 mt-2.5 rounded-full bg-white/[0.08] px-2.5 py-0.5 text-[10.5px] font-semibold text-white/80 hover:bg-white/[0.15] hover:text-white"
-                >
-                  Restablecer posición texto
-                </button>
-              )}
-            </div>
-
-            {/* Interactive Quick Actions + Primary Save */}
-            <div className="w-full space-y-2">
-              {coverMode === 'designer' ? (
-                <>
+                <div className="flex flex-wrap items-center gap-2 md:flex-col md:items-stretch">
                   <button
                     type="button"
                     disabled={savingCover}
-                    data-testid="save-designed-cover-btn"
-                    onClick={() => void handleSaveDesignedCover()}
-                    className="pm-pressable flex w-full items-center justify-center gap-2 rounded-full bg-white py-2.5 text-xs font-extrabold text-[#070709] shadow-lg transition hover:bg-white/92 disabled:opacity-60"
+                    data-testid="save-designed-banner-btn"
+                    onClick={() => void handleSaveDesignedBanner()}
+                    className="pm-pressable flex flex-1 items-center justify-center gap-1.5 rounded-full bg-white px-4 py-2 text-xs font-extrabold text-[#070709] shadow-lg transition hover:bg-white/92 disabled:opacity-60 md:w-full md:py-2.5"
                   >
                     <Check className="h-4 w-4" strokeWidth={2.5} />
-                    <span>{savingCover ? 'Guardando…' : 'Guardar portada'}</span>
+                    <span>{savingCover ? 'Guardando…' : 'Guardar banner'}</span>
                   </button>
-
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="flex items-center gap-1.5 md:grid md:grid-cols-2 md:gap-2">
                     <button
                       type="button"
-                      onClick={() => void handleShufflePhotos()}
-                      className="pm-pressable inline-flex items-center justify-center gap-1.5 rounded-full bg-white/[0.075] py-2 text-[11px] font-semibold text-white/90 transition hover:bg-white/[0.14]"
-                    >
-                      <Shuffle className="h-3.5 w-3.5" />
-                      <span>Mezclar fotos</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setDesignConfig((prev) => randomizePlaylistCoverLettering(prev))
-                      }
-                      className="pm-pressable inline-flex items-center justify-center gap-1.5 rounded-full bg-white/[0.075] py-2 text-[11px] font-semibold text-white/90 transition hover:bg-white/[0.14]"
-                    >
-                      <Wand2 className="h-3.5 w-3.5" />
-                      <span>Nueva letra</span>
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="designer-randomize-btn"
-                      onClick={() =>
-                        setDesignConfig((prev) =>
-                          randomizePlaylistCoverDesign(prev.title, availablePhotos)
-                        )
-                      }
-                      className="pm-pressable inline-flex items-center justify-center gap-1.5 rounded-full bg-white/[0.075] py-2 text-[11px] font-semibold text-white/90 transition hover:bg-white/[0.14]"
+                      data-testid="banner-randomize-btn"
+                      onClick={() => setBannerConfig(randomizePlaylistBannerDesign(availablePhotos))}
+                      className="pm-compact-btn inline-flex items-center justify-center gap-1 rounded-full bg-white/[0.08] px-3 py-2 text-[11px] font-semibold text-white/90 hover:bg-white/[0.15]"
                     >
                       <Sparkles className="h-3.5 w-3.5" />
                       <span>Sorpréndeme</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setBannerUrlInput('');
+                        await updatePlaylistAppearance(kind, activeId, { bannerUrl: null });
+                        showToast('Banner automático restaurado');
+                      }}
+                      className="pm-compact-btn inline-flex items-center justify-center gap-1 rounded-full bg-white/[0.06] px-3 py-2 text-[11px] font-semibold text-white/75 hover:bg-white/[0.13] hover:text-white"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Automático</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center gap-3.5 md:flex-col md:items-stretch md:gap-3.5">
+                <div className="relative flex shrink-0 flex-col items-center justify-center overflow-hidden rounded-[18px] bg-white/[0.03] p-2 md:w-full md:rounded-[22px] md:p-4">
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute h-36 w-36 rounded-full opacity-40 blur-3xl transition-colors duration-300 md:h-56 md:w-56"
+                    style={{ background: glowColor }}
+                  />
+                  <div
+                    ref={stageRef}
+                    data-testid="cover-interactive-stage"
+                    onPointerDown={(e) => {
+                      if (coverMode !== 'designer') return;
+                      setDraggingText(true);
+                      e.currentTarget.setPointerCapture?.(e.pointerId);
+                      updateTextPositionFromPointer(e.clientX, e.clientY);
+                    }}
+                    onPointerMove={(e) => {
+                      if (!draggingText || coverMode !== 'designer') return;
+                      updateTextPositionFromPointer(e.clientX, e.clientY);
+                    }}
+                    onPointerUp={() => {
+                      setDraggingText(false);
+                      setSnapGuides({ x: false, y: false });
+                    }}
+                    onPointerCancel={() => {
+                      setDraggingText(false);
+                      setSnapGuides({ x: false, y: false });
+                    }}
+                    className={`group relative z-10 h-32 w-32 overflow-hidden rounded-[14px] shadow-[0_16px_40px_rgba(0,0,0,0.75)] sm:h-40 sm:w-40 md:h-[286px] md:w-[286px] md:rounded-[18px] ${
+                      coverMode === 'designer'
+                        ? 'touch-none select-none cursor-grab active:cursor-grabbing'
+                        : ''
+                    }`}
+                  >
+                    {coverMode === 'designer' ? (
+                      <>
+                        <img
+                          src={designedPreviewUrl}
+                          alt="Vista previa de portada"
+                          draggable={false}
+                          className="pointer-events-none h-full w-full object-cover"
+                        />
+                        {draggingText && snapGuides.x && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-white/65"
+                          />
+                        )}
+                        {draggingText && snapGuides.y && (
+                          <div
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-white/65"
+                          />
+                        )}
+                        <div
+                          className={`pointer-events-none absolute bottom-2 left-1/2 hidden -translate-x-1/2 whitespace-nowrap rounded-full bg-black/70 px-2.5 py-0.5 text-[10px] font-semibold text-white/90 transition-opacity md:block ${
+                            draggingText ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          {draggingText
+                            ? snapGuides.x && snapGuides.y
+                              ? 'Centrado'
+                              : `${Math.round((designConfig.textX ?? 0.5) * 100)}% · ${Math.round((designConfig.textY ?? 0.5) * 100)}%`
+                            : 'Arrastra para mover el texto'}
+                        </div>
+                      </>
+                    ) : (
+                      <PlaylistCoverArt
+                        coverInfo={coverInfo}
+                        title={activeName}
+                        artistName={activeTracks[0]?.artists[0]?.name}
+                        variant="card"
+                        iconClassName="h-8 w-8"
+                      />
+                    )}
+                  </div>
+                  {coverMode === 'designer' && hasCustomTextPos && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setDesignConfig((prev) => ({
+                          ...prev,
+                          textX: undefined,
+                          textY: undefined,
+                        }))
+                      }
+                      className="pm-compact-btn relative z-10 mt-1.5 rounded-full bg-white/[0.08] px-2 py-0.5 text-[10px] font-semibold text-white/80 hover:bg-white/[0.15]"
+                    >
+                      Centrar texto
+                    </button>
+                  )}
+                </div>
+
+                {/* Compact Mobile Side Controls / Desktop Full Actions */}
+                <div className="min-w-0 flex-1 space-y-2 md:w-full">
+                  {coverMode === 'designer' ? (
+                    <>
+                      <button
+                        type="button"
+                        disabled={savingCover}
+                        data-testid="save-designed-cover-btn"
+                        onClick={() => void handleSaveDesignedCover()}
+                        className="pm-pressable flex w-full items-center justify-center gap-1.5 rounded-full bg-white py-2 text-xs font-extrabold text-[#070709] shadow-lg transition hover:bg-white/92 disabled:opacity-60 md:py-2.5"
+                      >
+                        <Check className="h-4 w-4" strokeWidth={2.5} />
+                        <span>{savingCover ? 'Guardando…' : 'Guardar portada'}</span>
+                      </button>
+
+                      <div className="grid grid-cols-2 gap-1.5 md:gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void handleShufflePhotos()}
+                          className="pm-compact-btn inline-flex items-center justify-center gap-1 rounded-full bg-white/[0.075] py-1.5 text-[10.5px] font-semibold text-white/90 hover:bg-white/[0.14] md:py-2 md:text-[11px]"
+                        >
+                          <Shuffle className="h-3 w-3 md:h-3.5 md:w-3.5" />
+                          <span>Mezclar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDesignConfig((prev) => randomizePlaylistCoverLettering(prev))
+                          }
+                          className="pm-compact-btn inline-flex items-center justify-center gap-1 rounded-full bg-white/[0.075] py-1.5 text-[10.5px] font-semibold text-white/90 hover:bg-white/[0.14] md:py-2 md:text-[11px]"
+                        >
+                          <Wand2 className="h-3 w-3 md:h-3.5 md:w-3.5" />
+                          <span>Letra</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="designer-randomize-btn"
+                          onClick={() =>
+                            setDesignConfig((prev) =>
+                              randomizePlaylistCoverDesign(prev.title, availablePhotos)
+                            )
+                          }
+                          className="pm-compact-btn inline-flex items-center justify-center gap-1 rounded-full bg-white/[0.075] py-1.5 text-[10.5px] font-semibold text-white/90 hover:bg-white/[0.14] md:py-2 md:text-[11px]"
+                        >
+                          <Sparkles className="h-3 w-3 md:h-3.5 md:w-3.5" />
+                          <span>Sorpréndeme</span>
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="reset-default-playlist-icon-btn"
+                          onClick={async () => {
+                            setCoverUrlInput('');
+                            await updatePlaylistAppearance(kind, activeId, {
+                              coverUrl: '',
+                              collageUrls: [],
+                            });
+                            showToast('Icono por defecto restaurado');
+                          }}
+                          className="pm-compact-btn inline-flex items-center justify-center gap-1 rounded-full bg-white/[0.06] py-1.5 text-[10.5px] font-semibold text-white/75 hover:bg-white/[0.13] hover:text-white md:py-2 md:text-[11px]"
+                        >
+                          <RotateCcw className="h-3 w-3 md:h-3.5 md:w-3.5" />
+                          <span>Por defecto</span>
+                        </button>
+                      </div>
+                    </>
+                  ) : (
                     <button
                       type="button"
                       data-testid="reset-default-playlist-icon-btn"
@@ -496,36 +683,19 @@ const PlaylistAppearanceModalInner: React.FC = () => {
                         });
                         showToast('Icono por defecto restaurado');
                       }}
-                      className="pm-pressable inline-flex items-center justify-center gap-1.5 rounded-full bg-white/[0.06] py-2 text-[11px] font-semibold text-white/75 transition hover:bg-white/[0.13] hover:text-white"
+                      className="pm-pressable flex w-full items-center justify-center gap-1.5 rounded-full bg-white/[0.08] py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/[0.15] hover:text-white"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
-                      <span>Por defecto</span>
+                      <span>Restaurar portada por defecto</span>
                     </button>
-                  </div>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  data-testid="reset-default-playlist-icon-btn"
-                  onClick={async () => {
-                    setCoverUrlInput('');
-                    await updatePlaylistAppearance(kind, activeId, {
-                      coverUrl: '',
-                      collageUrls: [],
-                    });
-                    showToast('Icono por defecto restaurado');
-                  }}
-                  className="pm-pressable flex w-full items-center justify-center gap-1.5 rounded-full bg-white/[0.08] py-2.5 text-xs font-semibold text-white/80 transition hover:bg-white/[0.15] hover:text-white"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Restaurar portada por defecto</span>
-                </button>
-              )}
-            </div>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
 
-          {/* RIGHT COLUMN: Clean Controls Area */}
-          <div className="min-w-0 flex-1 space-y-3.5 md:overflow-y-auto md:pr-1 pm-no-scrollbar">
+          {/* CONTROLS DRAWER (Independent scroll on both Mobile and PC) */}
+          <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 pm-no-scrollbar md:p-0 md:pr-1">
             {coverMode === 'designer' ? (
               <PlaylistCoverDesigner
                 config={designConfig}
@@ -539,9 +709,19 @@ const PlaylistAppearanceModalInner: React.FC = () => {
                 onShufflePhotos={() => void handleShufflePhotos()}
                 shufflingPhotos={shufflingPhotos}
               />
+            ) : coverMode === 'banner' ? (
+              <PlaylistBannerDesigner
+                config={bannerConfig}
+                onChange={setBannerConfig}
+                availablePhotos={availablePhotos}
+                onAddPhoto={(url) =>
+                  setAvailablePhotos((prev) => [url, ...prev.slice(0, 8)])
+                }
+                onShufflePhotos={() => void handleShufflePhotos()}
+                shufflingPhotos={shufflingPhotos}
+              />
             ) : (
               <div className="space-y-3.5">
-                {/* Rename & Panoramic Artist Banner Preview + Switch */}
                 {kind === 'local' && (
                   <div className="flex items-center gap-2 rounded-[16px] bg-white/[0.045] p-2.5 pl-4">
                     <input

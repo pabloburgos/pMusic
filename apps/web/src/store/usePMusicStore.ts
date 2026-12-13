@@ -485,7 +485,9 @@ import {
   consumeDesktopPendingAuthCallback,
   createResilientSupabaseFetch,
   defaultPlatformBridge,
+  downloadNativeAndroidOffline,
   getDesktopTrayPrefs,
+  isAndroidAppAssetsHost,
   isDesktopRuntime,
   isElectronDesktopRuntime,
   isTauriDesktopRuntime,
@@ -1298,8 +1300,10 @@ const audioEngine = new DualDeckAudioEngine({
         if (tok?.accessToken && tok.accessToken !== currentGdriveAccessToken) {
           currentGdriveAccessToken = tok.accessToken;
         } else {
-          // Clear potentially expired/unscoped OAuth token so public Drive URL fallback can succeed
           currentGdriveAccessToken = null;
+          if (isAndroidAppAssetsHost()) {
+            return resolveTrackStreamUrl(track, 'high', { skipOffline: true, skipDrive: true });
+          }
         }
         return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: false });
       }
@@ -9460,6 +9464,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               });
               if (!isStillValid()) return false;
               if (!flacUrl.includes('/api/drive-stream/')) return false;
+              if (isAndroidAppAssetsHost()) {
+                try {
+                  const probe = await fetch(flacUrl, {
+                    method: 'GET',
+                    headers: { Range: 'bytes=0-4095' },
+                  });
+                  const pct = (probe.headers.get('content-type') ?? '').toLowerCase();
+                  if (!probe.ok || pct.includes('text/html') || pct.includes('application/json')) {
+                    return false;
+                  }
+                } catch {
+                  return false;
+                }
+                if (!isStillValid()) return false;
+              }
               const livePosFlac = audioEngine.getLivePositionSec();
               const swappedFlac = await audioEngine.reloadCurrentTrackSeamless(
                 targetTrack,
@@ -13871,79 +13890,129 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         forDownload: true,
         overrideDownloadQuality: dlPref,
       });
-      const headers = await defaultPlatformBridge.getAuthHeaders();
-      const fetchValidatedAudio = async (
-        targetUrl: string
-      ): Promise<{ buf: ArrayBuffer; contentType: string; finalUrl: string } | null> => {
-        try {
-          const res = await fetch(targetUrl, { headers });
-          if (!res.ok || res.status >= 400) return null;
-          const ct = (res.headers.get('content-type') ?? 'audio/mp4').toLowerCase();
-          if (
-            ct.includes('application/json') ||
-            ct.includes('text/html') ||
-            ct.includes('text/plain')
-          ) {
-            return null;
-          }
-          const buf = await res.arrayBuffer();
-          if (buf.byteLength < 32_768) return null;
-          return { buf, contentType: res.headers.get('content-type') ?? 'audio/mp4', finalUrl: targetUrl };
-        } catch {
-          return null;
-        }
-      };
 
-      let fetched = await fetchValidatedAudio(url);
-      if (!fetched && url.includes('/api/drive-stream/')) {
-        url = await resolveTrackStreamUrl(track, fallbackStdQuality, {
-          skipOffline: true,
-          skipDrive: true,
-          forDownload: true,
-          overrideDownloadQuality: fallbackStdQuality,
-        });
-        fetched = await fetchValidatedAudio(url);
-      }
-      if (!fetched && url.includes('/api/stream/') && !url.includes('fresh=1')) {
-        const sep = url.includes('?') ? '&' : '?';
-        fetched = await fetchValidatedAudio(`${url}${sep}fresh=1`);
-      }
-      if (!fetched && fallbackStdQuality === 'high') {
-        const medUrl = await resolveTrackStreamUrl(track, 'medium', {
-          skipOffline: true,
-          skipDrive: true,
-          forDownload: true,
-          overrideDownloadQuality: 'medium',
-        });
-        const sep = medUrl.includes('?') ? '&' : '?';
-        fetched = await fetchValidatedAudio(`${medUrl}${sep}fresh=1`);
-      }
-      if (!fetched) throw new Error('stream');
-      const { buf, contentType: rawContentType, finalUrl } = fetched;
-      const contentType = rawContentType.toLowerCase();
-      const isFlacDownload = finalUrl.includes('/api/drive-stream/') || contentType.includes('flac');
-      const mimeToSave = isFlacDownload ? 'audio/flac' : rawContentType;
-      await Promise.all([
-        defaultPlatformBridge.offlineStorage.saveAudio(track.id, buf, mimeToSave),
-        coverPromise,
-      ]);
       let savedQualityInfo: AudioPlaybackQualityInfo = standardQualityInfoForPref(
         fallbackStdQuality,
         true
       );
-      if (isFlacDownload) {
-        const flacMeta = parseFlacStreamInfoHeader(new Uint8Array(buf.slice(0, 64)), buf.byteLength);
-        const driveMatch = matchTrackToDriveFlac(track, currentGdriveIndex);
-        savedQualityInfo = {
-          tier: flacMeta?.tier ?? driveMatch?.audioMeta?.tier ?? 'lossless',
-          codec: 'FLAC',
-          bitDepth: flacMeta?.bitDepth ?? driveMatch?.audioMeta?.bitDepth ?? 16,
-          sampleRateHz: flacMeta?.sampleRateHz ?? driveMatch?.audioMeta?.sampleRateHz ?? 44_100,
-          bitrateKbps: flacMeta?.bitrateKbps ?? driveMatch?.audioMeta?.bitrateKbps,
-          source: 'offline_flac',
-          fileName: driveMatch?.fileName,
-          isOffline: true,
+
+      if (isAndroidAppAssetsHost()) {
+        let nativeSaved = await downloadNativeAndroidOffline(track.id, url);
+        let finalNativeUrl = url;
+        if (!nativeSaved && url.includes('/api/drive-stream/')) {
+          const stdUrl = await resolveTrackStreamUrl(track, fallbackStdQuality, {
+            skipOffline: true,
+            skipDrive: true,
+            forDownload: true,
+            overrideDownloadQuality: fallbackStdQuality,
+          });
+          nativeSaved = await downloadNativeAndroidOffline(track.id, stdUrl);
+          finalNativeUrl = stdUrl;
+        }
+        if (!nativeSaved && finalNativeUrl.includes('/api/stream/') && !finalNativeUrl.includes('fresh=1')) {
+          const sep = finalNativeUrl.includes('?') ? '&' : '?';
+          nativeSaved = await downloadNativeAndroidOffline(track.id, `${finalNativeUrl}${sep}fresh=1`);
+        }
+        if (!nativeSaved && fallbackStdQuality === 'high') {
+          const medUrl = await resolveTrackStreamUrl(track, 'medium', {
+            skipOffline: true,
+            skipDrive: true,
+            forDownload: true,
+            overrideDownloadQuality: 'medium',
+          });
+          const sep = medUrl.includes('?') ? '&' : '?';
+          nativeSaved = await downloadNativeAndroidOffline(track.id, `${medUrl}${sep}fresh=1`);
+          finalNativeUrl = medUrl;
+        }
+        if (!nativeSaved) throw new Error('stream');
+        await coverPromise;
+        const isFlacNative =
+          finalNativeUrl.includes('/api/drive-stream/') ||
+          nativeSaved.mimeType.toLowerCase().includes('flac');
+        if (isFlacNative) {
+          const driveMatch = matchTrackToDriveFlac(track, currentGdriveIndex);
+          savedQualityInfo = {
+            tier: driveMatch?.audioMeta?.tier ?? 'lossless',
+            codec: 'FLAC',
+            bitDepth: driveMatch?.audioMeta?.bitDepth ?? 16,
+            sampleRateHz: driveMatch?.audioMeta?.sampleRateHz ?? 44_100,
+            bitrateKbps: driveMatch?.audioMeta?.bitrateKbps,
+            source: 'offline_flac',
+            fileName: driveMatch?.fileName,
+            isOffline: true,
+          };
+        }
+      } else {
+        const headers = await defaultPlatformBridge.getAuthHeaders();
+        const fetchValidatedAudio = async (
+          targetUrl: string
+        ): Promise<{ buf: ArrayBuffer; contentType: string; finalUrl: string } | null> => {
+          try {
+            const res = await fetch(targetUrl, { headers });
+            if (!res.ok || res.status >= 400) return null;
+            const ct = (res.headers.get('content-type') ?? 'audio/mp4').toLowerCase();
+            if (
+              ct.includes('application/json') ||
+              ct.includes('text/html') ||
+              ct.includes('text/plain')
+            ) {
+              return null;
+            }
+            const buf = await res.arrayBuffer();
+            if (buf.byteLength < 32_768) return null;
+            return { buf, contentType: res.headers.get('content-type') ?? 'audio/mp4', finalUrl: targetUrl };
+          } catch {
+            return null;
+          }
         };
+
+        let fetched = await fetchValidatedAudio(url);
+        if (!fetched && url.includes('/api/drive-stream/')) {
+          url = await resolveTrackStreamUrl(track, fallbackStdQuality, {
+            skipOffline: true,
+            skipDrive: true,
+            forDownload: true,
+            overrideDownloadQuality: fallbackStdQuality,
+          });
+          fetched = await fetchValidatedAudio(url);
+        }
+        if (!fetched && url.includes('/api/stream/') && !url.includes('fresh=1')) {
+          const sep = url.includes('?') ? '&' : '?';
+          fetched = await fetchValidatedAudio(`${url}${sep}fresh=1`);
+        }
+        if (!fetched && fallbackStdQuality === 'high') {
+          const medUrl = await resolveTrackStreamUrl(track, 'medium', {
+            skipOffline: true,
+            skipDrive: true,
+            forDownload: true,
+            overrideDownloadQuality: 'medium',
+          });
+          const sep = medUrl.includes('?') ? '&' : '?';
+          fetched = await fetchValidatedAudio(`${medUrl}${sep}fresh=1`);
+        }
+        if (!fetched) throw new Error('stream');
+        const { buf, contentType: rawContentType, finalUrl } = fetched;
+        const contentType = rawContentType.toLowerCase();
+        const isFlacDownload = finalUrl.includes('/api/drive-stream/') || contentType.includes('flac');
+        const mimeToSave = isFlacDownload ? 'audio/flac' : rawContentType;
+        await Promise.all([
+          defaultPlatformBridge.offlineStorage.saveAudio(track.id, buf, mimeToSave),
+          coverPromise,
+        ]);
+        if (isFlacDownload) {
+          const flacMeta = parseFlacStreamInfoHeader(new Uint8Array(buf.slice(0, 64)), buf.byteLength);
+          const driveMatch = matchTrackToDriveFlac(track, currentGdriveIndex);
+          savedQualityInfo = {
+            tier: flacMeta?.tier ?? driveMatch?.audioMeta?.tier ?? 'lossless',
+            codec: 'FLAC',
+            bitDepth: flacMeta?.bitDepth ?? driveMatch?.audioMeta?.bitDepth ?? 16,
+            sampleRateHz: flacMeta?.sampleRateHz ?? driveMatch?.audioMeta?.sampleRateHz ?? 44_100,
+            bitrateKbps: flacMeta?.bitrateKbps ?? driveMatch?.audioMeta?.bitrateKbps,
+            source: 'offline_flac',
+            fileName: driveMatch?.fileName,
+            isOffline: true,
+          };
+        }
       }
       const entries = options?.skipPostScan
         ? null

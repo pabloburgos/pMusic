@@ -89,11 +89,10 @@ export const MobileNavIcon: React.FC<{
           aria-hidden="true"
           data-icon-filled={filledAttr}
         >
-          {/* Layered album deck top bars */}
-          <rect x="6.5" y="3" width="11" height="1.8" rx="0.9" />
-          <rect x="4.7" y="5.9" width="14.6" height="1.9" rx="0.95" />
-          {/* Solid filled album card with crisp musical-note cutout */}
-          <path d="M5.5 8.8h13a2.6 2.6 0 0 1 2.6 2.6v7a2.6 2.6 0 0 1-2.6 2.6h-13a2.6 2.6 0 0 1-2.6-2.6v-7a2.6 2.6 0 0 1 2.6-2.6Zm9.2 3.1-3.4.85a.85.85 0 0 0-.64.82v3.35a1.55 1.55 0 1 0 1.35 1.53v-3.5l2.2-.55v1.95a1.4 1.4 0 1 0 1.35 1.4v-4.95a.85.85 0 0 0-.86-.9Z" />
+          {/* Layered stack bars + clean solid rounded card with subtle horizontal grip slot (zero musical note) */}
+          <rect x="6.5" y="3" width="11" height="1.9" rx="0.95" />
+          <rect x="4.5" y="6.2" width="15" height="2" rx="1" />
+          <path d="M5.6 9.5h12.8a2.6 2.6 0 0 1 2.6 2.6v6.7a2.6 2.6 0 0 1-2.6 2.6H5.6A2.6 2.6 0 0 1 3 18.8v-6.7a2.6 2.6 0 0 1 2.6-2.6Zm3.4 4.4a.9.9 0 0 0 0 1.8h6a.9.9 0 0 0 0-1.8H9Z" />
         </svg>
       );
     }
@@ -103,18 +102,16 @@ export const MobileNavIcon: React.FC<{
         className={className}
         fill="none"
         stroke="currentColor"
-        strokeWidth="1.85"
+        strokeWidth="1.9"
         strokeLinecap="round"
         strokeLinejoin="round"
         aria-hidden="true"
         data-icon-filled={filledAttr}
       >
-        <path d="M7.2 3.6h9.6" />
-        <path d="M5.3 6.5h13.4" />
-        <rect x="3.4" y="9.2" width="17.2" height="11.2" rx="2.4" />
-        <path d="M11 16.9V13l3.6-.9v3.6" />
-        <circle cx="9.8" cy="17.1" r="1.2" />
-        <circle cx="13.4" cy="15.9" r="1.1" />
+        <path d="M7.2 3.8h9.6" />
+        <path d="M5.2 6.8h13.6" />
+        <rect x="3.4" y="9.8" width="17.2" height="10.6" rx="2.4" />
+        <path d="M9.4 14.9h5.2" />
       </svg>
     );
   }

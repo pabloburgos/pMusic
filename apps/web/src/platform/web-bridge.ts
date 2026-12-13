@@ -917,6 +917,44 @@ function openOfflineAudioDb(): Promise<IDBDatabase | null> {
   });
 }
 
+const nativeOfflineTrackIds = new Set<string>();
+let nativeOfflineLoaded = false;
+
+export function isAndroidAppAssetsHost(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    window.location?.hostname === 'appassets.pmusic.local'
+  );
+}
+
+export async function downloadNativeAndroidOffline(
+  trackId: string,
+  sourceUrl: string
+): Promise<{ sizeBytes: number; mimeType: string } | null> {
+  if (!isAndroidAppAssetsHost() || !sourceUrl) return null;
+  try {
+    const endpoint = `https://appassets.pmusic.local/api/offline/download?trackId=${encodeURIComponent(trackId)}&sourceUrl=${encodeURIComponent(sourceUrl)}`;
+    const res = await fetch(endpoint, { method: 'GET' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      ok?: boolean;
+      sizeBytes?: number;
+      mimeType?: string;
+    };
+    if (!data?.ok || typeof data.sizeBytes !== 'number' || data.sizeBytes < 32_768) {
+      return null;
+    }
+    nativeOfflineTrackIds.add(trackId);
+    nativeOfflineLoaded = true;
+    return {
+      sizeBytes: data.sizeBytes,
+      mimeType: data.mimeType || 'audio/mp4',
+    };
+  } catch {
+    return null;
+  }
+}
+
 class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
   private static readonly MAX_ACTIVE_AUDIO_BLOB_URLS = 3;
   private readonly memoryStore = new Map<string, StoredOfflineBlobRecord>();
@@ -1099,6 +1137,21 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
   }
 
   public async getAudioUrl(trackId: string): Promise<string | null> {
+    if (isAndroidAppAssetsHost()) {
+      if (!nativeOfflineLoaded && !nativeOfflineTrackIds.has(trackId)) {
+        await this.listOfflineIds();
+      }
+      if (nativeOfflineTrackIds.has(trackId)) {
+        const nativeBridge = (
+          window as unknown as { PMusicNative?: { getStreamBaseUrl?: () => string } }
+        ).PMusicNative;
+        const nativeBase = nativeBridge?.getStreamBaseUrl?.();
+        if (typeof nativeBase === 'string' && nativeBase.startsWith('http://127.0.0.1:')) {
+          return `${nativeBase}/api/offline/audio/${encodeURIComponent(trackId)}`;
+        }
+      }
+    }
+
     const cachedUrl = this.objectUrls.get(trackId);
     if (cachedUrl) {
       this.objectUrls.delete(trackId);
@@ -1121,6 +1174,16 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
   }
 
   public async deleteAudio(trackId: string): Promise<void> {
+    if (isAndroidAppAssetsHost()) {
+      nativeOfflineTrackIds.delete(trackId);
+      try {
+        await fetch(
+          `https://appassets.pmusic.local/api/offline/delete?trackId=${encodeURIComponent(trackId)}`
+        );
+      } catch {
+        // ignore native delete failure
+      }
+    }
     this.memoryStore.delete(trackId);
     await this.idbDelete(trackId);
     const existingUrl = this.objectUrls.get(trackId);
@@ -1135,6 +1198,31 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
   }
 
   public async listOfflineIds(): Promise<OfflineAudioEntry[]> {
+    const nativeEntries: OfflineAudioEntry[] = [];
+    if (isAndroidAppAssetsHost()) {
+      try {
+        const res = await fetch('https://appassets.pmusic.local/api/offline/list');
+        if (res.ok) {
+          const rows = (await res.json()) as Array<{
+            trackId?: string;
+            sizeBytes?: number;
+          }>;
+          if (Array.isArray(rows)) {
+            nativeOfflineTrackIds.clear();
+            for (const row of rows) {
+              if (row?.trackId && typeof row.sizeBytes === 'number' && row.sizeBytes >= 32_768) {
+                nativeOfflineTrackIds.add(row.trackId);
+                nativeEntries.push({ trackId: row.trackId, sizeBytes: row.sizeBytes });
+              }
+            }
+            nativeOfflineLoaded = true;
+          }
+        }
+      } catch {
+        // ignore native offline list fetch failure
+      }
+    }
+
     const [idbKeys, rawIndex] = await Promise.all([
       this.idbListKeys(),
       this.prefs.getItem(this.indexStorageKey).catch(() => null),
@@ -1155,9 +1243,13 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
       }
     }
 
-    if (idbKeys !== null) {
+    if (idbKeys !== null || nativeEntries.length > 0) {
       const map = new Map<string, OfflineAudioEntry>();
-      for (const trackId of idbKeys) {
+      for (const ne of nativeEntries) {
+        map.set(ne.trackId, ne);
+      }
+      for (const trackId of idbKeys ?? []) {
+        if (map.has(trackId)) continue;
         const memSize = this.memoryStore.get(trackId)?.sizeBytes ?? 0;
         let sizeBytes = memSize > 0 ? memSize : (indexedSizes.get(trackId) ?? 0);
         if (sizeBytes <= 0) {
@@ -1194,6 +1286,14 @@ class BrowserOfflineStorageBridge implements IOfflineStorageBridge {
   }
 
   public async clearAll(): Promise<void> {
+    if (isAndroidAppAssetsHost()) {
+      nativeOfflineTrackIds.clear();
+      try {
+        await fetch('https://appassets.pmusic.local/api/offline/clear');
+      } catch {
+        // ignore
+      }
+    }
     this.memoryStore.clear();
     await this.idbClear();
     if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {

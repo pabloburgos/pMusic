@@ -4104,12 +4104,6 @@ const activeArtistLatestAppearanceCandidate = (() => {
           <Palette className="h-5 w-5 text-white" />
           <span className="hidden text-[10px] font-bold text-white sm:inline">Personalizar</span>
         </button>
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/65 text-white/90 md:hidden"
-        >
-          <Palette className="h-3 w-3" />
-        </span>
       </div>
     );
 

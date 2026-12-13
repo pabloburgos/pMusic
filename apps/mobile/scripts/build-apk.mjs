@@ -55,7 +55,10 @@ mkdirSync(apkOutputDir, { recursive: true });
 
 const resDir = resolve(workDir, 'res');
 const valuesDir = resolve(resDir, 'values');
+const valuesV31Dir = resolve(resDir, 'values-v31');
 const drawableDir = resolve(resDir, 'drawable');
+const mipmapAnydpiV26Dir = resolve(resDir, 'mipmap-anydpi-v26');
+const mipmapXxxhdpiDir = resolve(resDir, 'mipmap-xxxhdpi');
 const xmlDir = resolve(resDir, 'xml');
 const xmlV31Dir = resolve(resDir, 'xml-v31');
 const layoutDir = resolve(resDir, 'layout');
@@ -65,7 +68,10 @@ const classesDir = resolve(workDir, 'classes');
 const dexDir = resolve(workDir, 'dex');
 
 mkdirSync(valuesDir, { recursive: true });
+mkdirSync(valuesV31Dir, { recursive: true });
 mkdirSync(drawableDir, { recursive: true });
+mkdirSync(mipmapAnydpiV26Dir, { recursive: true });
+mkdirSync(mipmapXxxhdpiDir, { recursive: true });
 mkdirSync(xmlDir, { recursive: true });
 mkdirSync(xmlV31Dir, { recursive: true });
 mkdirSync(layoutDir, { recursive: true });
@@ -201,8 +207,13 @@ function generateNotificationIconPng(size = 96) {
 const androidBrandIcon = resolve(__dirname, '../../desktop/build/icon-android.png');
 if (existsSync(androidBrandIcon)) {
   cpSync(androidBrandIcon, resolve(drawableDir, 'ic_launcher.png'));
+  cpSync(androidBrandIcon, resolve(mipmapXxxhdpiDir, 'ic_launcher.png'));
+  cpSync(androidBrandIcon, resolve(mipmapXxxhdpiDir, 'ic_launcher_round.png'));
 } else {
-  writeFileSync(resolve(drawableDir, 'ic_launcher.png'), generateIconPng(192));
+  const genPng = generateIconPng(192);
+  writeFileSync(resolve(drawableDir, 'ic_launcher.png'), genPng);
+  writeFileSync(resolve(mipmapXxxhdpiDir, 'ic_launcher.png'), genPng);
+  writeFileSync(resolve(mipmapXxxhdpiDir, 'ic_launcher_round.png'), genPng);
 }
 
 const officialFaviconSvgPath = resolve(__dirname, '../../web/public/favicon.svg');
@@ -213,6 +224,93 @@ const pathDataMatch = officialFaviconSvg.match(/d="([^"]+)"/);
 const officialPathData = pathDataMatch
   ? pathDataMatch[1]
   : 'M100.6 0.2 C121.0 1.4 139.0 12.1 149.4 29.5 C163.3 52.8 159.4 81.9 140.0 101.2 C127.6 113.5 110.9 120.2 93.4 120.0 L59.0 119.6 L59.0 165.4 C59.0 176.9 49.7 186.2 38.2 186.2 L32.2 186.2 C20.7 186.2 11.4 176.9 11.4 165.4 L11.4 58.6 C11.4 25.1 39.2 -1.9 72.7 0.0 Z M91.4 33.4 C77.1 33.4 65.5 45.0 65.5 59.3 C65.5 73.6 77.1 85.2 91.4 85.2 C105.7 85.2 117.3 73.6 117.3 59.3 C117.3 45.0 105.7 33.4 91.4 33.4 Z';
+
+// Adaptive Launcher Icon + Native Android Splash Vectors (launcher automatically masks circle/squircle/square)
+writeFileSync(
+  resolve(drawableDir, 'ic_launcher_background.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#FF07070A" android:pathData="M0,0h108v108h-108z" />
+    <path android:fillColor="#18FFFFFF" android:fillAlpha="0.06" android:pathData="M54,54m-42,0a42,42 0,1 1,84 0a42,42 0,1 1,-84 0" />
+</vector>
+`,
+  'utf-8'
+);
+
+writeFileSync(
+  resolve(drawableDir, 'ic_launcher_foreground.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="256"
+    android:viewportHeight="256">
+    <group
+        android:translateX="75.9"
+        android:translateY="70.3"
+        android:scaleX="0.62"
+        android:scaleY="0.62">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="${officialPathData}" />
+    </group>
+</vector>
+`,
+  'utf-8'
+);
+
+const adaptiveLauncherXml = `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>
+`;
+writeFileSync(resolve(mipmapAnydpiV26Dir, 'ic_launcher.xml'), adaptiveLauncherXml, 'utf-8');
+writeFileSync(resolve(mipmapAnydpiV26Dir, 'ic_launcher_round.xml'), adaptiveLauncherXml, 'utf-8');
+
+writeFileSync(
+  resolve(drawableDir, 'ic_splash_logo.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="288"
+    android:viewportHeight="288">
+    <group
+        android:translateX="97"
+        android:translateY="92"
+        android:scaleX="0.56"
+        android:scaleY="0.56">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:fillType="evenOdd"
+            android:pathData="${officialPathData}" />
+    </group>
+</vector>
+`,
+  'utf-8'
+);
+
+writeFileSync(
+  resolve(drawableDir, 'splash_background.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@android:color/black" />
+    <item
+        android:drawable="@drawable/ic_splash_logo"
+        android:gravity="center"
+        android:width="180dp"
+        android:height="180dp" />
+</layer-list>
+`,
+  'utf-8'
+);
 const icStatVectorXml = `<?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp"
@@ -423,8 +521,24 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="PMusicTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:colorBackground">#000000</item>
+    </style>
+</resources>
+`,
+  'utf-8'
+);
+
+writeFileSync(
+  resolve(valuesV31Dir, 'styles.xml'),
+  `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="PMusicTheme" parent="android:Theme.DeviceDefault.NoActionBar">
         <item name="android:windowBackground">#000000</item>
         <item name="android:colorBackground">#000000</item>
+        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/ic_splash_logo</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#000000</item>
     </style>
 </resources>
 `,
@@ -1277,8 +1391,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="151"
-    android:versionName="0.36.48">
+    android:versionCode="152"
+    android:versionName="0.36.49">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -1294,7 +1408,8 @@ writeFileSync(
 
     <application
         android:allowBackup="true"
-        android:icon="@drawable/ic_launcher"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true"
@@ -2500,7 +2615,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.48";
+    private static final String NATIVE_APP_VERSION = "0.36.49";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3692,6 +3807,20 @@ public class MainActivity extends Activity {
                         String ytmBody = uri.getQueryParameter("body");
                         if (("search".equals(ep) || "browse".equals(ep) || "player".equals(ep)) && ytmBody != null && !ytmBody.isEmpty()) {
                             try {
+                                String ytmCacheKey = ("search".equals(ep) || "browse".equals(ep)) ? (ep + "|" + ytmBody) : null;
+                                if (ytmCacheKey != null) {
+                                    YtmProxyCacheEntry hit = sYtmProxyCache.get(ytmCacheKey);
+                                    if (hit != null && hit.expiresAt > System.currentTimeMillis() && hit.bytes != null && hit.bytes.length > 2) {
+                                        return new WebResourceResponse(
+                                                "application/json",
+                                                "UTF-8",
+                                                200,
+                                                "OK",
+                                                corsHeaders,
+                                                new ByteArrayInputStream(hit.bytes)
+                                        );
+                                    }
+                                }
                                 String targetUrl = "player".equals(ep)
                                         ? "https://www.youtube.com/youtubei/v1/player?prettyPrint=false"
                                         : "https://music.youtube.com/youtubei/v1/" + ep + "?prettyPrint=false";
@@ -3700,6 +3829,10 @@ public class MainActivity extends Activity {
                                         : "https://music.youtube.com";
                                 byte[] ytmBytes = postJsonBytes(targetUrl, YT_WEB_UA, targetOrigin, ytmBody);
                                 if (ytmBytes != null && ytmBytes.length > 2) {
+                                    if (ytmCacheKey != null) {
+                                        if (sYtmProxyCache.size() > 160) sYtmProxyCache.clear();
+                                        sYtmProxyCache.put(ytmCacheKey, new YtmProxyCacheEntry(ytmBytes, System.currentTimeMillis() + 1800000L));
+                                    }
                                     return new WebResourceResponse(
                                             "application/json",
                                             "UTF-8",
@@ -3899,6 +4032,34 @@ public class MainActivity extends Activity {
 
                         byte[] unavail = "{\\"error\\":\\"stream_unavailable\\"}".getBytes(StandardCharsets.UTF_8);
                         return new WebResourceResponse("application/json", "UTF-8", 503, "Service Unavailable", corsHeaders, new ByteArrayInputStream(unavail));
+                    }
+
+                    if ("/api/offline/list".equals(path)) {
+                        byte[] listBytes = listOfflineEntriesJson().toString().getBytes(StandardCharsets.UTF_8);
+                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(listBytes));
+                    }
+
+                    if ("/api/offline/download".equals(path)) {
+                        String trackId = uri.getQueryParameter("trackId");
+                        String sourceUrl = uri.getQueryParameter("sourceUrl");
+                        JSONObject dlRes = downloadOfflineTrackNative(trackId, sourceUrl);
+                        int dlStatus = dlRes.optBoolean("ok", false) ? 200 : 502;
+                        String dlReason = dlStatus == 200 ? "OK" : "Bad Gateway";
+                        byte[] dlBytes = dlRes.toString().getBytes(StandardCharsets.UTF_8);
+                        return new WebResourceResponse("application/json", "UTF-8", dlStatus, dlReason, corsHeaders, new ByteArrayInputStream(dlBytes));
+                    }
+
+                    if ("/api/offline/delete".equals(path)) {
+                        String trackId = uri.getQueryParameter("trackId");
+                        deleteOfflineTrackNative(trackId);
+                        byte[] delBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
+                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(delBytes));
+                    }
+
+                    if ("/api/offline/clear".equals(path)) {
+                        clearOfflineTracksNative();
+                        byte[] clrBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
+                        return new WebResourceResponse("application/json", "UTF-8", 200, "OK", corsHeaders, new ByteArrayInputStream(clrBytes));
                     }
 
                     if (path.startsWith("/api/")) {
@@ -4339,6 +4500,15 @@ public class MainActivity extends Activity {
             this.expiresAt = expiresAt;
         }
     }
+    private static final class YtmProxyCacheEntry {
+        final byte[] bytes;
+        final long expiresAt;
+        YtmProxyCacheEntry(byte[] bytes, long expiresAt) {
+            this.bytes = bytes;
+            this.expiresAt = expiresAt;
+        }
+    }
+    private static final ConcurrentHashMap<String, YtmProxyCacheEntry> sYtmProxyCache = new ConcurrentHashMap<String, YtmProxyCacheEntry>();
     private static final ConcurrentHashMap<String, DriveRedirectEntry> sDriveRedirectCache = new ConcurrentHashMap<String, DriveRedirectEntry>();
     private static final ConcurrentHashMap<String, Boolean> sDriveCacheInFlight = new ConcurrentHashMap<String, Boolean>();
     private static final long DRIVE_CACHE_MAX_BYTES = 150L * 1024L * 1024L;
@@ -4372,6 +4542,238 @@ public class MainActivity extends Activity {
         File dir = new File(getCacheDir(), "pmusic-stream-cache");
         if (!dir.exists()) dir.mkdirs();
         return dir;
+    }
+
+    private File getOfflineAudioDir() {
+        File dir = new File(getFilesDir(), "offline_audio");
+        if (!dir.exists()) dir.mkdirs();
+        return dir;
+    }
+
+    private static String offlineHashKey(String trackId) {
+        if (trackId == null) return "empty";
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            byte[] dig = md.digest(trackId.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < Math.min(16, dig.length); i++) {
+                sb.append(String.format(Locale.ROOT, "%02x", dig[i] & 0xFF));
+            }
+            return sb.toString();
+        } catch (Exception e) {
+            return Integer.toHexString(trackId.hashCode());
+        }
+    }
+
+    private static boolean isValidAudioHeader(byte[] head, int len) {
+        if (head == null || len < 12) return false;
+        // Reject HTML/XML/JSON error responses explicitly
+        int firstNonWs = 0;
+        while (firstNonWs < len && (head[firstNonWs] == ' ' || head[firstNonWs] == '\\t' || head[firstNonWs] == '\\r' || head[firstNonWs] == '\\n')) {
+            firstNonWs++;
+        }
+        if (firstNonWs < len && (head[firstNonWs] == '<' || head[firstNonWs] == '{')) {
+            return false;
+        }
+        // FLAC ("fLaC")
+        if (head[0] == 'f' && head[1] == 'L' && head[2] == 'a' && head[3] == 'C') return true;
+        // MP3 ID3 ("ID3") or MPEG frame sync
+        if (head[0] == 'I' && head[1] == 'D' && head[2] == '3') return true;
+        if ((head[0] & 0xFF) == 0xFF && (head[1] & 0xE0) == 0xE0) return true;
+        // MP4 / M4A ("ftyp" at offset 4)
+        if (head[4] == 'f' && head[5] == 't' && head[6] == 'y' && head[7] == 'p') return true;
+        // Ogg / Opus ("OggS")
+        if (head[0] == 'O' && head[1] == 'g' && head[2] == 'g' && head[3] == 'S') return true;
+        // WebM / EBML
+        if ((head[0] & 0xFF) == 0x1A && (head[1] & 0xFF) == 0x45 && (head[2] & 0xFF) == 0xDF && (head[3] & 0xFF) == 0xA3) return true;
+        // RIFF / WAV
+        if (head[0] == 'R' && head[1] == 'I' && head[2] == 'F' && head[3] == 'F') return true;
+        return false;
+    }
+
+    private static String readSmallFileUtf8(File file) {
+        if (file == null || !file.exists() || file.length() > 65536L) return null;
+        FileInputStream fis = null;
+        try {
+            fis = new FileInputStream(file);
+            byte[] data = new byte[(int) file.length()];
+            int pos = 0;
+            while (pos < data.length) {
+                int r = fis.read(data, pos, data.length - pos);
+                if (r < 0) break;
+                pos += r;
+            }
+            return new String(data, 0, pos, StandardCharsets.UTF_8);
+        } catch (Exception ignored) {
+            return null;
+        } finally {
+            if (fis != null) { try { fis.close(); } catch (Exception ignored2) {} }
+        }
+    }
+
+    private org.json.JSONArray listOfflineEntriesJson() {
+        org.json.JSONArray arr = new org.json.JSONArray();
+        try {
+            File dir = getOfflineAudioDir();
+            File[] files = dir.listFiles();
+            if (files == null) return arr;
+            for (File f : files) {
+                String n = f.getName();
+                if (!n.endsWith(".meta")) continue;
+                String raw = readSmallFileUtf8(f);
+                if (raw == null || raw.isEmpty()) continue;
+                try {
+                    JSONObject meta = new JSONObject(raw);
+                    String trackId = meta.optString("trackId", "");
+                    String baseName = n.substring(0, n.length() - 5);
+                    File binFile = new File(dir, baseName + ".bin");
+                    if (!trackId.isEmpty() && binFile.exists() && binFile.length() >= 32768L) {
+                        JSONObject item = new JSONObject();
+                        item.put("trackId", trackId);
+                        item.put("sizeBytes", binFile.length());
+                        item.put("mimeType", meta.optString("mimeType", "audio/mp4"));
+                        arr.put(item);
+                    }
+                } catch (Exception ignoredItem) {
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return arr;
+    }
+
+    private void deleteOfflineTrackNative(String trackId) {
+        if (trackId == null || trackId.trim().isEmpty()) return;
+        try {
+            File dir = getOfflineAudioDir();
+            String key = offlineHashKey(trackId);
+            File bin = new File(dir, key + ".bin");
+            File meta = new File(dir, key + ".meta");
+            if (bin.exists()) bin.delete();
+            if (meta.exists()) meta.delete();
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void clearOfflineTracksNative() {
+        try {
+            File dir = getOfflineAudioDir();
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            for (File f : files) {
+                if (f.isFile()) f.delete();
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private JSONObject downloadOfflineTrackNative(String trackId, String rawSourceUrl) {
+        JSONObject out = new JSONObject();
+        try {
+            out.put("ok", false);
+            if (trackId == null || trackId.trim().isEmpty() || rawSourceUrl == null || rawSourceUrl.trim().isEmpty()) {
+                out.put("error", "missing_params");
+                return out;
+            }
+            String cleanSrc = rawSourceUrl.trim();
+            if (cleanSrc.startsWith("https://appassets.pmusic.local/")) {
+                cleanSrc = "http://127.0.0.1:" + localStreamPort + cleanSrc.substring("https://appassets.pmusic.local".length());
+            } else if (cleanSrc.startsWith("/")) {
+                cleanSrc = "http://127.0.0.1:" + localStreamPort + cleanSrc;
+            }
+            File dir = getOfflineAudioDir();
+            String key = offlineHashKey(trackId);
+            File finalBin = new File(dir, key + ".bin");
+            File finalMeta = new File(dir, key + ".meta");
+            File tmpFile = new File(dir, key + "." + System.currentTimeMillis() + ".part");
+
+            HttpURLConnection conn = null;
+            InputStream in = null;
+            FileOutputStream fos = null;
+            boolean success = false;
+            String savedMime = "audio/mp4";
+            long totalBytes = 0L;
+            try {
+                conn = (HttpURLConnection) new URL(cleanSrc).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(60000);
+                conn.setInstanceFollowRedirects(true);
+                int code = conn.getResponseCode();
+                String ctype = conn.getContentType();
+                String lowerCt = ctype != null ? ctype.toLowerCase(Locale.ROOT) : "";
+                if (code < 200 || code >= 300 || lowerCt.contains("text/html") || lowerCt.contains("application/json")) {
+                    out.put("error", "http_" + code);
+                    return out;
+                }
+                if (lowerCt.contains(";")) lowerCt = lowerCt.substring(0, lowerCt.indexOf(';')).trim();
+                if (!lowerCt.isEmpty() && !lowerCt.equals("application/octet-stream")) {
+                    savedMime = lowerCt;
+                } else if (cleanSrc.contains("/api/drive-stream/")) {
+                    savedMime = "audio/flac";
+                }
+                in = conn.getInputStream();
+                fos = new FileOutputStream(tmpFile);
+                byte[] buf = new byte[65536];
+                byte[] head = new byte[64];
+                int headCount = 0;
+                int r;
+                while ((r = in.read(buf)) != -1) {
+                    if (headCount < head.length) {
+                        int cp = Math.min(r, head.length - headCount);
+                        System.arraycopy(buf, 0, head, headCount, cp);
+                        headCount += cp;
+                        if (headCount >= 12 && !isValidAudioHeader(head, headCount)) {
+                            out.put("error", "invalid_audio_magic");
+                            return out;
+                        }
+                    }
+                    fos.write(buf, 0, r);
+                    totalBytes += r;
+                }
+                fos.flush();
+                fos.close();
+                fos = null;
+                if (!isValidAudioHeader(head, headCount) || totalBytes < 32768L) {
+                    out.put("error", "too_small_or_invalid");
+                    return out;
+                }
+                if (finalBin.exists()) finalBin.delete();
+                if (!tmpFile.renameTo(finalBin)) {
+                    out.put("error", "rename_failed");
+                    return out;
+                }
+                JSONObject metaObj = new JSONObject();
+                metaObj.put("trackId", trackId);
+                metaObj.put("mimeType", savedMime);
+                metaObj.put("sizeBytes", totalBytes);
+                metaObj.put("savedAt", System.currentTimeMillis());
+                FileOutputStream mf = new FileOutputStream(finalMeta);
+                try {
+                    mf.write(metaObj.toString().getBytes(StandardCharsets.UTF_8));
+                    mf.flush();
+                } finally {
+                    mf.close();
+                }
+                success = true;
+            } finally {
+                if (fos != null) { try { fos.close(); } catch (Exception ignoredC) {} }
+                if (in != null) { try { in.close(); } catch (Exception ignoredC2) {} }
+                if (conn != null) { try { conn.disconnect(); } catch (Exception ignoredC3) {} }
+                if (!success && tmpFile.exists()) {
+                    try { tmpFile.delete(); } catch (Exception ignoredDel) {}
+                }
+            }
+            if (success) {
+                out.put("ok", true);
+                out.put("trackId", trackId);
+                out.put("sizeBytes", totalBytes);
+                out.put("mimeType", savedMime);
+            }
+        } catch (Exception ex) {
+            try { out.put("error", ex.getMessage() != null ? ex.getMessage() : "download_failed"); } catch (Exception ignoredJson) {}
+        }
+        return out;
     }
 
     private StreamDiskEntry lookupStreamDiskEntry(String cacheKey) {
@@ -5052,14 +5454,120 @@ public class MainActivity extends Activity {
             }
         }
 
-        // Case A: Known total length -> respond immediately with headers + headBytes (if start == 0), then stream remaining ranges in resilient 1.5MB chunks!
+        // Case A: Known total length
         if (totalLen > 0L) {
             if (reqEnd < reqStart) reqEnd = totalLen - 1L;
+
+            // FAST BOUNDED HTTP 206 SLICES FOR <audio> STREAMING (prevents socket mid-stream EOF & 2s cutoffs!)
+            if (hasClientRange) {
+                if (cachedHead != null && cachedHead.length > 0 && reqStart < cachedHead.length) {
+                    long sliceEnd = Math.min(reqEnd, (long) (cachedHead.length - 1));
+                    long sliceLen = sliceEnd - reqStart + 1L;
+                    if (sliceLen > 0L) {
+                        StringBuilder hsb = new StringBuilder();
+                        hsb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                        hsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                        hsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                        hsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                        hsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+                        hsb.append("Accept-Ranges: bytes\\r\\n");
+                        hsb.append("Cache-Control: no-cache\\r\\n");
+                        hsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                        if (!active.codec.isEmpty()) hsb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
+                        if (active.bitrate > 0L) hsb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
+                        if (active.loudnessLufs != null) hsb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
+                        hsb.append("Content-Type: ").append(active.mime).append("\\r\\n");
+                        hsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
+                        hsb.append("Content-Range: bytes ").append(reqStart).append('-').append(sliceEnd).append('/').append(totalLen).append("\\r\\n");
+                        hsb.append("Connection: close\\r\\n\\r\\n");
+                        out.write(hsb.toString().getBytes(StandardCharsets.US_ASCII));
+                        out.write(cachedHead, (int) reqStart, (int) sliceLen);
+                        out.flush();
+                        return true;
+                    }
+                }
+
+                long sliceSpan = isLowQ ? 393215L : 786431L;
+                long boundedEnd = Math.min(reqEnd, reqStart + sliceSpan);
+                byte[] verifiedSlice = null;
+                byte[] chunkBuf = new byte[32768];
+                for (int attempt = 0; attempt < 3 && verifiedSlice == null; attempt++) {
+                    HttpURLConnection c = null;
+                    try {
+                        c = (HttpURLConnection) new URL(active.url).openConnection();
+                        c.setRequestMethod("GET");
+                        c.setConnectTimeout(isLowQ ? 15000 : 9000);
+                        c.setReadTimeout(isLowQ ? 30000 : 20000);
+                        c.setInstanceFollowRedirects(true);
+                        c.setRequestProperty("User-Agent", active.userAgent);
+                        c.setRequestProperty("Range", "bytes=" + reqStart + "-" + boundedEnd);
+                        c.setRequestProperty("Accept", "*/*");
+                        c.setRequestProperty("Connection", "keep-alive");
+                        int code = c.getResponseCode();
+                        String upType = c.getContentType();
+                        boolean isHtml = upType != null && upType.toLowerCase(Locale.ROOT).contains("text/html");
+                        if ((code == 206 || (code == 200 && reqStart == 0L)) && !isHtml) {
+                            ByteArrayOutputStream sliceBos = new ByteArrayOutputStream();
+                            InputStream in = c.getInputStream();
+                            long maxWant = boundedEnd - reqStart + 1L;
+                            long remaining = maxWant;
+                            int r;
+                            while (remaining > 0L && (r = in.read(chunkBuf, 0, (int) Math.min((long) chunkBuf.length, remaining))) != -1) {
+                                sliceBos.write(chunkBuf, 0, r);
+                                remaining -= r;
+                            }
+                            try { in.close(); } catch (Exception ignoredIn) {}
+                            byte[] candidate = sliceBos.toByteArray();
+                            if (candidate.length > 0 && (reqStart > 0L || isValidAudioHeader(candidate, Math.min(candidate.length, 64)))) {
+                                verifiedSlice = candidate;
+                                break;
+                            }
+                        }
+                        if (attempt < 2) {
+                            synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
+                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                            if (refreshed != null) active = refreshed;
+                        }
+                    } catch (IOException ioe) {
+                        if (attempt < 2) {
+                            synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
+                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                            if (refreshed != null) active = refreshed;
+                        }
+                    } finally {
+                        if (c != null) { try { c.disconnect(); } catch (Exception ignoredD) {} }
+                    }
+                }
+                if (verifiedSlice == null || verifiedSlice.length == 0) {
+                    return false;
+                }
+                long actualEnd = reqStart + (long) verifiedSlice.length - 1L;
+                StringBuilder ssb = new StringBuilder();
+                ssb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                ssb.append("Access-Control-Allow-Origin: *\\r\\n");
+                ssb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                ssb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                ssb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+                ssb.append("Accept-Ranges: bytes\\r\\n");
+                ssb.append("Cache-Control: no-cache\\r\\n");
+                ssb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                if (!active.codec.isEmpty()) ssb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
+                if (active.bitrate > 0L) ssb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
+                if (active.loudnessLufs != null) ssb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
+                ssb.append("Content-Type: ").append(active.mime).append("\\r\\n");
+                ssb.append("Content-Length: ").append(verifiedSlice.length).append("\\r\\n");
+                ssb.append("Content-Range: bytes ").append(reqStart).append('-').append(actualEnd).append('/').append(totalLen).append("\\r\\n");
+                ssb.append("Connection: close\\r\\n\\r\\n");
+                out.write(ssb.toString().getBytes(StandardCharsets.US_ASCII));
+                out.write(verifiedSlice);
+                out.flush();
+                return true;
+            }
+
+            // Full non-Range GET (e.g. offline download): stream complete file in resilient 1.5MB chunks
             long outLen = reqEnd - reqStart + 1L;
-            int outStatus = hasClientRange ? 206 : 200;
-            String outReason = hasClientRange ? "Partial Content" : "OK";
             StringBuilder sb = new StringBuilder();
-            sb.append("HTTP/1.1 ").append(outStatus).append(' ').append(outReason).append("\\r\\n");
+            sb.append("HTTP/1.1 200 OK\\r\\n");
             sb.append("Access-Control-Allow-Origin: *\\r\\n");
             sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
             sb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
@@ -5072,9 +5580,6 @@ public class MainActivity extends Activity {
             if (active.loudnessLufs != null) sb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
             sb.append("Content-Type: ").append(active.mime).append("\\r\\n");
             sb.append("Content-Length: ").append(outLen).append("\\r\\n");
-            if (hasClientRange) {
-                sb.append("Content-Range: bytes ").append(reqStart).append('-').append(reqEnd).append('/').append(totalLen).append("\\r\\n");
-            }
             sb.append("Connection: close\\r\\n\\r\\n");
             out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
 
@@ -5278,6 +5783,78 @@ public class MainActivity extends Activity {
                 out.flush();
                 return;
             }
+            if (path != null && path.startsWith("/api/offline/audio/")) {
+                String trackId = Uri.decode(path.substring("/api/offline/audio/".length())).trim();
+                File dir = getOfflineAudioDir();
+                String key = offlineHashKey(trackId);
+                File bin = new File(dir, key + ".bin");
+                File metaFile = new File(dir, key + ".meta");
+                if (!bin.exists() || bin.length() < 32768L) {
+                    out.write("HTTP/1.1 404 Not Found\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    return;
+                }
+                String offlineMime = "audio/mp4";
+                String metaRaw = readSmallFileUtf8(metaFile);
+                if (metaRaw != null) {
+                    try {
+                        offlineMime = new JSONObject(metaRaw).optString("mimeType", "audio/mp4");
+                    } catch (Exception ignoredMime) {}
+                }
+                long totalLen = bin.length();
+                long start = 0L;
+                long end = totalLen - 1L;
+                boolean isPartial = false;
+                String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
+                if (clientRange != null && clientRange.toLowerCase(Locale.ROOT).startsWith("bytes=")) {
+                    long[] rb = parseByteRangeStartEnd(clientRange, totalLen);
+                    if (rb != null) {
+                        if (rb[0] >= totalLen) {
+                            out.write(("HTTP/1.1 416 Range Not Satisfiable\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Range: bytes */" + totalLen + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                            out.flush();
+                            return;
+                        }
+                        isPartial = true;
+                        start = rb[0];
+                        end = Math.min(totalLen - 1L, rb[1]);
+                    }
+                }
+                long outLen = Math.max(0L, end - start + 1L);
+                boolean isHead = "HEAD".equals(method);
+                StringBuilder osb = new StringBuilder();
+                osb.append("HTTP/1.1 ").append(isPartial ? "206 Partial Content" : "200 OK").append("\\r\\n");
+                osb.append("Access-Control-Allow-Origin: *\\r\\n");
+                osb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                osb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                osb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges\\r\\n");
+                osb.append("Accept-Ranges: bytes\\r\\n");
+                osb.append("Cache-Control: private, max-age=86400\\r\\n");
+                osb.append("Content-Type: ").append(offlineMime).append("\\r\\n");
+                osb.append("Content-Length: ").append(outLen).append("\\r\\n");
+                if (isPartial) {
+                    osb.append("Content-Range: bytes ").append(start).append('-').append(end).append('/').append(totalLen).append("\\r\\n");
+                }
+                osb.append("Connection: close\\r\\n\\r\\n");
+                out.write(osb.toString().getBytes(StandardCharsets.US_ASCII));
+                if (!isHead && outLen > 0L) {
+                    RandomAccessFile raf = new RandomAccessFile(bin, "r");
+                    try {
+                        raf.seek(start);
+                        byte[] obuf = new byte[65536];
+                        long rem = outLen;
+                        while (rem > 0L) {
+                            int nr = raf.read(obuf, 0, (int) Math.min((long) obuf.length, rem));
+                            if (nr == -1) break;
+                            out.write(obuf, 0, nr);
+                            rem -= nr;
+                        }
+                    } finally {
+                        raf.close();
+                    }
+                }
+                out.flush();
+                return;
+            }
             if (path != null && path.startsWith("/api/drive-stream/")) {
                 String driveFileId = Uri.decode(path.substring("/api/drive-stream/".length())).trim();
                 String driveToken = uri.getQueryParameter("accessToken");
@@ -5298,8 +5875,8 @@ public class MainActivity extends Activity {
                     }
                     if (dHead != null && dHead.expiresAtMs > System.currentTimeMillis() && dHead.headBytes != null && dHead.headBytes.length > 0) {
                         long[] rangeBounds = parseByteRangeStartEnd(clientRange, dHead.totalLength);
-                        if (rangeBounds != null && rangeBounds[0] == 0L && rangeBounds[1] < dHead.headBytes.length && dHead.totalLength > dHead.headBytes.length) {
-                            long sliceEnd = rangeBounds[1];
+                        if (rangeBounds != null && rangeBounds[0] == 0L && dHead.totalLength > dHead.headBytes.length) {
+                            long sliceEnd = Math.min(rangeBounds[1], (long) (dHead.headBytes.length - 1));
                             int sliceLen = (int) (sliceEnd - rangeBounds[0] + 1L);
                             if (sliceLen > 0) {
                                 StringBuilder dsb = new StringBuilder();
@@ -5437,6 +6014,14 @@ public class MainActivity extends Activity {
                     String upLen = conn.getHeaderField("Content-Length");
                     String upRange = conn.getHeaderField("Content-Range");
                     String upMime = conn.getHeaderField("Content-Type");
+                    String lowerUpMime = upMime != null ? upMime.toLowerCase(Locale.ROOT) : "";
+                    if (lowerUpMime.contains("text/html") || lowerUpMime.contains("application/json")) {
+                        conn.disconnect();
+                        conn = null;
+                        out.write("HTTP/1.1 502 Bad Gateway\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                        out.flush();
+                        return;
+                    }
                     if (upMime == null || upMime.isEmpty() || upMime.startsWith("application/")) {
                         upMime = "audio/flac";
                     }
@@ -7147,6 +7732,13 @@ public class MainActivity extends Activity {
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", userAgent);
             conn.setRequestProperty("Origin", origin);
+            conn.setRequestProperty("Cookie", "SOCS=CAI");
+            conn.setRequestProperty("Accept-Language", "es-ES,es;q=0.9,en;q=0.8");
+            if (urlStr != null && urlStr.contains("music.youtube.com")) {
+                conn.setRequestProperty("Referer", "https://music.youtube.com/");
+                conn.setRequestProperty("X-YouTube-Client-Name", "67");
+                conn.setRequestProperty("X-YouTube-Client-Version", "1.20250303.01.00");
+            }
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setRequestProperty("Connection", "keep-alive");
             byte[] bodyBytes = jsonBody.getBytes(StandardCharsets.UTF_8);

@@ -763,6 +763,66 @@ export class DeezerCatalog {
       } | null;
     }
   >();
+
+  private readPersistedYtmVisuals(normKey: string): {
+    avatarUrl?: string;
+    bannerUrl?: string;
+    listenersText?: string;
+  } | null {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return null;
+      const raw = window.localStorage.getItem('pmusic:ytm-artist-visuals:v1');
+      if (!raw) return null;
+      const map = JSON.parse(raw) as Record<
+        string,
+        { at: number; avatarUrl?: string; bannerUrl?: string; listenersText?: string }
+      >;
+      const hit = map?.[normKey];
+      if (!hit || typeof hit.at !== 'number' || Date.now() - hit.at > 24 * 3600_000) {
+        return null;
+      }
+      return {
+        avatarUrl: hit.avatarUrl,
+        bannerUrl: hit.bannerUrl,
+        listenersText: hit.listenersText,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private writePersistedYtmVisuals(
+    normKey: string,
+    data: { avatarUrl?: string; bannerUrl?: string; listenersText?: string }
+  ): void {
+    try {
+      if (typeof window === 'undefined' || !window.localStorage) return;
+      if (!data.bannerUrl && !data.avatarUrl && !data.listenersText) return;
+      const raw = window.localStorage.getItem('pmusic:ytm-artist-visuals:v1');
+      const map: Record<
+        string,
+        { at: number; avatarUrl?: string; bannerUrl?: string; listenersText?: string }
+      > = raw ? JSON.parse(raw) : {};
+      map[normKey] = {
+        at: Date.now(),
+        ...(data.avatarUrl ? { avatarUrl: data.avatarUrl } : {}),
+        ...(data.bannerUrl ? { bannerUrl: data.bannerUrl } : {}),
+        ...(data.listenersText ? { listenersText: data.listenersText } : {}),
+      };
+      const keys = Object.keys(map);
+      if (keys.length > 120) {
+        keys
+          .sort((a, b) => (map[a]?.at ?? 0) - (map[b]?.at ?? 0))
+          .slice(0, keys.length - 120)
+          .forEach((k) => {
+            delete map[k];
+          });
+      }
+      window.localStorage.setItem('pmusic:ytm-artist-visuals:v1', JSON.stringify(map));
+    } catch {
+      // ignore quota / SSR errors
+    }
+  }
   private readonly artistDetailCache = new SwrLruCache<ArtistDetail>({
     maxEntries: 64,
     freshTtlMs: 10 * 60_000,
@@ -1660,7 +1720,38 @@ export class DeezerCatalog {
           .map((x: { album: AlbumSummary }) => x.album);
 
         const topSong = songList[0];
-        const topArtist = artistList[0];
+        let topArtist = artistList[0];
+        if (topArtist) {
+          const topNormKey = normalizeSearchStr(topArtist.name);
+          const cachedMem = this.ytmVisualsCache.get(topNormKey)?.data;
+          let ytmFast =
+            cachedMem && (cachedMem.bannerUrl || cachedMem.avatarUrl || cachedMem.listenersText)
+              ? cachedMem
+              : this.readPersistedYtmVisuals(topNormKey);
+          if (!ytmFast && artistRanked[0] && artistRanked[0].score >= 280) {
+            const raceTimer = linkTimeoutSignal(reqSig, 1200);
+            try {
+              ytmFast = await this.fetchYtMusicArtistVisuals(topArtist.name, raceTimer.signal).catch(
+                () => null
+              );
+            } finally {
+              raceTimer.cleanup();
+            }
+          }
+          if (ytmFast) {
+            const unifiedAvatar =
+              sanitizeArtistImageUrl(ytmFast.avatarUrl) ||
+              sanitizeArtistImageUrl(ytmFast.bannerUrl) ||
+              topArtist.thumbnailUrl;
+            const unifiedArtist: ArtistSummary = {
+              ...topArtist,
+              thumbnailUrl: unifiedAvatar,
+              ...(ytmFast.listenersText ? { subscribersText: ytmFast.listenersText } : {}),
+            };
+            topArtist = unifiedArtist;
+            artistList[0] = unifiedArtist;
+          }
+        }
         const topArtistFans = artistRanked[0]?.fans ?? 0;
         const topAlbum = albumList[0];
 
@@ -2333,7 +2424,7 @@ export class DeezerCatalog {
     const ytmPost = async (
       ep: 'search' | 'browse',
       bodyObj: Record<string, unknown>,
-      timeoutMs = 950
+      timeoutMs = 2400
     ) => {
       const linked = linkTimeoutSignal(signal, timeoutMs);
       try {
@@ -2357,8 +2448,10 @@ export class DeezerCatalog {
       const searchJson = await ytmPost('search', {
         query: cleanName,
         params: 'EgWKAQIgAWoMEAMQBBAJEAoQBRAV',
-      }, 850);
-      if (!searchJson) return null;
+      }, 2400);
+      if (!searchJson) {
+        return this.readPersistedYtmVisuals(normCacheKey);
+      }
 
       const items = collectObjectsByKey(searchJson, 'musicResponsiveListItemRenderer');
       const wantNorm = normalizeSearchStr(cleanName);
@@ -2424,7 +2517,7 @@ export class DeezerCatalog {
         return searchAvatarUrl ? { avatarUrl: searchAvatarUrl } : null;
       }
 
-      const browseJson = await ytmPost('browse', { browseId }, 850);
+      const browseJson = await ytmPost('browse', { browseId }, 2200);
       const header =
         browseJson?.header?.musicImmersiveHeaderRenderer ??
         browseJson?.header?.musicVisualHeaderRenderer ??
@@ -2476,11 +2569,11 @@ export class DeezerCatalog {
         if (moreId) moreBrowseIds.add(moreId);
       }
 
-      if (moreBrowseIds.size > 0 && Date.now() - ytmStartedAt < 950) {
+      if (moreBrowseIds.size > 0 && Date.now() - ytmStartedAt < 2600) {
         const moreResults = await Promise.allSettled(
           Array.from(moreBrowseIds)
             .slice(0, 2)
-            .map((mid) => ytmPost('browse', { browseId: mid }, 550))
+            .map((mid) => ytmPost('browse', { browseId: mid }, 1200))
         );
         for (const r of moreResults) {
           if (r.status !== 'fulfilled' || !r.value) continue;
@@ -2509,6 +2602,7 @@ export class DeezerCatalog {
         ytmHasFullDiscography,
       };
       this.ytmVisualsCache.set(normCacheKey, { at: Date.now(), data: result });
+      this.writePersistedYtmVisuals(normCacheKey, result);
       if (this.ytmVisualsCache.size > 120) {
         const oldest = this.ytmVisualsCache.keys().next().value;
         if (oldest) this.ytmVisualsCache.delete(oldest);
