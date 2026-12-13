@@ -4526,27 +4526,27 @@ const PMusicMainApp: React.FC<{
                 <span className="shrink-0 text-[10px] opacity-80">Controlar</span>
               </button>
             )}
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex h-11 items-center justify-between gap-2">
               {crossfadePairActive && outgoingTransitionTrack && incomingTransitionTrack && !reducedMotionPref ? (
                 <div
                   key={`m-dock-prism-${outgoingTransitionTrack.id}-${incomingTransitionTrack.id}`}
-                  className="pm-dock-prism-viewport relative min-w-0 flex-1"
+                  className="pm-mobile-dock-prism-viewport relative min-w-0 flex-1"
                 >
                   <div
                     className="pm-cube-prism"
                     style={{
-                      animation: `pmDockPrismRoll ${cfAnimDurationSec}s cubic-bezier(0.32, 0.05, 0.22, 1) forwards`,
+                      animation: `pmMobileDockPrismRoll ${cfAnimDurationSec}s cubic-bezier(0.32, 0.05, 0.22, 1) forwards`,
                     }}
                   >
                     {[
-                      { trackItem: outgoingTransitionTrack, faceClass: 'pm-dock-face-front', isIncoming: false },
-                      { trackItem: incomingTransitionTrack, faceClass: 'pm-dock-face-top', isIncoming: true },
+                      { trackItem: outgoingTransitionTrack, faceClass: 'pm-mobile-dock-face-front', isIncoming: false },
+                      { trackItem: incomingTransitionTrack, faceClass: 'pm-mobile-dock-face-top', isIncoming: true },
                     ].map(({ trackItem, faceClass, isIncoming }) => {
                       const faceLiked = likedTracks.some((l) => l.trackId === trackItem.id);
                       return (
                         <div
                           key={faceClass}
-                          className={`${faceClass} flex h-[52px] w-full items-center justify-between gap-2 overflow-hidden`}
+                          className={`${faceClass} flex h-11 w-full items-center justify-between gap-2 overflow-hidden`}
                         >
                           <div className="flex min-w-0 flex-1 items-center gap-2.5">
                             <button
@@ -4590,13 +4590,13 @@ const PMusicMainApp: React.FC<{
                           {isIncoming ? (
                             <span
                               aria-hidden="true"
-                              className="pm-cube-light-in absolute inset-0 rounded-[12px]"
+                              className="pm-cube-light-in absolute inset-0 rounded-[8px]"
                               style={{ animationDuration: `${cfAnimDurationSec}s` }}
                             />
                           ) : (
                             <span
                               aria-hidden="true"
-                              className="pm-cube-shade-out absolute inset-0 rounded-[12px]"
+                              className="pm-cube-shade-out absolute inset-0 rounded-[8px]"
                               style={{ animationDuration: `${cfAnimDurationSec}s` }}
                             />
                           )}

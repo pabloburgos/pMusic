@@ -8703,6 +8703,12 @@ SearchScreen.displayName = 'SearchScreen';
 
 export const LibraryScreen: React.FC = React.memo(() => {
   const {
+    activeTab,
+    activeDetailView,
+    nowPlayingOpen,
+    createPlaylistModalOpen,
+    spotlightOpen,
+    mobileHubOpen,
     libraryCategory,
     libraryFilterQuery,
     playlists,
@@ -8742,6 +8748,12 @@ export const LibraryScreen: React.FC = React.memo(() => {
     showToast,
   } = usePMusicStore(
     useShallow((s) => ({
+      activeTab: s.activeTab,
+      activeDetailView: s.activeDetailView,
+      nowPlayingOpen: s.nowPlayingOpen,
+      createPlaylistModalOpen: s.createPlaylistModalOpen,
+      spotlightOpen: s.spotlightOpen,
+      mobileHubOpen: s.mobileHubOpen,
       libraryCategory: s.libraryCategory,
       libraryFilterQuery: s.libraryFilterQuery,
       playlists: s.playlists,
@@ -10465,20 +10477,30 @@ export const LibraryScreen: React.FC = React.memo(() => {
           </div>
         </section>
       )}
-      {/* Mobile Bottom-Right Floating Create Playlist (+) FAB */}
-      <button
-        type="button"
-        data-testid="library-mobile-fab-create"
-        aria-label="Crear nueva lista"
-        onClick={() => setCreatePlaylistModalOpen(true)}
-        className={`pm-accent-pill pm-pressable fixed right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-[bottom,transform] duration-300 active:scale-90 sm:hidden ${
-          currentTrack
-            ? 'bottom-[calc(9.5rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
-            : 'bottom-[calc(4.9rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
-        }`}
-      >
-        <Plus className="h-6 w-6" strokeWidth={2.4} />
-      </button>
+      {/* Mobile Bottom-Right Viewport-Fixed Portal Create Playlist (+) FAB above mini-player */}
+      {typeof document !== 'undefined' &&
+        activeTab === 'Biblioteca' &&
+        !activeDetailView &&
+        !nowPlayingOpen &&
+        !createPlaylistModalOpen &&
+        !spotlightOpen &&
+        !mobileHubOpen &&
+        createPortal(
+          <button
+            type="button"
+            data-testid="library-mobile-fab-create"
+            aria-label="Crear nueva lista"
+            onClick={() => setCreatePlaylistModalOpen(true)}
+            className={`pm-accent-pill pm-pressable fixed right-4 z-[42] flex h-14 w-14 items-center justify-center rounded-full shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-[bottom,transform] duration-300 active:scale-90 md:hidden ${
+              currentTrack
+                ? 'bottom-[calc(8.9rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
+                : 'bottom-[calc(4.9rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
+            }`}
+          >
+            <Plus className="h-6 w-6" strokeWidth={2.4} />
+          </button>,
+          document.body
+        )}
     </div>
   );
 });

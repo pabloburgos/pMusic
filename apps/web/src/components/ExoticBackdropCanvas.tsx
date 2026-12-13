@@ -19,8 +19,8 @@ interface ExoticBackdropCanvasProps {
   mobileMode?: boolean;
 }
 
-const TEX_SIZE = 128;
-const NOISE_TEX_SIZE = 64;
+const TEX_SIZE = 256;
+const NOISE_TEX_SIZE = 128;
 
 // Pre-computed deterministic 64x64 2-channel RGBA noise buffer (zero sin() in fragment shaders!)
 let cachedNoiseBytes: Uint8Array | null = null;
@@ -740,22 +740,23 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
           rect.height || (typeof window !== 'undefined' ? window.innerHeight : 640)
         );
         if (glProg && gl) {
-          // Strictly preserve phone/desktop aspect ratio so portrait Pintura & Pulso are true unstretched crops
-          const scale = isMobileLike ? 0.26 : 0.30;
+          // High-res portrait/desktop aspect-ratio WebGL buffer so mobile Pintura & Pulso stay crisp and anti-aliased
+          const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+          const scale = isMobileLike ? Math.min(1.0, 0.78 * dpr) : 0.56;
           const aspectRatio = baseW / Math.max(1, baseH);
-          const maxLongEdge = isMobileLike ? 280 : 320;
+          const maxLongEdge = isMobileLike ? 780 : 680;
           if (baseH >= baseW) {
-            canvas.height = Math.min(maxLongEdge, Math.max(160, Math.round(baseH * scale)));
+            canvas.height = Math.min(maxLongEdge, Math.max(360, Math.round(baseH * scale)));
             canvas.width = Math.max(88, Math.round(canvas.height * aspectRatio));
           } else {
-            canvas.width = Math.min(maxLongEdge, Math.max(160, Math.round(baseW * scale)));
+            canvas.width = Math.min(maxLongEdge, Math.max(360, Math.round(baseW * scale)));
             canvas.height = Math.max(88, Math.round(canvas.width / Math.max(0.1, aspectRatio)));
           }
           gl.viewport(0, 0, canvas.width, canvas.height);
         } else {
-          const scale = isMobileLike ? 0.34 : 0.52;
-          canvas.width = Math.min(isMobileLike ? 360 : 640, Math.round(baseW * scale));
-          canvas.height = Math.min(isMobileLike ? 640 : 640, Math.round(baseH * scale));
+          const scale = isMobileLike ? 0.55 : 0.60;
+          canvas.width = Math.min(isMobileLike ? 720 : 720, Math.round(baseW * scale));
+          canvas.height = Math.min(isMobileLike ? 720 : 720, Math.round(baseH * scale));
         }
       };
       resize();

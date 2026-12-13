@@ -1683,35 +1683,48 @@ input[type="range"].pm-eq-vertical {
 }
 
 @keyframes pmAmbientCoverIn {
-  from {
+  0% {
     opacity: 0;
-    transform: scale(1.03);
+    transform: scale(1.015);
   }
-  to {
+  100% {
     opacity: 1;
     transform: scale(1);
   }
 }
 
 @keyframes pmAmbientCoverOut {
-  from {
+  0% {
     opacity: 1;
     transform: scale(1);
   }
-  to {
+  35% {
+    opacity: 1;
+    transform: scale(1.006);
+  }
+  100% {
     opacity: 0;
-    transform: scale(1.05);
+    transform: scale(1.02);
   }
 }
 
 .pm-ambient-cover-in {
-  animation: pmAmbientCoverIn 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pmAmbientCoverIn var(--pm-ambient-cover-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, transform;
 }
 
 .pm-ambient-cover-out {
-  animation: pmAmbientCoverOut 680ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  animation: pmAmbientCoverOut var(--pm-ambient-cover-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1) both;
   will-change: opacity, transform;
+}
+
+.pm-ambient-cover-frame {
+  transition:
+    height 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    filter 380ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-radius 380ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 @keyframes pmBackdropFade {
@@ -2598,6 +2611,36 @@ html.pm-reduced-transparency .pm-spotlight-backdrop {
   inset: 0;
   backface-visibility: hidden;
   transform: rotateX(90deg) translateZ(28px);
+}
+
+/* Fixed-Height 44px Mobile Mini-Player 3D Prism (zero vertical growth on crossfade) */
+.pm-mobile-dock-prism-viewport {
+  perspective: 720px;
+  height: 44px;
+  overflow: hidden;
+}
+
+@keyframes pmMobileDockPrismRoll {
+  0% {
+    transform: translateZ(-22px) rotateX(0deg);
+  }
+  100% {
+    transform: translateZ(-22px) rotateX(-90deg);
+  }
+}
+
+.pm-mobile-dock-face-front {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  transform: rotateX(0deg) translateZ(22px);
+}
+
+.pm-mobile-dock-face-top {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  transform: rotateX(90deg) translateZ(22px);
 }
 
 /* Dock Heart Slow Silk Fade-Out before roll & Fade-In after song settles */
@@ -4683,25 +4726,25 @@ html.pm-reduced-motion .pm-heart-liquid-pop {
   color: #000000;
 }
 
-[data-testid="now-playing-sheet"] :is(h1, p, span, svg, .pm-indicator-dot, [data-testid="nowplaying-progress-fill"], [data-testid="np-mobile-queue-peek"]):not(.pm-hud-dark):not(.pm-hud-dark *):not(.pm-sing-word):not([class*="transition-all"]) {
+[data-testid="now-playing-sheet"] :is(h1, p, a, span, svg, svg path, header, nav, .pm-indicator-dot, [data-testid="nowplaying-progress-fill"], [data-testid="np-mobile-queue-peek"], [data-testid="nowplaying-bottom-nav"], [data-testid="np-bottom-progress-section"] div, [data-testid="np-cover-progress-section"] div):not(.pm-hud-dark):not(.pm-hud-dark *):not(.pm-sing-word):not([class*="transition-all"]) {
   transition-property: color, fill, stroke, background-color, border-color;
-  transition-duration: var(--pm-ink-transition-ms, 620ms);
+  transition-duration: var(--pm-ink-transition-ms, 760ms);
   transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-testid="now-playing-sheet"] button:not(.pm-hud-dark):not(.pm-hud-dark *):not(.pm-sing-word) {
   transition:
-    color var(--pm-ink-transition-ms, 650ms) ease,
-    background-color var(--pm-ink-transition-ms, 650ms) ease,
-    border-color var(--pm-ink-transition-ms, 650ms) ease,
+    color var(--pm-ink-transition-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1),
+    background-color var(--pm-ink-transition-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1),
+    border-color var(--pm-ink-transition-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1),
     transform 150ms cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 180ms ease;
+    opacity var(--pm-ink-transition-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 [data-testid="bright-media-scrim"] {
   transition-property: opacity, background-color;
-  transition-duration: var(--pm-ink-transition-ms, 650ms);
-  transition-timing-function: ease;
+  transition-duration: var(--pm-np-sync-ms, 760ms);
+  transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .pm-np-light-surface [class*="drop-shadow"]:not(.pm-hud-dark):not(.pm-hud-dark *):not([data-testid="audio-studio-sheet"] *):not([data-testid="lyrics-style-switcher"] *):not([data-testid="devices-sheet"] *):not([data-testid="jam-invite-modal"] *) {

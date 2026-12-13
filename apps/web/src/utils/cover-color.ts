@@ -871,19 +871,50 @@ export function detectSolidCoverBackground(
   const perimIndices: number[] = [];
   const buckets = new Map<number, { count: number; sumR: number; sumG: number; sumB: number }>();
 
+  // Sample all 4 corners as 3x3 patches to detect uniform solid backgrounds even when central artwork is large
+  const cornerStats: {
+    r: number[];
+    g: number[];
+    b: number[];
+  }[] = [
+    { r: [], g: [], b: [] }, // top-left
+    { r: [], g: [], b: [] }, // top-right
+    { r: [], g: [], b: [] }, // bottom-left
+    { r: [], g: [], b: [] }, // bottom-right
+  ];
+
   for (let p = 0; p < pixelCount; p++) {
     const off = p * 4;
     const a = data[off + 3] ?? 255;
     if (a < 160) continue;
     const x = p % safeW;
     const y = Math.floor(p / safeW);
+    const r = data[off] ?? 0;
+    const g = data[off + 1] ?? 0;
+    const b = data[off + 2] ?? 0;
+
+    if (x < 3 && y < 3) {
+      cornerStats[0]!.r.push(r);
+      cornerStats[0]!.g.push(g);
+      cornerStats[0]!.b.push(b);
+    } else if (x >= safeW - 3 && y < 3) {
+      cornerStats[1]!.r.push(r);
+      cornerStats[1]!.g.push(g);
+      cornerStats[1]!.b.push(b);
+    } else if (x < 3 && y >= safeH - 3) {
+      cornerStats[2]!.r.push(r);
+      cornerStats[2]!.g.push(g);
+      cornerStats[2]!.b.push(b);
+    } else if (x >= safeW - 3 && y >= safeH - 3) {
+      cornerStats[3]!.r.push(r);
+      cornerStats[3]!.g.push(g);
+      cornerStats[3]!.b.push(b);
+    }
+
     const isBorder =
       x < bandX || x >= safeW - bandX || y < bandY || y >= safeH - bandY;
     if (!isBorder) continue;
     perimIndices.push(p);
-    const r = data[off] ?? 0;
-    const g = data[off + 1] ?? 0;
-    const b = data[off + 2] ?? 0;
     const key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
     const prev = buckets.get(key);
     if (prev) {
@@ -908,13 +939,72 @@ export function detectSolidCoverBackground(
     };
   }
 
+  const cornerMeans: RgbTriple[] = [];
+  let maxCornerSpread = 0;
+  let fourCornersValid = cornerStats.every((c) => c.r.length >= 4);
+  if (fourCornersValid) {
+    for (const c of cornerStats) {
+      const n = c.r.length;
+      const mr = c.r.reduce((acc, v) => acc + v, 0) / n;
+      const mg = c.g.reduce((acc, v) => acc + v, 0) / n;
+      const mb = c.b.reduce((acc, v) => acc + v, 0) / n;
+      cornerMeans.push([mr, mg, mb]);
+      let sq = 0;
+      for (let i = 0; i < n; i++) {
+        const d = Math.hypot((c.r[i] ?? 0) - mr, (c.g[i] ?? 0) - mg, (c.b[i] ?? 0) - mb);
+        sq += d * d;
+      }
+      maxCornerSpread = Math.max(maxCornerSpread, Math.sqrt(sq / n));
+    }
+  }
+
+  let maxPairwiseCornerDist = 999;
+  let fourCornersMean: RgbTriple = [0, 0, 0];
+  if (fourCornersValid && cornerMeans.length === 4) {
+    maxPairwiseCornerDist = 0;
+    for (let i = 0; i < 4; i++) {
+      for (let j = i + 1; j < 4; j++) {
+        const dist = rgbDist(cornerMeans[i]!, cornerMeans[j]!);
+        if (dist > maxPairwiseCornerDist) maxPairwiseCornerDist = dist;
+      }
+    }
+    fourCornersMean = [
+      (cornerMeans[0]![0] + cornerMeans[1]![0] + cornerMeans[2]![0] + cornerMeans[3]![0]) / 4,
+      (cornerMeans[0]![1] + cornerMeans[1]![1] + cornerMeans[2]![1] + cornerMeans[3]![1]) / 4,
+      (cornerMeans[0]![2] + cornerMeans[1]![2] + cornerMeans[2]![2] + cornerMeans[3]![2]) / 4,
+    ];
+  } else {
+    fourCornersValid = false;
+  }
+
+  const fourCornersMatch =
+    fourCornersValid && maxCornerSpread <= 22 && maxPairwiseCornerDist <= 38;
+
   let bestBucket = { count: 0, sumR: 0, sumG: 0, sumB: 0 };
   for (const bucket of buckets.values()) {
     if (bucket.count > bestBucket.count) bestBucket = bucket;
   }
-  const seedR = bestBucket.sumR / bestBucket.count;
-  const seedG = bestBucket.sumG / bestBucket.count;
-  const seedB = bestBucket.sumB / bestBucket.count;
+  let seedR = bestBucket.sumR / bestBucket.count;
+  let seedG = bestBucket.sumG / bestBucket.count;
+  let seedB = bestBucket.sumB / bestBucket.count;
+
+  if (fourCornersMatch) {
+    let cornerPerimMatch = 0;
+    for (const p of perimIndices) {
+      const off = p * 4;
+      const dist = Math.hypot(
+        (data[off] ?? 0) - fourCornersMean[0],
+        (data[off + 1] ?? 0) - fourCornersMean[1],
+        (data[off + 2] ?? 0) - fourCornersMean[2]
+      );
+      if (dist <= 36) cornerPerimMatch++;
+    }
+    if (cornerPerimMatch / perimIndices.length >= 0.60) {
+      seedR = fourCornersMean[0];
+      seedG = fourCornersMean[1];
+      seedB = fourCornersMean[2];
+    }
+  }
 
   let refR = 0;
   let refG = 0;
@@ -980,6 +1070,8 @@ export function detectSolidCoverBackground(
   let totalMatches = 0;
   let bottomStripAll = 0;
   let bottomStripMatch = 0;
+  let insetRingAll = 0;
+  let insetRingMatch = 0;
   for (let p = 0; p < pixelCount; p++) {
     const off = p * 4;
     if ((data[off + 3] ?? 255) < 160) continue;
@@ -987,6 +1079,7 @@ export function detectSolidCoverBackground(
     const r = data[off] ?? 0;
     const g = data[off + 1] ?? 0;
     const b = data[off + 2] ?? 0;
+    const x = p % safeW;
     const y = Math.floor(p / safeW);
     const dist = Math.hypot(r - cr, g - cg, b - cb);
     if (dist <= 36) {
@@ -994,21 +1087,34 @@ export function detectSolidCoverBackground(
     }
     if (y >= safeH - 2) {
       bottomStripAll++;
-      if (dist <= 32) {
+      if (dist <= 36) {
         bottomStripMatch++;
+      }
+    }
+    if (
+      x >= 4 &&
+      x <= safeW - 5 &&
+      y >= 4 &&
+      y <= safeH - 5 &&
+      (x <= 5 || x >= safeW - 6 || y <= 5 || y >= safeH - 6)
+    ) {
+      insetRingAll++;
+      if (dist <= 38) {
+        insetRingMatch++;
       }
     }
   }
 
   const borderCoverage = perimMatches / perimIndices.length;
   const totalCoverage = opaqueTotal > 0 ? totalMatches / opaqueTotal : 0;
+  const insetMatchRatio = insetRingAll > 0 ? insetRingMatch / insetRingAll : 0;
   const stdDev = perimMatches > 0 ? Math.sqrt(sqDistSum / perimMatches) : 999;
   const topCov = topAll > 0 ? topMatch / topAll : 0;
   const bottomCov = botAll > 0 ? botMatch / botAll : 0;
   const leftCov = leftAll > 0 ? leftMatch / leftAll : 0;
   const rightCov = rightAll > 0 ? rightMatch / rightAll : 0;
   const bottomMatchesBg =
-    bottomStripAll > 0 ? bottomStripMatch / bottomStripAll >= 0.85 : false;
+    bottomStripAll > 0 ? bottomStripMatch / bottomStripAll >= 0.76 : false;
 
   const isSolidAllEdges =
     borderCoverage >= 0.78 &&
@@ -1026,7 +1132,14 @@ export function detectSolidCoverBackground(
     totalCoverage >= 0.45 &&
     stdDev <= 24;
 
-  const isSolid = isSolidAllEdges || isSolidWithContrastingBottom;
+  const isSolidFourCorners =
+    fourCornersMatch &&
+    borderCoverage >= 0.62 &&
+    insetMatchRatio >= 0.30 &&
+    totalCoverage >= 0.22 &&
+    stdDev <= 26;
+
+  const isSolid = isSolidAllEdges || isSolidWithContrastingBottom || isSolidFourCorners;
 
   const hex =
     '#' +
