@@ -964,9 +964,9 @@ export const MobileFluidBackdropCanvas: React.FC<MobileFluidBackdropCanvasProps>
           rafId = 0;
           return;
         }
-        // WebGL takes <0.03ms GPU -> run at native 60/90/120fps VSync (no 14ms cap judder); 2D fallback caps at ~30fps
-        const frameBudget = gl ? 0 : 30;
-        if (frameBudget === 0 || now - lastDraw >= frameBudget) {
+        // Cap ambient WebGL drift at ~30fps (60fps during cover crossfade) to cut GPU power/RAM
+        const frameBudget = gl ? (blendActiveRef.current ? 16 : 33) : 33;
+        if (now - lastDraw >= frameBudget) {
           lastDraw = now;
           drawFrame(now);
         }

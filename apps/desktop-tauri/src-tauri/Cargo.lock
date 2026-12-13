@@ -2628,7 +2628,7 @@ dependencies = [
 
 [[package]]
 name = "pmusic-desktop-tauri"
-version = "0.36.39"
+version = "0.36.40"
 dependencies = [
  "raw-window-handle",
  "serde",
@@ -2639,6 +2639,9 @@ dependencies = [
  "tauri-plugin-opener",
  "tauri-plugin-shell",
  "tauri-plugin-single-instance",
+ "webview2-com",
+ "windows",
+ "windows-core",
 ]
 
 [[package]]

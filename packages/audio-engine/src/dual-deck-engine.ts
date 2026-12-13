@@ -350,6 +350,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private transitionRafId: number | null = null;
   private transitionResolve: (() => void) | null = null;
   private watchdogTimer: ReturnType<typeof setInterval> | null = null;
+  private idleSuspendTimer: ReturnType<typeof setTimeout> | null = null;
   private loadGeneration = 0;
   private inactiveDeckEpoch = 0;
   private isLoadingTrack = false;
@@ -446,12 +447,22 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
   }
 
+  private cancelIdleAudioSuspend(): void {
+    if (this.idleSuspendTimer) {
+      clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+  }
+
   public unlockAudioContext(): void {
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
-      try {
-        void this.audioCtx.resume().catch(() => {});
-      } catch {
-        // ignore in restricted audio contexts
+      if (this.isPlaying || this.isTransitioning || this.isLoadingTrack) {
+        this.cancelIdleAudioSuspend();
+        try {
+          void this.audioCtx.resume().catch(() => {});
+        } catch {
+          // ignore in restricted audio contexts
+        }
       }
     }
   }
@@ -1154,6 +1165,14 @@ export class DualDeckAudioEngine implements IAudioEngine {
   }
 
   public async loadAndPlay(track: Track, startSec = 0): Promise<void> {
+    this.cancelIdleAudioSuspend();
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      try {
+        void this.audioCtx.resume().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
     this.unlockAudioContext();
     if (!this.deckA || !this.deckB || !this.audioUnlockAttached) {
       await this.init();
@@ -1731,6 +1750,14 @@ export class DualDeckAudioEngine implements IAudioEngine {
   }
 
   public async play(): Promise<void> {
+    this.cancelIdleAudioSuspend();
+    if (this.audioCtx && this.audioCtx.state === 'suspended') {
+      try {
+        void this.audioCtx.resume().catch(() => {});
+      } catch {
+        // ignore
+      }
+    }
     this.unlockAudioContext();
     if (!this.deckA || !this.deckB || !this.audioUnlockAttached) {
       await this.init();
@@ -1753,10 +1780,32 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.deckB.audio.pause();
     this.isPlaying = false;
     this.isBuffering = false;
+    this.cancelIdleAudioSuspend();
+    if (
+      this.audioCtx &&
+      this.audioCtx.state === 'running' &&
+      typeof this.audioCtx.suspend === 'function' &&
+      typeof setTimeout === 'function'
+    ) {
+      this.idleSuspendTimer = setTimeout(() => {
+        this.idleSuspendTimer = null;
+        if (
+          !this.isPlaying &&
+          !this.isTransitioning &&
+          this.audioCtx &&
+          this.audioCtx.state === 'running' &&
+          typeof this.audioCtx.suspend === 'function'
+        ) {
+          void this.audioCtx.suspend().catch(() => {});
+        }
+      }, 8000);
+      (this.idleSuspendTimer as { unref?: () => void }).unref?.();
+    }
     this.emitState();
   }
 
   public recoverAfterAppResume(): void {
+    this.cancelIdleAudioSuspend();
     this.unlockAudioContext();
     this.lastProgressWallMs = Date.now();
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
@@ -1960,6 +2009,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     if (
       !this.isPlaying ||
       this.isTransitioning ||
+      this.getEffectiveNormalizationMode() === 'off' ||
       !this.preMasterAnalyserNode ||
       !this.deckA ||
       !this.deckB
@@ -3151,6 +3201,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.loadGeneration++;
     this.cancelActiveTransition();
     this.pause();
+    this.cancelIdleAudioSuspend();
     this.deckA?.audio.remove?.();
     this.deckB?.audio.remove?.();
     this.deckA = null;

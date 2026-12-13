@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
@@ -46,7 +46,11 @@ struct DesktopTrayPrefsPatch {
 struct AppState {
     api_port: Arc<AtomicU16>,
     sidecar_child: Arc<Mutex<Option<Child>>>,
+    sidecar_pid: Arc<AtomicU32>,
+    webview_browser_pid: Arc<AtomicU32>,
     is_quitting: Arc<AtomicBool>,
+    is_window_hidden: Arc<AtomicBool>,
+    memory_trim_gen: Arc<AtomicU64>,
     last_maximized: Arc<AtomicBool>,
     pending_auth_callback: Arc<Mutex<Option<String>>>,
     vault_cache: Arc<Mutex<Option<HashMap<String, String>>>>,
@@ -85,6 +89,171 @@ fn show_and_focus_main_window(app: &AppHandle) {
             "try{window.dispatchEvent(new Event('resize'));window.dispatchEvent(new CustomEvent('pmusic:window-restored'));document.documentElement.style.opacity='0.998';requestAnimationFrame(()=>{document.documentElement.style.opacity='';});}catch(e){}",
         );
     }
+    exit_background_memory_mode(app);
+}
+
+#[cfg(target_os = "windows")]
+fn set_webview_memory_target_low(app: &AppHandle, low: bool) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let webview_pid_ref = Arc::clone(&app.state::<AppState>().webview_browser_pid);
+    let _ = win.with_webview(move |wv| {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{
+            ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
+            COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        };
+        let controller = wv.controller();
+        let Ok(core_webview) = (unsafe { controller.CoreWebView2() }) else {
+            return;
+        };
+        let mut pid = 0u32;
+        if unsafe { core_webview.BrowserProcessId(&mut pid) }.is_ok() && pid > 0 {
+            webview_pid_ref.store(pid, Ordering::Relaxed);
+        }
+        if let Ok(webview19) = windows_core::Interface::cast::<ICoreWebView2_19>(&core_webview) {
+            let level = if low {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+            } else {
+                COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+            };
+            unsafe {
+                let _ = webview19.SetMemoryUsageTargetLevel(level);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_memory_target_low(_app: &AppHandle, _low: bool) {}
+
+#[cfg(target_os = "windows")]
+fn trim_process_tree_working_set(root_pids: &[u32]) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows::Win32::System::Threading::{
+        OpenProcess, SetProcessWorkingSetSize, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    let mut roots: Vec<u32> = root_pids.iter().copied().filter(|&p| p > 0).collect();
+    if roots.is_empty() {
+        return;
+    }
+
+    let mut children_by_parent: HashMap<u32, Vec<u32>> = HashMap::new();
+    if let Ok(snap) = unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) } {
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if unsafe { Process32FirstW(snap, &mut entry) }.is_ok() {
+            loop {
+                children_by_parent
+                    .entry(entry.th32ParentProcessID)
+                    .or_default()
+                    .push(entry.th32ProcessID);
+                if unsafe { Process32NextW(snap, &mut entry) }.is_err() {
+                    break;
+                }
+            }
+        }
+        unsafe {
+            let _ = CloseHandle(snap);
+        }
+    }
+
+    let mut visited = HashSet::new();
+    let mut queue = VecDeque::new();
+    for pid in roots.drain(..) {
+        if visited.insert(pid) {
+            queue.push_back(pid);
+        }
+    }
+    while let Some(pid) = queue.pop_front() {
+        if let Some(children) = children_by_parent.get(&pid) {
+            for &child in children {
+                if child > 0 && visited.insert(child) {
+                    queue.push_back(child);
+                }
+            }
+        }
+    }
+
+    for pid in visited {
+        if let Ok(handle) = unsafe {
+            OpenProcess(
+                PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION,
+                false,
+                pid,
+            )
+        } {
+            unsafe {
+                let _ = SetProcessWorkingSetSize(handle, usize::MAX, usize::MAX);
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn trim_process_tree_working_set(_root_pids: &[u32]) {}
+
+fn dispatch_window_visibility(app: &AppHandle, visible: bool) {
+    if let Some(win) = app.get_webview_window("main") {
+        let script = if visible {
+            "try{window.dispatchEvent(new CustomEvent('pmusic:window-visibility',{detail:{visible:true}}));}catch(e){}"
+        } else {
+            "try{window.dispatchEvent(new CustomEvent('pmusic:window-visibility',{detail:{visible:false}}));}catch(e){}"
+        };
+        let _ = win.eval(script);
+    }
+}
+
+fn enter_background_memory_mode(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.is_window_hidden.store(true, Ordering::SeqCst);
+    let gen_id = state.memory_trim_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    dispatch_window_visibility(app, false);
+
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(4));
+        {
+            let st = app_clone.state::<AppState>();
+            if st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
+                || !st.is_window_hidden.load(Ordering::SeqCst)
+            {
+                return;
+            }
+        }
+        set_webview_memory_target_low(&app_clone, true);
+
+        std::thread::sleep(Duration::from_secs(3));
+        let (wv_pid, sidecar_pid) = {
+            let st = app_clone.state::<AppState>();
+            if st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
+                || !st.is_window_hidden.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            (
+                st.webview_browser_pid.load(Ordering::Relaxed),
+                st.sidecar_pid.load(Ordering::Relaxed),
+            )
+        };
+        trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid]);
+    });
+}
+
+fn exit_background_memory_mode(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    state.is_window_hidden.store(false, Ordering::SeqCst);
+    state.memory_trim_gen.fetch_add(1, Ordering::SeqCst);
+    set_webview_memory_target_low(app, false);
+    dispatch_window_visibility(app, true);
 }
 
 fn app_data_file(app: &AppHandle, filename: &str) -> Option<PathBuf> {
@@ -218,7 +387,9 @@ fn spawn_api_sidecar(app: &AppHandle, state: &AppState) {
     };
     let node_bin = resolve_node_executable();
     let mut cmd = Command::new(node_bin);
-    cmd.arg(script_path)
+    cmd.arg("--max-old-space-size=128")
+        .arg("--no-warnings")
+        .arg(script_path)
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .stdin(Stdio::null());
@@ -230,6 +401,7 @@ fn spawn_api_sidecar(app: &AppHandle, state: &AppState) {
     }
 
     if let Ok(mut child) = cmd.spawn() {
+        state.sidecar_pid.store(child.id(), Ordering::Relaxed);
         if let Some(stdout) = child.stdout.take() {
             let port_ref = Arc::clone(&state.api_port);
             std::thread::spawn(move || {
@@ -260,6 +432,7 @@ fn get_api_base_url(state: State<'_, AppState>) -> String {
 #[tauri::command]
 fn window_minimize(window: Window) {
     let _ = window.minimize();
+    enter_background_memory_mode(window.app_handle());
 }
 
 #[tauri::command]
@@ -293,6 +466,7 @@ fn launch_installer_and_exit(app: AppHandle, installer_path: String) -> Result<b
 
     let state = app.state::<AppState>();
     state.is_quitting.store(true, Ordering::SeqCst);
+    state.sidecar_pid.store(0, Ordering::Relaxed);
     if let Ok(mut guard) = state.sidecar_child.lock() {
         if let Some(mut child) = guard.take() {
             let _ = child.kill();
@@ -664,7 +838,11 @@ pub fn run() {
     let app_state = AppState {
         api_port: Arc::new(AtomicU16::new(47820)),
         sidecar_child: Arc::new(Mutex::new(None)),
+        sidecar_pid: Arc::new(AtomicU32::new(0)),
+        webview_browser_pid: Arc::new(AtomicU32::new(0)),
         is_quitting: Arc::new(AtomicBool::new(false)),
+        is_window_hidden: Arc::new(AtomicBool::new(false)),
+        memory_trim_gen: Arc::new(AtomicU64::new(0)),
         last_maximized: Arc::new(AtomicBool::new(false)),
         pending_auth_callback: Arc::new(Mutex::new(None)),
         vault_cache: Arc::new(Mutex::new(None)),
@@ -798,6 +976,7 @@ pub fn run() {
                     {
                         api.prevent_close();
                         let _ = window.hide();
+                        enter_background_memory_mode(app);
                     }
                 }
                 WindowEvent::Resized(_) => {
@@ -805,6 +984,20 @@ pub fn run() {
                     let prev = state.last_maximized.swap(is_max, Ordering::SeqCst);
                     if prev != is_max {
                         let _ = app.emit("pmusic:window-maximized", is_max);
+                    }
+                    let is_min = window.is_minimized().unwrap_or(false);
+                    if is_min && !state.is_window_hidden.load(Ordering::SeqCst) {
+                        enter_background_memory_mode(app);
+                    } else if !is_min
+                        && state.is_window_hidden.load(Ordering::SeqCst)
+                        && window.is_visible().unwrap_or(true)
+                    {
+                        exit_background_memory_mode(app);
+                    }
+                }
+                WindowEvent::Focused(true) => {
+                    if state.is_window_hidden.load(Ordering::SeqCst) {
+                        exit_background_memory_mode(app);
                     }
                 }
                 _ => {}

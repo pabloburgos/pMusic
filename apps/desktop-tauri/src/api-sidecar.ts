@@ -42,6 +42,8 @@ const server = createServer(async (req, res) => {
     }
   }
 });
+server.keepAliveTimeout = 15_000;
+server.headersTimeout = 20_000;
 
 const preferredPort = Number.parseInt(process.env.PMUSIC_SIDECAR_PORT || '47820', 10) || 47820;
 

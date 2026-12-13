@@ -6,6 +6,7 @@ import {
   deleteOfflineCover,
   hydrateOfflineCoversMemory,
   saveOfflineCover,
+  trimOfflineCoversMemory,
 } from '../utils/offline-covers.ts';
 import {
   DESCUBRE_ALGO_VERSION,
@@ -54,6 +55,7 @@ import {
 
 const WIFI_ONLY_STORAGE_KEY = 'pmusic.offline.wifiOnly';
 const AUTO_OFFLINE_PLAYLISTS_KEY = 'pmusic.offline.autoPlaylists';
+let hiddenCoverTrimTimer: ReturnType<typeof setTimeout> | null = null;
 
 function readWifiOnlyDownloadsPref(): boolean {
   try {
@@ -3742,6 +3744,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       }).pmusicDesktop;
       desktopBridge?.onWindowVisibilityChanged?.((visible: boolean) => {
         get().setAppHidden(!visible);
+      });
+      window.addEventListener('pmusic:window-visibility', (ev: Event) => {
+        const detail = (ev as CustomEvent<{ visible?: boolean }>).detail;
+        if (typeof detail?.visible === 'boolean') {
+          get().setAppHidden(!detail.visible);
+        }
       });
       (window as unknown as { __pmusicOnAppResume?: () => void }).__pmusicOnAppResume = () => {
         get().setAppHidden(false);
@@ -7886,8 +7894,26 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (typeof document !== 'undefined') {
       document.documentElement.classList.toggle('pm-app-hidden', hidden);
     }
+    if (typeof window !== 'undefined') {
+      (window as unknown as { __pmusicAppBackgrounded?: boolean }).__pmusicAppBackgrounded =
+        hidden;
+      window.dispatchEvent(new Event('pmusic-bg-change'));
+    }
+    if (hiddenCoverTrimTimer) {
+      clearTimeout(hiddenCoverTrimTimer);
+      hiddenCoverTrimTimer = null;
+    }
     if (hidden) {
       trimBackdropMemoryCaches();
+      if (typeof setTimeout === 'function') {
+        hiddenCoverTrimTimer = setTimeout(() => {
+          hiddenCoverTrimTimer = null;
+          if (get().isAppHidden) {
+            trimOfflineCoversMemory(28);
+          }
+        }, 5000);
+        (hiddenCoverTrimTimer as { unref?: () => void }).unref?.();
+      }
     } else {
       audioEngine.recoverAfterAppResume();
       const eng = audioEngine.getState();

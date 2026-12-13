@@ -4,6 +4,7 @@ import { upgradeCoverUrlToHd } from './image-opt.ts';
 const OFFLINE_COVERS_DB_NAME = 'pmusic_offline_covers_v1';
 const OFFLINE_COVERS_STORE = 'covers';
 const MIN_HD_COVER_BYTES = 20_000;
+const MAX_MEMORY_COVER_BLOBS = 120;
 
 interface StoredCoverEntry {
   key: string;
@@ -16,10 +17,73 @@ interface StoredCoverEntry {
 
 const memoryCoverUrls = new Map<string, string>();
 const memoryCoverIsHd = new Map<string, boolean>();
+const blobUrlToKeys = new Map<string, Set<string>>();
 const knownOfflineCoverKeys = new Set<string>();
 const coverSavedListeners = new Set<(trackId: string) => void>();
 let coverDbPromise: Promise<IDBDatabase | null> | null = null;
 let hydrateCoversInflight: Promise<void> | null = null;
+
+function detachKeyFromBlob(key: string): void {
+  const objUrl = memoryCoverUrls.get(key);
+  memoryCoverUrls.delete(key);
+  memoryCoverIsHd.delete(key);
+  if (!objUrl) return;
+  const keys = blobUrlToKeys.get(objUrl);
+  if (!keys) return;
+  keys.delete(key);
+  if (keys.size === 0) {
+    blobUrlToKeys.delete(objUrl);
+    try {
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function attachKeyToBlob(key: string, objUrl: string, isHd: boolean): void {
+  const prevUrl = memoryCoverUrls.get(key);
+  if (prevUrl && prevUrl !== objUrl) {
+    detachKeyFromBlob(key);
+  }
+  memoryCoverUrls.set(key, objUrl);
+  memoryCoverIsHd.set(key, isHd);
+  let keys = blobUrlToKeys.get(objUrl);
+  if (!keys) {
+    keys = new Set<string>();
+    blobUrlToKeys.set(objUrl, keys);
+  }
+  keys.add(key);
+}
+
+function touchBlobUrl(objUrl: string): void {
+  const keys = blobUrlToKeys.get(objUrl);
+  if (!keys) return;
+  blobUrlToKeys.delete(objUrl);
+  blobUrlToKeys.set(objUrl, keys);
+}
+
+function evictMemoryCoversTo(maxUnique: number): void {
+  while (blobUrlToKeys.size > maxUnique) {
+    const oldest = blobUrlToKeys.entries().next().value as [string, Set<string>] | undefined;
+    if (!oldest) break;
+    const [oldestUrl, keys] = oldest;
+    blobUrlToKeys.delete(oldestUrl);
+    for (const k of keys) {
+      memoryCoverUrls.delete(k);
+      memoryCoverIsHd.delete(k);
+    }
+    try {
+      URL.revokeObjectURL(oldestUrl);
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function trimOfflineCoversMemory(maxKeep = 28): void {
+  evictMemoryCoversTo(Math.max(0, maxKeep));
+}
 
 /**
  * Returns true if a track or normalized cover URL is already cached in memory
@@ -83,25 +147,28 @@ function registerMemoryCover(
   try {
     const objUrl = URL.createObjectURL(blob);
     const isHd = isCoverBlobHd(blob, hd);
+    let attachedAny = false;
     if (trackId) {
-      const prev = memoryCoverUrls.get(`track:${trackId}`);
-      if (prev && prev !== objUrl) {
-        try {
-          URL.revokeObjectURL(prev);
-        } catch {
-          // ignore
-        }
-      }
-      memoryCoverUrls.set(`track:${trackId}`, objUrl);
-      memoryCoverIsHd.set(`track:${trackId}`, isHd);
+      attachKeyToBlob(`track:${trackId}`, objUrl, isHd);
       knownOfflineCoverKeys.add(`track:${trackId}`);
+      attachedAny = true;
     }
     const norm = normalizeCoverKey(coverUrl);
     if (norm) {
-      memoryCoverUrls.set(`url:${norm}`, objUrl);
-      memoryCoverIsHd.set(`url:${norm}`, isHd);
+      attachKeyToBlob(`url:${norm}`, objUrl, isHd);
       knownOfflineCoverKeys.add(`url:${norm}`);
+      attachedAny = true;
     }
+    if (!attachedAny) {
+      try {
+        URL.revokeObjectURL(objUrl);
+      } catch {
+        // ignore
+      }
+      return null;
+    }
+    touchBlobUrl(objUrl);
+    evictMemoryCoversTo(MAX_MEMORY_COVER_BLOBS);
     emitOfflineCoverSaved(trackId);
     return objUrl;
   } catch {
@@ -139,6 +206,7 @@ export function getCachedOfflineCoverUrl(
   if (trackId) {
     const byId = memoryCoverUrls.get(`track:${trackId}`);
     if (byId && (!requireHd || memoryCoverIsHd.get(`track:${trackId}`))) {
+      touchBlobUrl(byId);
       return byId;
     }
   }
@@ -146,6 +214,7 @@ export function getCachedOfflineCoverUrl(
   if (norm) {
     const byUrl = memoryCoverUrls.get(`url:${norm}`);
     if (byUrl && (!requireHd || memoryCoverIsHd.get(`url:${norm}`))) {
+      touchBlobUrl(byUrl);
       return byUrl;
     }
   }
@@ -289,8 +358,8 @@ export async function saveOfflineCover(
     const rawNorm = normalizeCoverKey(rawClean);
     const objUrl = memoryCoverUrls.get(`track:${trackId}`);
     if (rawNorm && objUrl) {
-      memoryCoverUrls.set(`url:${rawNorm}`, objUrl);
-      memoryCoverIsHd.set(`url:${rawNorm}`, hd);
+      attachKeyToBlob(`url:${rawNorm}`, objUrl, hd);
+      knownOfflineCoverKeys.add(`url:${rawNorm}`);
     }
   }
 
@@ -366,16 +435,7 @@ export async function hydrateOfflineCoversMemory(): Promise<void> {
 export async function deleteOfflineCover(trackId: string): Promise<void> {
   if (!trackId) return;
   knownOfflineCoverKeys.delete(`track:${trackId}`);
-  memoryCoverIsHd.delete(`track:${trackId}`);
-  const existing = memoryCoverUrls.get(`track:${trackId}`);
-  if (existing) {
-    memoryCoverUrls.delete(`track:${trackId}`);
-    try {
-      URL.revokeObjectURL(existing);
-    } catch {
-      // ignore
-    }
-  }
+  detachKeyFromBlob(`track:${trackId}`);
   const db = await openCoverDb();
   if (!db) return;
   await new Promise<void>((resolve) => {
@@ -400,6 +460,7 @@ export async function clearOfflineCovers(): Promise<void> {
   }
   memoryCoverUrls.clear();
   memoryCoverIsHd.clear();
+  blobUrlToKeys.clear();
   knownOfflineCoverKeys.clear();
   const db = await openCoverDb();
   if (!db) return;

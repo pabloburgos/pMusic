@@ -73,8 +73,6 @@ import {
   checkForAvailableUpdate,
   type AvailableUpdateInfo,
 } from './utils/app-updater.ts';
-import { UpdateModal } from './components/UpdateModal.tsx';
-import { SpotlightSearchModal } from './components/SpotlightSearchModal.tsx';
 import { AppToast, TrackContextMenu } from './components/TrackMenu.tsx';
 import { ImportBackgroundPill } from './components/ImportBackgroundPill.tsx';
 import { CollectionContextMenu } from './components/CollectionContextMenu.tsx';
@@ -83,15 +81,8 @@ import { LiquidHeartIcon } from './components/LiquidHeartIcon.tsx';
 import { PlaylistCoverArt } from './components/PlaylistCoverArt.tsx';
 import { resolvePlaylistCoverInfo } from './utils/playlist-artwork.ts';
 import { ArtistLinks } from './components/ArtistLinks.tsx';
-import { SettingsModal } from './components/SettingsModal.tsx';
-import { MobileHubPage } from './components/MobileHubPage.tsx';
-import { TrackInfoModal } from './components/TrackInfoModal.tsx';
-import { AuthOnboardingModal } from './components/AuthOnboardingModal.tsx';
-import { AddToPlaylistModal } from './components/AddToPlaylistModal.tsx';
-import { CreatePlaylistModal } from './components/CreatePlaylistModal.tsx';
 import { UserAvatar } from './components/UserAvatar.tsx';
 import { DesktopRightPanel } from './components/DesktopRightPanel.tsx';
-import { ReleaseNotificationsModal } from './components/ReleaseNotificationsModal.tsx';
 import { VolumeHoverPopover } from './components/VolumeHoverPopover.tsx';
 import { useRotatingSearchPlaceholder } from './utils/search-placeholders.ts';
 import { syncNativeSystemBars } from './utils/system-bars.ts';
@@ -134,6 +125,124 @@ const SharedPlaylistLinkModal = lazy(() =>
     default: m.SharedPlaylistLinkModal,
   }))
 );
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal.tsx').then((m) => ({
+    default: m.SettingsModal,
+  }))
+);
+const SpotlightSearchModal = lazy(() =>
+  import('./components/SpotlightSearchModal.tsx').then((m) => ({
+    default: m.SpotlightSearchModal,
+  }))
+);
+const MobileHubPage = lazy(() =>
+  import('./components/MobileHubPage.tsx').then((m) => ({
+    default: m.MobileHubPage,
+  }))
+);
+const TrackInfoModal = lazy(() =>
+  import('./components/TrackInfoModal.tsx').then((m) => ({
+    default: m.TrackInfoModal,
+  }))
+);
+const AuthOnboardingModal = lazy(() =>
+  import('./components/AuthOnboardingModal.tsx').then((m) => ({
+    default: m.AuthOnboardingModal,
+  }))
+);
+const ReleaseNotificationsModal = lazy(() =>
+  import('./components/ReleaseNotificationsModal.tsx').then((m) => ({
+    default: m.ReleaseNotificationsModal,
+  }))
+);
+const CreatePlaylistModal = lazy(() =>
+  import('./components/CreatePlaylistModal.tsx').then((m) => ({
+    default: m.CreatePlaylistModal,
+  }))
+);
+const AddToPlaylistModal = lazy(() =>
+  import('./components/AddToPlaylistModal.tsx').then((m) => ({
+    default: m.AddToPlaylistModal,
+  }))
+);
+const UpdateModal = lazy(() =>
+  import('./components/UpdateModal.tsx').then((m) => ({
+    default: m.UpdateModal,
+  }))
+);
+
+const LazySettingsModal: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => s.settingsOpen);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <SettingsModal />
+    </Suspense>
+  );
+});
+const LazySpotlightSearchModal: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => s.spotlightOpen);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <SpotlightSearchModal />
+    </Suspense>
+  );
+});
+const LazyMobileHubPage: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => s.mobileHubOpen);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <MobileHubPage />
+    </Suspense>
+  );
+});
+const LazyTrackInfoModal: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => Boolean(s.trackInfoModalTrack));
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <TrackInfoModal />
+    </Suspense>
+  );
+});
+const LazyAuthOnboardingModal: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => s.authOnboardingOpen || s.needsProfileSetup);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <AuthOnboardingModal />
+    </Suspense>
+  );
+});
+const LazyReleaseNotificationsModal: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => s.notificationsPanelOpen);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <ReleaseNotificationsModal />
+    </Suspense>
+  );
+});
+const LazyCreatePlaylistModal: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => s.createPlaylistModalOpen);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <CreatePlaylistModal />
+    </Suspense>
+  );
+});
+const LazyAddToPlaylistModal: React.FC = React.memo(() => {
+  const open = usePMusicStore((s) => Boolean(s.addToPlaylistModalTrack));
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <AddToPlaylistModal />
+    </Suspense>
+  );
+});
 import {
   clearDraggedPlaylistId,
   clearDraggedTrack,
@@ -4458,24 +4567,24 @@ const PMusicMainApp: React.FC<{
       )}
 
       {/* Overlays / Modals / Spotlight, Dock Popovers & Context Menu */}
-      <SpotlightSearchModal />
+      <LazySpotlightSearchModal />
       <NowPlayingSheet />
       <EqAndCrossfadeSheet />
       <DjPopover />
       <DevicesConnectSheet />
       <JamInviteModal />
       <JamJoinAudioModal />
-      <ReleaseNotificationsModal />
+      <LazyReleaseNotificationsModal />
       {carModeOpen && (
         <Suspense fallback={null}>
           <CarModeView />
         </Suspense>
       )}
       <ImportPlaylistModal />
-      <CreatePlaylistModal />
-      <SettingsModal />
-      <MobileHubPage />
-      <AuthOnboardingModal />
+      <LazyCreatePlaylistModal />
+      <LazySettingsModal />
+      <LazyMobileHubPage />
+      <LazyAuthOnboardingModal />
       {wrappedModalOpen && (
         <Suspense fallback={null}>
           <PMusicRecapModal />
@@ -4502,8 +4611,8 @@ const PMusicMainApp: React.FC<{
           />
         </Suspense>
       )}
-      <TrackInfoModal />
-      <AddToPlaylistModal />
+      <LazyTrackInfoModal />
+      <LazyAddToPlaylistModal />
       <TrackContextMenu />
       <CollectionContextMenu />
       <PlaylistOptionsMenu />
@@ -4514,14 +4623,18 @@ const PMusicMainApp: React.FC<{
       )}
       <ImportBackgroundPill />
       <AppToast />
-      <UpdateModal
-        update={updateModalOpen ? availableUpdate : null}
-        autoStart={updateAutoStart}
-        onDismiss={() => {
-          setUpdateAutoStart(false);
-          setUpdateModalOpen(false);
-        }}
-      />
+      {updateModalOpen && availableUpdate && (
+        <Suspense fallback={null}>
+          <UpdateModal
+            update={availableUpdate}
+            autoStart={updateAutoStart}
+            onDismiss={() => {
+              setUpdateAutoStart(false);
+              setUpdateModalOpen(false);
+            }}
+          />
+        </Suspense>
+      )}
       <FreeTrackDragOverlay />
       <TrackMarqueeSelector containerRef={mainScrollRef} />
     </div>

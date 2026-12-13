@@ -11,6 +11,8 @@ mkdirSync(resourcesDir, { recursive: true });
 await esbuild.build({
   entryPoints: [resolve(tauriRoot, 'src/api-sidecar.ts')],
   bundle: true,
+  minify: true,
+  legalComments: 'none',
   platform: 'node',
   target: 'node22',
   format: 'cjs',

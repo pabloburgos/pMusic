@@ -119,11 +119,31 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
 
   // Fast Drive FLAC redirect + head-chunk memory LRU + progressive disk LRU cache (0ms playback & instant seeks)
   const DRIVE_HEAD_CHUNK_BYTES = 524_288; // 512 KB instant-start buffer
-  const DRIVE_HEAD_CACHE_MAX_ENTRIES = 24;
+  const DRIVE_HEAD_CACHE_MAX_ENTRIES = 16;
+  const DRIVE_REDIRECT_CACHE_MAX_ENTRIES = 64;
   const driveRedirectCache = new Map<
     string,
     { finalUrl: string; contentType: string; totalSize: number; expiresAt: number }
   >();
+  const setDriveRedirectCache = (
+    key: string,
+    entry: { finalUrl: string; contentType: string; totalSize: number; expiresAt: number }
+  ) => {
+    const now = Date.now();
+    for (const [k, v] of driveRedirectCache.entries()) {
+      if (v.expiresAt <= now) {
+        driveRedirectCache.delete(k);
+      } else {
+        break;
+      }
+    }
+    driveRedirectCache.delete(key);
+    driveRedirectCache.set(key, entry);
+    if (driveRedirectCache.size > DRIVE_REDIRECT_CACHE_MAX_ENTRIES) {
+      const oldestKey = driveRedirectCache.keys().next().value;
+      if (oldestKey) driveRedirectCache.delete(oldestKey);
+    }
+  };
   const driveHeadChunkCache = new Map<
     string,
     {
@@ -1320,7 +1340,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
                     void r.body?.cancel().catch(() => {});
                     curUrl = loc;
                     if (!loc.includes('googleapis.com') && !loc.includes('accounts.google.com')) {
-                      driveRedirectCache.set(redirectKey, {
+                      setDriveRedirectCache(redirectKey, {
                         finalUrl: loc,
                         contentType: 'audio/flac',
                         totalSize: 0,
@@ -1630,7 +1650,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
               }
               currentUrl = loc;
               if (!loc.includes('googleapis.com') && !loc.includes('accounts.google.com')) {
-                driveRedirectCache.set(redirectKey, {
+                setDriveRedirectCache(redirectKey, {
                   finalUrl: loc,
                   contentType: 'audio/flac',
                   totalSize: 0,

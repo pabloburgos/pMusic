@@ -719,7 +719,7 @@ export const TrackArtwork: React.FC<TrackArtworkProps> = React.memo(({
         src={renderSrc}
         alt={alt}
         loading={effectiveLoading}
-        decoding={isEagerVariant || variant === 'card' ? 'sync' : 'async'}
+        decoding={isEagerVariant ? 'sync' : 'async'}
         fetchPriority={variant === 'nowplaying' ? 'high' : 'low'}
         draggable={draggable}
         onLoad={handleImgLoad}

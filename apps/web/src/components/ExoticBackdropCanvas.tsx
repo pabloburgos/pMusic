@@ -780,12 +780,12 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
         const frameBudgetMs = staticMode
           ? 120
           : !glProg
-            ? 32
-            : throttleFpsRef.current
-              ? 30
-              : isMobileLike
-                ? 26
-                : 0;
+            ? 33
+            : !isPlayingRef.current && media.mix >= 1
+              ? 80
+              : throttleFpsRef.current
+                ? 40
+                : 33;
         if (frameBudgetMs > 0 && now - lastDrawMs < frameBudgetMs && lastDrawMs > 0) {
           if (!staticMode && typeof requestAnimationFrame === 'function') {
             rafId = requestAnimationFrame(renderFrame);
