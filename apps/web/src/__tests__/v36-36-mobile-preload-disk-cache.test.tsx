@@ -9,12 +9,12 @@ function readRepoFile(relPath: string): string {
   return readFileSync(resolve(__dirname, '../../../..', relPath), 'utf-8');
 }
 
-describe('v0.36.38: mobile next-track disk cache, retrying preload & Android deck priming', () => {
-  it('bumps version to 0.36.38 / versionCode 139', () => {
-    expect(appUpdater.APP_VERSION).toBe('0.36.38');
+describe('v0.36.39: mobile next-track disk cache, retrying preload & Android deck priming', () => {
+  it('bumps version to 0.36.39 / versionCode 139', () => {
+    expect(appUpdater.APP_VERSION).toBe('0.36.39');
     const buildApkSrc = readRepoFile('apps/mobile/scripts/build-apk.mjs');
-    expect(buildApkSrc).toContain('android:versionCode="141"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.38"');
+    expect(buildApkSrc).toContain('android:versionCode=$1142"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.39"');
   });
 
   it('caches prefetched streams fully on disk and serves them with Range from the Android loopback proxy', () => {

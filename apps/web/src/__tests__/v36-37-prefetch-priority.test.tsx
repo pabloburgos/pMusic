@@ -8,12 +8,12 @@ function readRepoFile(relPath: string): string {
   return readFileSync(resolve(__dirname, '../../../..', relPath), 'utf-8');
 }
 
-describe('v0.36.38: mobile prefetch no longer floods YouTube or downloads whole files by accident', () => {
-  it('bumps version to 0.36.38 / versionCode 141', () => {
-    expect(appUpdater.APP_VERSION).toBe('0.36.38');
+describe('v0.36.39: mobile prefetch no longer floods YouTube or downloads whole files by accident', () => {
+  it('bumps version to 0.36.39 / versionCode 141', () => {
+    expect(appUpdater.APP_VERSION).toBe('0.36.39');
     const buildApkSrc = readRepoFile('apps/mobile/scripts/build-apk.mjs');
-    expect(buildApkSrc).toContain('android:versionCode="141"');
-    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.38"');
+    expect(buildApkSrc).toContain('android:versionCode=$1142"');
+    expect(buildApkSrc).toContain('NATIVE_APP_VERSION = "0.36.39"');
   });
 
   it('Android proxy: playback resolves have priority over prefetch, prefetch is capped and disk caching is opt-in', () => {
