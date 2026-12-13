@@ -2609,6 +2609,8 @@ export interface PMusicStoreState {
   removeQueueItem: (index: number) => void;
   clearUpNextQueue: () => void;
   addToQueue: (track: Track) => void;
+  addTracksToQueue: (tracks: Track[], label?: string) => void;
+  enqueueCollectionItem: (item: SelectableCollectionItem) => Promise<void>;
   playNextInQueue: (track: Track) => void;
   insertTracksIntoQueueAt: (tracks: Track[], targetRealIndex: number) => void;
   playQueueIndex: (index: number) => Promise<void>;
@@ -10231,16 +10233,34 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   addToQueue: (rawTrack) => {
-    const track = canonicalizeTrackArtists(rawTrack);
+    get().addTracksToQueue([rawTrack]);
+  },
+
+  addTracksToQueue: (rawTracks, label) => {
+    const cleaned = rawTracks
+      .filter((t) => Boolean(t?.id))
+      .map((t) => canonicalizeTrackArtists(t));
+    if (cleaned.length === 0) return;
     const st = get();
-    if (track.id === st.currentTrack.id && st.queue.length <= 1) {
+    const curId = st.currentTrack?.id;
+    const unique: Track[] = [];
+    const seen = new Set<string>();
+    for (const t of cleaned) {
+      if (t.id === curId && st.queue.length <= 1) continue;
+      if (seen.has(t.id)) continue;
+      seen.add(t.id);
+      unique.push(t);
+    }
+    if (unique.length === 0) {
       st.showToast('Ya está sonando ahora');
       return;
     }
+
     const userSliceEnd = st.queueIndex + st.userQueueCount;
     let adjustedUserCount = st.userQueueCount;
+    const insertIds = new Set(unique.map((t) => t.id));
     const filtered = st.queue.filter((t, i) => {
-      if (i > st.queueIndex && t.id === track.id) {
+      if (i > st.queueIndex && insertIds.has(t.id)) {
         if (i <= userSliceEnd) adjustedUserCount = Math.max(0, adjustedUserCount - 1);
         return false;
       }
@@ -10248,22 +10268,46 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
     const curIdx = Math.max(
       0,
-      filtered.findIndex((t) => t.id === st.currentTrack.id)
+      filtered.findIndex((t) => t.id === curId)
     );
     const insertIdx = Math.min(filtered.length, curIdx + 1 + adjustedUserCount);
-    filtered.splice(insertIdx, 0, track);
-    const nextUserCount = Math.min(Math.max(0, filtered.length - curIdx - 1), adjustedUserCount + 1);
+    filtered.splice(insertIdx, 0, ...unique);
+    const nextUserCount = Math.min(
+      Math.max(0, filtered.length - curIdx - 1),
+      adjustedUserCount + unique.length
+    );
     set({
       queue: filtered,
       queueIndex: curIdx,
       userQueueCount: nextUserCount,
-      recommendedQueue: st.recommendedQueue.filter((t) => t.id !== track.id),
+      recommendedQueue: st.recommendedQueue.filter((t) => !insertIds.has(t.id)),
     });
     djPreloadedKey = '';
-    st.showToast('Añadida a la cola');
+    const cleanLabel = label?.trim();
+    if (unique.length === 1) {
+      st.showToast(`«${unique[0]!.title}» añadida a la cola`);
+    } else if (cleanLabel) {
+      st.showToast(`«${cleanLabel}» añadida a la cola (${unique.length} temas)`);
+    } else {
+      st.showToast(`${unique.length} canciones añadidas a la cola`);
+    }
     void recomputeActiveDjPlan();
     persistPrefsFromStore();
     pushHostJamStateSoon();
+  },
+
+  enqueueCollectionItem: async (item) => {
+    const st = get();
+    try {
+      const tracks = await st.resolveCollectionTracks(item);
+      if (tracks.length === 0) {
+        st.showToast(`Sin pistas disponibles en «${item.title}»`);
+        return;
+      }
+      get().addTracksToQueue(tracks, item.title);
+    } catch {
+      st.showToast(`No se pudo añadir «${item.title}» a la cola`);
+    }
   },
 
   playNextInQueue: (rawTrack) => {
@@ -13828,34 +13872,57 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         overrideDownloadQuality: dlPref,
       });
       const headers = await defaultPlatformBridge.getAuthHeaders();
-      let res = await fetch(url, { headers });
-      if ((!res.ok || res.status >= 400) && url.includes('/api/drive-stream/')) {
+      const fetchValidatedAudio = async (
+        targetUrl: string
+      ): Promise<{ buf: ArrayBuffer; contentType: string; finalUrl: string } | null> => {
+        try {
+          const res = await fetch(targetUrl, { headers });
+          if (!res.ok || res.status >= 400) return null;
+          const ct = (res.headers.get('content-type') ?? 'audio/mp4').toLowerCase();
+          if (
+            ct.includes('application/json') ||
+            ct.includes('text/html') ||
+            ct.includes('text/plain')
+          ) {
+            return null;
+          }
+          const buf = await res.arrayBuffer();
+          if (buf.byteLength < 32_768) return null;
+          return { buf, contentType: res.headers.get('content-type') ?? 'audio/mp4', finalUrl: targetUrl };
+        } catch {
+          return null;
+        }
+      };
+
+      let fetched = await fetchValidatedAudio(url);
+      if (!fetched && url.includes('/api/drive-stream/')) {
         url = await resolveTrackStreamUrl(track, fallbackStdQuality, {
           skipOffline: true,
           skipDrive: true,
           forDownload: true,
           overrideDownloadQuality: fallbackStdQuality,
         });
-        res = await fetch(url, { headers });
-      } else if ((!res.ok || res.status >= 400) && url.includes('/api/stream/') && !url.includes('fresh=1')) {
+        fetched = await fetchValidatedAudio(url);
+      }
+      if (!fetched && url.includes('/api/stream/') && !url.includes('fresh=1')) {
         const sep = url.includes('?') ? '&' : '?';
-        res = await fetch(`${url}${sep}fresh=1`, { headers });
+        fetched = await fetchValidatedAudio(`${url}${sep}fresh=1`);
       }
-      if (!res.ok) throw new Error('stream');
-      const contentType = (res.headers.get('content-type') ?? 'audio/mp4').toLowerCase();
-      if (
-        contentType.includes('application/json') ||
-        contentType.includes('text/html') ||
-        contentType.includes('text/plain')
-      ) {
-        throw new Error('invalid_audio_mime');
+      if (!fetched && fallbackStdQuality === 'high') {
+        const medUrl = await resolveTrackStreamUrl(track, 'medium', {
+          skipOffline: true,
+          skipDrive: true,
+          forDownload: true,
+          overrideDownloadQuality: 'medium',
+        });
+        const sep = medUrl.includes('?') ? '&' : '?';
+        fetched = await fetchValidatedAudio(`${medUrl}${sep}fresh=1`);
       }
-      const buf = await res.arrayBuffer();
-      if (buf.byteLength < 32_768) {
-        throw new Error('audio_too_small');
-      }
-      const isFlacDownload = url.includes('/api/drive-stream/') || contentType.includes('flac');
-      const mimeToSave = isFlacDownload ? 'audio/flac' : res.headers.get('content-type') ?? 'audio/mp4';
+      if (!fetched) throw new Error('stream');
+      const { buf, contentType: rawContentType, finalUrl } = fetched;
+      const contentType = rawContentType.toLowerCase();
+      const isFlacDownload = finalUrl.includes('/api/drive-stream/') || contentType.includes('flac');
+      const mimeToSave = isFlacDownload ? 'audio/flac' : rawContentType;
       await Promise.all([
         defaultPlatformBridge.offlineStorage.saveAudio(track.id, buf, mimeToSave),
         coverPromise,
@@ -13903,6 +13970,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       set((prev) => ({
         offlineDownloads: { ...prev.offlineDownloads, [track.id]: 'error' },
       }));
+      if (!options?.silent) {
+        st.showToast(`No se pudo descargar «${track.title}»`);
+      }
     }
   },
 

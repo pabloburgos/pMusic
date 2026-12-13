@@ -18,6 +18,7 @@ import {
 import { useShallow } from 'zustand/react/shallow';
 import type { Track } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
+import { getMiddleClickQueueProps } from '../utils/middle-click-queue.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
 import { MarqueeText } from './MarqueeText.tsx';
@@ -1163,6 +1164,10 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                         e.preventDefault();
                         openTrackMenu(rec, e.clientX, e.clientY);
                       }}
+                      {...getMiddleClickQueueProps(
+                        () => usePMusicStore.getState().addTracksToQueue([rec]),
+                        { ignoreInteractiveChild: true }
+                      )}
                       className={`pm-hover group/inf flex items-center gap-2 rounded-[8px] p-1.5 transition-colors ${
                         isDraggingInf ? 'bg-white/[0.12] shadow-md' : ''
                       }`}

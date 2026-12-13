@@ -465,8 +465,9 @@ export function scoreAudioCandidate(
  */
 export class AudioStreamResolver {
   private static readonly MAX_CACHE_ENTRIES = 80;
-  private static readonly MAX_HEAD_CACHE_ENTRIES = 24;
-  private static readonly STREAM_HEAD_CHUNK_BYTES = 262_144;
+  private static readonly MAX_HEAD_CACHE_ENTRIES = 12;
+  private static readonly STREAM_HEAD_CHUNK_BYTES = 524_288;
+  private static readonly PO_BLOCK_CIRCUIT_MS = 10 * 60_000;
   private static readonly VIDEO_ID_TTL_MS = 24 * 60 * 60_000;
   private static readonly FAILED_VIDEO_ID_TTL_MS = 10 * 60_000;
 
@@ -485,6 +486,8 @@ export class AudioStreamResolver {
   private readonly catalog: DeezerCatalog;
   private lastFailureReason: 'bot_check' | 'not_found' | null = null;
   private botCheckCooldownUntilMs = 0;
+  private directMobileBlockedUntilMs = 0;
+  private adaptiveBlockedUntilMs = 0;
   private preferredDirectClient: 'IOS' | 'ANDROID' | null = null;
 
   public constructor(catalog: DeezerCatalog) {
@@ -737,8 +740,9 @@ export class AudioStreamResolver {
     userAgent?: string,
     timeoutMs = 2600,
     parentSignal?: AbortSignal,
-    retainResponse = false
-  ): Promise<{ ok: boolean; response?: Response; controller: AbortController }> {
+    retainResponse = false,
+    expectedMinTotalBytes = 0
+  ): Promise<{ ok: boolean; status: number; response?: Response; controller: AbortController }> {
     const controller = new AbortController();
     const onParentAbort = () => {
       try {
@@ -764,14 +768,24 @@ export class AudioStreamResolver {
         signal: controller.signal,
       });
       clearTimeout(timer);
-      const ok = res.status === 200 || res.status === 206;
+      let ok = res.status === 200 || res.status === 206;
+      if (ok && expectedMinTotalBytes > 1_200_000) {
+        const cr = res.headers.get('content-range');
+        const mTotal = cr ? /\/(\d+)$/.exec(cr) : null;
+        const reportedTotal = mTotal?.[1]
+          ? Number(mTotal[1])
+          : Number(res.headers.get('content-length') ?? 0);
+        if (reportedTotal > 0 && reportedTotal < 1_000_000) {
+          ok = false;
+        }
+      }
       if (!ok || !retainResponse) {
         void res.body?.cancel().catch(() => {});
-        return { ok, controller };
+        return { ok, status: res.status, controller };
       }
-      return { ok: true, response: res, controller };
+      return { ok: true, status: res.status, response: res, controller };
     } catch {
-      return { ok: false, controller };
+      return { ok: false, status: 0, controller };
     } finally {
       clearTimeout(timer);
       parentSignal?.removeEventListener('abort', onParentAbort);
@@ -787,21 +801,29 @@ export class AudioStreamResolver {
     rankedFormats: readonly T[],
     resolveUrl: (fmt: T) => Promise<string | undefined> | string | undefined,
     userAgent?: string,
-    retainResponse = false
+    retainResponse = false,
+    respectAdaptiveBreaker = true
   ): Promise<{ fmt: T; url: string; preopened?: PreopenedUpstream } | null> {
     if (rankedFormats.length === 0) return null;
-    // Probe up to 3 top adaptive formats + 1 progressive fallback in parallel, returning as soon as
-    // the highest-priority streamable format responds (aborting slower probes immediately).
-    const shortlist: T[] = rankedFormats.slice(0, 3);
-    const progFallback = rankedFormats.find(
-      (f, idx) => idx >= 3 && Boolean(f.has_video || f.itag === 18)
-    );
-    if (progFallback) shortlist.push(progFallback);
+    const isProg = (f: T): boolean => Boolean(f.has_video || f.itag === 18);
+    const adaptiveList = rankedFormats.filter((f) => !isProg(f));
+    const progList = rankedFormats.filter((f) => isProg(f));
+
+    let shortlist: T[] = [];
+    if (respectAdaptiveBreaker && Date.now() < this.adaptiveBlockedUntilMs && progList.length > 0) {
+      shortlist = progList.slice(0, 2);
+    } else {
+      shortlist = adaptiveList.slice(0, 2);
+      if (progList.length > 0) shortlist.push(progList[0]!);
+      if (shortlist.length < 3 && adaptiveList.length > 2) shortlist.push(adaptiveList[2]!);
+      if (shortlist.length === 0) shortlist = rankedFormats.slice(0, 3);
+    }
 
     const n = shortlist.length;
     type ProbeHit = { fmt: T; url: string; preopened?: PreopenedUpstream };
     const settled = new Array<boolean>(n).fill(false);
     const hits = new Array<ProbeHit | null>(n).fill(null);
+    const adaptiveStatuses = new Array<number>(n).fill(0);
     const controllers = Array.from({ length: n }, () => new AbortController());
 
     return await new Promise<ProbeHit | null>((resolve) => {
@@ -828,34 +850,40 @@ export class AudioStreamResolver {
         }
       };
 
+      const finishWithWinner = (idx: number) => {
+        const hit = idx >= 0 ? hits[idx] : null;
+        if (hit && isProg(hit.fmt) && adaptiveStatuses.some((st) => st === 403)) {
+          this.adaptiveBlockedUntilMs = Date.now() + AudioStreamResolver.PO_BLOCK_CIRCUIT_MS;
+        } else if (hit && !isProg(hit.fmt)) {
+          this.adaptiveBlockedUntilMs = 0;
+        }
+        finished = true;
+        cleanupLosers(idx);
+        resolve(hit ?? null);
+      };
+
       const tryFinish = () => {
         if (finished) return;
         for (let i = 0; i < n; i++) {
           if (!settled[i]) break;
           const hit = hits[i];
           if (hit) {
-            finished = true;
-            cleanupLosers(i);
-            resolve(hit);
+            finishWithWinner(i);
             return;
           }
         }
         if (settled.every(Boolean)) {
-          finished = true;
-          cleanupLosers(-1);
-          resolve(null);
+          finishWithWinner(-1);
           return;
         }
         if (!graceTimer && hits.some((h) => h !== null)) {
-          // Give higher-ranked formats a tiny 90ms window so Opus/AAC rank stays accurate
-          // without ever blocking on stalled/1.2s probes.
+          // Give higher-ranked formats a tiny 50ms window so Opus/AAC rank stays accurate
+          // without blocking when adaptive formats are 403-blocked and progressive itag=18 wins.
           graceTimer = setTimeout(() => {
             if (finished) return;
             const firstHitIdx = hits.findIndex((h) => h !== null);
-            finished = true;
-            cleanupLosers(firstHitIdx);
-            resolve(firstHitIdx >= 0 ? hits[firstHitIdx]! : null);
-          }, 90);
+            finishWithWinner(firstHitIdx);
+          }, 50);
           (graceTimer as { unref?: () => void }).unref?.();
         }
       };
@@ -865,13 +893,19 @@ export class AudioStreamResolver {
           try {
             const url = await resolveUrl(fmt);
             if (!url || finished) return;
+            const clenMatch = /[?&]clen=(\d+)/.exec(url);
+            const expectedMinTotal = clenMatch?.[1] ? Number(clenMatch[1]) || 0 : 0;
             const probe = await this.probeStreamableOpenRange(
               url,
               userAgent,
               1200,
               controllers[idx]!.signal,
-              retainResponse
+              retainResponse,
+              expectedMinTotal
             );
+            if (!isProg(fmt)) {
+              adaptiveStatuses[idx] = probe.status;
+            }
             if (!probe.ok || finished) {
               if (probe.response) {
                 discardPreopened({ range: 'bytes=0-', response: probe.response, controller: probe.controller });
@@ -976,9 +1010,17 @@ export class AudioStreamResolver {
           rankedFormats,
           (f) => f.url,
           cfg.userAgent,
-          retainResponse
+          retainResponse,
+          false
         );
-        if (!picked) throw new Error('NO_STREAMABLE_FORMAT');
+        if (!picked) {
+          if (progressive.length + adaptiveAudio.length > 0) {
+            this.directMobileBlockedUntilMs =
+              Date.now() + AudioStreamResolver.PO_BLOCK_CIRCUIT_MS;
+          }
+          throw new Error('NO_STREAMABLE_FORMAT');
+        }
+        this.directMobileBlockedUntilMs = 0;
 
         const { fmt, url, preopened } = picked;
         this.preferredDirectClient = cfg.name;
@@ -1118,7 +1160,7 @@ export class AudioStreamResolver {
     skipDirectMobile = false,
     retainForRange?: string
   ): Promise<Resolved | null> {
-    if (!skipDirectMobile) {
+    if (!skipDirectMobile && Date.now() >= this.directMobileBlockedUntilMs) {
       const directMobile = await this.resolveDirectInnerTubePlayer(
         videoId,
         expectedDurationSec,
@@ -1313,7 +1355,7 @@ export class AudioStreamResolver {
 
     // Bypass heavy Innertube player cold-start & YouTube search when we already have a videoId
     let triedDirectMobileForYtId = false;
-    if (cachedVideoId) {
+    if (cachedVideoId && Date.now() >= this.directMobileBlockedUntilMs) {
       if (isDirectYtId) triedDirectMobileForYtId = true;
       const directFast = await this.resolveDirectInnerTubePlayer(
         cachedVideoId,
@@ -1932,45 +1974,206 @@ export class AudioStreamResolver {
           return true;
         }
 
-        const tailStart = cachedHead.chunk.byteLength;
-        const tailRange =
-          targetEnd !== undefined ? `bytes=${tailStart}-${targetEnd}` : `bytes=${tailStart}-`;
-        let tailUpstream = await fetchImpl(resolved.url, {
-          headers: {
-            Range: tailRange,
-            ...(resolved.userAgent ? { 'User-Agent': resolved.userAgent } : {}),
-          },
-          signal: ac.signal,
-        }).catch(() => null);
-
-        if (!clientClosed && (!tailUpstream || (!tailUpstream.ok && tailUpstream.status !== 206))) {
-          this.cache.delete(cacheKey);
-          const refreshed = await this.resolveInternal(trackId, meta);
-          if (refreshed && !clientClosed) {
-            resolved = refreshed;
-            tailUpstream = await fetchImpl(resolved.url, {
+        const streamTailResumably = async (): Promise<void> => {
+          let cursor = cachedHead.chunk.byteLength;
+          let recoveries = 0;
+          const tailExpectedEnd = targetEnd;
+          while (!clientClosed && !res.destroyed && !res.writableEnded) {
+            if (tailExpectedEnd !== undefined && cursor > tailExpectedEnd) break;
+            if (totalSize > 0 && cursor >= totalSize) break;
+            const curRange =
+              tailExpectedEnd !== undefined
+                ? `bytes=${cursor}-${tailExpectedEnd}`
+                : `bytes=${cursor}-`;
+            let tailUpstream = await fetchImpl(resolved!.url, {
               headers: {
-                Range: tailRange,
-                ...(resolved.userAgent ? { 'User-Agent': resolved.userAgent } : {}),
+                Range: curRange,
+                ...(resolved!.userAgent ? { 'User-Agent': resolved!.userAgent } : {}),
               },
               signal: ac.signal,
             }).catch(() => null);
-          }
-        }
 
-        if (clientClosed || !tailUpstream || (!tailUpstream.ok && tailUpstream.status !== 206) || !tailUpstream.body) {
+            if (
+              !clientClosed &&
+              (!tailUpstream ||
+                (!tailUpstream.ok && tailUpstream.status !== 206) ||
+                (tailUpstream.status === 200 && cursor > 0))
+            ) {
+              void tailUpstream?.body?.cancel().catch(() => {});
+              this.cache.delete(cacheKey);
+              const refreshed = await this.resolveInternal(trackId, meta);
+              if (refreshed && !clientClosed) {
+                resolved = refreshed;
+                tailUpstream = await fetchImpl(resolved.url, {
+                  headers: {
+                    Range: curRange,
+                    ...(resolved.userAgent ? { 'User-Agent': resolved.userAgent } : {}),
+                  },
+                  signal: ac.signal,
+                }).catch(() => null);
+              }
+            }
+
+            if (
+              clientClosed ||
+              !tailUpstream ||
+              (!tailUpstream.ok && tailUpstream.status !== 206) ||
+              (tailUpstream.status === 200 && cursor > 0) ||
+              !tailUpstream.body
+            ) {
+              void tailUpstream?.body?.cancel().catch(() => {});
+              break;
+            }
+
+            const tailReader = tailUpstream.body.getReader();
+            let premature = false;
+            try {
+              for (;;) {
+                if (clientClosed || res.destroyed || res.writableEnded) break;
+                const { done, value } = await tailReader.read();
+                if (done) {
+                  const missingTail =
+                    (tailExpectedEnd !== undefined && cursor <= tailExpectedEnd) ||
+                    (tailExpectedEnd === undefined && totalSize > 0 && cursor < totalSize);
+                  if (missingTail) premature = true;
+                  break;
+                }
+                if (clientClosed || res.destroyed || res.writableEnded) break;
+                cursor += value.byteLength;
+                if (!res.write(value)) {
+                  await new Promise<void>((r) => {
+                    if (clientClosed || res.destroyed || res.writableEnded) {
+                      r();
+                      return;
+                    }
+                    resolveDrain = r;
+                    const onDrain = () => {
+                      if (resolveDrain === r) resolveDrain = null;
+                      r();
+                    };
+                    res.once?.('drain', onDrain);
+                  });
+                }
+              }
+            } catch {
+              const missingTail =
+                (tailExpectedEnd !== undefined && cursor <= tailExpectedEnd) ||
+                (tailExpectedEnd === undefined && totalSize > 0 && cursor < totalSize);
+              if (missingTail && !clientClosed && !res.destroyed && !res.writableEnded) {
+                premature = true;
+              }
+            } finally {
+              try {
+                tailReader.releaseLock();
+              } catch {
+                // ignore
+              }
+            }
+
+            if (!premature || clientClosed || res.destroyed || res.writableEnded || recoveries >= 3) {
+              break;
+            }
+            recoveries++;
+          }
+        };
+
+        try {
+          await streamTailResumably();
+        } finally {
           req.off?.('close', onClientClose);
           res.off?.('close', onClientClose);
+          resolveDrain = null;
           if (!res.writableEnded && !res.destroyed) res.end();
-          return true;
         }
+        return true;
+      }
+    }
 
-        const tailReader = tailUpstream.body.getReader();
+    let upstream = await takeOrFetchUpstream(resolved);
+
+    // Retry once with fresh decipher if cached YouTube URL expired (403/410)
+    if (!clientClosed && (!upstream || (!upstream.ok && upstream.status !== 206))) {
+      void upstream?.body?.cancel().catch(() => {});
+      this.cache.delete(cacheKey);
+      resolved = await this.resolveInternal(trackId, meta, retainForRange);
+      if (!resolved || clientClosed) {
+        return abortAndCleanup(resolved);
+      }
+      upstream = await takeOrFetchUpstream(resolved);
+    }
+
+    if (clientClosed || !upstream || (!upstream.ok && upstream.status !== 206)) {
+      void upstream?.body?.cancel().catch(() => {});
+      this.cache.delete(cacheKey);
+      return abortAndCleanup(resolved);
+    }
+
+    res.setHeader('Content-Type', resolved.mime);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'no-cache');
+    res.setHeader('X-PMusic-Stream-Source', resolved.source);
+    res.setHeader('X-PMusic-Stream-Quality', quality);
+    if (resolved.codec) res.setHeader('X-PMusic-Stream-Codec', resolved.codec);
+    if (resolved.bitrate) res.setHeader('X-PMusic-Stream-Bitrate', String(resolved.bitrate));
+    if (resolved.sampleRate) res.setHeader('X-PMusic-Stream-SampleRate', String(resolved.sampleRate));
+    if (resolved.loudnessLufs !== undefined) {
+      res.setHeader('X-PMusic-Loudness-Lufs', String(resolved.loudnessLufs));
+    }
+
+    const reqMatch = /^bytes=(\d*)-(\d*)$/i.exec(range);
+    const reqStartOffset = reqMatch?.[1] ? Math.max(0, parseInt(reqMatch[1], 10)) : 0;
+    const reqEndCap = reqMatch?.[2] ? Math.max(reqStartOffset, parseInt(reqMatch[2], 10)) : undefined;
+    const crHeader = upstream.headers.get('content-range');
+    const clHeader = upstream.headers.get('content-length');
+    const crTotalMatch = crHeader ? /\/(\d+)$/.exec(crHeader) : null;
+    const totalResourceBytes = crTotalMatch?.[1] ? Number(crTotalMatch[1]) || 0 : 0;
+    const expectedRespBytes = clHeader ? Number(clHeader) || 0 : 0;
+    const targetByteEnd =
+      reqEndCap !== undefined
+        ? reqEndCap
+        : totalResourceBytes > 0
+          ? totalResourceBytes - 1
+          : expectedRespBytes > 0
+            ? reqStartOffset + expectedRespBytes - 1
+            : undefined;
+
+    if (!hasClientRange && upstream.status === 206) {
+      res.statusCode = 200;
+      if (clHeader) res.setHeader('content-length', clHeader);
+    } else {
+      res.statusCode = upstream.status;
+      for (const h of ['content-length', 'content-range']) {
+        const v = upstream.headers.get(h);
+        if (v) res.setHeader(h, v);
+      }
+    }
+
+    if (req.method === 'HEAD' || !upstream.body) {
+      req.off?.('close', onClientClose);
+      res.off?.('close', onClientClose);
+      if (!res.writableEnded && !res.destroyed) res.end();
+      return true;
+    }
+
+    let cursor = reqStartOffset;
+    let recoveries = 0;
+    let activeUpstream: Response | null = upstream;
+    try {
+      while (!clientClosed && !res.destroyed && !res.writableEnded && activeUpstream?.body) {
+        const reader = activeUpstream.body.getReader();
+        let needResume = false;
         try {
           for (;;) {
             if (clientClosed || res.destroyed || res.writableEnded) break;
-            const { done, value } = await tailReader.read();
-            if (done || clientClosed || res.destroyed || res.writableEnded) break;
+            const { done, value } = await reader.read();
+            if (done) {
+              const missingMain =
+                targetByteEnd !== undefined && cursor <= targetByteEnd && recoveries < 3;
+              if (missingMain) needResume = true;
+              break;
+            }
+            if (clientClosed || res.destroyed || res.writableEnded) break;
+            cursor += value.byteLength;
             if (!res.write(value)) {
               await new Promise<void>((r) => {
                 if (clientClosed || res.destroyed || res.writableEnded) {
@@ -1987,101 +2190,68 @@ export class AudioStreamResolver {
             }
           }
         } catch {
-          // ignore abort
+          const missingMain =
+            targetByteEnd !== undefined &&
+            cursor <= targetByteEnd &&
+            recoveries < 3 &&
+            !clientClosed &&
+            !res.destroyed &&
+            !res.writableEnded;
+          if (missingMain) needResume = true;
         } finally {
-          req.off?.('close', onClientClose);
-          res.off?.('close', onClientClose);
-          resolveDrain = null;
           try {
-            tailReader.releaseLock();
+            reader.releaseLock();
           } catch {
-            // ignore
+            // ignore lock release failure
           }
-          if (!res.writableEnded && !res.destroyed) res.end();
         }
-        return true;
-      }
-    }
 
-    let upstream = await takeOrFetchUpstream(resolved);
-
-    // Retry once with fresh decipher if cached YouTube URL expired (403/410)
-    if (!clientClosed && (!upstream || (!upstream.ok && upstream.status !== 206))) {
-      this.cache.delete(cacheKey);
-      resolved = await this.resolveInternal(trackId, meta, retainForRange);
-      if (!resolved || clientClosed) {
-        return abortAndCleanup(resolved);
-      }
-      upstream = await takeOrFetchUpstream(resolved);
-    }
-
-    if (clientClosed || !upstream || (!upstream.ok && upstream.status !== 206)) {
-      this.cache.delete(cacheKey);
-      return abortAndCleanup(resolved);
-    }
-
-    res.setHeader('Content-Type', resolved.mime);
-    res.setHeader('Accept-Ranges', 'bytes');
-    res.setHeader('Cache-Control', 'no-cache');
-    res.setHeader('X-PMusic-Stream-Source', resolved.source);
-    res.setHeader('X-PMusic-Stream-Quality', quality);
-    if (resolved.codec) res.setHeader('X-PMusic-Stream-Codec', resolved.codec);
-    if (resolved.bitrate) res.setHeader('X-PMusic-Stream-Bitrate', String(resolved.bitrate));
-    if (resolved.sampleRate) res.setHeader('X-PMusic-Stream-SampleRate', String(resolved.sampleRate));
-    if (resolved.loudnessLufs !== undefined) {
-      res.setHeader('X-PMusic-Loudness-Lufs', String(resolved.loudnessLufs));
-    }
-    if (!hasClientRange && upstream.status === 206) {
-      res.statusCode = 200;
-      const len = upstream.headers.get('content-length');
-      if (len) res.setHeader('content-length', len);
-    } else {
-      res.statusCode = upstream.status;
-      for (const h of ['content-length', 'content-range']) {
-        const v = upstream.headers.get(h);
-        if (v) res.setHeader(h, v);
-      }
-    }
-
-    if (req.method === 'HEAD' || !upstream.body) {
-      req.off?.('close', onClientClose);
-      res.off?.('close', onClientClose);
-      if (!res.writableEnded && !res.destroyed) res.end();
-      return true;
-    }
-
-    const reader = upstream.body.getReader();
-    try {
-      for (;;) {
-        if (clientClosed || res.destroyed || res.writableEnded) break;
-        const { done, value } = await reader.read();
-        if (done || clientClosed || res.destroyed || res.writableEnded) break;
-        if (!res.write(value)) {
-          await new Promise<void>((r) => {
-            if (clientClosed || res.destroyed || res.writableEnded) {
-              r();
-              return;
-            }
-            resolveDrain = r;
-            const onDrain = () => {
-              if (resolveDrain === r) resolveDrain = null;
-              r();
-            };
-            res.once?.('drain', onDrain);
-          });
+        if (!needResume || clientClosed || res.destroyed || res.writableEnded) {
+          break;
         }
+        recoveries++;
+        const resumeRange =
+          targetByteEnd !== undefined ? `bytes=${cursor}-${targetByteEnd}` : `bytes=${cursor}-`;
+        let nextUp = await fetchImpl(resolved.url, {
+          headers: {
+            Range: resumeRange,
+            ...(resolved.userAgent ? { 'User-Agent': resolved.userAgent } : {}),
+          },
+          signal: ac.signal,
+        }).catch(() => null);
+        if (
+          !clientClosed &&
+          (!nextUp || (!nextUp.ok && nextUp.status !== 206) || (nextUp.status === 200 && cursor > 0))
+        ) {
+          void nextUp?.body?.cancel().catch(() => {});
+          this.cache.delete(cacheKey);
+          const refreshed = await this.resolveInternal(trackId, meta);
+          if (refreshed && !clientClosed) {
+            resolved = refreshed;
+            nextUp = await fetchImpl(resolved.url, {
+              headers: {
+                Range: resumeRange,
+                ...(resolved.userAgent ? { 'User-Agent': resolved.userAgent } : {}),
+              },
+              signal: ac.signal,
+            }).catch(() => null);
+          }
+        }
+        if (
+          !nextUp ||
+          (!nextUp.ok && nextUp.status !== 206) ||
+          (nextUp.status === 200 && cursor > 0) ||
+          !nextUp.body
+        ) {
+          void nextUp?.body?.cancel().catch(() => {});
+          break;
+        }
+        activeUpstream = nextUp;
       }
-    } catch {
-      // client closed connection or fetch aborted
     } finally {
       req.off?.('close', onClientClose);
       res.off?.('close', onClientClose);
       resolveDrain = null;
-      try {
-        reader.releaseLock();
-      } catch {
-        // ignore lock release failure
-      }
       if (!res.writableEnded && !res.destroyed) {
         res.end();
       }

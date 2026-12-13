@@ -32,7 +32,15 @@ if (typeof window !== 'undefined') {
   };
   const win = window as Window & {
     requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+    PMusicNative?: { onYtDecipherResult?: (reqId: string, json: string) => void };
   };
+  if (typeof win.PMusicNative?.onYtDecipherResult === 'function') {
+    setTimeout(() => {
+      void import('./platform/android-yt-decipher.ts')
+        .then((m) => m.initAndroidYtDecipherBridge())
+        .catch(() => {});
+    }, 350);
+  }
   if (typeof win.requestIdleCallback === 'function') {
     win.requestIdleCallback(loadDeferredFonts, { timeout: 600 });
   } else {

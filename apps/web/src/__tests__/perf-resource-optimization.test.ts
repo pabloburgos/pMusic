@@ -119,7 +119,8 @@ describe('Resource optimization (Phase A + Phase B + Phase C)', () => {
     const libRs = readRepoFile('apps/desktop-tauri/src-tauri/src/lib.rs');
     expect(libRs).toContain('SetMemoryUsageTargetLevel');
     expect(libRs).toContain('SetProcessWorkingSetSize');
-    expect(libRs).toContain('--max-old-space-size=128');
+    expect(libRs).toContain('--max-old-space-size=512');
+    expect(libRs).toContain('spawn_sidecar_instance');
     expect(libRs).toContain('WindowEvent::Focused(false)');
 
     const appTsx = readRepoFile('apps/web/src/App.tsx');

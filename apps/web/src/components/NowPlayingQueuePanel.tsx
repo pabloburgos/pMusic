@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { formatDurationSec, type Track } from '@pmusic/core';
 import { getLivePlaybackPosition, usePMusicStore } from '../store/usePMusicStore.ts';
+import { getMiddleClickQueueProps } from '../utils/middle-click-queue.ts';
 import { ArtistLinks } from './ArtistLinks.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
 import { TrackArtwork } from './TrackArtwork.tsx';
@@ -378,6 +379,10 @@ const RecommendedQueueRow: React.FC<RecommendedQueueRowProps> = React.memo(
         e.preventDefault();
         onOpenMenu(rec, e.clientX, e.clientY);
       }}
+      {...getMiddleClickQueueProps(
+        () => usePMusicStore.getState().addTracksToQueue([rec]),
+        { ignoreInteractiveChild: true }
+      )}
       className={`group flex h-14 items-center justify-between gap-2.5 overflow-hidden rounded-[12px] px-2.5 transition-colors duration-75 hover:bg-white/[0.09] ${
         isDraggingThis ? 'bg-white/[0.14] shadow-lg' : ''
       }`}

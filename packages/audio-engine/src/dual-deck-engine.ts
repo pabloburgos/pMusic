@@ -675,14 +675,16 @@ export class DualDeckAudioEngine implements IAudioEngine {
         if (
           !audio.ended &&
           !audio.seeking &&
+          this.isPlaying &&
+          !this.isTransitioning &&
           realDur > 12 &&
           curTime > 1 &&
           curTime < realDur - 4.5 &&
-          ((audio.paused && stalledMs >= 1200) || stalledMs >= 3200) &&
-          nowMs - this.lastRecoveryNudgeWallMs >= 4500
+          ((audio.paused && stalledMs >= 1000) || stalledMs >= 2400) &&
+          nowMs - this.lastRecoveryNudgeWallMs >= 3500
         ) {
           this.lastRecoveryNudgeWallMs = nowMs;
-          if (stalledMs >= 4500 && !audio.paused && audio.readyState < 2) {
+          if (stalledMs >= 2400 && !audio.paused && audio.readyState < 2) {
             try {
               audio.currentTime = curTime;
             } catch {

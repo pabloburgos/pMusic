@@ -88,6 +88,7 @@ import { ArtistLinks } from './ArtistLinks.tsx';
 import { DailyMixHeroBanner } from './DailyMixHeroBanner.tsx';
 import { LinerDailyMixCard } from './LinerDailyMixCard.tsx';
 import { PlaylistCoverArt } from './PlaylistCoverArt.tsx';
+import { getMiddleClickQueueProps } from '../utils/middle-click-queue.ts';
 import { VirtualizedTrackList, isListRecentlyScrolling } from './VirtualizedTrackList.tsx';
 import {
   registerVisibleCollection,
@@ -657,6 +658,17 @@ export const TrackListRow: React.FC<{
         e.preventDefault();
         usePMusicStore.getState().openTrackMenu(track, e.clientX, e.clientY, playlistId);
       }}
+      {...getMiddleClickQueueProps(
+        () => {
+          const stNow = usePMusicStore.getState();
+          const batch =
+            stNow.selectedTrackIds.includes(track.id) && stNow.selectedTrackItems.length > 1
+              ? stNow.selectedTrackItems
+              : [track];
+          stNow.addTracksToQueue(batch);
+        },
+        { ignoreInteractiveChild: true }
+      )}
       onTouchStart={(e) => {
         if (typeof window === 'undefined' || window.innerWidth >= 768) return;
         const touch = e.touches[0];
@@ -1091,6 +1103,19 @@ const CoverCard: React.FC<{
           openTrackMenu(dragTrack, e.clientX, e.clientY);
         }
       }}
+      {...(selectableCollection || dragTrack
+        ? getMiddleClickQueueProps(
+            () => {
+              const stNow = usePMusicStore.getState();
+              if (selectableCollection) {
+                void stNow.enqueueCollectionItem(selectableCollection);
+              } else if (dragTrack) {
+                stNow.addTracksToQueue([dragTrack]);
+              }
+            },
+            { ignoreInteractiveChild: true }
+          )
+        : {})}
       className={`pm-cover-card pm-card-lift group select-none ${
         frameless
           ? 'bg-transparent p-0'
@@ -6459,6 +6484,10 @@ export const HomeScreen: React.FC = React.memo(() => {
                         e.preventDefault();
                         usePMusicStore.getState().openCollectionMenu(plCollection, e.clientX, e.clientY);
                       }}
+                      {...getMiddleClickQueueProps(
+                        () => void usePMusicStore.getState().enqueueCollectionItem(plCollection),
+                        { ignoreInteractiveChild: true }
+                      )}
                       onPointerDown={(e) => {
                         const tileEl = e.currentTarget;
                         const el = e.target as HTMLElement | null;
@@ -6555,6 +6584,10 @@ export const HomeScreen: React.FC = React.memo(() => {
                         e.preventDefault();
                         usePMusicStore.getState().openTrackMenu(t, e.clientX, e.clientY);
                       }}
+                      {...getMiddleClickQueueProps(
+                        () => usePMusicStore.getState().addTracksToQueue([t]),
+                        { ignoreInteractiveChild: true }
+                      )}
                       onPointerDown={(e) => {
                         prefetchTrackStream(t, true);
                         const tileEl = e.currentTarget;
@@ -8129,6 +8162,32 @@ export const SearchScreen: React.FC = React.memo(() => {
                     thumbnailUrl: bestResult.item.thumbnailUrl,
                   });
                 }}
+                {...getMiddleClickQueueProps(
+                  () => {
+                    const stNow = usePMusicStore.getState();
+                    const art = bestResult.item;
+                    if (bestArtistHeroMeta?.topSong) {
+                      stNow.addTracksToQueue([bestArtistHeroMeta.topSong], art.name);
+                      return;
+                    }
+                    const matching = searchResults.songs.filter((s) =>
+                      s.artists.some((a) => a.name.toLowerCase() === art.name.toLowerCase())
+                    );
+                    if (matching.length > 0) {
+                      stNow.addTracksToQueue(matching, art.name);
+                      return;
+                    }
+                    void stNow.enqueueCollectionItem({
+                      key: `artist:${art.id}`,
+                      kind: 'playlist',
+                      id: art.id,
+                      title: art.name,
+                      thumbnailUrl: art.thumbnailUrl,
+                      tracks: searchResults.songs.slice(0, 5),
+                    });
+                  },
+                  { ignoreInteractiveChild: true }
+                )}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
@@ -8238,6 +8297,10 @@ export const SearchScreen: React.FC = React.memo(() => {
                   role="button"
                   tabIndex={0}
                   onMouseEnter={() => prefetchTrackStream(bestResult.item)}
+                  {...getMiddleClickQueueProps(
+                    () => usePMusicStore.getState().addTracksToQueue([bestResult.item]),
+                    { ignoreInteractiveChild: true }
+                  )}
                   onClick={() => {
                     addRecentSearchTrack(bestResult.item);
                     void playTrack(bestResult.item, [bestResult.item]);
@@ -9137,6 +9200,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
     onOpen,
     onPlay,
     playLabel,
+    onMiddleQueue,
   }: {
     testId: string;
     title: string;
@@ -9147,7 +9211,11 @@ export const LibraryScreen: React.FC = React.memo(() => {
     onOpen: () => void;
     onPlay?: () => void;
     playLabel?: string;
+    onMiddleQueue?: () => void;
   }) => {
+    const middleProps = onMiddleQueue
+      ? getMiddleClickQueueProps(onMiddleQueue, { ignoreInteractiveChild: true })
+      : {};
     if (viewMode === 'list') {
       return (
         <article
@@ -9155,6 +9223,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
           data-testid={testId}
           data-surface="content"
           onClick={onOpen}
+          {...middleProps}
           className="pm-hover sm:pm-surface-card group flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -9204,6 +9273,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
         data-testid={testId}
         data-surface="content"
         onClick={onOpen}
+        {...middleProps}
         className="pm-card-lift pm-pressable group relative cursor-pointer"
       >
         <div
@@ -9665,6 +9735,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       'radial-gradient(circle at 28% 22%, rgba(88, 86, 214, 0.72) 0%, transparent 56%), radial-gradient(circle at 80% 78%, rgba(67, 56, 202, 0.78) 0%, transparent 62%), linear-gradient(145deg, #1b1742 0%, #100e26 52%, #1d1a4c 100%)',
                     icon: <Heart className="h-[76px] w-[76px] fill-current sm:h-[88px] sm:w-[88px]" />,
                     onOpen: () => setLibraryCategory('Me gusta'),
+                    onMiddleQueue: () =>
+                      usePMusicStore
+                        .getState()
+                        .addTracksToQueue(likedTracks.map((l) => l.track), 'Me gusta'),
                   })}
                   {renderSmartHeroCard({
                     testId: 'library-hero-card-recent',
@@ -9675,6 +9749,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       'radial-gradient(circle at 26% 24%, rgba(194, 102, 32, 0.72) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(154, 72, 22, 0.76) 0%, transparent 62%), linear-gradient(145deg, #331908 0%, #1a0d05 52%, #4a230a 100%)',
                     icon: <Clock strokeWidth={2} className="h-[76px] w-[76px] sm:h-[88px] sm:w-[88px]" />,
                     onOpen: () => setLibraryCategory('Historial'),
+                    onMiddleQueue: () =>
+                      usePMusicStore
+                        .getState()
+                        .addTracksToQueue(playHistory.map((h) => h.track), 'Historial'),
                   })}
                   {renderSmartHeroCard({
                     testId: 'library-hero-card-offline',
@@ -9685,6 +9763,12 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       'radial-gradient(circle at 28% 24%, rgba(34, 138, 132, 0.68) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(22, 102, 98, 0.74) 0%, transparent 62%), linear-gradient(145deg, #0b2b29 0%, #071918 52%, #113e3b 100%)',
                     icon: <Download strokeWidth={2} className="h-[76px] w-[76px] sm:h-[88px] sm:w-[88px]" />,
                     onOpen: () => setLibraryCategory('Descargas'),
+                    onMiddleQueue: () => {
+                      const dlTracks = offlineEntries
+                        .map((e) => offlineTrackMeta[e.trackId])
+                        .filter((tr): tr is Track => Boolean(tr?.id));
+                      usePMusicStore.getState().addTracksToQueue(dlTracks, 'Descargadas');
+                    },
                   })}
                 </>
               )}
@@ -9814,6 +9898,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       key={`lib-sp-${sp.id}`}
                       data-surface="content"
                       onClick={() => openSharedPlaylistDetail(sp.id)}
+                      {...getMiddleClickQueueProps(
+                        () => usePMusicStore.getState().addTracksToQueue(sp.tracks, sp.name),
+                        { ignoreInteractiveChild: true }
+                      )}
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -9866,6 +9954,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                     }}
                     onClick={() => openSharedPlaylistDetail(sp.id)}
+                    {...getMiddleClickQueueProps(
+                      () => usePMusicStore.getState().addTracksToQueue(sp.tracks, sp.name),
+                      { ignoreInteractiveChild: true }
+                    )}
                     className="pm-hover sm:pm-surface-card relative flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -9959,6 +10051,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
                         openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                       }}
                       onClick={() => openLocalPlaylistDetail(pl.id)}
+                      {...getMiddleClickQueueProps(
+                        () => usePMusicStore.getState().addTracksToQueue(pl.tracks, pl.name),
+                        { ignoreInteractiveChild: true }
+                      )}
                       className={`pm-card-lift pm-pressable group relative cursor-pointer ${
                         isDropTarget ? 'rounded-[16px] bg-white/[0.08]' : ''
                       }`}
@@ -10024,6 +10120,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
                       openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                     }}
                     onClick={() => openLocalPlaylistDetail(pl.id)}
+                    {...getMiddleClickQueueProps(
+                      () => usePMusicStore.getState().addTracksToQueue(pl.tracks, pl.name),
+                      { ignoreInteractiveChild: true }
+                    )}
                     className={`pm-hover sm:pm-surface-card relative flex cursor-pointer items-center justify-between gap-2.5 rounded-[14px] px-2 py-2 transition-all sm:p-3.5 ${
                       isDropTarget
                         ? 'bg-white/[0.11]'

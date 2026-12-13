@@ -1277,8 +1277,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="145"
-    android:versionName="0.36.42">
+    android:versionCode="146"
+    android:versionName="0.36.43">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2487,18 +2487,20 @@ import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.42";
+    private static final String NATIVE_APP_VERSION = "0.36.43";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2597,6 +2599,14 @@ public class MainActivity extends Activity {
     private static final Pattern TITLE_NOISE_PATTERN = Pattern.compile("\\\\((?:feat\\\\.|ft\\\\.|with|prod\\\\.|official|video|audio|lyric|en vivo|live).*?\\\\)|\\\\[(?:official|video|audio|lyric|hd|4k).*?\\\\]", Pattern.CASE_INSENSITIVE);
     private static final Pattern DURATION_TOKEN_PATTERN = Pattern.compile("^\\\\d{1,2}:\\\\d{2}(?::\\\\d{2})?$");
     private static final Pattern OPEN_RANGE_PATTERN = Pattern.compile("^bytes=(\\\\d+)-$");
+    private static volatile long sDirectMobileBlockedUntilMs = 0L;
+    private static final AtomicLong sDecipherReqSeq = new AtomicLong(1L);
+    private static final ConcurrentHashMap<String, YtDecipherWaiter> sPendingYtDeciphers = new ConcurrentHashMap<String, YtDecipherWaiter>();
+
+    private static final class YtDecipherWaiter {
+        final CountDownLatch latch = new CountDownLatch(1);
+        volatile String resultJson = null;
+    }
 
     private static boolean hasDisallowedVersion(String targetTitle, String candidateText) {
         String candNorm = normText(candidateText);
@@ -3002,6 +3012,16 @@ public class MainActivity extends Activity {
 
         webView.setWebChromeClient(new WebChromeClient());
         webView.addJavascriptInterface(new Object() {
+            @android.webkit.JavascriptInterface
+            public void onYtDecipherResult(final String reqId, final String json) {
+                if (reqId == null) return;
+                YtDecipherWaiter w = sPendingYtDeciphers.get(reqId);
+                if (w != null) {
+                    w.resultJson = json;
+                    w.latch.countDown();
+                }
+            }
+
             @android.webkit.JavascriptInterface
             public void openExternalUrl(final String url) {
                 if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) return;
@@ -4880,6 +4900,308 @@ public class MainActivity extends Activity {
         });
     }
 
+    private static boolean isAllowedYtNetProxyHost(String host) {
+        if (host == null) return false;
+        String h = host.trim().toLowerCase(Locale.ROOT);
+        return h.equals("youtube.com")
+                || h.equals("music.youtube.com")
+                || h.equals("m.youtube.com")
+                || h.endsWith(".youtube.com")
+                || h.endsWith(".googlevideo.com")
+                || h.endsWith(".ytimg.com")
+                || h.endsWith(".ggpht.com");
+    }
+
+    private void handleYtNetProxyRequest(BufferedReader reader, int contentLength, OutputStream out) throws IOException {
+        HttpURLConnection upConn = null;
+        try {
+            if (contentLength <= 0 || contentLength > 524288) {
+                out.write("HTTP/1.1 400 Bad Request\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                return;
+            }
+            char[] cbuf = new char[contentLength];
+            int readTotal = 0;
+            while (readTotal < contentLength) {
+                int r = reader.read(cbuf, readTotal, contentLength - readTotal);
+                if (r <= 0) break;
+                readTotal += r;
+            }
+            JSONObject reqJson = new JSONObject(new String(cbuf, 0, readTotal));
+            String targetUrl = reqJson.optString("url", "").trim();
+            URL parsedUrl = new URL(targetUrl);
+            if (!"https".equalsIgnoreCase(parsedUrl.getProtocol()) || !isAllowedYtNetProxyHost(parsedUrl.getHost())) {
+                out.write("HTTP/1.1 403 Forbidden\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
+                out.flush();
+                return;
+            }
+            String upMethod = reqJson.optString("method", "GET").trim().toUpperCase(Locale.ROOT);
+            if (!"GET".equals(upMethod) && !"POST".equals(upMethod) && !"HEAD".equals(upMethod)) {
+                upMethod = "GET";
+            }
+            upConn = (HttpURLConnection) parsedUrl.openConnection();
+            upConn.setRequestMethod(upMethod);
+            upConn.setConnectTimeout(7000);
+            upConn.setReadTimeout(12000);
+            upConn.setInstanceFollowRedirects(true);
+            boolean hasUa = false;
+            JSONObject hdrs = reqJson.optJSONObject("headers");
+            if (hdrs != null) {
+                Iterator<String> keys = hdrs.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    String lk = k.toLowerCase(Locale.ROOT);
+                    if ("host".equals(lk) || "content-length".equals(lk) || "connection".equals(lk)) continue;
+                    String v = hdrs.optString(k, "");
+                    if ("user-agent".equals(lk)) hasUa = true;
+                    upConn.setRequestProperty(k, v);
+                }
+            }
+            if (!hasUa) {
+                upConn.setRequestProperty("User-Agent", YT_WEB_UA);
+            }
+            String upBody = reqJson.isNull("body") ? null : reqJson.optString("body", null);
+            if (upBody != null && "POST".equals(upMethod)) {
+                upConn.setDoOutput(true);
+                byte[] bodyBytes = upBody.getBytes(StandardCharsets.UTF_8);
+                OutputStream upOut = upConn.getOutputStream();
+                upOut.write(bodyBytes);
+                upOut.flush();
+                upOut.close();
+            }
+            int upStatus = upConn.getResponseCode();
+            String upCt = upConn.getContentType();
+            if (upCt == null || upCt.trim().isEmpty()) upCt = "application/octet-stream";
+            String upCr = upConn.getHeaderField("Content-Range");
+            String upCl = upConn.getHeaderField("Content-Length");
+            InputStream upIn = (upStatus >= 200 && upStatus < 400) ? upConn.getInputStream() : upConn.getErrorStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            if (upIn != null && !"HEAD".equals(upMethod)) {
+                byte[] buf = new byte[32768];
+                int n;
+                int maxBytes = 4 * 1024 * 1024;
+                while (bos.size() < maxBytes && (n = upIn.read(buf)) != -1) {
+                    bos.write(buf, 0, n);
+                }
+                try { upIn.close(); } catch (Exception ignoredClose) {}
+            }
+            byte[] payload = bos.toByteArray();
+            StringBuilder rsb = new StringBuilder();
+            rsb.append("HTTP/1.1 200 OK\\r\\n");
+            rsb.append("Access-Control-Allow-Origin: *\\r\\n");
+            rsb.append("Access-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\\r\\n");
+            rsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+            rsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Upstream-Status, X-PMusic-Upstream-Content-Type, X-PMusic-Upstream-Content-Range, X-PMusic-Upstream-Content-Length\\r\\n");
+            rsb.append("X-PMusic-Upstream-Status: ").append(upStatus).append("\\r\\n");
+            rsb.append("X-PMusic-Upstream-Content-Type: ").append(upCt.replace("\\r", "").replace("\\n", "")).append("\\r\\n");
+            if (upCr != null) rsb.append("X-PMusic-Upstream-Content-Range: ").append(upCr.replace("\\r", "").replace("\\n", "")).append("\\r\\n");
+            if (upCl != null) rsb.append("X-PMusic-Upstream-Content-Length: ").append(upCl.replace("\\r", "").replace("\\n", "")).append("\\r\\n");
+            rsb.append("Content-Type: application/octet-stream\\r\\n");
+            rsb.append("Content-Length: ").append(payload.length).append("\\r\\n");
+            rsb.append("Connection: close\\r\\n\\r\\n");
+            out.write(rsb.toString().getBytes(StandardCharsets.US_ASCII));
+            if (payload.length > 0) out.write(payload);
+            out.flush();
+        } catch (Throwable err) {
+            byte[] msg = ("{\\"error\\":\\"yt_net_proxy_failed\\"}").getBytes(StandardCharsets.UTF_8);
+            out.write(("HTTP/1.1 502 Bad Gateway\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + msg.length + "\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+            out.write(msg);
+            out.flush();
+        } finally {
+            if (upConn != null) {
+                try { upConn.disconnect(); } catch (Throwable ignoredDc) {}
+            }
+        }
+    }
+
+    private boolean handleStreamWithChunkedResumption(
+            OutputStream out,
+            ResolvedStream initialStream,
+            String cacheKey,
+            String rawTrackId,
+            String qTitle,
+            String qArtist,
+            int qDurSec,
+            String qQuality,
+            String clientRange,
+            boolean hasClientRange
+    ) throws IOException {
+        ResolvedStream active = initialStream;
+        boolean isLowQ = "low".equals(qQuality);
+        long totalLen = active.totalContentLength;
+        byte[] cachedHead = active.headBytes;
+
+        // Determine exact requested [reqStart, reqEnd]
+        long reqStart = 0L;
+        long reqEnd = totalLen > 0L ? (totalLen - 1L) : -1L;
+        if (hasClientRange && totalLen > 0L) {
+            long[] b = parseByteRangeStartEnd(clientRange, totalLen);
+            if (b != null) {
+                if (b[0] >= totalLen) {
+                    out.write(("HTTP/1.1 416 Range Not Satisfiable\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Range: bytes */" + totalLen + "\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n").getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    return true;
+                }
+                reqStart = b[0];
+                reqEnd = Math.min(totalLen - 1L, b[1]);
+            }
+        } else if (hasClientRange && totalLen <= 0L) {
+            Matcher om = OPEN_RANGE_PATTERN.matcher(clientRange.trim());
+            if (om.matches()) {
+                try { reqStart = Math.max(0L, Long.parseLong(om.group(1))); } catch (Exception ignoredRange) {}
+            }
+        }
+
+        // Case A: Known total length -> respond immediately with headers + headBytes (if start == 0), then stream remaining ranges in resilient 1.5MB chunks!
+        if (totalLen > 0L) {
+            if (reqEnd < reqStart) reqEnd = totalLen - 1L;
+            long outLen = reqEnd - reqStart + 1L;
+            int outStatus = hasClientRange ? 206 : 200;
+            String outReason = hasClientRange ? "Partial Content" : "OK";
+            StringBuilder sb = new StringBuilder();
+            sb.append("HTTP/1.1 ").append(outStatus).append(' ').append(outReason).append("\\r\\n");
+            sb.append("Access-Control-Allow-Origin: *\\r\\n");
+            sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+            sb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+            sb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+            sb.append("Accept-Ranges: bytes\\r\\n");
+            sb.append("Cache-Control: no-cache\\r\\n");
+            sb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+            if (!active.codec.isEmpty()) sb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
+            if (active.bitrate > 0L) sb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
+            if (active.loudnessLufs != null) sb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
+            sb.append("Content-Type: ").append(active.mime).append("\\r\\n");
+            sb.append("Content-Length: ").append(outLen).append("\\r\\n");
+            if (hasClientRange) {
+                sb.append("Content-Range: bytes ").append(reqStart).append('-').append(reqEnd).append('/').append(totalLen).append("\\r\\n");
+            }
+            sb.append("Connection: close\\r\\n\\r\\n");
+            out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
+
+            long cursor = reqStart;
+            if (cachedHead != null && cachedHead.length > 0 && reqStart < cachedHead.length) {
+                int headStartOff = (int) reqStart;
+                int headAvail = (int) Math.min((long) (cachedHead.length - headStartOff), outLen);
+                if (headAvail > 0) {
+                    out.write(cachedHead, headStartOff, headAvail);
+                    out.flush();
+                    cursor += headAvail;
+                }
+            }
+
+            final long chunkSpan = isLowQ ? 524288L : 1572864L;
+            byte[] buf = new byte[65536];
+            while (cursor <= reqEnd) {
+                long chunkEnd = Math.min(reqEnd, cursor + chunkSpan - 1L);
+                boolean chunkOk = false;
+                for (int attempt = 0; attempt < 3 && !chunkOk; attempt++) {
+                    HttpURLConnection c = null;
+                    try {
+                        c = (HttpURLConnection) new URL(active.url).openConnection();
+                        c.setRequestMethod("GET");
+                        c.setConnectTimeout(isLowQ ? 15000 : 8000);
+                        c.setReadTimeout(isLowQ ? 35000 : 20000);
+                        c.setInstanceFollowRedirects(true);
+                        c.setRequestProperty("User-Agent", active.userAgent);
+                        c.setRequestProperty("Range", "bytes=" + cursor + "-" + chunkEnd);
+                        c.setRequestProperty("Accept", "*/*");
+                        c.setRequestProperty("Connection", "keep-alive");
+                        int code = c.getResponseCode();
+                        if ((code == 206) || (code == 200 && cursor == 0L)) {
+                            InputStream in = c.getInputStream();
+                            long want = chunkEnd - cursor + 1L;
+                            long got = 0L;
+                            int r;
+                            while (got < want && (r = in.read(buf, 0, (int) Math.min((long) buf.length, want - got))) != -1) {
+                                out.write(buf, 0, r);
+                                got += r;
+                                cursor += r;
+                            }
+                            try { in.close(); } catch (Exception ignoredIn) {}
+                            out.flush();
+                            if (got == want || cursor > reqEnd) {
+                                chunkOk = true;
+                            }
+                        } else if ((code == 403 || code == 410 || code >= 500) && attempt < 2) {
+                            synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
+                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                            if (refreshed != null) active = refreshed;
+                        }
+                    } catch (IOException ioe) {
+                        if (cursor > reqStart && attempt == 2) break;
+                    } finally {
+                        if (c != null) { try { c.disconnect(); } catch (Exception ignoredD) {} }
+                    }
+                }
+                if (!chunkOk) break;
+            }
+            out.flush();
+            return true;
+        }
+
+        // Case B: Unknown total content length -> open direct upstream and recover on dropped mid-stream reads
+        String firstRange = hasClientRange ? ("bytes=" + reqStart + "-") : "bytes=0-";
+        HttpURLConnection conn = null;
+        try {
+            for (int attempt = 0; attempt < 2; attempt++) {
+                conn = (HttpURLConnection) new URL(active.url).openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(25000);
+                conn.setInstanceFollowRedirects(true);
+                conn.setRequestProperty("User-Agent", active.userAgent);
+                conn.setRequestProperty("Range", firstRange);
+                conn.setRequestProperty("Accept", "*/*");
+                conn.setRequestProperty("Connection", "keep-alive");
+                int code = conn.getResponseCode();
+                if (code == 200 || code == 206) {
+                    String upLen = conn.getHeaderField("Content-Length");
+                    String upRange = conn.getHeaderField("Content-Range");
+                    int outStatus = (!hasClientRange && code == 206) ? 200 : code;
+                    String outReason = outStatus == 206 ? "Partial Content" : "OK";
+                    StringBuilder sb = new StringBuilder();
+                    sb.append("HTTP/1.1 ").append(outStatus).append(' ').append(outReason).append("\\r\\n");
+                    sb.append("Access-Control-Allow-Origin: *\\r\\n");
+                    sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                    sb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                    sb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+                    sb.append("Accept-Ranges: bytes\\r\\n");
+                    sb.append("Cache-Control: no-cache\\r\\n");
+                    sb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                    if (!active.codec.isEmpty()) sb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
+                    if (active.bitrate > 0L) sb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
+                    if (active.loudnessLufs != null) sb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
+                    sb.append("Content-Type: ").append(active.mime).append("\\r\\n");
+                    if (upLen != null) sb.append("Content-Length: ").append(upLen).append("\\r\\n");
+                    if (outStatus == 206 && upRange != null) sb.append("Content-Range: ").append(upRange).append("\\r\\n");
+                    sb.append("Connection: close\\r\\n\\r\\n");
+                    out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
+                    InputStream in = conn.getInputStream();
+                    byte[] buf = new byte[65536];
+                    int r;
+                    while ((r = in.read(buf)) != -1) out.write(buf, 0, r);
+                    in.close();
+                    out.flush();
+                    conn.disconnect();
+                    return true;
+                }
+                conn.disconnect();
+                conn = null;
+                if ((code == 403 || code == 410) && attempt == 0) {
+                    synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
+                    ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                    if (refreshed == null) break;
+                    active = refreshed;
+                } else {
+                    break;
+                }
+            }
+        } finally {
+            if (conn != null) { try { conn.disconnect(); } catch (Exception ignoredF) {} }
+        }
+        return false;
+    }
+
     private void handleLoopbackClient(Socket client) {
         HttpURLConnection conn = null;
         try {
@@ -4894,10 +5216,16 @@ public class MainActivity extends Activity {
 
             Map<String, String> reqHeaders = new HashMap<String, String>();
             String line;
+            int reqContentLength = 0;
             while ((line = reader.readLine()) != null && !line.isEmpty()) {
                 int colon = line.indexOf(':');
                 if (colon > 0) {
-                    reqHeaders.put(line.substring(0, colon).trim().toLowerCase(Locale.ROOT), line.substring(colon + 1).trim());
+                    String hk = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                    String hv = line.substring(colon + 1).trim();
+                    reqHeaders.put(hk, hv);
+                    if ("content-length".equals(hk)) {
+                        try { reqContentLength = Math.max(0, Integer.parseInt(hv)); } catch (Exception ignoredCl) {}
+                    }
                 }
             }
 
@@ -4905,9 +5233,9 @@ public class MainActivity extends Activity {
             if ("OPTIONS".equals(method)) {
                 String optResp = "HTTP/1.1 204 No Content\\r\\n"
                         + "Access-Control-Allow-Origin: *\\r\\n"
-                        + "Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n"
+                        + "Access-Control-Allow-Methods: GET, POST, HEAD, OPTIONS\\r\\n"
                         + "Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n"
-                        + "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n"
+                        + "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs, X-PMusic-Upstream-Status, X-PMusic-Upstream-Content-Type, X-PMusic-Upstream-Content-Range, X-PMusic-Upstream-Content-Length\\r\\n"
                         + "Connection: close\\r\\n\\r\\n";
                 out.write(optResp.getBytes(StandardCharsets.US_ASCII));
                 out.flush();
@@ -4916,6 +5244,10 @@ public class MainActivity extends Activity {
 
             Uri uri = Uri.parse("http://127.0.0.1" + target);
             String path = uri.getPath();
+            if ("/api/yt-net-proxy".equals(path) && "POST".equals(method)) {
+                handleYtNetProxyRequest(reader, reqContentLength, out);
+                return;
+            }
             if ("/api/health".equals(path)) {
                 byte[] okBytes = "{\\"ok\\":true}".getBytes(StandardCharsets.UTF_8);
                 String hdr = "HTTP/1.1 200 OK\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Type: application/json\\r\\nContent-Length: " + okBytes.length + "\\r\\nConnection: close\\r\\n\\r\\n";
@@ -5294,168 +5626,49 @@ public class MainActivity extends Activity {
             String clientRange = getHeaderIgnoreCase(reqHeaders, "range");
             boolean hasClientRange = clientRange != null && !clientRange.trim().isEmpty();
 
-            // Instant <2ms RAM headBytes fast-path for initial range=bytes=0-... or full non-Range GET playback start
-            if (!isHead && fullStream.headBytes != null && fullStream.headBytes.length > 0 && fullStream.totalContentLength > fullStream.headBytes.length) {
-                if (hasClientRange) {
-                    long[] bounds = parseByteRangeStartEnd(clientRange, fullStream.totalContentLength);
-                    if (bounds != null && bounds[0] == 0L) {
-                        long sliceEnd = Math.min((long) fullStream.headBytes.length - 1L, bounds[1]);
-                        int sliceLen = (int) (sliceEnd + 1L);
-                        if (sliceLen > 0) {
-                            StringBuilder rsb = new StringBuilder();
-                            rsb.append("HTTP/1.1 206 Partial Content\\r\\n");
-                            rsb.append("Access-Control-Allow-Origin: *\\r\\n");
-                            rsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
-                            rsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                            rsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
-                            rsb.append("Accept-Ranges: bytes\\r\\n");
-                            rsb.append("Cache-Control: no-cache\\r\\n");
-                            rsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
-                            if (!fullStream.codec.isEmpty()) rsb.append("X-PMusic-Stream-Codec: ").append(fullStream.codec).append("\\r\\n");
-                            if (fullStream.bitrate > 0L) rsb.append("X-PMusic-Stream-Bitrate: ").append(fullStream.bitrate).append("\\r\\n");
-                            if (fullStream.loudnessLufs != null) rsb.append("X-PMusic-Loudness-Lufs: ").append(fullStream.loudnessLufs).append("\\r\\n");
-                            rsb.append("Content-Type: ").append(fullStream.mime).append("\\r\\n");
-                            rsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
-                            rsb.append("Content-Range: bytes 0-").append(sliceEnd).append('/').append(fullStream.totalContentLength).append("\\r\\n");
-                            rsb.append("Connection: close\\r\\n\\r\\n");
-                            out.write(rsb.toString().getBytes(StandardCharsets.US_ASCII));
-                            out.write(fullStream.headBytes, 0, sliceLen);
-                            out.flush();
-                            return;
-                        }
-                    }
-                } else {
-                    long tailOffset = fullStream.headBytes.length;
-                    conn = (HttpURLConnection) new URL(fullStream.url).openConnection();
-                    conn.setRequestMethod("GET");
-                    conn.setConnectTimeout(8000);
-                    conn.setReadTimeout(25000);
-                    conn.setInstanceFollowRedirects(true);
-                    conn.setRequestProperty("User-Agent", fullStream.userAgent);
-                    conn.setRequestProperty("Range", "bytes=" + tailOffset + "-" + (fullStream.totalContentLength - 1L));
-                    conn.setRequestProperty("Accept", "*/*");
-                    conn.setRequestProperty("Connection", "keep-alive");
-                    int tailCode = conn.getResponseCode();
-                    if (tailCode == 200 || tailCode == 206) {
-                        StringBuilder rsb = new StringBuilder();
-                        rsb.append("HTTP/1.1 200 OK\\r\\n");
-                        rsb.append("Access-Control-Allow-Origin: *\\r\\n");
-                        rsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
-                        rsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                        rsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
-                        rsb.append("Accept-Ranges: bytes\\r\\n");
-                        rsb.append("Cache-Control: no-cache\\r\\n");
-                        rsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
-                        if (!fullStream.codec.isEmpty()) rsb.append("X-PMusic-Stream-Codec: ").append(fullStream.codec).append("\\r\\n");
-                        if (fullStream.bitrate > 0L) rsb.append("X-PMusic-Stream-Bitrate: ").append(fullStream.bitrate).append("\\r\\n");
-                        if (fullStream.loudnessLufs != null) rsb.append("X-PMusic-Loudness-Lufs: ").append(fullStream.loudnessLufs).append("\\r\\n");
-                        rsb.append("Content-Type: ").append(fullStream.mime).append("\\r\\n");
-                        rsb.append("Content-Length: ").append(fullStream.totalContentLength).append("\\r\\n");
-                        rsb.append("Connection: close\\r\\n\\r\\n");
-                        out.write(rsb.toString().getBytes(StandardCharsets.US_ASCII));
-                        out.write(fullStream.headBytes);
-                        out.flush();
-                        if (tailCode == 206) {
-                            InputStream tailIn = conn.getInputStream();
-                            byte[] buf = new byte[65536];
-                            int r;
-                            while ((r = tailIn.read(buf)) != -1) {
-                                out.write(buf, 0, r);
-                            }
-                            tailIn.close();
-                        }
-                        out.flush();
-                        conn.disconnect();
-                        conn = null;
-                        return;
-                    }
-                    conn.disconnect();
-                    conn = null;
-                }
-            }
-            boolean isLowQuality = "low".equals(qQuality);
-            long chunkSpanBytes = isLowQuality ? 262143L : 1572863L;
-            String rangeToSend = null;
-            if (hasClientRange) {
-                rangeToSend = clientRange.trim();
-                Matcher om = OPEN_RANGE_PATTERN.matcher(rangeToSend);
-                if (om.matches()) {
-                    try {
-                        long startByte = Long.parseLong(om.group(1));
-                        long endByte = startByte + chunkSpanBytes;
-                        rangeToSend = "bytes=" + startByte + "-" + endByte;
-                    } catch (Exception ignored) {
-                    }
-                }
-            }
-
-            ResolvedStream active = fullStream;
-            for (int attempt = 0; attempt < 2; attempt++) {
-                conn = (HttpURLConnection) new URL(active.url).openConnection();
-                conn.setRequestMethod(isHead ? "HEAD" : "GET");
-                conn.setConnectTimeout(isLowQuality ? 18000 : 10000);
-                conn.setReadTimeout(isLowQuality ? 45000 : 25000);
-                conn.setInstanceFollowRedirects(true);
-                conn.setRequestProperty("User-Agent", active.userAgent);
-                if (rangeToSend != null) {
-                    conn.setRequestProperty("Range", rangeToSend);
-                }
-                conn.setRequestProperty("Accept", "*/*");
-                conn.setRequestProperty("Connection", "keep-alive");
-
-                int code = conn.getResponseCode();
-                if (code == 200 || code == 206) {
-                    String upstreamLen = conn.getHeaderField("Content-Length");
-                    String upstreamRange = conn.getHeaderField("Content-Range");
-                    int outStatus = (!hasClientRange && code == 206) ? 200 : code;
-                    String outReason = outStatus == 206 ? "Partial Content" : "OK";
-
-                    StringBuilder sb = new StringBuilder();
-                    sb.append("HTTP/1.1 ").append(outStatus).append(' ').append(outReason).append("\\r\\n");
-                    sb.append("Access-Control-Allow-Origin: *\\r\\n");
-                    sb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
-                    sb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                    sb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
-                    sb.append("Accept-Ranges: bytes\\r\\n");
-                    sb.append("Cache-Control: no-cache\\r\\n");
-                    sb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
-                    if (!active.codec.isEmpty()) sb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
-                    if (active.bitrate > 0L) sb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
-                    if (active.loudnessLufs != null) sb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
-                    sb.append("Content-Type: ").append(active.mime).append("\\r\\n");
-                    if (upstreamLen != null) sb.append("Content-Length: ").append(upstreamLen).append("\\r\\n");
-                    if (outStatus == 206 && upstreamRange != null) {
-                        sb.append("Content-Range: ").append(upstreamRange).append("\\r\\n");
-                    }
-                    sb.append("Connection: close\\r\\n\\r\\n");
-                    out.write(sb.toString().getBytes(StandardCharsets.US_ASCII));
-
-                    if (!isHead) {
-                        InputStream in = conn.getInputStream();
-                        byte[] buf = new byte[65536];
-                        int r;
-                        while ((r = in.read(buf)) != -1) {
-                            out.write(buf, 0, r);
-                        }
-                        in.close();
-                    }
-                    out.flush();
-                    conn.disconnect();
-                    conn = null;
+            try {
+                if (!isHead && handleStreamWithChunkedResumption(out, fullStream, cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, clientRange, hasClientRange)) {
                     return;
                 }
-                conn.disconnect();
-                conn = null;
-                if ((code == 403 || code == 410 || code >= 500) && attempt == 0) {
-                    synchronized (fullStreamCache) {
-                        fullStreamCache.remove(cacheKey);
+                if (isHead) {
+                    long headLen = fullStream.totalContentLength;
+                    if (headLen <= 0L) {
+                        conn = (HttpURLConnection) new URL(fullStream.url).openConnection();
+                        conn.setRequestMethod("GET");
+                        conn.setConnectTimeout(8000);
+                        conn.setReadTimeout(12000);
+                        conn.setInstanceFollowRedirects(true);
+                        conn.setRequestProperty("User-Agent", fullStream.userAgent);
+                        conn.setRequestProperty("Range", "bytes=0-0");
+                        int hc = conn.getResponseCode();
+                        if (hc == 206 || hc == 200) {
+                            long parsed = parseTotalLenFromContentRange(conn.getHeaderField("Content-Range"));
+                            if (parsed > 0L) headLen = parsed;
+                        }
+                        conn.disconnect();
+                        conn = null;
                     }
-                    ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
-                    if (refreshed == null) break;
-                    active = refreshed;
-                } else {
-                    break;
+                    StringBuilder hsb = new StringBuilder();
+                    hsb.append("HTTP/1.1 200 OK\\r\\n");
+                    hsb.append("Access-Control-Allow-Origin: *\\r\\n");
+                    hsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                    hsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                    hsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+                    hsb.append("Accept-Ranges: bytes\\r\\n");
+                    hsb.append("Cache-Control: no-cache\\r\\n");
+                    hsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                    if (!fullStream.codec.isEmpty()) hsb.append("X-PMusic-Stream-Codec: ").append(fullStream.codec).append("\\r\\n");
+                    if (fullStream.bitrate > 0L) hsb.append("X-PMusic-Stream-Bitrate: ").append(fullStream.bitrate).append("\\r\\n");
+                    if (fullStream.loudnessLufs != null) hsb.append("X-PMusic-Loudness-Lufs: ").append(fullStream.loudnessLufs).append("\\r\\n");
+                    hsb.append("Content-Type: ").append(fullStream.mime).append("\\r\\n");
+                    if (headLen > 0L) hsb.append("Content-Length: ").append(headLen).append("\\r\\n");
+                    hsb.append("Connection: close\\r\\n\\r\\n");
+                    out.write(hsb.toString().getBytes(StandardCharsets.US_ASCII));
+                    out.flush();
+                    return;
                 }
+            } catch (Exception streamEx) {
+                throw streamEx;
             }
             out.write("HTTP/1.1 502 Bad Gateway\\r\\nAccess-Control-Allow-Origin: *\\r\\nContent-Length: 0\\r\\nConnection: close\\r\\n\\r\\n".getBytes(StandardCharsets.US_ASCII));
             out.flush();
@@ -6067,14 +6280,15 @@ public class MainActivity extends Activity {
 
     private ProbeHeadResult probeAndCaptureHead(final String streamUrl, final String userAgent, final long knownContentLen, final boolean isAdaptive) {
         HttpURLConnection conn = null;
+        HttpURLConnection midConn = null;
         try {
             conn = (HttpURLConnection) new URL(streamUrl).openConnection();
             conn.setRequestMethod("GET");
-            conn.setConnectTimeout(1600);
-            conn.setReadTimeout(2200);
+            conn.setConnectTimeout(1800);
+            conn.setReadTimeout(2400);
             conn.setInstanceFollowRedirects(true);
             conn.setRequestProperty("User-Agent", userAgent);
-            conn.setRequestProperty("Range", "bytes=0-524287");
+            conn.setRequestProperty("Range", "bytes=0-262143");
             conn.setRequestProperty("Accept", "*/*");
             conn.setRequestProperty("Connection", "keep-alive");
             int code = conn.getResponseCode();
@@ -6085,8 +6299,31 @@ public class MainActivity extends Activity {
             }
             long parsedTotal = parseTotalLenFromContentRange(conn.getHeaderField("Content-Range"));
             if (parsedTotal <= 0L && knownContentLen > 0L) parsedTotal = knownContentLen;
-            byte[] head = readBoundedBytes(conn.getInputStream(), 524288);
-            return new ProbeHeadResult(head.length >= 4096 || (parsedTotal > 0L && parsedTotal < 4096L && head.length > 0), head, parsedTotal);
+            byte[] head = readBoundedBytes(conn.getInputStream(), 262144);
+            boolean basicOk = head.length >= 4096 || (parsedTotal > 0L && parsedTotal < 4096L && head.length > 0);
+            if (!basicOk) {
+                return new ProbeHeadResult(false, null, -1L);
+            }
+            // Reject YouTube 2026 PO-token 1MB-capped URLs that 403 past 1,048,576 bytes
+            if (parsedTotal > 1200000L || parsedTotal <= 0L) {
+                midConn = (HttpURLConnection) new URL(streamUrl).openConnection();
+                midConn.setRequestMethod("GET");
+                midConn.setConnectTimeout(1500);
+                midConn.setReadTimeout(2000);
+                midConn.setInstanceFollowRedirects(true);
+                midConn.setRequestProperty("User-Agent", userAgent);
+                midConn.setRequestProperty("Range", "bytes=1100000-1104095");
+                midConn.setRequestProperty("Accept", "*/*");
+                int midCode = midConn.getResponseCode();
+                if (midCode == 403 || midCode == 410) {
+                    return new ProbeHeadResult(false, null, -1L);
+                }
+                if (parsedTotal <= 0L) {
+                    long midTotal = parseTotalLenFromContentRange(midConn.getHeaderField("Content-Range"));
+                    if (midTotal > 0L) parsedTotal = midTotal;
+                }
+            }
+            return new ProbeHeadResult(true, head, parsedTotal);
         } catch (Exception ignored) {
             return new ProbeHeadResult(false, null, -1L);
         } finally {
@@ -6096,10 +6333,88 @@ public class MainActivity extends Activity {
                 } catch (Exception ignored2) {
                 }
             }
+            if (midConn != null) {
+                try {
+                    midConn.disconnect();
+                } catch (Exception ignored3) {
+                }
+            }
+        }
+    }
+
+    private ResolvedStream resolveViaWebViewDecipher(final String videoId, final int expectedDurSec, final String qQuality) {
+        final WebView wv = this.webView;
+        if (wv == null || videoId == null || !YT_ID_PATTERN.matcher(videoId).matches()) {
+            return null;
+        }
+        final String reqId = "dec_" + sDecipherReqSeq.getAndIncrement();
+        final YtDecipherWaiter waiter = new YtDecipherWaiter();
+        sPendingYtDeciphers.put(reqId, waiter);
+        try {
+            final String jsCall = "try{if(typeof window.__pmusicAndroidDecipherVideo==='function'){window.__pmusicAndroidDecipherVideo("
+                    + JSONObject.quote(reqId) + ","
+                    + JSONObject.quote(videoId) + ","
+                    + expectedDurSec + ","
+                    + JSONObject.quote(normalizeStreamQuality(qQuality))
+                    + ");}else if(window.PMusicNative&&window.PMusicNative.onYtDecipherResult){window.PMusicNative.onYtDecipherResult("
+                    + JSONObject.quote(reqId) + ",'{\\"ok\\":false,\\"error\\":\\"not_ready\\"}');}}catch(e){}";
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        wv.evaluateJavascript(jsCall, null);
+                    } catch (Throwable ignoredJs) {
+                        waiter.latch.countDown();
+                    }
+                }
+            });
+            if (!waiter.latch.await(9000L, TimeUnit.MILLISECONDS)) {
+                return null;
+            }
+            String rawJson = waiter.resultJson;
+            if (rawJson == null || rawJson.isEmpty()) return null;
+            JSONObject obj = new JSONObject(rawJson);
+            if (!obj.optBoolean("ok", false)) return null;
+            String url = obj.optString("url", "").trim();
+            if (!url.startsWith("http")) return null;
+            String mime = obj.optString("mime", "video/mp4");
+            String codec = obj.optString("codec", "aac");
+            long bitrate = obj.optLong("bitrate", 0L);
+            long totalLen = obj.optLong("totalLen", 0L);
+            Double lufs = obj.has("loudnessLufs") && !obj.isNull("loudnessLufs")
+                    ? Double.valueOf(obj.optDouble("loudnessLufs", -14.0))
+                    : null;
+            String ua = obj.optString("userAgent", "");
+            if (ua.isEmpty()) ua = YT_WEB_UA;
+            ProbeHeadResult probe = probeAndCaptureHead(url, ua, totalLen, false);
+            if (!probe.ok) return null;
+            return new ResolvedStream(
+                    url,
+                    mime,
+                    ua,
+                    System.currentTimeMillis() + STREAM_CACHE_TTL_MS,
+                    codec,
+                    bitrate,
+                    false,
+                    probe.headBytes,
+                    probe.totalContentLength > 0L ? probe.totalContentLength : totalLen,
+                    lufs
+            );
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            sPendingYtDeciphers.remove(reqId);
         }
     }
 
     private ResolvedStream fetchYoutubeIosPlayerStream(final String videoId, final int expectedDurSec, final String qQuality) {
+        if (System.currentTimeMillis() < sDirectMobileBlockedUntilMs) {
+            ResolvedStream deciphered = resolveViaWebViewDecipher(videoId, expectedDurSec, qQuality);
+            if (deciphered != null) {
+                ytBotCooldownUntilMs = 0L;
+                return deciphered;
+            }
+        }
         final int[] botRejects = new int[] { 0 };
         String[] wave1 = new String[] { "ANDROID_VR", "IOS", "ANDROID", "ANDROID_21" };
         CompletionService<ResolvedStream> ecs = new ExecutorCompletionService<ResolvedStream>(streamRacePool);
@@ -6133,8 +6448,17 @@ public class MainActivity extends Activity {
             futures.get(i).cancel(true);
         }
         if (winner != null) {
+            sDirectMobileBlockedUntilMs = 0L;
             ytBotCooldownUntilMs = 0L;
             return winner;
+        }
+
+        // Fallback to WebView YTMUSIC player signature decipherer (bypasses 1MB mobile PO-token 403!)
+        ResolvedStream decipherFallback = resolveViaWebViewDecipher(videoId, expectedDurSec, qQuality);
+        if (decipherFallback != null) {
+            sDirectMobileBlockedUntilMs = System.currentTimeMillis() + (10L * 60L * 1000L);
+            ytBotCooldownUntilMs = 0L;
+            return decipherFallback;
         }
 
         String[] wave2 = new String[] { "MWEB" };

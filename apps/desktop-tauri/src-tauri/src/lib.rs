@@ -398,13 +398,15 @@ fn resolve_node_executable() -> String {
     "node".to_string()
 }
 
-fn spawn_api_sidecar(app: &AppHandle, state: &AppState) {
-    let Some(script_path) = resolve_sidecar_script(app) else {
-        return;
-    };
-    let node_bin = resolve_node_executable();
+fn spawn_sidecar_instance(
+    script_path: &PathBuf,
+    node_bin: &str,
+    port_ref: &Arc<AtomicU16>,
+    sidecar_pid_ref: &Arc<AtomicU32>,
+    sidecar_child_ref: &Arc<Mutex<Option<Child>>>,
+) -> Option<std::thread::JoinHandle<()>> {
     let mut cmd = Command::new(node_bin);
-    cmd.arg("--max-old-space-size=128")
+    cmd.arg("--max-old-space-size=512")
         .arg("--no-warnings")
         .arg(script_path)
         .stdout(Stdio::piped())
@@ -417,27 +419,111 @@ fn spawn_api_sidecar(app: &AppHandle, state: &AppState) {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    if let Ok(mut child) = cmd.spawn() {
-        state.sidecar_pid.store(child.id(), Ordering::Relaxed);
-        if let Some(stdout) = child.stdout.take() {
-            let port_ref = Arc::clone(&state.api_port);
-            std::thread::spawn(move || {
-                let reader = BufReader::new(stdout);
-                for line in reader.lines().map_while(Result::ok) {
-                    if let Some(rest) = line.strip_prefix("PMUSIC_API_PORT=") {
-                        if let Ok(parsed) = rest.trim().parse::<u16>() {
-                            if parsed > 0 {
-                                port_ref.store(parsed, Ordering::Relaxed);
-                            }
+    let mut child = cmd.spawn().ok()?;
+    sidecar_pid_ref.store(child.id(), Ordering::Relaxed);
+    let stdout_handle = child.stdout.take().map(|stdout| {
+        let port_clone = Arc::clone(port_ref);
+        std::thread::spawn(move || {
+            let reader = BufReader::new(stdout);
+            for line in reader.lines().map_while(Result::ok) {
+                if let Some(rest) = line.strip_prefix("PMUSIC_API_PORT=") {
+                    if let Ok(parsed) = rest.trim().parse::<u16>() {
+                        if parsed > 0 {
+                            port_clone.store(parsed, Ordering::Relaxed);
                         }
                     }
                 }
-            });
-        }
-        if let Ok(mut guard) = state.sidecar_child.lock() {
-            *guard = Some(child);
-        }
+            }
+        })
+    });
+    if let Ok(mut guard) = sidecar_child_ref.lock() {
+        *guard = Some(child);
     }
+    stdout_handle
+}
+
+fn spawn_api_sidecar(app: &AppHandle, state: &AppState) {
+    let Some(script_path) = resolve_sidecar_script(app) else {
+        return;
+    };
+    let node_bin = resolve_node_executable();
+    let port_ref = Arc::clone(&state.api_port);
+    let sidecar_pid_ref = Arc::clone(&state.sidecar_pid);
+    let sidecar_child_ref = Arc::clone(&state.sidecar_child);
+    let quitting_ref = Arc::clone(&state.is_quitting);
+
+    // Run initial spawn synchronously so first invoke from WebView finds sidecar already booting
+    let initial_stdout = spawn_sidecar_instance(
+        &script_path,
+        &node_bin,
+        &port_ref,
+        &sidecar_pid_ref,
+        &sidecar_child_ref,
+    );
+
+    std::thread::spawn(move || {
+        let mut pending_stdout = initial_stdout;
+        let mut restart_timestamps: Vec<std::time::Instant> = Vec::new();
+        loop {
+            if let Some(h) = pending_stdout.take() {
+                let _ = h.join();
+            }
+            // Wait for current child process to terminate before evaluating restart
+            loop {
+                if quitting_ref.load(Ordering::SeqCst) {
+                    return;
+                }
+                let exited = {
+                    if let Ok(mut guard) = sidecar_child_ref.lock() {
+                        match guard.as_mut() {
+                            Some(child) => match child.try_wait() {
+                                Ok(Some(_status)) => {
+                                    *guard = None;
+                                    true
+                                }
+                                Ok(None) => false,
+                                Err(_) => {
+                                    *guard = None;
+                                    true
+                                }
+                            },
+                            None => true,
+                        }
+                    } else {
+                        false
+                    }
+                };
+                if exited {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+
+            sidecar_pid_ref.store(0, Ordering::Relaxed);
+            if quitting_ref.load(Ordering::SeqCst) {
+                return;
+            }
+
+            let now = std::time::Instant::now();
+            restart_timestamps.retain(|ts| now.duration_since(*ts) < Duration::from_secs(60));
+            if restart_timestamps.len() >= 5 {
+                std::thread::sleep(Duration::from_secs(5));
+                continue;
+            }
+            restart_timestamps.push(now);
+            std::thread::sleep(Duration::from_millis(750));
+            if quitting_ref.load(Ordering::SeqCst) {
+                return;
+            }
+            pending_stdout = spawn_sidecar_instance(
+                &script_path,
+                &node_bin,
+                &port_ref,
+                &sidecar_pid_ref,
+                &sidecar_child_ref,
+            );
+        }
+    });
 }
 
 #[tauri::command]
@@ -870,6 +956,7 @@ pub fn run() {
 
     let sidecar_for_exit = Arc::clone(&app_state.sidecar_child);
     let quitting_for_tray = Arc::clone(&app_state.is_quitting);
+    let quitting_for_exit = Arc::clone(&app_state.is_quitting);
 
     let app = tauri::Builder::default()
         .manage(app_state)
@@ -1070,6 +1157,7 @@ pub fn run() {
 
     app.run(move |_app_handle, event| {
         if let RunEvent::Exit = event {
+            quitting_for_exit.store(true, Ordering::SeqCst);
             if let Ok(mut guard) = sidecar_for_exit.lock() {
                 if let Some(mut child) = guard.take() {
                     let _ = child.kill();

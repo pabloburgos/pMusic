@@ -4,6 +4,7 @@ import { optimizeArtworkUrl } from '../utils/image-opt.ts';
 import { resolveMixLogoSpec } from '../utils/mix-logos.ts';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { beginCollectionFreePointerDrag } from '../utils/free-track-drag.ts';
+import { getMiddleClickQueueProps } from '../utils/middle-click-queue.ts';
 import {
   registerVisibleCollection,
   type SelectableCollectionItem,
@@ -91,6 +92,12 @@ export const LinerDailyMixCard: React.FC<LinerDailyMixCardProps> = React.memo(
             .getState()
             .openCollectionMenu(selectableCollection, e.clientX, e.clientY);
         }}
+        {...(selectableCollection
+          ? getMiddleClickQueueProps(
+              () => void usePMusicStore.getState().enqueueCollectionItem(selectableCollection),
+              { ignoreInteractiveChild: true }
+            )
+          : {})}
         onPointerDown={(e) => {
           if (!selectableCollection) return;
           const el = e.target as HTMLElement | null;

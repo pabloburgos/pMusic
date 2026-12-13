@@ -48,6 +48,7 @@ import {
   usePMusicStore,
   type MainNavTab,
 } from './store/usePMusicStore.ts';
+import { getMiddleClickQueueProps } from './utils/middle-click-queue.ts';
 import {
   closeDesktopWindow,
   exitRealFullscreen,
@@ -2588,6 +2589,9 @@ const PMusicMainApp: React.FC<{
                           e.stopPropagation();
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
+                        {...getMiddleClickQueueProps(() =>
+                          usePMusicStore.getState().addTracksToQueue(pl.tracks, pl.name)
+                        )}
                         onClick={() => openLocalPlaylistDetail(pl.id)}
                         className={`pm-sidebar-squircle-tile mx-auto h-10 w-10 cursor-pointer select-none ring-1 ring-inset ring-white/[0.12] ${
                           isReorderTarget
@@ -2632,6 +2636,9 @@ const PMusicMainApp: React.FC<{
                             e.stopPropagation();
                             openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                           }}
+                          {...getMiddleClickQueueProps(() =>
+                            usePMusicStore.getState().addTracksToQueue(sp.tracks, sp.name)
+                          )}
                           onClick={() => openSharedPlaylistDetail(sp.id)}
                           className="pm-sidebar-squircle-tile mx-auto h-10 w-10 ring-1 ring-inset ring-white/[0.12]"
                         >
@@ -2672,6 +2679,13 @@ const PMusicMainApp: React.FC<{
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Me gusta');
                     }}
+                    {...getMiddleClickQueueProps(() => {
+                      const stNow = usePMusicStore.getState();
+                      stNow.addTracksToQueue(
+                        stNow.likedTracks.map((l) => l.track),
+                        'Me gusta'
+                      );
+                    })}
                     style={{
                       background:
                         'radial-gradient(circle at 28% 22%, rgba(88, 86, 214, 0.72) 0%, transparent 56%), radial-gradient(circle at 80% 78%, rgba(67, 56, 202, 0.78) 0%, transparent 62%), linear-gradient(145deg, #1b1742 0%, #100e26 52%, #1d1a4c 100%)',
@@ -2694,6 +2708,13 @@ const PMusicMainApp: React.FC<{
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Descargas');
                     }}
+                    {...getMiddleClickQueueProps(() => {
+                      const stNow = usePMusicStore.getState();
+                      const dlTracks = stNow.offlineEntries
+                        .map((e) => stNow.offlineTrackMeta[e.trackId])
+                        .filter((tr): tr is Track => Boolean(tr?.id));
+                      stNow.addTracksToQueue(dlTracks, 'Descargadas');
+                    })}
                     style={{
                       background:
                         'radial-gradient(circle at 28% 24%, rgba(34, 138, 132, 0.68) 0%, transparent 56%), radial-gradient(circle at 78% 76%, rgba(22, 102, 98, 0.74) 0%, transparent 62%), linear-gradient(145deg, #0b2b29 0%, #071918 52%, #113e3b 100%)',
@@ -2827,6 +2848,9 @@ const PMusicMainApp: React.FC<{
                           e.stopPropagation();
                           openPlaylistContextMenu('local', pl.id, e.clientX, e.clientY);
                         }}
+                        {...getMiddleClickQueueProps(() =>
+                          usePMusicStore.getState().addTracksToQueue(pl.tracks, pl.name)
+                        )}
                         onClick={() => openLocalPlaylistDetail(pl.id)}
                         className={`flex w-full cursor-pointer select-none items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-colors ${
                           isReorderTarget
@@ -2883,6 +2907,9 @@ const PMusicMainApp: React.FC<{
                           e.stopPropagation();
                           openPlaylistContextMenu('shared', sp.id, e.clientX, e.clientY);
                         }}
+                        {...getMiddleClickQueueProps(() =>
+                          usePMusicStore.getState().addTracksToQueue(sp.tracks, sp.name)
+                        )}
                         onClick={() => openSharedPlaylistDetail(sp.id)}
                         className="pm-hover flex w-full items-center gap-3 rounded-[10px] px-2 py-1.5 text-left transition-all"
                       >
@@ -2932,6 +2959,13 @@ const PMusicMainApp: React.FC<{
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Me gusta');
                     }}
+                    {...getMiddleClickQueueProps(() => {
+                      const stNow = usePMusicStore.getState();
+                      stNow.addTracksToQueue(
+                        stNow.likedTracks.map((l) => l.track),
+                        'Me gusta'
+                      );
+                    })}
                     className={`flex w-full items-center gap-3 rounded-[12px] px-2 py-1.5 text-left transition-colors ${
                       sidebarDropTargetId === 'liked' || freeDragHoverTarget.liked
                         ? 'bg-white/[0.12]'
@@ -2966,6 +3000,13 @@ const PMusicMainApp: React.FC<{
                       setActiveTab('Biblioteca');
                       setLibraryCategory('Descargas');
                     }}
+                    {...getMiddleClickQueueProps(() => {
+                      const stNow = usePMusicStore.getState();
+                      const dlTracks = stNow.offlineEntries
+                        .map((e) => stNow.offlineTrackMeta[e.trackId])
+                        .filter((tr): tr is Track => Boolean(tr?.id));
+                      stNow.addTracksToQueue(dlTracks, 'Descargadas');
+                    })}
                     className="pm-hover flex w-full items-center gap-3 rounded-[12px] px-2 py-1.5 text-left"
                   >
                     <div
