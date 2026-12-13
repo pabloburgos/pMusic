@@ -538,6 +538,20 @@ export function syncAndroidReleaseArtists(payload: {
   }
 }
 
+export function clearNativeAppNotifications(): void {
+  if (typeof window === 'undefined') return;
+  const win = window as unknown as {
+    PMusicNative?: {
+      clearAppNotifications?: () => void;
+    };
+  };
+  try {
+    win.PMusicNative?.clearAppNotifications?.();
+  } catch {
+    // ignore non-Android platforms
+  }
+}
+
 export function showNativeReleaseNotification(
   title: string,
   body: string,

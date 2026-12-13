@@ -45,6 +45,7 @@ import {
 } from '../utils/instant-search.ts';
 import {
   areReleaseNotificationsSameRelease,
+  buildCanonicalReleaseDedupKeys,
   checkArtistNewReleases,
   dedupeReleaseNotifications,
   extractPriorityArtists,
@@ -482,6 +483,7 @@ import {
 } from '../services/social-service.ts';
 import {
   clearDesktopAuthState,
+  clearNativeAppNotifications,
   consumeDesktopPendingAuthCallback,
   createResilientSupabaseFetch,
   defaultPlatformBridge,
@@ -3767,6 +3769,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       });
       (window as unknown as { __pmusicOnAppResume?: () => void }).__pmusicOnAppResume = () => {
         get().setAppHidden(false);
+        clearNativeAppNotifications();
+        if (get().releaseNotifications.some((n) => !n.read)) {
+          get().markAllReleaseNotificationsRead();
+        }
         audioEngine.recoverAfterAppResume();
       };
     }
@@ -15420,17 +15426,31 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     try {
       const incoming = await checkArtistNewReleases(priorityArtists, persisted.seenIds);
       const priorList = dedupeReleaseNotifications(st.releaseNotifications);
+      const seenSet = new Set<string>(persisted.seenIds);
+      for (const existingItem of priorList) {
+        for (const k of buildCanonicalReleaseDedupKeys(existingItem)) {
+          seenSet.add(k);
+        }
+      }
       const newlyDiscovered: ReleaseNotificationItem[] = [];
       for (const item of incoming) {
-        if (!priorList.some((ex) => areReleaseNotificationsSameRelease(ex, item))) {
+        const keys = buildCanonicalReleaseDedupKeys(item);
+        const alreadyKnown =
+          keys.some((k) => seenSet.has(k)) ||
+          priorList.some((ex) => areReleaseNotificationsSameRelease(ex, item));
+        if (!alreadyKnown) {
           newlyDiscovered.push(item);
+          for (const k of keys) seenSet.add(k);
         }
       }
       const mergedList = dedupeReleaseNotifications([...incoming, ...priorList])
         .sort((a, b) => b.releaseDate.localeCompare(a.releaseDate))
         .slice(0, 40);
       const nextSeenIds = Array.from(
-        new Set([...persisted.seenIds, ...newlyDiscovered.map((x) => x.id)])
+        new Set([
+          ...Array.from(seenSet),
+          ...mergedList.flatMap((x) => buildCanonicalReleaseDedupKeys(x)),
+        ])
       );
       saveReleaseNotificationsState({
         enabled: st.releaseNotificationsEnabled,
@@ -15456,17 +15476,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             ? `Nuevo lanzamiento de ${newest.artistName}: ${newest.title}`
             : `${newlyDiscovered.length} nuevos lanzamientos de tus artistas favoritos`
         );
-        for (const rel of nativeBatch.slice(0, 2)) {
-          showNativeReleaseNotification(
-            rel.title,
-            rel.artistName,
-            rel.trackId ?? '',
-            {
-              artist: rel.artistName,
-              albumId: rel.albumId ?? '',
-              coverUrl: rel.coverUrl,
-            }
-          );
+        const isForegroundVisible =
+          typeof document !== 'undefined' && document.visibilityState === 'visible';
+        if (!isForegroundVisible) {
+          for (const rel of nativeBatch.slice(0, 2)) {
+            showNativeReleaseNotification(
+              rel.title,
+              rel.artistName,
+              rel.trackId ?? '',
+              {
+                artist: rel.artistName,
+                albumId: rel.albumId ?? '',
+                coverUrl: rel.coverUrl,
+              }
+            );
+          }
         }
       } else if (force) {
         get().showToast('No hay nuevos lanzamientos recientes de tus artistas');

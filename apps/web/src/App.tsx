@@ -51,6 +51,7 @@ import {
 } from './store/usePMusicStore.ts';
 import { getMiddleClickQueueProps } from './utils/middle-click-queue.ts';
 import {
+  clearNativeAppNotifications,
   closeDesktopWindow,
   exitRealFullscreen,
   getRealFullscreen,
@@ -1389,6 +1390,14 @@ const PMusicMainApp: React.FC<{
 
   useEffect(() => {
     void initApp();
+    const clearNotificationsOnEnter = () => {
+      clearNativeAppNotifications();
+      const st = usePMusicStore.getState();
+      if (st.releaseNotifications.some((n) => !n.read)) {
+        st.markAllReleaseNotificationsRead();
+      }
+    };
+    clearNotificationsOnEnter();
     if (
       typeof window !== 'undefined' &&
       !Boolean((import.meta as any).vitest) &&
@@ -1430,16 +1439,24 @@ const PMusicMainApp: React.FC<{
       const timer = setTimeout(() => runCheck(true), 200);
       const pollInterval = setInterval(() => runCheck(false), 10 * 60 * 1000);
       const onFocus = () => {
+        clearNotificationsOnEnter();
         if (Date.now() - lastUpdateCheckAtRef.current >= 3 * 60 * 1000) {
           runCheck(false);
         }
       };
+      const onVisibilityChange = () => {
+        if (document.visibilityState === 'visible') {
+          clearNotificationsOnEnter();
+        }
+      };
       window.addEventListener('focus', onFocus);
+      document.addEventListener('visibilitychange', onVisibilityChange);
       return () => {
         cancelled = true;
         clearTimeout(timer);
         clearInterval(pollInterval);
         window.removeEventListener('focus', onFocus);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
       };
     }
   }, [initApp]);

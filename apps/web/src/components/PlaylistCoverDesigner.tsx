@@ -14,6 +14,8 @@ import {
 import {
   COVER_DESIGN_FONTS,
   COVER_EDITORIAL_PRESETS,
+  COVER_FRAME_STYLE_OPTIONS,
+  COVER_LIGHT_LEAK_OPTIONS,
   COVER_PHOTO_FILTERS,
   COVER_PRESET_CATEGORIES,
   buildDesignedPlaylistCoverDataUrl,
@@ -108,6 +110,14 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
           paintAmount: preset.defaultPaint,
           inkBleedAmount: preset.defaultInkBleed,
           grainEnabled: preset.defaultGrain,
+          exposure: preset.defaultExposure ?? 0,
+          contrast: preset.defaultContrast ?? 100,
+          saturation: preset.defaultSaturation ?? 100,
+          warmth: preset.defaultWarmth ?? 0,
+          vignette: preset.defaultVignette ?? 22,
+          bloomAmount: preset.defaultBloom ?? 0,
+          lightLeak: preset.defaultLightLeak ?? 'none',
+          frameStyle: preset.defaultFrameStyle ?? 'none',
           fontId: preset.defaultFontId,
           textAlign: preset.defaultAlign,
         }),
@@ -139,6 +149,14 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
       paintAmount: preset.defaultPaint,
       inkBleedAmount: preset.defaultInkBleed,
       grainEnabled: preset.defaultGrain,
+      exposure: preset.defaultExposure ?? 0,
+      contrast: preset.defaultContrast ?? 100,
+      saturation: preset.defaultSaturation ?? 100,
+      warmth: preset.defaultWarmth ?? 0,
+      vignette: preset.defaultVignette ?? 22,
+      bloomAmount: preset.defaultBloom ?? 0,
+      lightLeak: preset.defaultLightLeak ?? 'none',
+      frameStyle: preset.defaultFrameStyle ?? 'none',
     }));
   };
 
@@ -743,20 +761,29 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
           )}
 
           {proTab === 'effects' && (
-            <div className="space-y-3 rounded-[16px] bg-white/[0.04] p-3.5">
+            <div className="space-y-3.5 rounded-[16px] bg-white/[0.04] p-3.5">
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-white/60">
-                  Óptica, pintura y atmósfera
+                  Estudio fotográfico y atmósfera
                 </span>
                 <button
                   type="button"
+                  data-testid="cover-reset-effects-btn"
                   onClick={() =>
                     onChange((prev) => ({
                       ...prev,
+                      exposure: 0,
+                      contrast: 100,
+                      saturation: 100,
+                      warmth: 0,
+                      vignette: 22,
+                      bloomAmount: 0,
+                      lightLeak: 'none',
+                      frameStyle: 'none',
                       blurAmount: 0,
                       paintAmount: 0,
                       inkBleedAmount: 0,
-                      tintOpacity: 36,
+                      tintOpacity: 32,
                       tiltAngle: 0,
                       photoGap: 6,
                       grainEnabled: true,
@@ -769,132 +796,270 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
-                  <span className="w-28 shrink-0">Desenfoque Blur</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={28}
-                    step={1}
-                    value={config.blurAmount ?? 0}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        blurAmount: Number(e.target.value),
-                      }))
-                    }
-                    className="h-1 flex-1 cursor-pointer accent-white"
-                  />
-                  <span className="w-8 text-right tabular-nums text-white/55">
-                    {config.blurAmount ?? 0}
-                  </span>
-                </label>
+              <div className="space-y-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-white/45">
+                  Luz y tono
+                </span>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Exposición</span>
+                    <input
+                      type="range"
+                      min={-35}
+                      max={35}
+                      step={1}
+                      value={config.exposure ?? 0}
+                      onChange={(e) =>
+                        onChange((prev) => ({ ...prev, exposure: Number(e.target.value) }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {(config.exposure ?? 0) > 0 ? `+${config.exposure}` : (config.exposure ?? 0)}
+                    </span>
+                  </label>
 
-                <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
-                  <span className="w-28 shrink-0">Pintura / Óleo</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={2}
-                    value={config.paintAmount ?? 0}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        paintAmount: Number(e.target.value),
-                      }))
-                    }
-                    className="h-1 flex-1 cursor-pointer accent-white"
-                  />
-                  <span className="w-8 text-right tabular-nums text-white/55">
-                    {config.paintAmount ?? 0}%
-                  </span>
-                </label>
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Contraste</span>
+                    <input
+                      type="range"
+                      min={70}
+                      max={150}
+                      step={1}
+                      value={config.contrast ?? 100}
+                      onChange={(e) =>
+                        onChange((prev) => ({ ...prev, contrast: Number(e.target.value) }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.contrast ?? 100}%
+                    </span>
+                  </label>
 
-                <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
-                  <span className="w-28 shrink-0">Ink Bleed</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    step={2}
-                    value={config.inkBleedAmount ?? 0}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        inkBleedAmount: Number(e.target.value),
-                      }))
-                    }
-                    className="h-1 flex-1 cursor-pointer accent-white"
-                  />
-                  <span className="w-8 text-right tabular-nums text-white/55">
-                    {config.inkBleedAmount ?? 0}%
-                  </span>
-                </label>
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Saturación</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={180}
+                      step={2}
+                      value={config.saturation ?? 100}
+                      onChange={(e) =>
+                        onChange((prev) => ({ ...prev, saturation: Number(e.target.value) }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.saturation ?? 100}%
+                    </span>
+                  </label>
 
-                <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
-                  <span className="w-28 shrink-0">Viñeta / Oscuro</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={85}
-                    step={1}
-                    value={config.tintOpacity ?? 38}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        tintOpacity: Number(e.target.value),
-                      }))
-                    }
-                    className="h-1 flex-1 cursor-pointer accent-white"
-                  />
-                  <span className="w-8 text-right tabular-nums text-white/55">
-                    {config.tintOpacity ?? 38}%
-                  </span>
-                </label>
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Calidez</span>
+                    <input
+                      type="range"
+                      min={-40}
+                      max={40}
+                      step={1}
+                      value={config.warmth ?? 0}
+                      onChange={(e) =>
+                        onChange((prev) => ({ ...prev, warmth: Number(e.target.value) }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {(config.warmth ?? 0) > 0 ? `+${config.warmth}` : (config.warmth ?? 0)}
+                    </span>
+                  </label>
+                </div>
+              </div>
 
-                <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
-                  <span className="w-28 shrink-0">Ángulo collage</span>
-                  <input
-                    type="range"
-                    min={-16}
-                    max={16}
-                    step={1}
-                    value={config.tiltAngle ?? 0}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        tiltAngle: Number(e.target.value),
-                      }))
-                    }
-                    className="h-1 flex-1 cursor-pointer accent-white"
-                  />
-                  <span className="w-8 text-right tabular-nums text-white/55">
-                    {config.tiltAngle ?? 0}°
-                  </span>
-                </label>
+              <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-white/45">
+                  Óptica y textura
+                </span>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Desenfoque Blur</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={24}
+                      step={1}
+                      value={config.blurAmount ?? 0}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          blurAmount: Number(e.target.value),
+                        }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.blurAmount ?? 0}
+                    </span>
+                  </label>
 
-                <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
-                  <span className="w-28 shrink-0">Separación</span>
-                  <input
-                    type="range"
-                    min={0}
-                    max={16}
-                    step={1}
-                    value={config.photoGap ?? 6}
-                    onChange={(e) =>
-                      onChange((prev) => ({
-                        ...prev,
-                        photoGap: Number(e.target.value),
-                      }))
-                    }
-                    className="h-1 flex-1 cursor-pointer accent-white"
-                  />
-                  <span className="w-8 text-right tabular-nums text-white/55">
-                    {config.photoGap ?? 6}px
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Viñeta lente</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={90}
+                      step={2}
+                      value={config.vignette ?? 22}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          vignette: Number(e.target.value),
+                        }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.vignette ?? 22}%
+                    </span>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Bloom película</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={config.bloomAmount ?? 0}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          bloomAmount: Number(e.target.value),
+                        }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.bloomAmount ?? 0}%
+                    </span>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Pintura / Óleo</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={config.paintAmount ?? 0}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          paintAmount: Number(e.target.value),
+                        }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.paintAmount ?? 0}%
+                    </span>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Ink Bleed</span>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      step={2}
+                      value={config.inkBleedAmount ?? 0}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          inkBleedAmount: Number(e.target.value),
+                        }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.inkBleedAmount ?? 0}%
+                    </span>
+                  </label>
+
+                  <label className="flex items-center justify-between gap-2 text-[11px] text-white/75">
+                    <span className="w-28 shrink-0">Ángulo collage</span>
+                    <input
+                      type="range"
+                      min={-16}
+                      max={16}
+                      step={1}
+                      value={config.tiltAngle ?? 0}
+                      onChange={(e) =>
+                        onChange((prev) => ({
+                          ...prev,
+                          tiltAngle: Number(e.target.value),
+                        }))
+                      }
+                      className="h-1 flex-1 cursor-pointer accent-white"
+                    />
+                    <span className="w-9 text-right tabular-nums text-white/55">
+                      {config.tiltAngle ?? 0}°
+                    </span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="space-y-2 border-t border-white/[0.06] pt-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-white/45">
+                    Fuga de luz
                   </span>
-                </label>
+                  {COVER_LIGHT_LEAK_OPTIONS.map((leak) => {
+                    const active = (config.lightLeak ?? 'none') === leak.id;
+                    return (
+                      <button
+                        key={leak.id}
+                        type="button"
+                        data-testid={`cover-leak-${leak.id}`}
+                        onClick={() =>
+                          onChange((prev) => ({ ...prev, lightLeak: leak.id }))
+                        }
+                        className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition-colors ${
+                          active
+                            ? 'bg-white text-[#08080A]'
+                            : 'bg-white/[0.06] text-white/75 hover:bg-white/[0.12] hover:text-white'
+                        }`}
+                      >
+                        {leak.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[10px] font-bold uppercase tracking-wider text-white/45">
+                    Marco
+                  </span>
+                  {COVER_FRAME_STYLE_OPTIONS.map((fr) => {
+                    const active = (config.frameStyle ?? 'none') === fr.id;
+                    return (
+                      <button
+                        key={fr.id}
+                        type="button"
+                        data-testid={`cover-frame-${fr.id}`}
+                        onClick={() =>
+                          onChange((prev) => ({ ...prev, frameStyle: fr.id }))
+                        }
+                        className={`rounded-full px-2.5 py-1 text-[10.5px] font-semibold transition-colors ${
+                          active
+                            ? 'bg-white text-[#08080A]'
+                            : 'bg-white/[0.06] text-white/75 hover:bg-white/[0.12] hover:text-white'
+                        }`}
+                      >
+                        {fr.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <div className="flex items-center justify-between border-t border-white/[0.06] pt-2.5 text-[11.5px] text-white/80">

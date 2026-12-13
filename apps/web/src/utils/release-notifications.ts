@@ -34,7 +34,7 @@ const RELEASE_NOTIFICATIONS_STORAGE_KEY = 'pmusic_release_notifications_v1';
 const RESOLVED_ARTIST_ID_STORAGE_KEY = 'pmusic_release_artist_ids_v1';
 const PUBLIC_WEB_ORIGIN = 'https://pmusic-olive.vercel.app';
 const MAX_STORED_NOTIFICATIONS = 40;
-const MAX_SEEN_IDS = 120;
+const MAX_SEEN_IDS = 500;
 
 export function normArtistKey(raw?: string | null): string {
   return String(raw ?? '')
@@ -137,6 +137,33 @@ function mergeArtistNames(existing: string, incoming: string): string {
   return out.join(', ') || existing || incoming;
 }
 
+export function buildCanonicalReleaseDedupKeys(item: {
+  id?: string;
+  artistName?: string;
+  title?: string;
+  albumId?: string;
+  trackId?: string;
+  coverUrl?: string;
+}): string[] {
+  const keys: string[] = [];
+  const na = normArtistKey(item.artistName);
+  const nt = normalizeReleaseTitleForDedup(item.title);
+  if (na && nt) {
+    keys.push(`sig:${na}::${nt}`);
+  } else if (nt) {
+    keys.push(`tit:${nt}`);
+  }
+  const al = String(item.albumId ?? '').trim();
+  if (al) keys.push(`al:${al}`);
+  const tr = String(item.trackId ?? '').trim();
+  if (tr) keys.push(`tr:${tr}`);
+  const covHash = getReleaseDedupCoverHash(item.coverUrl);
+  if (covHash) keys.push(`cov:${covHash}`);
+  const rawId = String(item.id ?? '').trim();
+  if (rawId) keys.push(rawId);
+  return Array.from(new Set(keys));
+}
+
 function getReleaseIdentityKey(item: ReleaseNotificationItem): string {
   if (item.albumId && item.albumId.trim()) return `al:${item.albumId.trim()}`;
   if (item.trackId && item.trackId.trim()) return `tr:${item.trackId.trim()}`;
@@ -172,8 +199,13 @@ export function areReleaseNotificationsSameRelease(
   if (hashA && hashB && hashA === hashB && (!normA || !normB || normA === normB)) {
     return true;
   }
-  if (normA && normB && normA === normB && releaseDatesClose(a.releaseDate, b.releaseDate, 3)) {
-    return true;
+  if (normA && normB && normA === normB) {
+    const arA = splitDistinctArtists(a.artistName).map(normArtistKey).filter(Boolean);
+    const arB = splitDistinctArtists(b.artistName).map(normArtistKey).filter(Boolean);
+    const sameArtist = arA.some((k) => arB.includes(k));
+    if (sameArtist || releaseDatesClose(a.releaseDate, b.releaseDate, 7)) {
+      return true;
+    }
   }
   return false;
 }
@@ -225,14 +257,40 @@ export function loadReleaseNotificationsState(): ReleaseNotificationsPersistedSt
   if (typeof window === 'undefined') return defaults;
   try {
     const raw = window.localStorage.getItem(RELEASE_NOTIFICATIONS_STORAGE_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<ReleaseNotificationsPersistedState>;
+    const parsed = raw ? (JSON.parse(raw) as Partial<ReleaseNotificationsPersistedState>) : {};
     const rawItems = Array.isArray(parsed.items) ? (parsed.items as ReleaseNotificationItem[]) : [];
+    const dedupedItems = dedupeReleaseNotifications(rawItems).slice(0, MAX_STORED_NOTIFICATIONS);
+    const mergedSeen = new Set<string>(
+      Array.isArray(parsed.seenIds)
+        ? parsed.seenIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+        : []
+    );
+    // Merge background seen keys recorded natively by Android JobService
+    try {
+      const nativeSeenJson = (
+        window as unknown as { PMusicNative?: { getSeenReleaseIds?: () => string } }
+      ).PMusicNative?.getSeenReleaseIds?.();
+      if (nativeSeenJson) {
+        const nativeArr = JSON.parse(nativeSeenJson);
+        if (Array.isArray(nativeArr)) {
+          for (const k of nativeArr) {
+            if (typeof k === 'string' && k.length > 0) mergedSeen.add(k);
+          }
+        }
+      }
+    } catch {
+      // ignore invalid native JSON
+    }
+    for (const it of dedupedItems) {
+      for (const k of buildCanonicalReleaseDedupKeys(it)) {
+        mergedSeen.add(k);
+      }
+    }
     return {
       enabled: parsed.enabled !== false,
       lastCheckedAt: typeof parsed.lastCheckedAt === 'number' ? parsed.lastCheckedAt : 0,
-      seenIds: Array.isArray(parsed.seenIds) ? parsed.seenIds.filter((x): x is string => typeof x === 'string') : [],
-      items: dedupeReleaseNotifications(rawItems).slice(0, MAX_STORED_NOTIFICATIONS),
+      seenIds: Array.from(mergedSeen).slice(-MAX_SEEN_IDS),
+      items: dedupedItems,
     };
   } catch {
     return defaults;
@@ -330,7 +388,15 @@ export async function checkArtistNewReleases(
 
   const pushCandidate = (item: ReleaseNotificationItem) => {
     const relKey = getReleaseIdentityKey(item);
-    if (!item.title.trim() || seenSet.has(item.id) || seenSet.has(relKey)) return;
+    const dedupKeys = buildCanonicalReleaseDedupKeys(item);
+    if (
+      !item.title.trim() ||
+      seenSet.has(item.id) ||
+      seenSet.has(relKey) ||
+      dedupKeys.some((k) => seenSet.has(k))
+    ) {
+      return;
+    }
     const existingIdx = candidatesList.findIndex((ex) => areReleaseNotificationsSameRelease(ex, item));
     if (existingIdx !== -1) {
       const merged = dedupeReleaseNotifications([candidatesList[existingIdx]!, item])[0];

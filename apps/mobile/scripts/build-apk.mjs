@@ -1391,8 +1391,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="152"
-    android:versionName="0.36.49">
+    android:versionCode="153"
+    android:versionName="0.36.50">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -1581,7 +1581,7 @@ import java.util.concurrent.Executors;
 
 public class PMusicPlaybackService extends Service {
     private static final String CHANNEL_ID = "pmusic_playback_channel";
-    private static final int NOTIFICATION_ID = 1001;
+    public static final int NOTIFICATION_ID = 1001;
     private static final String PREFS_MEDIA_STATE = "pmusic_media_state";
     private static final long BASE_PLAYBACK_ACTIONS = PlaybackState.ACTION_PLAY
             | PlaybackState.ACTION_PAUSE
@@ -2615,7 +2615,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.49";
+    private static final String NATIVE_APP_VERSION = "0.36.50";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -3021,6 +3021,7 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         sInstance = this;
+        clearAppNotifications();
         if (Build.VERSION.SDK_INT >= 33) {
             try {
                 if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
@@ -3694,7 +3695,7 @@ public class MainActivity extends Activity {
                                     if (!v.isEmpty()) merged.add(v);
                                 }
                                 org.json.JSONArray outSeen = new org.json.JSONArray();
-                                int skip = Math.max(0, merged.size() - 200);
+                                int skip = Math.max(0, merged.size() - 500);
                                 int idx = 0;
                                 for (String s : merged) {
                                     if (idx++ >= skip) outSeen.put(s);
@@ -3707,6 +3708,24 @@ public class MainActivity extends Activity {
                         }
                     }
                 });
+            }
+
+            @android.webkit.JavascriptInterface
+            public void clearAppNotifications() {
+                MainActivity.this.clearAppNotifications();
+            }
+
+            @android.webkit.JavascriptInterface
+            public String getSeenReleaseIds() {
+                try {
+                    android.content.SharedPreferences prefs = getSharedPreferences(
+                            PMusicReleaseCheckJobService.PREFS_NAME,
+                            Context.MODE_PRIVATE
+                    );
+                    return prefs.getString("seen_release_ids", "[]");
+                } catch (Throwable ignored) {
+                    return "[]";
+                }
             }
 
             @android.webkit.JavascriptInterface
@@ -4413,9 +4432,33 @@ public class MainActivity extends Activity {
         }
     }
 
+    private void clearAppNotifications() {
+        try {
+            android.app.NotificationManager nm =
+                    (android.app.NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            if (Build.VERSION.SDK_INT >= 23) {
+                android.service.notification.StatusBarNotification[] active = nm.getActiveNotifications();
+                if (active != null) {
+                    for (android.service.notification.StatusBarNotification sbn : active) {
+                        if (sbn == null || sbn.getId() == PMusicPlaybackService.NOTIFICATION_ID) continue;
+                        if (sbn.getTag() != null) {
+                            nm.cancel(sbn.getTag(), sbn.getId());
+                        } else {
+                            nm.cancel(sbn.getId());
+                        }
+                    }
+                }
+            }
+            nm.cancel(5999);
+        } catch (Throwable ignored) {
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
+        clearAppNotifications();
         applySystemBarsAppearance(lastDarkStatusIcons, lastDarkNavIcons, lastStatusBarHex, lastNavBarHex);
         dispatchAppBackgroundedToJs(false);
         if (webView != null) {
@@ -8587,9 +8630,11 @@ import java.net.URL;
 import java.net.URLEncoder;
 import java.text.Normalizer;
 import java.text.SimpleDateFormat;
+import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -8604,6 +8649,8 @@ public class PMusicReleaseCheckJobService extends JobService {
     public static final String UPDATE_CHANNEL_ID = "pmusic_app_updates_channel";
     private static final String OTA_LATEST_URL = "https://raw.githubusercontent.com/pabloburgos/pMusic/main/ota/latest.json";
     private static final ExecutorService JOB_EXECUTOR = Executors.newSingleThreadExecutor();
+    private static final Object SEEN_LOCK = new Object();
+    private static final int MAX_SEEN_IDS = 500;
 
     public static void schedulePeriodicCheck(Context ctx, boolean enabled) {
         if (ctx == null || Build.VERSION.SDK_INT < 21) return;
@@ -8719,15 +8766,19 @@ public class PMusicReleaseCheckJobService extends JobService {
                             }
                         }
                         if (matchedArtist == null) continue;
-                        String relId = "radar:" + normStr(matchedArtist) + ":" + normStr(title) + ":" + rd;
-                        if (seenIds.contains(relId)) continue;
-
                         JSONObject trackObj = rel.optJSONObject("track");
                         String trackId = trackObj != null ? trackObj.optString("id", "") : "";
                         String albumId = "";
                         if (trackObj != null && trackObj.optJSONObject("album") != null) {
                             albumId = trackObj.optJSONObject("album").optString("id", "");
                         }
+                        String relId = "radar:" + normStr(matchedArtist) + ":" + normStr(title) + ":" + rd;
+                        List<String> keys = buildReleaseDedupKeys(matchedArtist, title, albumId, trackId, relId);
+                        if (isReleaseAlreadySeen(seenIds, keys)) {
+                            markReleaseSeen(seenIds, keys);
+                            continue;
+                        }
+
                         String cover = rel.optString("thumbnailHighUrl", rel.optString("thumbnailUrl", ""));
                         Bitmap bmp = downloadBitmap(cover);
                         postReleaseNotification(
@@ -8741,7 +8792,7 @@ public class PMusicReleaseCheckJobService extends JobService {
                                 cover,
                                 bmp
                         );
-                        seenIds.add(relId);
+                        markReleaseSeen(seenIds, keys);
                         notifiedCount++;
                     }
                 }
@@ -8788,7 +8839,11 @@ public class PMusicReleaseCheckJobService extends JobService {
                     if (alIdNum <= 0 || title.isEmpty()) continue;
                     String alId = String.valueOf(alIdNum);
                     String relId = "dz-al:" + alId + ":" + rd;
-                    if (seenIds.contains(relId)) continue;
+                    List<String> keys = buildReleaseDedupKeys(artistName, title, alId, "", relId);
+                    if (isReleaseAlreadySeen(seenIds, keys)) {
+                        markReleaseSeen(seenIds, keys);
+                        continue;
+                    }
 
                     String firstTrackId = "";
                     String trTxt = httpGetText("https://api.deezer.com/album/" + alId + "/tracks?limit=1", 3500);
@@ -8801,6 +8856,11 @@ public class PMusicReleaseCheckJobService extends JobService {
                             }
                         } catch (Exception ignored) {
                         }
+                    }
+                    List<String> fullKeys = buildReleaseDedupKeys(artistName, title, alId, firstTrackId, relId);
+                    if (isReleaseAlreadySeen(seenIds, fullKeys)) {
+                        markReleaseSeen(seenIds, fullKeys);
+                        continue;
                     }
 
                     String cover = al.optString("cover_big", al.optString("cover_medium", al.optString("cover", "")));
@@ -8816,23 +8876,18 @@ public class PMusicReleaseCheckJobService extends JobService {
                             cover,
                             bmp
                     );
-                    seenIds.add(relId);
+                    markReleaseSeen(seenIds, fullKeys);
                     notifiedCount++;
                 }
             } catch (Throwable ignored) {
             }
         }
 
-        JSONArray outSeen = new JSONArray();
-        int skip = Math.max(0, seenIds.size() - 200);
-        int idx = 0;
-        for (String s : seenIds) {
-            if (idx++ >= skip) outSeen.put(s);
+        synchronized (SEEN_LOCK) {
+            Set<String> persistedLatest = loadSeenSet(prefs);
+            persistedLatest.addAll(seenIds);
+            saveSeenSetLocked(prefs, persistedLatest, nowMs);
         }
-        prefs.edit()
-                .putString("seen_release_ids", outSeen.toString())
-                .putLong("last_bg_check_ms", nowMs)
-                .apply();
     }
 
     private static int compareSemver(String remoteRaw, String localRaw) {
@@ -8954,6 +9009,19 @@ public class PMusicReleaseCheckJobService extends JobService {
     ) {
         if (ctx == null) return;
         try {
+            List<String> keys = buildReleaseDedupKeys(itemArtist, itemTitle, albumId, trackId, "");
+            if (!keys.isEmpty()) {
+                synchronized (SEEN_LOCK) {
+                    SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                    Set<String> seenSet = loadSeenSet(prefs);
+                    if (isReleaseAlreadySeen(seenSet, keys)) {
+                        return;
+                    }
+                    markReleaseSeen(seenSet, keys);
+                    saveSeenSetLocked(prefs, seenSet, -1L);
+                }
+            }
+
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             if (Build.VERSION.SDK_INT >= 26) {
@@ -8972,7 +9040,8 @@ public class PMusicReleaseCheckJobService extends JobService {
             openIntent.putExtra("pmusic_release_artist", itemArtist != null ? itemArtist.trim() : "");
             openIntent.putExtra("pmusic_release_cover", coverUrl != null ? coverUrl.trim() : "");
 
-            int reqCode = 5100 + Math.abs((notifTitle + "|" + notifBody).hashCode() % 400);
+            String keySeed = !keys.isEmpty() ? keys.get(0) : (notifTitle + "|" + notifBody);
+            int reqCode = 5100 + Math.abs(keySeed.hashCode() % 400);
             int piFlags = Build.VERSION.SDK_INT >= 23
                     ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
                     : PendingIntent.FLAG_UPDATE_CURRENT;
@@ -9040,6 +9109,81 @@ public class PMusicReleaseCheckJobService extends JobService {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static Set<String> loadSeenSet(SharedPreferences prefs) {
+        Set<String> seen = new LinkedHashSet<String>();
+        try {
+            JSONArray sArr = new JSONArray(prefs.getString("seen_release_ids", "[]"));
+            for (int i = 0; i < sArr.length(); i++) {
+                String v = sArr.optString(i, "");
+                if (!v.isEmpty()) seen.add(v);
+            }
+        } catch (Exception ignored) {
+        }
+        return seen;
+    }
+
+    private static void saveSeenSetLocked(SharedPreferences prefs, Set<String> seenIds, long nowMs) {
+        JSONArray outSeen = new JSONArray();
+        int skip = Math.max(0, seenIds.size() - MAX_SEEN_IDS);
+        int idx = 0;
+        for (String s : seenIds) {
+            if (idx++ >= skip) outSeen.put(s);
+        }
+        SharedPreferences.Editor ed = prefs.edit().putString("seen_release_ids", outSeen.toString());
+        if (nowMs > 0L) {
+            ed.putLong("last_bg_check_ms", nowMs);
+        }
+        ed.apply();
+    }
+
+    static String normReleaseTitle(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw
+                .replaceAll("(?i)\\\\s*\\\\([^)]*(?:\\\\bfeat\\\\.?|\\\\bft\\\\.?|\\\\bwith\\\\b|\\\\bcon\\\\b)[^)]*\\\\)", "")
+                .replaceAll("(?i)\\\\s*\\\\[[^\\\\]]*(?:\\\\bfeat\\\\.?|\\\\bft\\\\.?|\\\\bwith\\\\b|\\\\bcon\\\\b|official|video|audio|visualizer|lyric)[^\\\\]]*\\\\]", "");
+        return normStr(cleaned);
+    }
+
+    static List<String> buildReleaseDedupKeys(
+            String artist,
+            String title,
+            String albumId,
+            String trackId,
+            String rawId
+    ) {
+        List<String> keys = new ArrayList<String>();
+        String na = normStr(artist);
+        String nt = normReleaseTitle(title);
+        if (!na.isEmpty() && !nt.isEmpty()) {
+            keys.add("sig:" + na + "::" + nt);
+        }
+        if (albumId != null && !albumId.trim().isEmpty()) {
+            keys.add("al:" + albumId.trim());
+        }
+        if (trackId != null && !trackId.trim().isEmpty()) {
+            keys.add("tr:" + trackId.trim());
+        }
+        if (rawId != null && !rawId.trim().isEmpty()) {
+            keys.add(rawId.trim());
+        }
+        return keys;
+    }
+
+    static boolean isReleaseAlreadySeen(Set<String> seenIds, List<String> keys) {
+        if (seenIds == null || keys == null) return false;
+        for (String k : keys) {
+            if (seenIds.contains(k)) return true;
+        }
+        return false;
+    }
+
+    static void markReleaseSeen(Set<String> seenIds, List<String> keys) {
+        if (seenIds == null || keys == null) return;
+        for (String k : keys) {
+            if (k != null && !k.isEmpty()) seenIds.add(k);
         }
     }
 
