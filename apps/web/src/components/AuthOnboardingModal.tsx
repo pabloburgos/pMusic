@@ -213,7 +213,7 @@ const AuthOnboardingModalInner: React.FC = () => {
 
   return (
     <div
-      className="pm-no-drag fixed inset-0 z-[140] flex flex-col items-center justify-center overflow-hidden bg-[#050507] px-6 text-white"
+      className="pm-no-drag fixed inset-0 z-[140] flex flex-col items-center justify-center overflow-y-auto bg-[#050507] px-6 pt-[max(1.5rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(1.5rem+var(--pm-keyboard-inset,0px))] text-white pm-no-scrollbar"
       role="dialog"
       aria-modal="true"
       aria-label="pMusic"

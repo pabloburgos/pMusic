@@ -12,7 +12,6 @@ import {
   Palette,
   Play,
   Radio,
-  Sliders,
   Smartphone,
   Timer,
   Trash2,
@@ -21,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { ConnectMarkIcon } from './ConnectLogo.tsx';
+import { AnimatedSlidersIcon } from './PMusicUtilityIcons.tsx';
 import { formatDurationSec } from '@pmusic/core';
 import { usePMusicStore } from '../store/usePMusicStore.ts';
 import { PMusicSwitch } from './PMusicSwitch.tsx';
@@ -446,7 +446,7 @@ const MobileHubPageInner: React.FC = () => {
                       id: 'audio',
                       title: 'Audio y Ecualizador',
                       sub: 'Calidad, EQ de 10 bandas, balance y crossfade',
-                      icon: <Sliders className="h-4 w-4 text-amber-400" />,
+                      icon: <AnimatedSlidersIcon className="h-4 w-4 text-amber-400" />,
                     },
                     {
                       id: 'reproduccion',

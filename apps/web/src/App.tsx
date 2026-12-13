@@ -36,7 +36,6 @@ import {
   AnimatedSlidersIcon,
   PMusicSettingsIcon,
 } from './components/PMusicUtilityIcons.tsx';
-import { MobileSpotlightResultsSheet } from './components/MobileSpotlightResultsSheet.tsx';
 import {
   AnimatedShuffleIcon,
   AnimatedSkipBackIcon,
@@ -521,8 +520,6 @@ const PMusicMainApp: React.FC<{
     setSettingsOpen,
     setMobileHubOpen,
     setSpotlightOpen,
-    setSearchQuery,
-    submitSearch,
     playFromVoiceQuery,
     setLibraryCategory,
     openLocalPlaylistDetail,
@@ -641,8 +638,6 @@ const PMusicMainApp: React.FC<{
       setSettingsOpen: s.setSettingsOpen,
       setMobileHubOpen: s.setMobileHubOpen,
       setSpotlightOpen: s.setSpotlightOpen,
-      setSearchQuery: s.setSearchQuery,
-      submitSearch: s.submitSearch,
       playFromVoiceQuery: s.playFromVoiceQuery,
       setLibraryCategory: s.setLibraryCategory,
       openLocalPlaylistDetail: s.openLocalPlaylistDetail,
@@ -745,9 +740,6 @@ const PMusicMainApp: React.FC<{
   const [dockUtilityAnim, setDockUtilityAnim] = useState<
     'eq' | 'connect' | 'lyrics' | 'expand' | 'panel' | 'bell' | 'settings' | null
   >(null);
-  const [mobileQuickSearchOpen, setMobileQuickSearchOpen] = useState(false);
-  const [mobileQuickQuery, setMobileQuickQuery] = useState('');
-  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
   const [smoothDockPosSec, setSmoothDockPosSec] = useState<number>(initialDockPosSec);
   const [dockDisplayDurSec, setDockDisplayDurSec] = useState<number>(durationSec);
   const [islandMenuOpen, setIslandMenuOpen] = useState(false);
@@ -1354,38 +1346,32 @@ const PMusicMainApp: React.FC<{
   };
 
   useEffect(() => {
-    if (!mobileQuickSearchOpen) return;
-    const focusId = setTimeout(() => {
-      mobileSearchInputRef.current?.focus();
-    }, 35);
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileQuickSearchOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      clearTimeout(focusId);
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [mobileQuickSearchOpen]);
-
-  useEffect(() => {
-    if (nowPlayingOpen && mobileQuickSearchOpen) {
-      setMobileQuickSearchOpen(false);
-    }
-  }, [nowPlayingOpen, mobileQuickSearchOpen]);
-
-  useEffect(() => {
-    if (!mobileQuickSearchOpen) return;
-    const q = mobileQuickQuery;
-    if (!q.trim()) {
-      void setSearchQuery('', true);
+    if (typeof window === 'undefined' || typeof document === 'undefined') return;
+    const root = document.documentElement;
+    const vv = window.visualViewport;
+    if (!vv) {
+      root.style.removeProperty('--pm-vvh');
+      root.style.removeProperty('--pm-keyboard-inset');
       return;
     }
-    const timer = setTimeout(() => {
-      void setSearchQuery(q);
-    }, 120);
-    return () => clearTimeout(timer);
-  }, [mobileQuickSearchOpen, mobileQuickQuery, setSearchQuery]);
+    const syncViewportMetrics = () => {
+      const visibleH = Math.round(vv.height);
+      const kbInset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      root.style.setProperty('--pm-vvh', `${visibleH}px`);
+      root.style.setProperty('--pm-keyboard-inset', `${kbInset}px`);
+    };
+    syncViewportMetrics();
+    vv.addEventListener('resize', syncViewportMetrics);
+    vv.addEventListener('scroll', syncViewportMetrics);
+    window.addEventListener('resize', syncViewportMetrics);
+    return () => {
+      vv.removeEventListener('resize', syncViewportMetrics);
+      vv.removeEventListener('scroll', syncViewportMetrics);
+      window.removeEventListener('resize', syncViewportMetrics);
+      root.style.removeProperty('--pm-vvh');
+      root.style.removeProperty('--pm-keyboard-inset');
+    };
+  }, []);
 
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdateInfo | null>(
     initialAvailableUpdate
@@ -3780,7 +3766,7 @@ const PMusicMainApp: React.FC<{
                             <span
                               aria-hidden="true"
                               className={`relative inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-                                faceLiked ? 'text-rose-500' : 'pm-text-secondary'
+                                faceLiked ? 'pm-text-primary' : 'pm-text-tertiary'
                               } pm-dock-heart-out`}
                             >
                               <LiquidHeartIcon liked={faceLiked} className="h-4 w-4" />
@@ -4472,10 +4458,10 @@ const PMusicMainApp: React.FC<{
         <>
           <div
             aria-hidden="true"
-            className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 h-36 bg-gradient-to-t to-transparent ${
+            className={`pointer-events-none fixed inset-x-0 bottom-0 z-30 h-40 bg-gradient-to-t to-transparent ${
               themeId === 'nordic-light'
-                ? 'from-[#F4EFE6] via-[#F4EFE6]/80'
-                : 'from-[#0B0B0E] via-[#070709]/75'
+                ? 'from-[#F4EFE6] via-[#F4EFE6]/90'
+                : 'from-[#050507] via-[#050507]/88'
             }`}
           />
           <div
@@ -4494,13 +4480,11 @@ const PMusicMainApp: React.FC<{
             style={{
               backgroundColor: 'color-mix(in srgb, var(--pm-ambient-1, #27272f) 66%, #14141A)',
             }}
-            className={`pm-hud-dark fixed inset-x-3 bottom-[calc(4.85rem+max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))] z-40 overflow-hidden rounded-[14px] px-3 pt-2 pb-2.5 !text-white transition-[background-color,opacity,transform] duration-300 ${
+            className={`pm-hud-dark fixed inset-x-3 bottom-[calc(4.35rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))] z-40 overflow-hidden rounded-[14px] px-3 pt-2 pb-2.5 !text-white transition-[background-color] duration-500 ${
               themeId === 'nordic-light'
                 ? 'shadow-[0_10px_28px_rgba(28,25,21,0.16)]'
                 : 'shadow-[0_14px_38px_rgba(0,0,0,0.68)]'
-            } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''} ${
-              mobileQuickSearchOpen ? 'pointer-events-none translate-y-2 opacity-0' : ''
-            }`}
+            } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
             {remoteControlledDeviceId && (
               <button
@@ -4572,7 +4556,7 @@ const PMusicMainApp: React.FC<{
                             <span
                               aria-hidden="true"
                               className={`flex h-10 w-10 shrink-0 items-center justify-center bg-transparent ${
-                                faceLiked ? 'text-rose-500' : 'pm-text-secondary'
+                                faceLiked ? '!text-white' : '!text-white/55'
                               } pm-dock-heart-out`}
                             >
                               <LiquidHeartIcon liked={faceLiked} className="h-4 w-4" />
@@ -4650,7 +4634,7 @@ const PMusicMainApp: React.FC<{
                     aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
                     onClick={() => void toggleLike(currentTrack)}
                     className={`pm-pressable flex h-10 w-10 shrink-0 items-center justify-center bg-transparent ${
-                      isLiked ? '!text-rose-500' : '!text-white/85 hover:!text-white'
+                      isLiked ? '!text-white' : '!text-white/55 hover:!text-white'
                     }`}
                   >
                     <LiquidHeartIcon liked={isLiked} className="h-4 w-4" />
@@ -4715,175 +4699,69 @@ const PMusicMainApp: React.FC<{
             <MobileMiniProgressBar />
           </div>
 
-          <MobileSpotlightResultsSheet
-            open={mobileQuickSearchOpen}
-            query={mobileQuickQuery}
-            onClose={() => setMobileQuickSearchOpen(false)}
-            onSelectQuery={(q) => setMobileQuickQuery(q)}
-          />
-
           <nav
             role="tablist"
             aria-label="Navegación móvil"
             data-testid="mobile-tab-bar"
-            data-mobile-nav-style="split-island"
-            data-search-expanded={mobileQuickSearchOpen ? 'true' : 'false'}
-            className={`fixed inset-x-3 bottom-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-[47] flex items-center transition-all duration-300 ${
-              mobileQuickSearchOpen ? 'gap-0' : 'gap-2.5'
+            data-mobile-nav-style="oled-fade"
+            className={`fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 items-center bg-transparent px-2 pt-2 pb-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] ${
+              themeId === 'nordic-light' ? 'text-[#1C1915]' : 'text-white'
             } ${nowPlayingOpen ? 'pm-behind-nowplaying' : ''}`}
           >
-            {/* Left Split Pill: Inicio, Biblioteca, Social */}
-            <div
-              data-testid="mobile-split-nav-pill"
-              className={`flex items-center gap-1 rounded-full backdrop-blur-2xl transition-all duration-300 ease-out ${
-                themeId === 'nordic-light'
-                  ? 'bg-[#FDFBF7]/92 text-[#1C1915] shadow-[0_10px_28px_rgba(28,25,21,0.14)]'
-                  : 'bg-[#141418]/90 text-white shadow-[0_12px_34px_rgba(0,0,0,0.62)]'
-              } ${
-                mobileQuickSearchOpen
-                  ? 'pointer-events-none w-0 max-w-0 flex-none scale-90 overflow-hidden p-0 opacity-0'
-                  : 'min-w-0 flex-1 p-1.5 opacity-100'
-              }`}
-            >
-              {mobileNavTabs
-                .filter((item) => item.id !== 'Buscar')
-                .map((item) => {
-                  const active = activeTab === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      aria-label={item.label}
-                      title={item.label}
-                      tabIndex={mobileQuickSearchOpen ? -1 : 0}
-                      onClick={() => {
-                        setMobileQuickSearchOpen(false);
-                        setActiveTab(item.id);
-                      }}
-                      className={`pm-pressable relative flex h-10 flex-1 items-center justify-center rounded-full transition-all duration-200 ${
-                        active
-                          ? themeId === 'nordic-light'
-                            ? 'bg-black/[0.09] text-[#1C1915]'
-                            : 'bg-white/[0.14] text-white'
-                          : themeId === 'nordic-light'
-                            ? 'text-[#544D42] hover:text-[#1C1915]'
-                            : 'text-[#84848A] hover:text-white'
-                      }`}
-                    >
-                      <span className="relative inline-flex items-center justify-center">
-                        <MobileNavIcon
-                          tab={item.id as MobileNavTabId}
-                          active={active}
-                          className="h-[22px] w-[22px]"
-                        />
-                        {item.id === 'Social' && Object.keys(friendActivities).length > 0 && (
-                          <span
-                            data-testid="mobile-social-live-friends-dot"
-                            className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-black/60"
-                          />
-                        )}
-                        {item.id === 'Social' &&
-                          Object.values(unreadDmCounts).reduce((a, b) => a + b, 0) > 0 && (
-                            <span
-                              data-testid="mobile-social-unread-dms-dot"
-                              className="absolute -left-1 -top-0.5 h-2 w-2 rounded-full bg-white ring-2 ring-black/60"
-                            />
-                          )}
-                      </span>
-                      <span className="sr-only">{item.label}</span>
-                    </button>
-                  );
-                })}
-            </div>
-
-            {/* Right Split Orb -> Expanding Full-Width Spotlight Search Bar */}
-            {!mobileQuickSearchOpen ? (
-              <button
-                type="button"
-                role="tab"
-                data-testid="mobile-split-search-orb"
-                aria-selected={activeTab === 'Buscar'}
-                aria-label="Buscar"
-                title="Buscar"
-                onClick={() => {
-                  setMobileQuickQuery(usePMusicStore.getState().searchQuery);
-                  setMobileQuickSearchOpen(true);
-                }}
-                className={`pm-pressable relative flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-full backdrop-blur-2xl transition-all duration-200 hover:scale-105 active:scale-95 ${
-                  activeTab === 'Buscar'
-                    ? themeId === 'nordic-light'
-                      ? 'bg-[#1C1915] text-[#FDFBF7] shadow-[0_8px_24px_rgba(28,25,21,0.28)]'
-                      : 'bg-white text-[#08080A] shadow-[0_8px_24px_rgba(255,255,255,0.24)]'
-                    : themeId === 'nordic-light'
-                      ? 'bg-[#FDFBF7]/92 text-[#544D42] shadow-[0_10px_28px_rgba(28,25,21,0.14)] hover:text-[#1C1915]'
-                      : 'bg-[#141418]/90 text-white/80 shadow-[0_12px_34px_rgba(0,0,0,0.62)] hover:text-white'
-                }`}
-              >
-                <MobileNavIcon
-                  tab="Buscar"
-                  active={activeTab === 'Buscar'}
-                  className="h-[22px] w-[22px]"
-                />
-                <span className="sr-only">Buscar</span>
-              </button>
-            ) : (
-              <form
-                role="search"
-                data-testid="mobile-spotlight-bar"
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void submitSearch(mobileQuickQuery);
-                  setMobileQuickSearchOpen(false);
-                  setActiveTab('Buscar');
-                }}
-                className={`flex h-[52px] min-w-0 flex-1 items-center gap-2 rounded-full px-3.5 backdrop-blur-2xl transition-all duration-200 ${
-                  themeId === 'nordic-light'
-                    ? 'bg-[#FDFBF7]/96 text-[#1C1915] shadow-[0_14px_38px_rgba(28,25,21,0.18)]'
-                    : 'bg-[#18181F]/96 text-white shadow-[0_16px_42px_rgba(0,0,0,0.78)]'
-                }`}
-              >
-                <Search className="h-[18px] w-[18px] shrink-0 opacity-70" strokeWidth={2.2} />
-                <input
-                  ref={mobileSearchInputRef}
-                  type="search"
-                  data-testid="mobile-spotlight-input"
-                  aria-label="Buscar canciones, artistas o álbumes"
-                  placeholder="Buscar canciones, artistas..."
-                  value={mobileQuickQuery}
-                  onChange={(e) => setMobileQuickQuery(e.target.value)}
-                  className="min-w-0 flex-1 bg-transparent text-sm font-medium placeholder:opacity-50 focus:outline-none"
-                />
-                {mobileQuickQuery.trim().length > 0 && (
-                  <button
-                    type="button"
-                    aria-label="Limpiar búsqueda"
-                    onClick={() => {
-                      setMobileQuickQuery('');
-                      void setSearchQuery('', true);
-                      mobileSearchInputRef.current?.focus();
-                    }}
-                    className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-white/10 opacity-75 hover:opacity-100"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
+            {mobileNavTabs.map((item) => {
+              const isSearch = item.id === 'Buscar';
+              const active = isSearch
+                ? activeTab === 'Buscar' || spotlightOpen
+                : activeTab === item.id && !spotlightOpen;
+              return (
                 <button
+                  key={item.id}
                   type="button"
-                  data-testid="mobile-spotlight-close-btn"
-                  aria-label="Cerrar búsqueda rápida"
-                  onClick={() => setMobileQuickSearchOpen(false)}
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors ${
-                    themeId === 'nordic-light'
-                      ? 'bg-black/[0.08] text-[#1C1915]'
-                      : 'bg-white/[0.12] text-white'
+                  role="tab"
+                  aria-selected={active}
+                  aria-label={item.label}
+                  title={item.label}
+                  onClick={() => {
+                    if (isSearch) {
+                      setSpotlightOpen(true);
+                    } else {
+                      setActiveTab(item.id);
+                    }
+                  }}
+                  className={`pm-pressable relative flex items-center justify-center bg-transparent py-2 transition-all duration-200 ${
+                    active
+                      ? themeId === 'nordic-light'
+                        ? 'text-[#1C1915]'
+                        : 'text-white drop-shadow-[0_0_12px_rgba(255,255,255,0.28)]'
+                      : themeId === 'nordic-light'
+                        ? 'text-[#6B6357] hover:text-[#1C1915]'
+                        : 'text-[#7A7A82] hover:text-white'
                   }`}
                 >
-                  <X className="h-4 w-4" strokeWidth={2.25} />
+                  <span className="relative inline-flex items-center justify-center">
+                    <MobileNavIcon
+                      tab={item.id as MobileNavTabId}
+                      active={active}
+                      className="h-[24px] w-[24px]"
+                    />
+                    {item.id === 'Social' && Object.keys(friendActivities).length > 0 && (
+                      <span
+                        data-testid="mobile-social-live-friends-dot"
+                        className="absolute -right-1 -top-0.5 h-2 w-2 rounded-full bg-emerald-400 ring-2 ring-black/60"
+                      />
+                    )}
+                    {item.id === 'Social' &&
+                      Object.values(unreadDmCounts).reduce((a, b) => a + b, 0) > 0 && (
+                        <span
+                          data-testid="mobile-social-unread-dms-dot"
+                          className="absolute -left-1 -top-0.5 h-2 w-2 rounded-full bg-white ring-2 ring-black/60"
+                        />
+                      )}
+                  </span>
+                  <span className="sr-only">{item.label}</span>
                 </button>
-              </form>
-            )}
+              );
+            })}
           </nav>
         </>
       )}

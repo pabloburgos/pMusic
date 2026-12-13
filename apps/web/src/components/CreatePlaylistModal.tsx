@@ -99,7 +99,7 @@ const CreatePlaylistModalInner: React.FC = () => {
         : '';
 
   return createPortal(
-    <div className="fixed inset-0 z-[80] flex items-end justify-center sm:items-center sm:p-4">
+    <div className="fixed inset-0 z-[80] flex items-start justify-center px-3 pt-[max(1rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(1rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-4">
       <div
         aria-hidden="true"
         onClick={close}
@@ -111,8 +111,8 @@ const CreatePlaylistModalInner: React.FC = () => {
         aria-modal="true"
         aria-label={mode === 'scratch' ? 'Nueva playlist' : 'Importar playlist'}
         data-testid="create-playlist-modal"
-        className={`pm-modal-pop relative z-10 flex max-h-[90dvh] w-full flex-col overflow-y-auto rounded-t-[24px] bg-[var(--pm-bg-surface)] px-5 pt-5 pb-[max(1.75rem,calc(1.25rem+var(--pm-safe-bottom,env(safe-area-inset-bottom))))] shadow-[0_24px_64px_rgba(0,0,0,0.85)] transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:rounded-[20px] sm:p-5 pm-text-primary ${
-          mode === 'import' ? 'max-h-[88dvh] max-w-[540px] overflow-y-auto' : 'max-w-[440px]'
+        className={`pm-modal-pop relative z-10 flex max-h-[calc(var(--pm-vvh,100dvh)-2rem)] w-full flex-col overflow-y-auto rounded-[22px] bg-[var(--pm-bg-surface)] px-5 pt-5 pb-5 shadow-[0_24px_64px_rgba(0,0,0,0.85)] transition-[max-width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] sm:max-h-[88dvh] sm:rounded-[20px] sm:p-5 pm-text-primary ${
+          mode === 'import' ? 'max-w-[540px]' : 'max-w-[440px]'
         } pm-no-scrollbar`}
       >
         <div className="flex items-start justify-between gap-3">

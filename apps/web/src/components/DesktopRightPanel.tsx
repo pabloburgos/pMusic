@@ -352,7 +352,7 @@ export const DesktopRightPanel: React.FC<DesktopRightPanelProps> = React.memo(
                   aria-label={isLiked ? 'Quitar de Me gusta' : 'Añadir a Me gusta'}
                   onClick={() => void toggleLike(currentTrack)}
                   className={`pm-icon-btn inline-flex h-7 w-7 items-center justify-center ${
-                    isLiked ? '!text-rose-500' : ''
+                    isLiked ? '!text-[var(--pm-text-primary)]' : ''
                   }`}
                 >
                   <LiquidHeartIcon liked={isLiked} className="h-3.5 w-3.5" />

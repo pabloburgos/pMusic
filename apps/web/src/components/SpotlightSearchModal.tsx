@@ -216,7 +216,7 @@ const SpotlightSearchModalInner: React.FC = () => {
           setSpotlightOpen(false);
         }
       }}
-      className="pm-spotlight-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-4 pt-[8vh]"
+      className="pm-spotlight-backdrop fixed inset-0 z-50 flex items-start justify-center bg-black/60 px-3 pt-[max(0.85rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(0.75rem+var(--pm-keyboard-inset,0px))] sm:px-4 sm:pt-[8vh]"
     >
       <div
         onMouseDown={(e) => e.stopPropagation()}
@@ -274,7 +274,7 @@ const SpotlightSearchModalInner: React.FC = () => {
         {/* Floating Dropdown Card */}
         <div
           data-testid="spotlight-search-panel"
-          className="mt-2 max-h-[68vh] overflow-y-auto rounded-[16px] bg-[#141414] p-2 pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar"
+          className="mt-2 max-h-[calc(var(--pm-vvh,100dvh)-6.5rem)] overflow-y-auto rounded-[16px] bg-[#141414] p-2 pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar sm:max-h-[68vh]"
         >
           {!hasQuery ? (
             <div>

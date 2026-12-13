@@ -3872,7 +3872,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
     const acceptedFriends = friends.filter((f) => f.status === 'accepted');
     const sb = getSyncSupabaseClient();
     return (
-      <div className="fixed inset-0 z-[72] flex items-center justify-center p-4">
+      <div className="fixed inset-0 z-[72] flex items-start justify-center px-3 pt-[max(1.25rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(1rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-4">
         <div
           aria-hidden="true"
           onClick={() => setCollabModalOpen(false)}
@@ -3883,7 +3883,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
           aria-modal="true"
           aria-label="Invitar colaboradores"
           data-testid="invite-collaborators-modal"
-          className="pm-glass-frosted-neutral pm-hud-dark pm-modal-pop relative z-10 w-full max-w-md space-y-4 rounded-[24px] border border-white/15 p-5 shadow-2xl"
+          className="pm-glass-frosted-neutral pm-hud-dark pm-modal-pop relative z-10 max-h-[calc(var(--pm-vvh,100dvh)-2.5rem)] w-full max-w-md space-y-4 overflow-y-auto rounded-[24px] p-5 shadow-2xl pm-no-scrollbar sm:max-h-[88vh]"
         >
           <div className="flex items-center justify-between gap-2">
             <div>

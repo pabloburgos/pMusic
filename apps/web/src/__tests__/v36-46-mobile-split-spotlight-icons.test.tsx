@@ -90,7 +90,7 @@ describe('v0.36.46 mobile Split-Island expanding Spotlight search, sleeker Conne
     expect(container.querySelector('.pm-dl-halo-burst')).toBeTruthy();
   });
 
-  it('renders mobile Split-Island navbar with rectangular mini-player and expanding Spotlight search orb', () => {
+  it('renders mobile OLED-fade navbar with rectangular mini-player and top Spotlight search trigger', () => {
     Object.defineProperty(window, 'innerWidth', { value: 390, writable: true, configurable: true });
     Object.defineProperty(window, 'innerHeight', { value: 844, writable: true, configurable: true });
 
@@ -103,6 +103,7 @@ describe('v0.36.46 mobile Split-Island expanding Spotlight search, sleeker Conne
         activeTab: 'Inicio',
         themeId: 'obsidian' as any,
         nowPlayingOpen: false,
+        spotlightOpen: false,
       });
     });
 
@@ -113,27 +114,17 @@ describe('v0.36.46 mobile Split-Island expanding Spotlight search, sleeker Conne
     expect(miniPlayer.className).toContain('rounded-[14px]');
     expect(miniPlayer.className).not.toContain('rounded-full');
 
-    // Split Island mobile navbar
+    // OLED-fade edge-to-edge mobile navbar
     const nav = screen.getByTestId('mobile-tab-bar');
-    expect(nav.getAttribute('data-mobile-nav-style')).toBe('split-island');
-    expect(nav.getAttribute('data-search-expanded')).toBe('false');
+    expect(nav.getAttribute('data-mobile-nav-style')).toBe('oled-fade');
 
-    const leftPill = screen.getByTestId('mobile-split-nav-pill');
-    expect(leftPill.className).not.toContain('opacity-0');
-
-    // Tap detached right Search orb -> expands Spotlight bar & hides other nav tabs
-    const searchOrb = screen.getByTestId('mobile-split-search-orb');
-    fireEvent.click(searchOrb);
-
-    expect(nav.getAttribute('data-search-expanded')).toBe('true');
-    expect(leftPill.className).toContain('opacity-0');
-    expect(screen.getByTestId('mobile-spotlight-input')).toBeTruthy();
-    expect(screen.getByTestId('mobile-spotlight-sheet')).toBeTruthy();
-
-    // Closing collapses cleanly back to Split Island
-    fireEvent.click(screen.getByTestId('mobile-spotlight-close-btn'));
-    expect(nav.getAttribute('data-search-expanded')).toBe('false');
-    expect(screen.queryByTestId('mobile-spotlight-sheet')).toBeNull();
+    // Tapping Buscar opens top Spotlight search
+    const searchBtn = Array.from(nav.querySelectorAll('button')).find((b) =>
+      b.textContent?.includes('Buscar')
+    );
+    expect(searchBtn).toBeTruthy();
+    fireEvent.click(searchBtn!);
+    expect(usePMusicStore.getState().spotlightOpen).toBe(true);
 
     // Ensure App.tsx wired AnimatedSlidersIcon & PMusicSettingsIcon without old wobbles
     const appSrc = readRepoFile('apps/web/src/App.tsx');

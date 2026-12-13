@@ -54,6 +54,8 @@ const PlaylistAppearanceModalInner: React.FC = () => {
   const [coverMode, setCoverMode] = useState<'designer' | 'upload'>('designer');
   const [designerTab, setDesignerTab] = useState<CoverDesignerTabMode>('quick');
   const [availablePhotos, setAvailablePhotos] = useState<string[]>([]);
+  const [photoShuffleSeed, setPhotoShuffleSeed] = useState(0);
+  const [shufflingPhotos, setShufflingPhotos] = useState(false);
   const [savingCover, setSavingCover] = useState(false);
 
   const coverFileRef = useRef<HTMLInputElement | null>(null);
@@ -78,15 +80,17 @@ const PlaylistAppearanceModalInner: React.FC = () => {
   const [designConfig, setDesignConfig] = useState<PlaylistCoverDesignConfig>(() => ({
     title: activeName.trim() || 'Mi Playlist',
     subtitle: '',
-    templateId: 'editorial-mosaic',
-    bgMode: 'art',
+    templateId: 'daily-mix-9',
+    filterId: 'natural',
     bgId: COVER_DESIGN_BACKGROUNDS[0]!.id,
+    tiltAngle: -6,
+    photoGap: 6,
     blurAmount: 0,
-    tintOpacity: 52,
+    tintOpacity: 38,
     grainEnabled: true,
     showPMusicMark: true,
-    fontId: 'impact',
-    textAlign: 'bottom-left',
+    fontId: 'bubble3d',
+    textAlign: 'center',
     titleScale: 1,
   }));
 
@@ -103,14 +107,13 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     }));
 
     let cancelled = false;
-    void prefetchPlaylistCoverDataUrls(activeTracks, 4).then((dataUrls) => {
+    void prefetchPlaylistCoverDataUrls(activeTracks, 9, photoShuffleSeed).then((dataUrls) => {
       if (cancelled) return;
       setAvailablePhotos(dataUrls);
       if (dataUrls.length > 0) {
         setDesignConfig((prev) => ({
           ...prev,
           photoDataUrls: dataUrls,
-          bgMode: prev.bgMode === 'art' && !prev.customColor1 ? 'mosaic' : prev.bgMode,
         }));
       }
     });
@@ -118,6 +121,30 @@ const PlaylistAppearanceModalInner: React.FC = () => {
       cancelled = true;
     };
   }, [playlistAppearanceModal?.playlistId, playlistAppearanceModal?.kind]);
+
+  const handleShufflePhotos = async () => {
+    if (shufflingPhotos) return;
+    const nextSeed = photoShuffleSeed + 1;
+    setPhotoShuffleSeed(nextSeed);
+    setShufflingPhotos(true);
+    try {
+      const dataUrls = await prefetchPlaylistCoverDataUrls(activeTracks, 9, nextSeed);
+      if (dataUrls.length > 0) {
+        setAvailablePhotos(dataUrls);
+        setDesignConfig((prev) => ({
+          ...prev,
+          photoDataUrls: dataUrls,
+          selectedPhotoIndex: 0,
+        }));
+      } else {
+        setAvailablePhotos((prev) =>
+          prev.length > 1 ? [...prev.slice(1), prev[0]!] : prev
+        );
+      }
+    } finally {
+      setShufflingPhotos(false);
+    }
+  };
 
   const designedPreviewUrl = useMemo(
     () =>
@@ -208,7 +235,7 @@ const PlaylistAppearanceModalInner: React.FC = () => {
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[9998] flex items-center justify-center p-3 sm:p-5">
+    <div className="fixed inset-0 z-[9998] flex items-start justify-center px-3 pt-[max(0.85rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(0.85rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-5">
       <div
         aria-hidden="true"
         onClick={closePlaylistAppearanceModal}
@@ -219,7 +246,7 @@ const PlaylistAppearanceModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Personalizar playlist"
         data-testid="playlist-appearance-modal"
-        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[90vh] w-full max-w-[900px] flex-col overflow-hidden rounded-[24px] bg-[#121216]/98 pm-text-primary shadow-[0_28px_84px_rgba(0,0,0,0.88)]"
+        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[calc(var(--pm-vvh,100dvh)-1.7rem)] w-full max-w-[900px] flex-col overflow-hidden rounded-[24px] bg-[#121216]/98 pm-text-primary shadow-[0_28px_84px_rgba(0,0,0,0.88)] sm:max-h-[90vh]"
       >
         {/* Top Modal Header (borderless pMusic style) */}
         <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-3">
@@ -447,8 +474,10 @@ const PlaylistAppearanceModalInner: React.FC = () => {
                 onTabModeChange={setDesignerTab}
                 availablePhotos={availablePhotos}
                 onAddPhoto={(url) =>
-                  setAvailablePhotos((prev) => [url, ...prev.slice(0, 5)])
+                  setAvailablePhotos((prev) => [url, ...prev.slice(0, 8)])
                 }
+                onShufflePhotos={() => void handleShufflePhotos()}
+                shufflingPhotos={shufflingPhotos}
               />
             ) : (
               <div className="space-y-3">

@@ -31,7 +31,6 @@ import {
   Share2,
   Shuffle,
   Sliders,
-  SlidersHorizontal,
   Smartphone,
   Type,
   Users,
@@ -50,6 +49,7 @@ import {
 } from './TransportIcons.tsx';
 import { LiquidHeartIcon } from './LiquidHeartIcon.tsx';
 import { AnimatedDownloadIcon } from './AnimatedDownloadIcon.tsx';
+import { AnimatedSlidersIcon } from './PMusicUtilityIcons.tsx';
 import {
   InkBleedCoverTransition,
   prefetchInkCoverImage,
@@ -1901,7 +1901,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   onClick={openAudioOptions}
                   className="pm-pressable flex h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
                 >
-                  <SlidersHorizontal className="h-4.5 w-4.5" />
+                  <AnimatedSlidersIcon className="h-[18px] w-[18px]" />
                 </button>
                 <button
                   type="button"
@@ -4224,7 +4224,7 @@ const NowPlayingSheetInner: React.FC = () => {
                 : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
-            <SlidersHorizontal className="h-5 w-5 md:h-3.5 md:w-3.5" />
+            <AnimatedSlidersIcon className="h-5 w-5 md:h-4 md:w-4" />
             <span className="hidden md:inline">Opciones</span>
           </button>
         </div>
@@ -5841,7 +5841,7 @@ const JamInviteModalInner: React.FC = () => {
   const isHost = activeJamRole === 'host';
 
   return (
-    <div className="fixed inset-0 z-[72] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[72] flex items-start justify-center px-3 pt-[max(1.25rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(1rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-4">
       <div
         aria-hidden="true"
         onClick={() => setJamInviteModalOpen(false)}
@@ -5852,7 +5852,7 @@ const JamInviteModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Invitar a esta Jam"
         data-testid="jam-invite-modal"
-        className="pm-hud-dark pm-modal-pop relative z-10 w-full max-w-sm space-y-4 rounded-[20px] bg-[#141414] p-6 text-center shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
+        className="pm-hud-dark pm-modal-pop relative z-10 max-h-[calc(var(--pm-vvh,100dvh)-2.5rem)] w-full max-w-sm space-y-4 overflow-y-auto rounded-[20px] bg-[#141414] p-6 text-center shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar sm:max-h-[88vh]"
       >
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-white/20 bg-white/10 px-3 py-1 text-[11px] font-extrabold tracking-wide text-white">
@@ -6110,7 +6110,7 @@ const JamJoinAudioModalInner: React.FC<{ code: string }> = ({ code }) => {
   };
 
   return (
-    <div className="fixed inset-0 z-[76] flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-[76] flex items-start justify-center px-3 pt-[max(1.25rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(1rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-4">
       <div
         aria-hidden="true"
         onClick={() => closeJamJoinPrompt()}
@@ -6121,7 +6121,7 @@ const JamJoinAudioModalInner: React.FC<{ code: string }> = ({ code }) => {
         aria-modal="true"
         aria-label="Unirse a la Jam"
         data-testid="jam-join-audio-modal"
-        className="pm-hud-dark pm-modal-pop relative z-10 w-full max-w-md space-y-5 rounded-[20px] bg-[#141414] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.85)]"
+        className="pm-hud-dark pm-modal-pop relative z-10 max-h-[calc(var(--pm-vvh,100dvh)-2.5rem)] w-full max-w-md space-y-5 overflow-y-auto rounded-[20px] bg-[#141414] p-6 shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar sm:max-h-[88vh]"
       >
         <div className="flex items-center justify-between">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">
@@ -6203,7 +6203,7 @@ const ImportPlaylistModalInner: React.FC = () => {
   if (!importModalOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 flex items-start justify-center px-3 pt-[max(1.25rem,var(--pm-safe-top,env(safe-area-inset-top)))] pb-[calc(1rem+var(--pm-keyboard-inset,0px))] sm:items-center sm:p-4">
       <div
         aria-hidden="true"
         onClick={() => setImportModalOpen(false)}
@@ -6214,7 +6214,7 @@ const ImportPlaylistModalInner: React.FC = () => {
         aria-modal="true"
         aria-label="Importar playlist de Spotify o YouTube"
         data-testid="import-modal"
-        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[88dvh] w-full max-w-[540px] flex-col overflow-y-auto rounded-[20px] bg-[#141414] p-5 pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar"
+        className="pm-hud-dark pm-modal-pop relative z-10 flex max-h-[calc(var(--pm-vvh,100dvh)-2.5rem)] w-full max-w-[540px] flex-col overflow-y-auto rounded-[20px] bg-[#141414] p-5 pm-text-primary shadow-[0_24px_64px_rgba(0,0,0,0.85)] pm-no-scrollbar sm:max-h-[88dvh]"
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>

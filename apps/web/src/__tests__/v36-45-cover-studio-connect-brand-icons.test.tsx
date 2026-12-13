@@ -99,11 +99,11 @@ describe('v0.36.45 Connect vector branding, PC Cover Studio, desktop notificatio
     expect(modal.textContent).not.toContain('Etiqueta rápida');
     expect(modal.textContent).not.toContain('Icono de esquina');
 
-    expect(screen.getByTestId('cover-preset-daily-mix-3d')).toBeTruthy();
-    fireEvent.click(screen.getByTestId('cover-preset-daily-mix-3d'));
+    expect(screen.getByTestId('cover-preset-daily-mix-9')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('cover-preset-daily-mix-9'));
 
     fireEvent.click(screen.getByTestId('designer-mode-pro-btn'));
-    expect(screen.getByText('Fondo y foto base')).toBeTruthy();
+    expect(screen.getByText('Portadas de la playlist')).toBeTruthy();
 
     fireEvent.click(screen.getByTestId('save-designed-cover-btn'));
     await waitFor(() => {
@@ -120,8 +120,9 @@ describe('v0.36.45 Connect vector branding, PC Cover Studio, desktop notificatio
     const sampleSvg = decodeURIComponent(
       buildDesignedPlaylistCoverDataUrl({
         title: 'Test Editorial',
-        templateId: 'daily-mix-3d',
-        bgId: 'discover-cobalt',
+        templateId: 'daily-mix-9',
+        filterId: 'duotone-cobalt',
+        bgId: 'duotone-cobalt',
         fontId: 'bubble3d',
       })
     );
