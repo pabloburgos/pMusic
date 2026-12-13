@@ -95,7 +95,7 @@ export const AnimatedShuffleIcon: React.FC<{ className?: string; animate?: boole
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
-    strokeWidth={2.4}
+    strokeWidth={2.65}
     strokeLinecap="round"
     strokeLinejoin="round"
     aria-hidden="true"

@@ -553,6 +553,23 @@ const NowPlayingSheetInner: React.FC = () => {
       }
     }
   }, [nowPlayingOpen]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !nowPlayingOpen) return;
+    const onAndroidBack = (e: Event) => {
+      if (lyricsStyleModalOpen) {
+        e.preventDefault();
+        setLyricsStyleModalOpen(false);
+        return;
+      }
+      if (mobileQueuePeek) {
+        e.preventDefault();
+        setMobileQueuePeek(false);
+      }
+    };
+    window.addEventListener('pmusic:android-back', onAndroidBack);
+    return () => window.removeEventListener('pmusic:android-back', onAndroidBack);
+  }, [nowPlayingOpen, lyricsStyleModalOpen, mobileQueuePeek]);
   useEffect(() => {
     if (!hasCustomWindowControls) return;
     let active = true;
@@ -1942,7 +1959,7 @@ const NowPlayingSheetInner: React.FC = () => {
                     isLiked ? 'text-white' : 'text-white/55 hover:text-white'
                   }`}
                 >
-                  <LiquidHeartIcon liked={isLiked} className="h-5 w-5" />
+                  <LiquidHeartIcon liked={isLiked} className="h-[22px] w-[22px]" />
                 </button>
                 <button
                   type="button"
@@ -1965,7 +1982,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   }}
                   className="pm-pressable flex h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
                 >
-                  <MoreHorizontal className="h-5 w-5" />
+                  <MoreHorizontal className="h-[22px] w-[22px]" strokeWidth={2.5} />
                 </button>
               </div>
 
@@ -1981,7 +1998,7 @@ const NowPlayingSheetInner: React.FC = () => {
                     nowPlayingTab === 'Letras' ? 'text-white' : 'text-white/85 hover:text-white'
                   }`}
                 >
-                  <MessageSquareQuote className="h-4.5 w-4.5" />
+                  <MessageSquareQuote className="h-5 w-5" strokeWidth={2.4} />
                   {nowPlayingTab === 'Letras' && (
                     <span
                       aria-hidden="true"
@@ -2000,7 +2017,7 @@ const NowPlayingSheetInner: React.FC = () => {
                     nowPlayingTab === 'Cola' ? 'text-white' : 'text-white/85 hover:text-white'
                   }`}
                 >
-                  <ListMusic className="h-4.5 w-4.5" />
+                  <ListMusic className="h-5 w-5" strokeWidth={2.4} />
                   {nowPlayingTab === 'Cola' && (
                     <span
                       aria-hidden="true"
@@ -2015,7 +2032,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   onClick={openAudioOptions}
                   className="pm-pressable flex h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)]"
                 >
-                  <AnimatedSlidersIcon className="h-[18px] w-[18px]" />
+                  <AnimatedSlidersIcon className="h-[19px] w-[19px]" />
                 </button>
                 <button
                   type="button"
@@ -2026,7 +2043,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   }}
                   className="pm-pressable hidden h-8 w-8 items-center justify-center bg-transparent text-white/90 transition-transform duration-150 hover:scale-110 hover:text-white active:scale-90 drop-shadow-[0_2px_10px_rgba(0,0,0,0.8)] md:flex"
                 >
-                  <EyeOff className="h-4.5 w-4.5" />
+                  <EyeOff className="h-5 w-5" strokeWidth={2.4} />
                 </button>
               </div>
             </div>
@@ -2105,7 +2122,7 @@ const NowPlayingSheetInner: React.FC = () => {
                     shuffleEnabled ? 'text-white' : 'text-white/65 hover:text-white'
                   }`}
                 >
-                  <Shuffle className="h-4 w-4" />
+                  <Shuffle className="h-[18px] w-[18px]" strokeWidth={2.6} />
                   {shuffleEnabled && (
                     <span
                       aria-hidden="true"
@@ -2123,7 +2140,11 @@ const NowPlayingSheetInner: React.FC = () => {
                     onClick={() => toggleMute()}
                     className="flex h-6 w-6 shrink-0 items-center justify-center bg-transparent text-white/85 transition-transform hover:scale-110 hover:text-white"
                   >
-                    {volume === 0 ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+                    {volume === 0 ? (
+                      <VolumeX className="h-[18px] w-[18px]" strokeWidth={2.4} />
+                    ) : (
+                      <Volume2 className="h-[18px] w-[18px]" strokeWidth={2.4} />
+                    )}
                   </button>
                   <input
                     type="range"
@@ -2151,9 +2172,9 @@ const NowPlayingSheetInner: React.FC = () => {
                   }`}
                 >
                   {repeatMode === 'one' ? (
-                    <Repeat1 className="h-4 w-4" strokeWidth={2.35} />
+                    <Repeat1 className="h-[18px] w-[18px]" strokeWidth={2.6} />
                   ) : (
-                    <Repeat className="h-4 w-4" strokeWidth={2.35} />
+                    <Repeat className="h-[18px] w-[18px]" strokeWidth={2.6} />
                   )}
                   {repeatMode !== 'off' && (
                     <span
@@ -2371,7 +2392,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   <LiquidHeartIcon
                     key={`deck-heart-${heartBurstKey}-${isLiked}`}
                     liked={isLiked}
-                    className={`h-5 w-5 ${
+                    className={`h-[22px] w-[22px] ${
                       isLiked && heartBurstKey > 0 && !reducedMotionPref ? 'pm-heart-burst-epic' : ''
                     }`}
                   />
@@ -2423,7 +2444,7 @@ const NowPlayingSheetInner: React.FC = () => {
                   }}
                   className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition-colors hover:bg-white/[0.10] hover:text-white"
                 >
-                  <MoreHorizontal className="h-5 w-5" />
+                  <MoreHorizontal className="h-[22px] w-[22px]" strokeWidth={2.5} />
                 </button>
               </div>
             </div>
@@ -2504,7 +2525,7 @@ const NowPlayingSheetInner: React.FC = () => {
             triggerTransportAnim('shuffle');
             toggleShuffle();
           }}
-          className={`pm-pressable relative flex h-7 w-7 items-center justify-center overflow-visible bg-transparent transition-transform duration-150 focus:outline-none md:h-9 md:w-9 ${
+          className={`pm-pressable relative flex h-9 w-9 items-center justify-center overflow-visible bg-transparent transition-transform duration-150 focus:outline-none md:h-9 md:w-9 ${
             isGuestInJam ? 'cursor-not-allowed opacity-40' : 'hover:scale-110'
           } ${
             shuffleEnabled
@@ -2513,7 +2534,7 @@ const NowPlayingSheetInner: React.FC = () => {
           }`}
         >
           <AnimatedShuffleIcon
-            className="h-[14px] w-[14px] md:h-[18px] md:w-[18px]"
+            className="h-[18px] w-[18px] md:h-[20px] md:w-[20px]"
             animate={transportAnim === 'shuffle' && !reducedMotionPref}
           />
           {shuffleEnabled && (
@@ -2606,7 +2627,7 @@ const NowPlayingSheetInner: React.FC = () => {
             triggerTransportAnim('repeat');
             cycleRepeatMode();
           }}
-          className={`pm-pressable relative flex h-7 w-7 items-center justify-center bg-transparent transition-transform duration-150 focus:outline-none md:h-9 md:w-9 ${
+          className={`pm-pressable relative flex h-9 w-9 items-center justify-center bg-transparent transition-transform duration-150 focus:outline-none md:h-9 md:w-9 ${
             isGuestInJam ? 'cursor-not-allowed opacity-40' : 'hover:scale-110'
           } ${
             repeatMode !== 'off'
@@ -2620,9 +2641,9 @@ const NowPlayingSheetInner: React.FC = () => {
             }`}
           >
             {repeatMode === 'one' ? (
-              <Repeat1 className="h-[15px] w-[15px] md:h-[18px] md:w-[18px]" strokeWidth={2.35} />
+              <Repeat1 className="h-[19px] w-[19px] md:h-[20px] md:w-[20px]" strokeWidth={2.65} />
             ) : (
-              <Repeat className="h-[15px] w-[15px] md:h-[18px] md:w-[18px]" strokeWidth={2.35} />
+              <Repeat className="h-[19px] w-[19px] md:h-[20px] md:w-[20px]" strokeWidth={2.65} />
             )}
           </span>
           {repeatMode !== 'off' && (
@@ -2662,9 +2683,9 @@ const NowPlayingSheetInner: React.FC = () => {
           className="flex h-8 w-8 items-center justify-center rounded-full text-white/65 hover:bg-white/15 hover:text-white"
         >
           {volume === 0 ? (
-            <VolumeX className="h-4 w-4" />
+            <VolumeX className="h-[18px] w-[18px]" strokeWidth={2.4} />
           ) : (
-            <Volume2 className="h-4 w-4" />
+            <Volume2 className="h-[18px] w-[18px]" strokeWidth={2.4} />
           )}
         </button>
         <input
@@ -3111,7 +3132,7 @@ const NowPlayingSheetInner: React.FC = () => {
               onClick={handleCloseNowPlaying}
               className="flex h-9 w-9 shrink-0 items-center justify-center bg-transparent opacity-80 hover:opacity-100"
             >
-              <ChevronDown className="h-5 w-5" />
+              <ChevronDown className="h-5 w-5" strokeWidth={2.4} />
             </button>
           </div>
         )}
@@ -3124,7 +3145,7 @@ const NowPlayingSheetInner: React.FC = () => {
           onClick={handleCloseNowPlaying}
           className="pm-pressable pm-no-drag hidden items-center gap-1.5 bg-transparent px-1 py-1 text-xs font-semibold opacity-80 transition-all hover:opacity-100 md:inline-flex"
         >
-          <ChevronDown className="h-4.5 w-4.5" />
+          <ChevronDown className="h-[18px] w-[18px]" strokeWidth={2.4} />
           <span>Minimizar</span>
         </button>
 
@@ -4443,7 +4464,7 @@ const NowPlayingSheetInner: React.FC = () => {
                 : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
-            <ImageIcon className="h-3.5 w-3.5" />
+            <ImageIcon className="h-4 w-4" strokeWidth={2.4} />
             <span>Portada</span>
           </button>
 
@@ -4468,7 +4489,7 @@ const NowPlayingSheetInner: React.FC = () => {
                 : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
-            <MessageSquareQuote className="h-5 w-5 md:h-3.5 md:w-3.5" />
+            <MessageSquareQuote className="h-[22px] w-[22px] md:h-4 md:w-4" strokeWidth={2.4} />
             <span className="hidden md:inline">Letras</span>
           </button>
 
@@ -4485,7 +4506,7 @@ const NowPlayingSheetInner: React.FC = () => {
                 : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
-            <ListMusic className="h-5 w-5 md:h-3.5 md:w-3.5" />
+            <ListMusic className="h-[22px] w-[22px] md:h-4 md:w-4" strokeWidth={2.4} />
             <span className="hidden md:inline">Cola</span>
           </button>
 
@@ -4512,7 +4533,7 @@ const NowPlayingSheetInner: React.FC = () => {
                 : 'bg-transparent opacity-65 hover:bg-white/[0.08] hover:opacity-100'
             }`}
           >
-            <AnimatedSlidersIcon className="h-5 w-5 md:h-4 md:w-4" />
+            <AnimatedSlidersIcon className="h-[22px] w-[22px] md:h-4 md:w-4" />
             <span className="hidden md:inline">Opciones</span>
           </button>
         </div>

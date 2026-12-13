@@ -1379,6 +1379,24 @@ const PMusicMainApp: React.FC<{
   );
   const [updateModalOpen, setUpdateModalOpen] = useState(Boolean(initialAvailableUpdate));
   const [updateAutoStart, setUpdateAutoStart] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || (!updateModalOpen && !sharedLinkCode)) return;
+    const onAndroidBack = (e: Event) => {
+      if (updateModalOpen) {
+        e.preventDefault();
+        setUpdateAutoStart(false);
+        setUpdateModalOpen(false);
+        return;
+      }
+      if (sharedLinkCode) {
+        e.preventDefault();
+        setSharedLinkCode(null);
+      }
+    };
+    window.addEventListener('pmusic:android-back', onAndroidBack);
+    return () => window.removeEventListener('pmusic:android-back', onAndroidBack);
+  }, [updateModalOpen, sharedLinkCode]);
   const lastUpdateCheckAtRef = useRef<number>(0);
   const lastOpenedUpdateVersionRef = useRef<string | null>(
     initialAvailableUpdate?.version ?? null
@@ -1541,17 +1559,49 @@ const PMusicMainApp: React.FC<{
       if (text?.trim()) void playFromVoiceQuery(text.trim());
     };
     win.__pmusicHandleAndroidBack = () => {
-      const st = usePMusicStore.getState();
-      if (st.carModeOpen) {
-        st.setCarModeOpen(false);
+      const backEvt = new CustomEvent('pmusic:android-back', { cancelable: true });
+      if (!window.dispatchEvent(backEvt)) {
         return true;
       }
+      const st = usePMusicStore.getState();
       if (st.trackMenu) {
         st.closeTrackMenu();
         return true;
       }
+      if (st.playlistContextMenu) {
+        st.closePlaylistContextMenu();
+        return true;
+      }
+      if (st.collectionMenu) {
+        st.closeCollectionMenu();
+        return true;
+      }
+      if (st.carModeOpen) {
+        st.setCarModeOpen(false);
+        return true;
+      }
       if (st.trackInfoModalTrack) {
         st.setTrackInfoModalTrack(null);
+        return true;
+      }
+      if (st.addToPlaylistModalTrack) {
+        st.setAddToPlaylistModalTrack(null);
+        return true;
+      }
+      if (st.createPlaylistModalOpen) {
+        st.setCreatePlaylistModalOpen(false);
+        return true;
+      }
+      if (st.playlistAppearanceModal) {
+        st.closePlaylistAppearanceModal();
+        return true;
+      }
+      if (st.importModalOpen) {
+        st.setImportModalOpen(false);
+        return true;
+      }
+      if (st.jamInviteModalOpen) {
+        st.setJamInviteModalOpen(false);
         return true;
       }
       if (st.djPopoverOpen) {
@@ -1560,6 +1610,22 @@ const PMusicMainApp: React.FC<{
       }
       if (st.eqSheetOpen) {
         st.setEqSheetOpen(false);
+        return true;
+      }
+      if (st.devicesSheetOpen) {
+        st.setDevicesSheetOpen(false);
+        return true;
+      }
+      if (st.notificationsPanelOpen) {
+        st.setNotificationsPanelOpen(false);
+        return true;
+      }
+      if (st.wrappedModalOpen) {
+        st.closeWrappedModal();
+        return true;
+      }
+      if (st.authOnboardingOpen) {
+        st.setAuthOnboardingOpen(false);
         return true;
       }
       if (st.spotlightOpen) {
@@ -1572,14 +1638,6 @@ const PMusicMainApp: React.FC<{
       }
       if (st.mobileHubOpen) {
         st.setMobileHubOpen(false);
-        return true;
-      }
-      if (st.devicesSheetOpen) {
-        st.setDevicesSheetOpen(false);
-        return true;
-      }
-      if (st.importModalOpen) {
-        st.setImportModalOpen(false);
         return true;
       }
       if (st.nowPlayingOpen) {

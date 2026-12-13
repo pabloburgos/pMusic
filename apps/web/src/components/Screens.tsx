@@ -2169,6 +2169,16 @@ export const DetailViewPanel: React.FC = React.memo(() => {
     setDupRemoveIndices([]);
   }, [activeLocalPlaylistId, activeSharedPlaylistId]);
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !duplicatesModalOpen) return;
+    const onAndroidBack = (e: Event) => {
+      e.preventDefault();
+      setDuplicatesModalOpen(false);
+    };
+    window.addEventListener('pmusic:android-back', onAndroidBack);
+    return () => window.removeEventListener('pmusic:android-back', onAndroidBack);
+  }, [duplicatesModalOpen]);
+
   const openHeroMoreDropdown = (
     e: React.MouseEvent<HTMLButtonElement>,
     id: string,
@@ -10477,7 +10487,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
           </div>
         </section>
       )}
-      {/* Mobile Bottom-Right Viewport-Fixed Portal Create Playlist (+) FAB above mini-player */}
+      {/* Mobile Bottom-Right Viewport-Fixed Standalone Squircle (+) FAB well above mini-player */}
       {typeof document !== 'undefined' &&
         activeTab === 'Biblioteca' &&
         !activeDetailView &&
@@ -10491,13 +10501,13 @@ export const LibraryScreen: React.FC = React.memo(() => {
             data-testid="library-mobile-fab-create"
             aria-label="Crear nueva lista"
             onClick={() => setCreatePlaylistModalOpen(true)}
-            className={`pm-accent-pill pm-pressable fixed right-4 z-[42] flex h-14 w-14 items-center justify-center rounded-full shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-[bottom,transform] duration-300 active:scale-90 md:hidden ${
+            className={`pm-accent-pill pm-pressable fixed right-5 z-[42] flex h-[60px] w-[60px] items-center justify-center rounded-[20px] shadow-[0_14px_34px_rgba(0,0,0,0.55)] transition-[bottom,transform] duration-300 active:scale-90 md:hidden ${
               currentTrack
-                ? 'bottom-[calc(8.9rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
-                : 'bottom-[calc(4.9rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
+                ? 'bottom-[calc(9.75rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
+                : 'bottom-[calc(5.2rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
             }`}
           >
-            <Plus className="h-6 w-6" strokeWidth={2.4} />
+            <Plus className="h-7 w-7" strokeWidth={2.75} />
           </button>,
           document.body
         )}

@@ -19,14 +19,16 @@ interface ExoticBackdropCanvasProps {
   mobileMode?: boolean;
 }
 
-const TEX_SIZE = 256;
-const NOISE_TEX_SIZE = 128;
+const TEX_SIZE = 128;
+const NOISE_TEX_SIZE = 64;
 
-// Pre-computed deterministic 64x64 2-channel RGBA noise buffer (zero sin() in fragment shaders!)
+// Pre-computed seamlessly blurred 64x64 2-channel RGBA noise buffer:
+// eliminates blocky bilinear texels in Pintura & Pulso at zero runtime GPU cost!
 let cachedNoiseBytes: Uint8Array | null = null;
 function getNoiseTextureBytes(): Uint8Array {
   if (cachedNoiseBytes) return cachedNoiseBytes;
-  const bytes = new Uint8Array(NOISE_TEX_SIZE * NOISE_TEX_SIZE * 4);
+  const N = NOISE_TEX_SIZE;
+  const total = N * N;
   let state = 0x9e3779b9;
   const nextByte = () => {
     state ^= state << 13;
@@ -34,11 +36,62 @@ function getNoiseTextureBytes(): Uint8Array {
     state ^= state << 5;
     return (state >>> 24) & 255;
   };
-  for (let i = 0; i < bytes.length; i += 4) {
-    bytes[i] = nextByte();
-    bytes[i + 1] = nextByte();
-    bytes[i + 2] = nextByte();
-    bytes[i + 3] = 255;
+  let ch0: Float32Array<ArrayBufferLike> = new Float32Array(total);
+  let ch1: Float32Array<ArrayBufferLike> = new Float32Array(total);
+  let ch2: Float32Array<ArrayBufferLike> = new Float32Array(total);
+  for (let i = 0; i < total; i++) {
+    ch0[i] = nextByte();
+    ch1[i] = nextByte();
+    ch2[i] = nextByte();
+  }
+  const blurPass = (src: Float32Array<ArrayBufferLike>): Float32Array<ArrayBufferLike> => {
+    const dst: Float32Array<ArrayBufferLike> = new Float32Array(total);
+    for (let y = 0; y < N; y++) {
+      const ym = ((y - 1 + N) % N) * N;
+      const y0 = y * N;
+      const yp = ((y + 1) % N) * N;
+      for (let x = 0; x < N; x++) {
+        const xm = (x - 1 + N) % N;
+        const xp = (x + 1) % N;
+        dst[y0 + x] =
+          (src[ym + xm]! +
+            2 * src[ym + x]! +
+            src[ym + xp]! +
+            2 * src[y0 + xm]! +
+            4 * src[y0 + x]! +
+            2 * src[y0 + xp]! +
+            src[yp + xm]! +
+            2 * src[yp + x]! +
+            src[yp + xp]!) /
+          16;
+      }
+    }
+    return dst;
+  };
+  for (let pass = 0; pass < 4; pass++) {
+    ch0 = blurPass(ch0);
+    ch1 = blurPass(ch1);
+    ch2 = blurPass(ch2);
+  }
+  const normalizeCh = (arr: Float32Array<ArrayBufferLike>, outIdx: number, bytes: Uint8Array) => {
+    let minV = Infinity;
+    let maxV = -Infinity;
+    for (let i = 0; i < total; i++) {
+      const v = arr[i]!;
+      if (v < minV) minV = v;
+      if (v > maxV) maxV = v;
+    }
+    const span = Math.max(1, maxV - minV);
+    for (let i = 0; i < total; i++) {
+      bytes[i * 4 + outIdx] = Math.round(8 + ((arr[i]! - minV) / span) * 240);
+    }
+  };
+  const bytes = new Uint8Array(total * 4);
+  normalizeCh(ch0, 0, bytes);
+  normalizeCh(ch1, 1, bytes);
+  normalizeCh(ch2, 2, bytes);
+  for (let i = 0; i < total; i++) {
+    bytes[i * 4 + 3] = 255;
   }
   cachedNoiseBytes = bytes;
   return bytes;
@@ -461,14 +514,23 @@ function buildSoftCoverCanvas(
     if ('imageSmoothingQuality' in c1) c1.imageSmoothingQuality = 'high';
     c1.drawImage(img, sx, sy, side, side, 0, 0, 96, 96);
 
+    // Multi-step smooth Gaussian pyramid prevents blockiness in cover-sampled paint & pulse
+    c1.drawImage(exoticScratch1, 0, 0, 96, 96, 0, 0, 48, 48);
+
     c2.clearRect(0, 0, pass2Dim, pass2Dim);
     c2.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in c2) c2.imageSmoothingQuality = 'high';
-    c2.drawImage(exoticScratch1, 0, 0, pass2Dim, pass2Dim);
+    c2.drawImage(exoticScratch1, 0, 0, 48, 48, 0, 0, pass2Dim, pass2Dim);
 
     cOut.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in cOut) cOut.imageSmoothingQuality = 'high';
-    cOut.drawImage(exoticScratch2, 0, 0, TEX_SIZE, TEX_SIZE);
+    if ('filter' in cOut) {
+      cOut.filter = 'blur(4px)';
+    }
+    cOut.drawImage(exoticScratch2, -6, -6, TEX_SIZE + 12, TEX_SIZE + 12);
+    if ('filter' in cOut) {
+      cOut.filter = 'none';
+    }
 
     return out;
   } catch {
@@ -740,23 +802,22 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
           rect.height || (typeof window !== 'undefined' ? window.innerHeight : 640)
         );
         if (glProg && gl) {
-          // High-res portrait/desktop aspect-ratio WebGL buffer so mobile Pintura & Pulso stay crisp and anti-aliased
-          const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
-          const scale = isMobileLike ? Math.min(1.0, 0.78 * dpr) : 0.56;
+          // Balanced fluid WebGL buffer paired with blurred noise + pyramid cover texture (zero lag & zero pixel blocks)
+          const scale = isMobileLike ? 0.30 : 0.36;
           const aspectRatio = baseW / Math.max(1, baseH);
-          const maxLongEdge = isMobileLike ? 780 : 680;
+          const maxLongEdge = isMobileLike ? 340 : 400;
           if (baseH >= baseW) {
-            canvas.height = Math.min(maxLongEdge, Math.max(360, Math.round(baseH * scale)));
+            canvas.height = Math.min(maxLongEdge, Math.max(180, Math.round(baseH * scale)));
             canvas.width = Math.max(88, Math.round(canvas.height * aspectRatio));
           } else {
-            canvas.width = Math.min(maxLongEdge, Math.max(360, Math.round(baseW * scale)));
+            canvas.width = Math.min(maxLongEdge, Math.max(180, Math.round(baseW * scale)));
             canvas.height = Math.max(88, Math.round(canvas.width / Math.max(0.1, aspectRatio)));
           }
           gl.viewport(0, 0, canvas.width, canvas.height);
         } else {
-          const scale = isMobileLike ? 0.55 : 0.60;
-          canvas.width = Math.min(isMobileLike ? 720 : 720, Math.round(baseW * scale));
-          canvas.height = Math.min(isMobileLike ? 720 : 720, Math.round(baseH * scale));
+          const scale = isMobileLike ? 0.34 : 0.52;
+          canvas.width = Math.min(isMobileLike ? 420 : 640, Math.round(baseW * scale));
+          canvas.height = Math.min(isMobileLike ? 640 : 640, Math.round(baseH * scale));
         }
       };
       resize();

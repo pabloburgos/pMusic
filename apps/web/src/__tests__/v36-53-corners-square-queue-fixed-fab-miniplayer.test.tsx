@@ -68,9 +68,9 @@ describe('v0.36.53 4-corner solid cover, crisp shaders, full-width square queue,
       resolve(__dirname, '../components/ExoticBackdropCanvas.tsx'),
       'utf8'
     );
-    expect(exoticSrc).toContain('const TEX_SIZE = 256;');
-    expect(exoticSrc).toContain('const NOISE_TEX_SIZE = 128;');
-    expect(exoticSrc).toContain('const maxLongEdge = isMobileLike ? 780 : 680;');
+    expect(exoticSrc).toContain('const TEX_SIZE = 128;');
+    expect(exoticSrc).toContain('const NOISE_TEX_SIZE = 64;');
+    expect(exoticSrc).toContain('const maxLongEdge = isMobileLike ? 340 : 400;');
     expect(exoticSrc).toContain('canvas.width = Math.max(88, Math.round(canvas.height * aspectRatio));');
   });
 
