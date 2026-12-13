@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowLeft,
-  BarChart3,
   Check,
   ChevronRight,
   Database,
@@ -62,8 +61,6 @@ const MobileHubPageInner: React.FC = () => {
     signOutSupabase,
     setAuthOnboardingOpen,
     openSettingsCategory,
-    setActiveTab,
-    setSocialSubTab,
     playHistory,
     clearPlayHistory,
     playTrack,
@@ -338,29 +335,6 @@ const MobileHubPageInner: React.FC = () => {
                     <div className="text-sm font-bold pm-text-primary">Dispositivos conectados</div>
                     <div className="truncate text-xs pm-text-secondary">
                       {onlineDevices.length} disponibles · Transferencia instantánea y Jam
-                    </div>
-                  </div>
-                </div>
-                <ChevronRight className="h-4 w-4 shrink-0 pm-text-tertiary" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  handleClose();
-                  setActiveTab('Social');
-                  setSocialSubTab('top');
-                }}
-                className="pm-hover flex w-full items-center justify-between gap-3 px-4 py-3.5 text-left"
-              >
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[11px] bg-white/10 text-white/90">
-                    <BarChart3 className="h-4.5 w-4.5" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-sm font-bold pm-text-primary">Mi Top y estadísticas</div>
-                    <div className="truncate text-xs pm-text-secondary">
-                      Tu resumen de 7 días, 30 días y este año
                     </div>
                   </div>
                 </div>

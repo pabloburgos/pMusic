@@ -1,5 +1,6 @@
 import React, { useDeferredValue, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   Droplets,
   Image as ImageIcon,
   Palette,
@@ -292,8 +293,8 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
 
           {/* 2. 20 Presets Categorized Grid */}
           <div className="space-y-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap gap-1">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-1 flex-nowrap gap-1 overflow-x-auto pb-0.5 pm-no-scrollbar sm:flex-wrap sm:overflow-visible">
                 {COVER_PRESET_CATEGORIES.map((cat) => {
                   const active = categoryFilter === cat.id;
                   const count =
@@ -306,7 +307,7 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
                       type="button"
                       data-testid={`cover-category-${cat.id}`}
                       onClick={() => setCategoryFilter(cat.id)}
-                      className={`rounded-full px-2.5 py-1 text-[10.5px] font-bold transition-colors ${
+                      className={`shrink-0 rounded-full px-2.5 py-1 text-[10.5px] font-bold transition-all active:scale-[0.97] ${
                         active
                           ? 'bg-white text-[#08080A]'
                           : 'bg-white/[0.055] text-white/65 hover:bg-white/[0.11] hover:text-white'
@@ -317,12 +318,12 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
                   );
                 })}
               </div>
-              <span className="text-[10.5px] text-white/45">
+              <span className="shrink-0 text-[10.5px] text-white/45">
                 {availablePhotos.length} fotos
               </span>
             </div>
 
-            <div className="grid max-h-[296px] grid-cols-2 gap-2.5 overflow-y-auto pr-0.5 pm-no-scrollbar sm:grid-cols-4">
+            <div className="grid max-h-[296px] grid-cols-2 gap-2.5 overflow-y-auto p-1.5 pm-no-scrollbar sm:grid-cols-4">
               {presetThumbnails.map(({ preset, preview }) => {
                 const active = activeTemplateId === preset.id;
                 return (
@@ -332,17 +333,27 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
                     data-testid={`cover-preset-${preset.id}`}
                     onClick={() => applyPreset(preset.id)}
                     title={preset.description}
-                    className={`group flex flex-col overflow-hidden rounded-[14px] p-1.5 text-left transition-all ${
+                    className={`group relative flex flex-col overflow-hidden rounded-[14px] p-1.5 text-left transition-all active:scale-[0.97] ${
                       active
-                        ? 'bg-white/[0.14] ring-2 ring-white'
+                        ? 'bg-white/[0.14] ring-2 ring-inset ring-white'
                         : 'bg-white/[0.04] hover:bg-white/[0.08]'
                     }`}
                   >
-                    <img
-                      src={preview}
-                      alt={preset.label}
-                      className="aspect-square w-full rounded-[10px] object-cover shadow-md transition-transform group-hover:scale-[1.02]"
-                    />
+                    <div className="relative aspect-square w-full overflow-hidden rounded-[10px] shadow-md">
+                      <img
+                        src={preview}
+                        alt={preset.label}
+                        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+                      />
+                      {active && (
+                        <span
+                          aria-hidden="true"
+                          className="absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full bg-white text-[#08080A] shadow"
+                        >
+                          <Check className="h-3 w-3" strokeWidth={3} />
+                        </span>
+                      )}
+                    </div>
                     <span className="mt-1.5 truncate px-0.5 text-[11px] font-bold text-white">
                       {preset.label}
                     </span>
@@ -474,7 +485,7 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
                           title={selected ? 'Foto principal activa' : `Elegir foto #${idx + 1} como principal`}
                           className={`relative aspect-square overflow-hidden rounded-[9px] transition ${
                             selected
-                              ? 'ring-2 ring-white scale-105'
+                              ? 'ring-2 ring-inset ring-white'
                               : 'opacity-70 hover:opacity-100'
                           }`}
                         >
@@ -653,7 +664,7 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
                           type="button"
                           onClick={() => onChange((prev) => ({ ...prev, textColor: sw }))}
                           className={`h-4 w-4 rounded-full border border-white/20 ${
-                            config.textColor === sw ? 'ring-2 ring-white' : ''
+                            config.textColor === sw ? 'ring-2 ring-inset ring-white scale-110' : ''
                           }`}
                           style={{ background: sw }}
                           aria-label={`Color de texto ${sw}`}
@@ -1091,7 +1102,7 @@ export const PlaylistCoverDesigner: React.FC<PlaylistCoverDesignerProps> = ({
                       type="button"
                       onClick={() => onChange((prev) => ({ ...prev, customColor1: sw }))}
                       className={`h-4 w-4 rounded-full border border-white/20 ${
-                        config.customColor1 === sw ? 'ring-2 ring-white' : ''
+                        config.customColor1 === sw ? 'ring-2 ring-inset ring-white scale-110' : ''
                       }`}
                       style={{ background: sw }}
                       aria-label={`Tinte ${sw}`}

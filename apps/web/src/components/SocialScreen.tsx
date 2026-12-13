@@ -361,7 +361,7 @@ export const SocialScreen: React.FC = React.memo(() => {
     <div
       className={
         isChatView
-          ? 'pm-page-enter relative isolate flex h-full min-h-0 flex-1 flex-col gap-2.5 md:gap-4'
+          ? 'pm-page-enter relative isolate flex h-full min-h-0 flex-1 flex-col gap-2 overflow-hidden md:gap-4'
           : 'pm-page-enter relative isolate space-y-6'
       }
     >

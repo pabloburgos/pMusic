@@ -2328,6 +2328,7 @@ export interface PMusicStoreState {
   lyricsBlurEnabled: boolean;
   lyricsStyle: LyricsVisualStyle;
   nowPlayingBackdropStyle: NowPlayingBackdropStyle;
+  nowPlayingForceDark: boolean;
   nowPlayingCleanPrefs: NowPlayingCleanPrefs;
   alwaysShuffle: boolean;
   skipSameAlbumCoverTransition: boolean;
@@ -2636,6 +2637,7 @@ export interface PMusicStoreState {
   setAutoplayEnabled: (enabled: boolean) => void;
   setAmbientMotionEnabled: (enabled: boolean) => void;
   setNowPlayingBackdropStyle: (style: NowPlayingBackdropStyle) => void;
+  setNowPlayingForceDark: (enabled: boolean) => void;
   setNowPlayingMusicOnlyMode: (enabled: boolean) => void;
   setNowPlayingCleanPrefs: (patch: Partial<NowPlayingCleanPrefs>) => void;
   setAlwaysShuffle: (enabled: boolean) => void;
@@ -5496,6 +5498,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       lyricsBlurEnabled: st.lyricsBlurEnabled,
       lyricsStyle: st.lyricsStyle,
       nowPlayingBackdropStyle: st.nowPlayingBackdropStyle,
+      nowPlayingForceDark: st.nowPlayingForceDark,
       nowPlayingCleanPrefs: st.nowPlayingCleanPrefs,
       alwaysShuffle: st.alwaysShuffle,
       shuffleEnabled: st.shuffleEnabled,
@@ -5657,6 +5660,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         prefs.nowPlayingBackdropStyle,
         prev.nowPlayingBackdropStyle
       ),
+      nowPlayingForceDark: Boolean(prefs.nowPlayingForceDark ?? prev.nowPlayingForceDark),
       nowPlayingCleanPrefs: parseNowPlayingCleanPrefs(
         prefs.nowPlayingCleanPrefs,
         prev.nowPlayingCleanPrefs
@@ -6096,6 +6100,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   lyricsBlurEnabled: true,
   lyricsStyle: 'classic',
   nowPlayingBackdropStyle: 'pulse',
+  nowPlayingForceDark: false,
   nowPlayingCleanPrefs: DEFAULT_NOW_PLAYING_CLEAN_PREFS,
   alwaysShuffle: false,
   skipSameAlbumCoverTransition: true,
@@ -6818,6 +6823,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             nowPlayingBackdropStyle: parseNowPlayingBackdropStyle(
               hydratedPrefs.nowPlayingBackdropStyle,
               prev.nowPlayingBackdropStyle
+            ),
+            nowPlayingForceDark: Boolean(
+              hydratedPrefs.nowPlayingForceDark ?? prev.nowPlayingForceDark
             ),
             nowPlayingCleanPrefs: parseNowPlayingCleanPrefs(
               hydratedPrefs.nowPlayingCleanPrefs,
@@ -14763,6 +14771,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       playHistory: [],
       playlistPlayCounts: {},
       nowPlayingBackdropStyle: 'pulse',
+      nowPlayingForceDark: false,
   nowPlayingCleanPrefs: DEFAULT_NOW_PLAYING_CLEAN_PREFS,
       alwaysShuffle: false,
       shuffleEnabled: false,
@@ -15853,6 +15862,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   setNowPlayingBackdropStyle: (style) => {
     const valid = parseNowPlayingBackdropStyle(style, get().nowPlayingBackdropStyle);
     set({ nowPlayingBackdropStyle: valid });
+    persistPrefsFromStore(true);
+  },
+
+  setNowPlayingForceDark: (enabled) => {
+    set({ nowPlayingForceDark: Boolean(enabled) });
     persistPrefsFromStore(true);
   },
 

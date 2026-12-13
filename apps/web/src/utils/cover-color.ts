@@ -42,6 +42,7 @@ export interface SolidCoverBgInfo {
   isLight: boolean;
   borderCoverage: number;
   totalCoverage: number;
+  bottomMatchesBg: boolean;
 }
 
 const paletteCache = new Map<
@@ -91,7 +92,8 @@ function updateLiveCoverBrightness(
   const solidChanged =
     Boolean(prevSolid?.isSolid) !== Boolean(solidBg?.isSolid) ||
     (prevSolid?.hex ?? '') !== (solidBg?.hex ?? '') ||
-    Boolean(prevSolid?.isLight) !== Boolean(solidBg?.isLight);
+    Boolean(prevSolid?.isLight) !== Boolean(solidBg?.isLight) ||
+    Boolean(prevSolid?.bottomMatchesBg) !== Boolean(solidBg?.bottomMatchesBg);
   if (
     !solidChanged &&
     Math.abs(nextLuma - liveCoverBrightness.perceptualLuma) < 0.005 &&
@@ -902,6 +904,7 @@ export function detectSolidCoverBackground(
       isLight: false,
       borderCoverage: 0,
       totalCoverage: 0,
+      bottomMatchesBg: false,
     };
   }
 
@@ -975,6 +978,8 @@ export function detectSolidCoverBackground(
 
   let opaqueTotal = 0;
   let totalMatches = 0;
+  let bottomStripAll = 0;
+  let bottomStripMatch = 0;
   for (let p = 0; p < pixelCount; p++) {
     const off = p * 4;
     if ((data[off + 3] ?? 255) < 160) continue;
@@ -982,8 +987,16 @@ export function detectSolidCoverBackground(
     const r = data[off] ?? 0;
     const g = data[off + 1] ?? 0;
     const b = data[off + 2] ?? 0;
-    if (Math.hypot(r - cr, g - cg, b - cb) <= 36) {
+    const y = Math.floor(p / safeW);
+    const dist = Math.hypot(r - cr, g - cg, b - cb);
+    if (dist <= 36) {
       totalMatches++;
+    }
+    if (y >= safeH - 2) {
+      bottomStripAll++;
+      if (dist <= 32) {
+        bottomStripMatch++;
+      }
     }
   }
 
@@ -994,8 +1007,10 @@ export function detectSolidCoverBackground(
   const bottomCov = botAll > 0 ? botMatch / botAll : 0;
   const leftCov = leftAll > 0 ? leftMatch / leftAll : 0;
   const rightCov = rightAll > 0 ? rightMatch / rightAll : 0;
+  const bottomMatchesBg =
+    bottomStripAll > 0 ? bottomStripMatch / bottomStripAll >= 0.85 : false;
 
-  const isSolid =
+  const isSolidAllEdges =
     borderCoverage >= 0.78 &&
     topCov >= 0.65 &&
     bottomCov >= 0.65 &&
@@ -1003,6 +1018,15 @@ export function detectSolidCoverBackground(
     rightCov >= 0.65 &&
     totalCoverage >= 0.40 &&
     stdDev <= 24;
+
+  const isSolidWithContrastingBottom =
+    topCov >= 0.80 &&
+    leftCov >= 0.75 &&
+    rightCov >= 0.75 &&
+    totalCoverage >= 0.45 &&
+    stdDev <= 24;
+
+  const isSolid = isSolidAllEdges || isSolidWithContrastingBottom;
 
   const hex =
     '#' +
@@ -1021,6 +1045,7 @@ export function detectSolidCoverBackground(
     isLight: relLuma >= 0.48,
     borderCoverage,
     totalCoverage,
+    bottomMatchesBg,
   };
 }
 

@@ -101,13 +101,11 @@ vec3 sampleCover(vec2 uv) {
 }
 
 void main() {
-  float minDim = max(1.0, min(u_res.x, u_res.y));
-  vec2 aspect = u_res / minDim;
-  float isPortrait = step(u_res.x, u_res.y);
-  vec2 centered = (v_uv - 0.5) * aspect;
-  // On portrait mobile, zoom closer and tame motion amplitude so paint flows calmly like a zoomed slice of desktop
-  vec2 uv = centered * mix(1.38, 0.74, isPortrait);
-  float t = u_time * 0.22;
+  // Height-normalized desktop coordinates so portrait mobile is an exact 9:16 center crop of desktop Pintura
+  float invH = 1.0 / max(1.0, u_res.y);
+  vec2 centered = vec2((v_uv.x - 0.5) * (u_res.x * invH), v_uv.y - 0.5);
+  vec2 uv = centered * 1.38;
+  float t = u_time * 0.24;
 
   // Multi-directional wandering drift (incommensurate Lissajous orbits — never drifts in one fixed direction)
   vec2 driftQ = vec2(
@@ -124,9 +122,9 @@ void main() {
   float f = texture2D(u_noiseTex, (uv + 1.8 * r) * 0.06 + driftQ * 0.08).r * 0.65 +
             texture2D(u_noiseTex, (uv + 1.8 * r) * 0.13 + vec2(0.23, 0.41) - driftR * 0.07).g * 0.35;
 
-  // Organic wandering painterly flow with gentle oscillating sway (no monotonous linear panning)
-  float motionScale = mix(1.0, 0.56, isPortrait);
-  vec2 baseSample = centered * mix(0.62, 0.26, isPortrait);
+  // Identical desktop flow on both wide and 9:16 cropped screens
+  float motionScale = 1.0;
+  vec2 baseSample = centered * 0.62;
   vec2 wander1 = vec2(sin(t * 0.29 + 0.4), cos(t * 0.24 + 1.1)) * (0.11 * motionScale);
   vec2 wander2 = vec2(cos(t * 0.21 + 2.2), sin(t * 0.27 + 0.8)) * (0.12 * motionScale);
   vec2 wander3 = vec2(sin(t * 0.18 + 3.5), cos(t * 0.32 + 2.0)) * (0.10 * motionScale);
@@ -145,7 +143,7 @@ void main() {
   float l = dot(col, vec3(0.299, 0.587, 0.114));
   col = mix(vec3(l), col, 1.09);
 
-  float vigDist = length(centered / mix(1.0, 1.24, isPortrait));
+  float vigDist = length(centered);
   float vig = 1.0 - smoothstep(0.42, 1.24, vigDist * 0.95);
   col *= mix(0.76, 1.02, vig);
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
@@ -361,44 +359,45 @@ vec3 sampleCover(vec2 uv) {
 }
 
 void main() {
-  float minDim = max(1.0, min(u_res.x, u_res.y));
-  vec2 norm = u_res / minDim;
-  // Center aurora directly behind mobile album artwork center (top ~35% -> WebGL y = 0.64)
-  vec2 center = vec2(0.5, 0.64);
-  vec2 p = (v_uv - center) * norm * 0.56;
-  float t = u_time * 0.25;
+  // Exact aspect-preserved height-normalized coordinates anchored behind mobile album artwork (y = 0.62 WebGL)
+  float invH = 1.0 / max(1.0, u_res.y);
+  vec2 center = vec2(0.5, 0.62);
+  vec2 p = vec2((v_uv.x - center.x) * (u_res.x * invH), v_uv.y - center.y) * 1.45;
+  float t = u_time * 0.56;
 
   float r = length(p);
   vec2 dir = r > 0.0001 ? p / r : vec2(0.0, 1.0);
-  vec2 n = fbm2(p * 1.55 + vec2(sin(t * 0.31) * 0.24, -t * 0.18));
+  vec2 n = fbm2(p * 1.75 + vec2(sin(t * 0.34) * 0.32, cos(t * 0.28) * 0.28));
 
-  float breath = 1.0 + 0.065 * sin(t * 1.15);
-  float ripplePhase = r * 3.8 - t * 1.65 + (n.x - 0.5) * 1.25;
-  float wave = 0.5 + 0.5 * sin(ripplePhase);
-  float ringGlow = pow(wave, 1.6);
+  float breath = 1.0 + 0.14 * sin(t * 1.35);
+  float ripplePhase1 = r * 6.4 - t * 2.4 + (n.x - 0.5) * 1.8;
+  float ripplePhase2 = r * 3.2 - t * 1.45 - (n.y - 0.5) * 1.4;
+  float ripple1 = 0.5 + 0.5 * sin(ripplePhase1);
+  float ripple2 = 0.5 + 0.5 * sin(ripplePhase2);
+  float ringGlow = pow(ripple1, 1.4) * 0.65 + ripple2 * 0.35;
 
-  float spin = t * 0.14;
+  float spin = t * 0.24;
   float cs = cos(spin);
   float sn = sin(spin);
   vec2 spinP = vec2(p.x * cs - p.y * sn, p.x * sn + p.y * cs);
-  vec2 radialPull = dir * (0.065 * sin(ripplePhase) + (n.x - 0.5) * 0.12);
+  vec2 radialPull = dir * (0.12 * sin(ripplePhase1) + (n.x - 0.5) * 0.20);
 
-  vec2 uvA = p * (0.48 * breath) + 0.5 + radialPull;
-  vec2 uvB = spinP * 0.42 + 0.5 + vec2(n.y - 0.5, n.x - 0.5) * 0.15;
+  vec2 uvA = p * (0.46 * breath) + 0.5 + radialPull;
+  vec2 uvB = spinP * 0.42 + 0.5 + vec2(n.y - 0.5, n.x - 0.5) * 0.22;
 
   vec3 sA = sampleCover(uvA);
   vec3 sB = sampleCover(uvB);
-  vec3 col = mix(sA, sB, smoothstep(0.24, 0.78, n.y));
+  vec3 col = mix(sA, sB, smoothstep(0.20, 0.80, n.y));
 
   float l = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(l), col, 1.12);
+  col = mix(vec3(l), col, 1.18);
 
-  // Luminous soft pulse halo centered behind artwork
-  float halo = exp(-r * r * 1.65) * (0.16 + 0.09 * sin(t * 1.15));
-  col = col * (0.86 + 0.22 * ringGlow) + halo * mix(u_c1, u_c2, wave) * 0.48;
+  // Luminous soft pulse halo + concentric ring waves behind cover artwork
+  float halo = exp(-r * r * 1.55) * (0.22 + 0.14 * sin(t * 1.35));
+  col = col * (0.84 + 0.28 * ringGlow) + halo * mix(u_c1, u_c2, ripple1) * 0.58;
 
-  // Smooth portrait falloff keeping bottom title/controls crisp
-  float vFalloff = mix(0.74, 1.02, 1.0 - smoothstep(0.20, 1.22, r));
+  // Smooth portrait falloff keeping top status icons & bottom controls crisp
+  float vFalloff = mix(0.76, 1.04, 1.0 - smoothstep(0.18, 1.18, r));
   col *= vFalloff;
   gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
@@ -423,7 +422,7 @@ let exoticScratch2: HTMLCanvasElement | null = null;
 function buildSoftCoverCanvas(
   img: HTMLImageElement,
   style: ExoticBackdropStyle = 'paint',
-  mobileMode = false
+  _mobileMode = false
 ): HTMLCanvasElement | null {
   if (typeof document === 'undefined' || !img.complete || img.naturalWidth <= 0) return null;
   try {
@@ -433,7 +432,7 @@ function buildSoftCoverCanvas(
     const sx = (iw - side) * 0.5;
     const sy = (ih - side) * 0.5;
 
-    const pass2Dim = mobileMode ? (style === 'paint' ? 34 : 26) : style === 'paint' ? 22 : 18;
+    const pass2Dim = style === 'paint' ? 22 : 18;
 
     if (!exoticScratch1) {
       exoticScratch1 = document.createElement('canvas');
@@ -627,13 +626,11 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
             gl.compileShader(vs);
             gl.shaderSource(
               fs,
-              mobileMode
-                ? style === 'pulse'
+              style === 'pulse'
+                ? mobileMode
                   ? MOBILE_PULSE_FRAGMENT_SRC
-                  : MOBILE_PAINT_FRAGMENT_SRC
-                : style === 'pulse'
-                  ? PULSE_FRAGMENT_SRC
-                  : PAINT_FRAGMENT_SRC
+                  : PULSE_FRAGMENT_SRC
+                : PAINT_FRAGMENT_SRC
             );
             gl.compileShader(fs);
             if (
@@ -743,15 +740,22 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
           rect.height || (typeof window !== 'undefined' ? window.innerHeight : 640)
         );
         if (glProg && gl) {
-          // Soft 18-22px painterly field looks identical at low fillrate; mobile keeps <=200x240 for silky WebGL FPS
-          const scale = isMobileLike ? 0.22 : 0.30;
-          canvas.width = Math.min(isMobileLike ? 200 : 320, Math.max(isMobileLike ? 128 : 160, Math.round(baseW * scale)));
-          canvas.height = Math.min(isMobileLike ? 240 : 320, Math.max(isMobileLike ? 128 : 160, Math.round(baseH * scale)));
+          // Strictly preserve phone/desktop aspect ratio so portrait Pintura & Pulso are true unstretched crops
+          const scale = isMobileLike ? 0.26 : 0.30;
+          const aspectRatio = baseW / Math.max(1, baseH);
+          const maxLongEdge = isMobileLike ? 280 : 320;
+          if (baseH >= baseW) {
+            canvas.height = Math.min(maxLongEdge, Math.max(160, Math.round(baseH * scale)));
+            canvas.width = Math.max(88, Math.round(canvas.height * aspectRatio));
+          } else {
+            canvas.width = Math.min(maxLongEdge, Math.max(160, Math.round(baseW * scale)));
+            canvas.height = Math.max(88, Math.round(canvas.width / Math.max(0.1, aspectRatio)));
+          }
           gl.viewport(0, 0, canvas.width, canvas.height);
         } else {
           const scale = isMobileLike ? 0.34 : 0.52;
           canvas.width = Math.min(isMobileLike ? 360 : 640, Math.round(baseW * scale));
-          canvas.height = Math.min(isMobileLike ? 480 : 640, Math.round(baseH * scale));
+          canvas.height = Math.min(isMobileLike ? 640 : 640, Math.round(baseH * scale));
         }
       };
       resize();
@@ -780,12 +784,12 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
         const frameBudgetMs = staticMode
           ? 120
           : !glProg
-            ? 33
+            ? 28
             : !isPlayingRef.current && media.mix >= 1
-              ? 80
+              ? 64
               : throttleFpsRef.current
                 ? 40
-                : 33;
+                : 24;
         if (frameBudgetMs > 0 && now - lastDrawMs < frameBudgetMs && lastDrawMs > 0) {
           if (!staticMode && typeof requestAnimationFrame === 'function') {
             rafId = requestAnimationFrame(renderFrame);
@@ -796,7 +800,7 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
         lastStepMs = now;
         lastDrawMs = now;
         if (!staticMode) {
-          accumTimeSec += dt * (isPlayingRef.current ? 1.0 : 0.35);
+          accumTimeSec += dt * (isPlayingRef.current ? 1.0 : 0.45);
         }
 
         if (media.mix < 1) {

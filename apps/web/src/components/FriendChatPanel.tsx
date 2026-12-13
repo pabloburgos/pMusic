@@ -254,7 +254,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
   return (
     <div
       data-testid="friend-chat-panel"
-      className="grid h-full min-h-0 flex-1 grid-cols-1 gap-3 md:grid-cols-[260px_minmax(0,1fr)]"
+      className="grid h-full min-h-0 flex-1 grid-cols-1 gap-3 overflow-hidden md:grid-cols-[260px_minmax(0,1fr)]"
     >
       {/* Conversations List */}
       <aside
@@ -382,7 +382,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
           </div>
 
           {/* Messages Scroll Container */}
-          <div className="flex-1 space-y-3 overflow-y-auto p-3.5 sm:p-4">
+          <div className="pm-no-scrollbar min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-3.5 sm:p-4">
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center text-center text-xs pm-text-secondary">
                 <MessageCircle className="mb-2 h-7 w-7 opacity-30" />
@@ -616,8 +616,9 @@ export const FriendChatPanel: React.FC = React.memo(() => {
 
           {/* Composer */}
           <form
+            data-testid="friend-chat-composer"
             onSubmit={handleSendText}
-            className="flex items-center gap-1.5 bg-white/[0.035] p-2.5"
+            className="flex shrink-0 items-center gap-1.5 bg-white/[0.035] p-2.5"
           >
             <input
               ref={fileInputRef}

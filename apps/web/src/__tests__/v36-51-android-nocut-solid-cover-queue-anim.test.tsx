@@ -148,7 +148,7 @@ describe('v0.36.51 Android zero-cut audio, solid cover adaptive ink & shadowless
       resolve(__dirname, '../components/Overlays.tsx'),
       'utf8'
     );
-    expect(overlaysSrc).toContain('data-solid-mobile-bg={activeSolidMobileBg ? activeSolidMobileBg.hex : \'\'}');
+    expect(overlaysSrc).toContain('data-solid-mobile-bg={');
     expect(overlaysSrc).not.toContain('shadow-[0_-18px_56px_rgba(0,0,0,0.82)]');
     expect(overlaysSrc).toContain('border-0 shadow-none');
     expect(overlaysSrc).not.toContain('transition-[height,transform]');

@@ -4,7 +4,6 @@ import { useShallow } from 'zustand/react/shallow';
 import {
   ArrowDownAZ,
   ArrowUpDown,
-  BarChart3,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -8735,8 +8734,6 @@ export const LibraryScreen: React.FC = React.memo(() => {
     openArtistDetail,
     prefetchArtistDetail,
     toggleFavoriteArtist,
-    setActiveTab,
-    setSocialSubTab,
     removeOfflineTrack,
     clearAllOfflineTracks,
     playTrack,
@@ -8776,8 +8773,6 @@ export const LibraryScreen: React.FC = React.memo(() => {
       openArtistDetail: s.openArtistDetail,
       prefetchArtistDetail: s.prefetchArtistDetail,
       toggleFavoriteArtist: s.toggleFavoriteArtist,
-      setActiveTab: s.setActiveTab,
-      setSocialSubTab: s.setSocialSubTab,
       removeOfflineTrack: s.removeOfflineTrack,
       clearAllOfflineTracks: s.clearAllOfflineTracks,
       playTrack: s.playTrack,
@@ -8788,6 +8783,7 @@ export const LibraryScreen: React.FC = React.memo(() => {
   );
 
   const [showMobileFilter, setShowMobileFilter] = useState(false);
+  const librarySearchInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmClearAllOffline, setConfirmClearAllOffline] = useState(false);
   const [dragOverPlaylistId, setDragOverPlaylistId] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<'recent' | 'alpha' | 'tracks'>('recent');
@@ -9538,40 +9534,10 @@ export const LibraryScreen: React.FC = React.memo(() => {
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
-            aria-label="Buscar en biblioteca"
-            onClick={() => setShowMobileFilter((v) => !v)}
-            className={`pm-icon-btn pm-compact-btn pm-pressable relative flex h-9 w-9 items-center justify-center sm:hidden ${
-              showMobileFilter || libraryFilterQuery ? '!text-[var(--pm-text-primary)]' : ''
-            }`}
-          >
-            <Search className="h-4 w-4" />
-            {(showMobileFilter || libraryFilterQuery) && (
-              <span
-                aria-hidden="true"
-                className="absolute bottom-1 h-[3px] w-[3px] rounded-full"
-                style={{ backgroundColor: 'var(--pm-liner-heading-accent)' }}
-              />
-            )}
-          </button>
-          <button
-            type="button"
-            data-testid="library-my-top-btn"
-            aria-label="Mi Top semanal y mensual"
-            onClick={() => {
-              setActiveTab('Social');
-              setSocialSubTab('top');
-            }}
-            className="pm-icon-btn pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center gap-1.5 px-2 text-xs font-semibold"
-          >
-            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden min-[380px]:inline">Mi Top</span>
-          </button>
-          <button
-            type="button"
             data-testid="library-create-playlist-btn"
             aria-label="Nueva playlist"
             onClick={() => setCreatePlaylistModalOpen(true)}
-            className="pm-accent-pill pm-compact-btn pm-pressable inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3.5 text-xs sm:px-4"
+            className="pm-accent-pill pm-compact-btn pm-pressable hidden h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-4 text-xs sm:inline-flex"
           >
             <Plus className="h-4 w-4 shrink-0" />
             <span>Crear lista</span>
@@ -9611,31 +9577,67 @@ export const LibraryScreen: React.FC = React.memo(() => {
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-end">
-          <div
-            className={`pm-input h-8.5 w-full items-center gap-2 rounded-full px-3 sm:flex sm:w-52 ${
-              showMobileFilter || libraryFilterQuery ? 'flex' : 'hidden'
-            }`}
-          >
-            <Search className="h-3.5 w-3.5 shrink-0 pm-text-tertiary" />
-            <input
-              type="search"
-              aria-label="Filtrar en biblioteca"
-              placeholder="Filtrar biblioteca..."
-              value={libraryFilterQuery}
-              onChange={(e) => setLibraryFilterQuery(e.target.value)}
-              className="pm-text-btn w-full bg-transparent text-xs pm-text-primary placeholder:pm-text-tertiary focus:outline-none"
-            />
-            {libraryFilterQuery && (
-              <button
-                type="button"
-                aria-label="Limpiar filtro"
-                onClick={() => setLibraryFilterQuery('')}
-                className="pm-compact-btn flex h-5 w-5 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)]"
+          {(() => {
+            const searchExpanded = showMobileFilter || libraryFilterQuery.length > 0;
+            return (
+              <div
+                data-testid="library-animated-search"
+                data-expanded={searchExpanded ? 'true' : 'false'}
+                className={`relative flex h-9 items-center overflow-hidden rounded-full transition-[width,background-color,padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  searchExpanded
+                    ? 'pm-input w-[min(100%,220px)] gap-2 px-3 sm:w-56'
+                    : 'w-9 justify-center bg-white/[0.06] px-0 hover:bg-white/[0.12]'
+                }`}
               >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
+                <button
+                  type="button"
+                  data-testid="library-search-toggle-btn"
+                  aria-label="Buscar en biblioteca"
+                  aria-expanded={searchExpanded}
+                  onClick={() => {
+                    if (!searchExpanded) {
+                      setShowMobileFilter(true);
+                      window.setTimeout(() => librarySearchInputRef.current?.focus(), 60);
+                    } else if (!libraryFilterQuery) {
+                      setShowMobileFilter(false);
+                    } else {
+                      librarySearchInputRef.current?.focus();
+                    }
+                  }}
+                  className={`flex shrink-0 items-center justify-center bg-transparent transition-transform active:scale-90 ${
+                    searchExpanded ? 'h-5 w-5 pm-text-tertiary' : 'h-9 w-9 pm-text-secondary hover:text-[var(--pm-text-primary)]'
+                  }`}
+                >
+                  <Search className="h-4 w-4" />
+                </button>
+                <input
+                  ref={librarySearchInputRef}
+                  type="search"
+                  aria-label="Filtrar en biblioteca"
+                  placeholder="Buscar lista, álbum..."
+                  value={libraryFilterQuery}
+                  onChange={(e) => setLibraryFilterQuery(e.target.value)}
+                  tabIndex={searchExpanded ? 0 : -1}
+                  className={`pm-text-btn min-w-0 bg-transparent text-xs pm-text-primary placeholder:pm-text-tertiary focus:outline-none transition-[width,opacity] duration-200 ${
+                    searchExpanded ? 'w-full opacity-100' : 'pointer-events-none w-0 opacity-0'
+                  }`}
+                />
+                {searchExpanded && (
+                  <button
+                    type="button"
+                    aria-label="Limpiar filtro"
+                    onClick={() => {
+                      setLibraryFilterQuery('');
+                      setShowMobileFilter(false);
+                    }}
+                    className="pm-compact-btn flex h-5 w-5 shrink-0 items-center justify-center rounded-full pm-text-tertiary hover:text-[var(--pm-text-primary)]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            );
+          })()}
 
           <div className="flex items-center gap-1">
             <button
@@ -10463,6 +10465,20 @@ export const LibraryScreen: React.FC = React.memo(() => {
           </div>
         </section>
       )}
+      {/* Mobile Bottom-Right Floating Create Playlist (+) FAB */}
+      <button
+        type="button"
+        data-testid="library-mobile-fab-create"
+        aria-label="Crear nueva lista"
+        onClick={() => setCreatePlaylistModalOpen(true)}
+        className={`pm-accent-pill pm-pressable fixed right-4 z-30 flex h-14 w-14 items-center justify-center rounded-full shadow-[0_10px_28px_rgba(0,0,0,0.45)] transition-[bottom,transform] duration-300 active:scale-90 sm:hidden ${
+          currentTrack
+            ? 'bottom-[calc(9.5rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
+            : 'bottom-[calc(4.9rem+max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom))))]'
+        }`}
+      >
+        <Plus className="h-6 w-6" strokeWidth={2.4} />
+      </button>
     </div>
   );
 });

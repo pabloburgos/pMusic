@@ -2068,7 +2068,11 @@ const PMusicMainApp: React.FC<{
   return (
     <div
       className={`relative flex w-full flex-col ${
-        isMobileViewport ? 'pm-canvas min-h-dvh' : 'pm-canvas h-dvh overflow-hidden'
+        isMobileViewport
+          ? isMobileChatView
+            ? 'pm-canvas h-[var(--pm-vvh,100dvh)] overflow-hidden'
+            : 'pm-canvas min-h-dvh'
+          : 'pm-canvas h-dvh overflow-hidden'
       }`}
     >
       {/* Unified Desktop Header & Integrated Frameless Windows Drag Bar (borderless unified canvas) */}
@@ -3280,7 +3284,11 @@ const PMusicMainApp: React.FC<{
             data-testid="main-content-frame"
             className={
               isMobileChatView
-                ? 'flex h-[100dvh] min-h-0 flex-1 flex-col overflow-hidden px-3 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+84px)]'
+                ? `flex min-h-0 flex-1 flex-col overflow-hidden px-3 pt-1.5 ${
+                    currentTrack
+                      ? 'pb-[calc(max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))+148px)]'
+                      : 'pb-[calc(max(0.5rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))+80px)]'
+                  }`
                 : `min-w-0 flex-1 overflow-y-auto px-4 pb-48 ${
                     isFullBleedHeroView ? 'pt-0' : 'pt-3'
                   }`
