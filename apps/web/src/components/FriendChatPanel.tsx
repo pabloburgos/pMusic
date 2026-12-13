@@ -219,7 +219,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
 
   if (acceptedFriends.length === 0) {
     return (
-      <div className="pm-surface-card rounded-2xl p-8 text-center">
+      <div className="pm-surface-card pm-no-hover rounded-2xl p-8 text-center">
         <MessageCircle className="mx-auto mb-2.5 h-8 w-8 text-indigo-400/70" />
         <h3 className="text-sm font-bold pm-text-primary">Chats directos en pMusic</h3>
         <p className="mt-1 text-xs pm-text-secondary">
@@ -260,7 +260,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
       <aside
         className={`${
           mobileListMode ? 'flex' : 'hidden md:flex'
-        } pm-surface-card h-full min-h-0 flex-col gap-1.5 overflow-y-auto rounded-[20px] p-2.5 pm-no-scrollbar`}
+        } pm-surface-card pm-no-hover h-full min-h-0 flex-col gap-1.5 overflow-y-auto rounded-[20px] p-2.5 pm-no-scrollbar`}
       >
         <div className="px-2 py-1 text-[10.5px] font-bold uppercase tracking-wider pm-text-tertiary">
           Conversaciones ({sortedFriends.length})
@@ -322,7 +322,7 @@ export const FriendChatPanel: React.FC = React.memo(() => {
         <section
           className={`${
             !mobileListMode ? 'flex' : 'hidden md:flex'
-          } pm-surface-card h-full min-h-0 flex-col overflow-hidden rounded-[20px]`}
+          } pm-surface-card pm-no-hover h-full min-h-0 flex-col overflow-hidden rounded-[20px]`}
         >
           {/* Chat Header */}
           <div className="flex items-center justify-between gap-2 bg-white/[0.035] px-3.5 py-3">

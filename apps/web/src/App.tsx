@@ -67,6 +67,7 @@ import {
 } from './platform/web-bridge.ts';
 import { PMusicLogo } from './components/PMusicLogo.tsx';
 import { MarqueeText } from './components/MarqueeText.tsx';
+import { MobileNavIcon, type MobileNavTabId } from './components/MobileNavIcons.tsx';
 import { OverlayScrollbar } from './components/OverlayScrollbar.tsx';
 import { useDelayedBuffering } from './hooks/useDelayedBuffering.ts';
 import { TrackArtwork } from './components/TrackArtwork.tsx';
@@ -4558,7 +4559,7 @@ const PMusicMainApp: React.FC<{
             role="tablist"
             aria-label="Navegación móvil"
             data-testid="mobile-tab-bar"
-            className={`fixed inset-x-3 bottom-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 grid grid-cols-4 gap-1 rounded-[22px] px-2 py-2 backdrop-blur-2xl ${
+            className={`fixed inset-x-3 bottom-[max(0.65rem,var(--pm-safe-bottom,env(safe-area-inset-bottom)))] z-40 grid grid-cols-4 gap-1 rounded-[22px] px-2 py-2.5 backdrop-blur-2xl ${
               themeId === 'nordic-light'
                 ? 'border border-black/[0.08] bg-[#FDFBF7]/92 text-[#1C1915] shadow-[0_10px_30px_rgba(28,25,21,0.12)]'
                 : 'border border-white/[0.09] bg-[#141418]/90 text-white shadow-[0_12px_34px_rgba(0,0,0,0.62)]'
@@ -4572,8 +4573,10 @@ const PMusicMainApp: React.FC<{
                   type="button"
                   role="tab"
                   aria-selected={active}
+                  aria-label={item.label}
+                  title={item.label}
                   onClick={() => setActiveTab(item.id)}
-                  className={`pm-pressable relative flex flex-col items-center justify-center bg-transparent py-1 text-xs transition-colors duration-200 ${
+                  className={`pm-pressable relative flex flex-col items-center justify-center bg-transparent py-1.5 text-xs transition-colors duration-200 ${
                     active
                       ? themeId === 'nordic-light'
                         ? 'font-extrabold text-[#1C1915]'
@@ -4584,7 +4587,11 @@ const PMusicMainApp: React.FC<{
                   }`}
                 >
                   <span className="relative inline-flex items-center justify-center">
-                    {item.icon}
+                    <MobileNavIcon
+                      tab={item.id as MobileNavTabId}
+                      active={active}
+                      className="h-[24px] w-[24px]"
+                    />
                     {item.id === 'Social' && Object.keys(friendActivities).length > 0 && (
                       <span
                         data-testid="mobile-social-live-friends-dot"
@@ -4599,7 +4606,7 @@ const PMusicMainApp: React.FC<{
                         />
                       )}
                   </span>
-                  <span className="mt-0.5 text-[11px]">{item.label}</span>
+                  <span className="sr-only">{item.label}</span>
                 </button>
               );
             })}

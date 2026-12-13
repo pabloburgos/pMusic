@@ -327,7 +327,7 @@ export const SocialScreen: React.FC = React.memo(() => {
         >
           <div className="pm-home-thematic-aurora" />
         </div>
-        <div className="pm-surface-card max-w-md space-y-4 rounded-3xl p-8">
+        <div className="pm-surface-card pm-no-hover max-w-md space-y-4 rounded-3xl p-8">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-white/10">
             <Users className="h-7 w-7 pm-text-primary" />
           </div>
@@ -450,7 +450,7 @@ export const SocialScreen: React.FC = React.memo(() => {
         <div className="space-y-4">
           {!activeJamSession?.active ? (
             <div className="space-y-4">
-              <div className="pm-surface-card relative overflow-hidden space-y-5 rounded-[24px] p-5 sm:p-6">
+              <div className="pm-surface-card pm-no-hover relative overflow-hidden space-y-5 rounded-[24px] p-5 sm:p-6">
                 <div className="flex items-start gap-4">
                   <div
                     className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl ring-1 ${
@@ -524,7 +524,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                   openJamJoinPrompt(joinJamInput);
                   setJoinJamInput('');
                 }}
-                className="pm-surface-card flex items-center gap-2 rounded-full p-1.5 pl-4"
+                className="pm-surface-card pm-no-hover flex items-center gap-2 rounded-full p-1.5 pl-4"
               >
                 <input
                   type="text"
@@ -543,7 +543,7 @@ export const SocialScreen: React.FC = React.memo(() => {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-              <div className="pm-surface-card flex flex-col items-center space-y-4 rounded-3xl p-6 text-center lg:col-span-5">
+              <div className="pm-surface-card pm-no-hover flex flex-col items-center space-y-4 rounded-3xl p-6 text-center lg:col-span-5">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-3 py-1 text-[11px] font-bold text-emerald-300">
                   <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
                   JAM ACTIVA · {activeJamSession.code}
@@ -652,7 +652,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                 </div>
               </div>
 
-              <div className="pm-surface-card space-y-3 rounded-3xl p-5 lg:col-span-7">
+              <div className="pm-surface-card pm-no-hover space-y-3 rounded-3xl p-5 lg:col-span-7">
                 {(() => {
                   const visibleJamReqs = activeJamRequests.filter((r) => !isJamQueueOpRequest(r));
                   return (
@@ -766,7 +766,7 @@ export const SocialScreen: React.FC = React.memo(() => {
       {socialSubTab === 'amigos' && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <div className="pm-surface-card flex items-center justify-between gap-3 rounded-2xl p-4">
+            <div className="pm-surface-card pm-no-hover flex items-center justify-between gap-3 rounded-2xl p-4">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-400">
                   <Headphones className="h-4 w-4" />
@@ -788,7 +788,7 @@ export const SocialScreen: React.FC = React.memo(() => {
               />
             </div>
 
-            <div className="pm-surface-card flex items-center justify-between gap-3 rounded-2xl p-4">
+            <div className="pm-surface-card pm-no-hover flex items-center justify-between gap-3 rounded-2xl p-4">
               <div className="flex min-w-0 items-center gap-3">
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-white/85">
                   <User className="h-4 w-4" />
@@ -880,7 +880,7 @@ export const SocialScreen: React.FC = React.memo(() => {
           </form>
 
           {searchHits.length > 0 && (
-            <div className="pm-surface-card space-y-2 rounded-2xl p-4">
+            <div className="pm-surface-card pm-no-hover space-y-2 rounded-2xl p-4">
               <div className="text-[11px] font-bold uppercase tracking-wider pm-text-tertiary">
                 Resultados
               </div>
@@ -921,7 +921,7 @@ export const SocialScreen: React.FC = React.memo(() => {
           )}
 
           {pendingIncoming.length > 0 && (
-            <div className="pm-surface-card space-y-2 rounded-2xl p-4">
+            <div className="pm-surface-card pm-no-hover space-y-2 rounded-2xl p-4">
               <div className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
                 Solicitudes pendientes ({pendingIncoming.length})
               </div>
@@ -965,7 +965,7 @@ export const SocialScreen: React.FC = React.memo(() => {
           )}
 
           {pendingOutgoing.length > 0 && (
-            <div className="pm-surface-card space-y-2 rounded-2xl p-4">
+            <div className="pm-surface-card pm-no-hover space-y-2 rounded-2xl p-4">
               <div className="text-[11px] font-bold uppercase tracking-wider pm-text-tertiary">
                 Solicitudes enviadas ({pendingOutgoing.length})
               </div>
@@ -991,7 +991,7 @@ export const SocialScreen: React.FC = React.memo(() => {
             </div>
           )}
 
-          <div className="pm-surface-card space-y-2.5 rounded-2xl p-4">
+          <div className="pm-surface-card pm-no-hover space-y-2.5 rounded-2xl p-4">
             <div className="text-[11px] font-bold uppercase tracking-wider pm-text-tertiary">
               Tus amigos ({acceptedFriends.length})
             </div>
@@ -1137,7 +1137,7 @@ export const SocialScreen: React.FC = React.memo(() => {
       {/* 3. PLAYLISTS COMPARTIDAS Y BLENDS */}
       {socialSubTab === 'compartidas' && (
         <div className="space-y-4">
-          <form onSubmit={handleCreateCollab} className="pm-surface-card flex flex-wrap gap-2 rounded-2xl p-4">
+          <form onSubmit={handleCreateCollab} className="pm-surface-card pm-no-hover flex flex-wrap gap-2 rounded-2xl p-4">
             <input
               type="text"
               value={newCollabName}
@@ -1168,7 +1168,7 @@ export const SocialScreen: React.FC = React.memo(() => {
           </form>
 
           {sharedPlaylists.length === 0 ? (
-            <div className="pm-surface-card rounded-2xl p-8 text-center text-xs pm-text-secondary">
+            <div className="pm-surface-card pm-no-hover rounded-2xl p-8 text-center text-xs pm-text-secondary">
               <ListMusic className="mx-auto mb-2 h-7 w-7 opacity-45" />
               Tus listas colaborativas también aparecen directamente en tu Biblioteca y en la barra
               lateral. Pulsa el menú ••• dentro de cualquier playlist para hacerla colaborativa.
@@ -1287,14 +1287,14 @@ export const SocialScreen: React.FC = React.memo(() => {
             const stats = personalTopStats[topWindow];
             if (!stats) {
               return (
-                <div className="pm-surface-card flex items-center justify-center rounded-2xl p-8 text-xs pm-text-secondary">
+                <div className="pm-surface-card pm-no-hover flex items-center justify-center rounded-2xl p-8 text-xs pm-text-secondary">
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Calculando tus estadísticas...
                 </div>
               );
             }
             if (stats.totalPlays === 0) {
               return (
-                <div className="pm-surface-card rounded-2xl p-8 text-center text-xs pm-text-secondary">
+                <div className="pm-surface-card pm-no-hover rounded-2xl p-8 text-center text-xs pm-text-secondary">
                   Todavía no hay escuchas registradas en{' '}
                   {topWindow === '7d'
                     ? 'los últimos 7 días'
@@ -1358,7 +1358,7 @@ export const SocialScreen: React.FC = React.memo(() => {
               <>
                 {/* Modern pMusic Hero Spotlight (matching artist/playlist visual language) */}
                 {(leadArtist || leadTrack) && (
-                  <section className="pm-surface-card rounded-[20px] p-4 sm:p-5">
+                  <section className="pm-surface-card pm-no-hover rounded-[20px] p-4 sm:p-5">
                     <div className="space-y-3">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-400">
@@ -1514,7 +1514,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                 {(dailyActivity.length > 0 || (stats.topGenres && stats.topGenres.length > 0)) && (
                   <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
                     {dailyActivity.length > 0 && (
-                      <div className="pm-surface-card rounded-[18px] p-4 lg:col-span-5">
+                      <div className="pm-surface-card pm-no-hover rounded-[18px] p-4 lg:col-span-5">
                         <div className="flex items-center justify-between">
                           <span className="text-[11px] font-bold uppercase tracking-wider pm-text-tertiary">
                             Ritmo semanal
@@ -1558,7 +1558,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                       </div>
                     )}
 
-                    <div className="pm-surface-card flex flex-col justify-between gap-3 rounded-[18px] p-4 lg:col-span-7">
+                    <div className="pm-surface-card pm-no-hover flex flex-col justify-between gap-3 rounded-[18px] p-4 lg:col-span-7">
                       <div className="flex flex-wrap gap-2">
                         <div className="rounded-[12px] bg-white/[0.05] px-3 py-2">
                           <div className="text-[10px] font-bold uppercase tracking-wider pm-text-tertiary">
@@ -1623,7 +1623,7 @@ export const SocialScreen: React.FC = React.memo(() => {
 
                 {/* Top 10 Canciones & Top 10 Artistas (fixed square/circle artwork frames) */}
                 <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-                  <div className="pm-surface-card space-y-2.5 rounded-[18px] p-4">
+                  <div className="pm-surface-card pm-no-hover space-y-2.5 rounded-[18px] p-4">
                     <div className="flex items-center justify-between">
                       <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider pm-text-tertiary">
                         <Music2 className="h-3.5 w-3.5" />
@@ -1677,7 +1677,7 @@ export const SocialScreen: React.FC = React.memo(() => {
                     </div>
                   </div>
 
-                  <div className="pm-surface-card space-y-2.5 rounded-[18px] p-4">
+                  <div className="pm-surface-card pm-no-hover space-y-2.5 rounded-[18px] p-4">
                     <div className="flex items-center justify-between">
                       <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider pm-text-tertiary">
                         <Users className="h-3.5 w-3.5" />

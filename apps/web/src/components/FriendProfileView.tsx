@@ -769,7 +769,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
         )}
 
         {!profile && !isOwnProfile && (
-          <div className="pm-surface-card flex items-center justify-center gap-2 rounded-2xl py-10 text-xs pm-text-secondary">
+          <div className="pm-surface-card pm-no-hover flex items-center justify-center gap-2 rounded-2xl py-10 text-xs pm-text-secondary">
             <Loader2 className="h-4 w-4 animate-spin" />
             <span>Cargando actividad y gustos de @{username}…</span>
           </div>
@@ -787,7 +787,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
           </div>
 
           {publicPlaylists.length === 0 ? (
-            <div className="pm-surface-card rounded-2xl p-6 text-center text-xs pm-text-secondary">
+            <div className="pm-surface-card pm-no-hover rounded-2xl p-6 text-center text-xs pm-text-secondary">
               @{username} no tiene playlists públicas visibles todavía.
             </div>
           ) : (
@@ -950,7 +950,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
               </div>
 
               {(leadArtist || leadTrack) && (
-                <div className="pm-surface-card rounded-[20px] p-4 sm:p-5">
+                <div className="pm-surface-card pm-no-hover rounded-[20px] p-4 sm:p-5">
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 text-[10.5px] font-bold uppercase tracking-[0.14em] text-indigo-400">
@@ -1127,7 +1127,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                 profileRecapStats.peakTimeOfDay) && (
                 <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
                   {profileRecapStats.dailyActivity.length > 0 && (
-                    <div className="pm-surface-card rounded-[18px] p-4 lg:col-span-5">
+                    <div className="pm-surface-card pm-no-hover rounded-[18px] p-4 lg:col-span-5">
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-bold uppercase tracking-wider pm-text-tertiary">
                           Ritmo semanal
@@ -1172,7 +1172,7 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
                   )}
 
                   <div
-                    className={`pm-surface-card flex flex-col justify-between gap-3 rounded-[18px] p-4 ${
+                    className={`pm-surface-card pm-no-hover flex flex-col justify-between gap-3 rounded-[18px] p-4 ${
                       profileRecapStats.dailyActivity.length > 0 ? 'lg:col-span-7' : 'lg:col-span-12'
                     }`}
                   >
@@ -1359,13 +1359,13 @@ export const FriendProfileView: React.FC<{ userId: string }> = React.memo(({ use
           </div>
 
           {topTracks.length === 0 ? (
-            <div className="pm-surface-card rounded-2xl p-6 text-center text-xs pm-text-secondary">
+            <div className="pm-surface-card pm-no-hover rounded-2xl p-6 text-center text-xs pm-text-secondary">
               {isPrivateProfile
                 ? `${displayName} mantiene su Top 10 en privado.`
                 : `Aún no hay Top 10 público de @${username}. Se actualiza automáticamente en cuanto abra pMusic.`}
             </div>
           ) : (
-            <div className="pm-surface-card rounded-[20px] p-3 sm:p-4">
+            <div className="pm-surface-card pm-no-hover rounded-[20px] p-3 sm:p-4">
               <div className="grid grid-cols-1 gap-1 md:grid-cols-2 md:gap-x-3">
                 {visibleTopTracks.map((item, idx) => (
                   <div

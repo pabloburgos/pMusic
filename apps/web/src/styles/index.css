@@ -988,7 +988,7 @@ html[data-theme="nordic-light"] .pm-liner-menu-item:hover {
 [data-theme="nordic-light"] ::-webkit-scrollbar-thumb:hover {
   background: rgba(34, 28, 20, 0.36);
 }
-[data-theme="nordic-light"] .pm-surface-card:hover {
+[data-theme="nordic-light"] .pm-surface-card:not(.pm-no-hover):hover {
   border-color: transparent;
 }
 [data-theme="nordic-light"] .pm-theme-cream-surface {
@@ -1214,7 +1214,7 @@ html[data-theme="nordic-light"] .pm-glass-search {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .pm-surface-card:hover,
+  .pm-surface-card:not(.pm-no-hover):hover,
   .pm-quick-tile:hover {
     background: var(--pm-bg-hover) !important;
     border-color: transparent !important;
@@ -1224,7 +1224,7 @@ html[data-theme="nordic-light"] .pm-glass-search {
   }
 }
 
-html[data-theme="nordic-light"] .pm-surface-card:hover,
+html[data-theme="nordic-light"] .pm-surface-card:not(.pm-no-hover):hover,
 html[data-theme="nordic-light"] .pm-quick-tile:hover {
   background: #DDD4C4 !important;
 }

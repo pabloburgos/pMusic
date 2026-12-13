@@ -2213,49 +2213,30 @@ export const DetailViewPanel: React.FC = React.memo(() => {
 
     const prevSnap = recTrackIdsRef.current;
     const isSamePlaylist = prevSnap.plId === activeLocalPlaylistId;
-    const addedTracks = isSamePlaylist
-      ? activeLocalPlaylist.tracks.filter((t) => !prevSnap.ids.has(t.id))
-      : [];
     const crossedThreshold = isSamePlaylist && prevSnap.ids.size < 10;
-    const shouldFetch = !isSamePlaylist || crossedThreshold || addedTracks.length > 0;
     recTrackIdsRef.current = { plId: activeLocalPlaylistId, ids: currentIds };
 
-    if (!shouldFetch) return;
-
-    let cancelled = false;
-    setIsLoadingRecs(true);
-    const seedTrack =
-      addedTracks.length > 0 ? addedTracks[addedTracks.length - 1] : undefined;
-
-    const recTimer = setTimeout(() => {
-      if (cancelled) return;
-      void fetchPlaylistRecommendations(activeLocalPlaylistId, {
-        ...(seedTrack ? { seedTrack } : {}),
-      }).then((fresh) => {
+    if (!isSamePlaylist || crossedThreshold) {
+      let cancelled = false;
+      setIsLoadingRecs(true);
+      const recTimer = setTimeout(() => {
         if (cancelled) return;
-        if (seedTrack && isSamePlaylist && !crossedThreshold) {
-          setRecPool((prev) => {
-            const freshIds = new Set(fresh.map((f) => f.id));
-            const keptPrev = prev
-              .filter(
-                (p) =>
-                  !currentIds.has(p.id) &&
-                  !freshIds.has(p.id)
-              )
-              .slice(0, 2);
-            return [...fresh.slice(0, 4), ...keptPrev, ...fresh.slice(4)];
-          });
-        } else {
+        void fetchPlaylistRecommendations(activeLocalPlaylistId).then((fresh) => {
+          if (cancelled) return;
           setRecPool(fresh);
-        }
-        setIsLoadingRecs(false);
-      });
-    }, 110);
+          setIsLoadingRecs(false);
+        });
+      }, 110);
 
-    return () => {
-      cancelled = true;
-      clearTimeout(recTimer);
-    };
+      return () => {
+        cancelled = true;
+        clearTimeout(recTimer);
+      };
+    }
+
+    // Same playlist & already above threshold: prune newly added tracks in-place without reloading the whole list.
+    setRecPool((prev) => prev.filter((item) => !currentIds.has(item.id)));
+    return undefined;
   }, [
     activeLocalPlaylistId,
     activeLocalTrackIdsKey,
@@ -2781,7 +2762,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
               <section className="space-y-4 lg:col-span-5">
                 <div className="space-y-2">
                   <h2 className="text-[20px] font-bold pm-text-primary">Último lanzamiento</h2>
-                  <div className="pm-surface-card flex items-center gap-4 rounded-[18px] p-4">
+                  <div className="pm-surface-card pm-no-hover flex items-center gap-4 rounded-[18px] p-4">
                     <div className="pm-skeleton-shimmer h-24 w-24 shrink-0 rounded-[12px]" />
                     <div className="min-w-0 flex-1 space-y-2">
                       <div className="pm-skeleton-shimmer h-4 w-20 rounded-full" />
@@ -3152,7 +3133,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
           {hasBioText && (
             <section className="space-y-2.5 pb-4">
               <h2 className="text-[20px] font-bold pm-text-primary">Información</h2>
-              <div className="pm-surface-card relative overflow-hidden rounded-[20px] p-5 sm:p-6">
+              <div className="pm-surface-card pm-no-hover relative overflow-hidden rounded-[20px] p-5 sm:p-6">
                 <p className="relative z-10 max-w-3xl text-sm leading-relaxed pm-text-secondary">
                   {description}
                 </p>
@@ -4470,11 +4451,11 @@ const activeArtistLatestAppearanceCandidate = (() => {
 
               <div className="space-y-0.5">
                 {sharedPl.tracks.length === 0 ? (
-                  <div className="pm-surface-card rounded-[14px] border-dashed p-8 text-center text-xs pm-text-secondary">
+                  <div className="pm-surface-card pm-no-hover rounded-[14px] border-dashed p-8 text-center text-xs pm-text-secondary">
                     Esta lista colaborativa está vacía. Busca canciones abajo o invita a tus amigos.
                   </div>
                 ) : sharedViewRows.length === 0 ? (
-                  <div className="pm-surface-card rounded-[14px] p-6 text-center text-xs pm-text-secondary">
+                  <div className="pm-surface-card pm-no-hover rounded-[14px] p-6 text-center text-xs pm-text-secondary">
                     Ninguna canción coincide con «{playlistFilterQuery}»
                   </div>
                 ) : (
@@ -4515,7 +4496,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
         })()}
 
         {isAddOpen && (
-          <section data-surface="content" className="pm-surface-card space-y-4 rounded-[16px] p-5">
+          <section data-surface="content" className="pm-surface-card pm-no-hover space-y-4 rounded-[16px] p-5">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-[17px] font-bold pm-text-primary">
@@ -4620,8 +4601,24 @@ const activeArtistLatestAppearanceCandidate = (() => {
   };
 
   const handleAddRecommendedTrack = async (track: Track) => {
-    setRecPool((prev) => prev.filter((item) => item.id !== track.id));
+    const remaining = recPool.filter((item) => item.id !== track.id);
+    setRecPool(remaining);
     await addTrackToPlaylist(localPl.id, track);
+    if (remaining.length < 6 && localPl.tracks.length >= 10) {
+      const fresh = await fetchPlaylistRecommendations(localPl.id, {
+        seedTrack: track,
+        excludeIds: [
+          ...sessionSkippedIds,
+          ...remaining.map((x) => x.id),
+          ...localPl.tracks.map((x) => x.id),
+          track.id,
+        ],
+      });
+      setRecPool((prev) => {
+        const seen = new Set([...prev.map((x) => x.id), track.id]);
+        return [...prev, ...fresh.filter((x) => !seen.has(x.id))];
+      });
+    }
   };
 
   const handleDismissRecommendedTrack = async (track: Track) => {
@@ -5257,11 +5254,11 @@ const activeArtistLatestAppearanceCandidate = (() => {
               }`}
             >
               {localPl.tracks.length === 0 ? (
-                <div className="pm-surface-card rounded-[14px] border-dashed p-8 text-center text-xs pm-text-secondary">
+                <div className="pm-surface-card pm-no-hover rounded-[14px] border-dashed p-8 text-center text-xs pm-text-secondary">
                   Esta playlist está vacía. Arrastra canciones aquí o usa el buscador de abajo para añadir temas.
                 </div>
               ) : localViewRows.length === 0 ? (
-                <div className="pm-surface-card rounded-[14px] p-6 text-center text-xs pm-text-secondary">
+                <div className="pm-surface-card pm-no-hover rounded-[14px] p-6 text-center text-xs pm-text-secondary">
                   Ninguna canción coincide con «{playlistFilterQuery}»
                 </div>
               ) : (
@@ -5334,7 +5331,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
       {isAddFinderOpen && (
       <section
         data-surface="content"
-        className="pm-surface-card space-y-4 rounded-[16px] p-5"
+        className="pm-surface-card pm-no-hover space-y-4 rounded-[16px] p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -5436,7 +5433,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
       <section
         data-surface="content"
         data-testid="playlist-recommendations-section"
-        className="pm-surface-card space-y-4 rounded-[16px] p-5"
+        className="pm-surface-card pm-no-hover space-y-4 rounded-[16px] p-5"
       >
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
@@ -5444,7 +5441,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
               Recomendadas para esta playlist
             </h2>
             <p className="text-xs pm-text-tertiary">
-              Al añadir un tema se adaptan automáticamente con nuevas canciones afines
+              Sugerencias afines a tu playlist · pulsa Recargar para ver nuevas
             </p>
           </div>
           <button
