@@ -128,11 +128,13 @@ describe('v0.36.56 ultra-low RAM (<300MB active watchdog) & minimized audio-only
     expect(colorSrc).toContain('export function clearSharedCorsCoverCache()');
   });
 
-  it('enforces <300MB active watchdog, WebView2 SetIsVisible(false), and 35s continuous minimized trimming in Rust', () => {
+  it('enforces <300MB active watchdog, WebView2 SetIsVisible(false), and CPU-safe minimized trimming in Rust', () => {
     const tauriConf = readRepoFile('apps/desktop-tauri/src-tauri/tauri.conf.json');
     expect(tauriConf).toContain('SpareRendererForSitePerProcess');
-    expect(tauriConf).toContain('--force-gpu-mem-available-mb=64');
+    expect(tauriConf).toContain('--max-old-space-size=224');
     expect(tauriConf).toContain('--disk-cache-size=26214400');
+    expect(tauriConf).not.toContain('--disable-gpu-shader-disk-cache');
+    expect(tauriConf).not.toContain('--force-gpu-mem-available-mb=64');
 
     const cargoToml = readRepoFile('apps/desktop-tauri/src-tauri/Cargo.toml');
     expect(cargoToml).toContain('"Win32_System_ProcessStatus"');
@@ -141,7 +143,10 @@ describe('v0.36.56 ultra-low RAM (<300MB active watchdog) & minimized audio-only
     expect(libRs).toContain('SetIsVisible');
     expect(libRs).toContain('K32EmptyWorkingSet');
     expect(libRs).toContain('K32GetProcessMemoryInfo');
-    expect(libRs).toContain('ACTIVE_FOCUSED_THRESHOLD_BYTES: u64 = 235 * 1024 * 1024');
+    expect(libRs).toContain('PROCESS_MEMORY_COUNTERS_EX');
+    expect(libRs).toContain('PrivateUsage');
+    expect(libRs).toContain('ACTIVE_FOCUSED_THRESHOLD_BYTES: u64 = 275 * 1024 * 1024');
+    expect(libRs).toContain('TRIM_COOLDOWN');
     expect(libRs).toContain('spawn_active_memory_watchdog');
     expect(libRs).toContain('pmusic:background-gc-tick');
   });

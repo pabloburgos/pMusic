@@ -229,17 +229,29 @@ fn collect_process_tree_pids(root_pids: &[u32]) -> HashSet<u32> {
 #[cfg(target_os = "windows")]
 fn measure_process_tree_working_set_bytes(root_pids: &[u32]) -> u64 {
     use windows::Win32::Foundation::CloseHandle;
-    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::ProcessStatus::{
+        K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS, PROCESS_MEMORY_COUNTERS_EX,
+    };
     use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
 
     let visited = collect_process_tree_pids(root_pids);
     let mut total_bytes: u64 = 0;
     for pid in visited {
         if let Ok(handle) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
-            let mut counters = PROCESS_MEMORY_COUNTERS::default();
-            let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
-            if unsafe { K32GetProcessMemoryInfo(handle, &mut counters, size) }.as_bool() {
-                total_bytes = total_bytes.saturating_add(counters.WorkingSetSize as u64);
+            let mut counters = PROCESS_MEMORY_COUNTERS_EX::default();
+            let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS_EX>() as u32;
+            counters.cb = size;
+            if unsafe {
+                K32GetProcessMemoryInfo(
+                    handle,
+                    (&mut counters as *mut PROCESS_MEMORY_COUNTERS_EX)
+                        .cast::<PROCESS_MEMORY_COUNTERS>(),
+                    size,
+                )
+            }
+            .as_bool()
+            {
+                total_bytes = total_bytes.saturating_add(counters.PrivateUsage as u64);
             }
             unsafe {
                 let _ = CloseHandle(handle);
@@ -255,7 +267,7 @@ fn measure_process_tree_working_set_bytes(_root_pids: &[u32]) -> u64 {
 }
 
 #[cfg(target_os = "windows")]
-fn trim_process_tree_working_set(root_pids: &[u32]) {
+fn trim_process_tree_working_set(root_pids: &[u32], hard_empty: bool) {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
     use windows::Win32::System::Threading::{
@@ -272,7 +284,9 @@ fn trim_process_tree_working_set(root_pids: &[u32]) {
             )
         } {
             unsafe {
-                let _ = K32EmptyWorkingSet(handle);
+                if hard_empty {
+                    let _ = K32EmptyWorkingSet(handle);
+                }
                 let _ = SetProcessWorkingSetSize(handle, usize::MAX, usize::MAX);
                 let _ = CloseHandle(handle);
             }
@@ -281,7 +295,7 @@ fn trim_process_tree_working_set(root_pids: &[u32]) {
 }
 
 #[cfg(not(target_os = "windows"))]
-fn trim_process_tree_working_set(_root_pids: &[u32]) {}
+fn trim_process_tree_working_set(_root_pids: &[u32], _hard_empty: bool) {}
 
 fn post_sidecar_trim_memory(port: u16) {
     if port == 0 {
@@ -343,27 +357,13 @@ fn enter_background_memory_mode(app: &AppHandle) {
         set_webview_memory_target_low(&app_clone, true);
         set_webview_visible(&app_clone, false);
         post_sidecar_trim_memory(api_port);
-        trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid]);
+        trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid], true);
 
-        std::thread::sleep(Duration::from_secs(6));
-        {
-            let st = app_clone.state::<AppState>();
-            if st.is_quitting.load(Ordering::SeqCst)
-                || st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
-                || !st.is_window_hidden.load(Ordering::SeqCst)
-            {
-                return;
-            }
-            let port_now = st.api_port.load(Ordering::Relaxed);
-            let wv_now = st.webview_browser_pid.load(Ordering::Relaxed);
-            let side_now = st.sidecar_pid.load(Ordering::Relaxed);
-            post_sidecar_trim_memory(port_now);
-            trim_process_tree_working_set(&[std::process::id(), wv_now, side_now]);
-        }
-
-        // Continuous low-memory enforcement every 35s while minimized ("Modo Solo Música")
+        // Gentle background check every 90s while minimized ("Modo Solo Música"):
+        // only flushes/trims if working set actually crept back above 180 MB (avoids page-fault CPU spikes).
+        const BG_RETRIM_THRESHOLD_BYTES: u64 = 180 * 1024 * 1024;
         loop {
-            std::thread::sleep(Duration::from_secs(35));
+            std::thread::sleep(Duration::from_secs(90));
             let st = app_clone.state::<AppState>();
             if st.is_quitting.load(Ordering::SeqCst)
                 || st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
@@ -374,9 +374,13 @@ fn enter_background_memory_mode(app: &AppHandle) {
             let port_now = st.api_port.load(Ordering::Relaxed);
             let wv_now = st.webview_browser_pid.load(Ordering::Relaxed);
             let side_now = st.sidecar_pid.load(Ordering::Relaxed);
-            dispatch_memory_event(&app_clone, "pmusic:background-gc-tick");
-            post_sidecar_trim_memory(port_now);
-            trim_process_tree_working_set(&[std::process::id(), wv_now, side_now]);
+            let total_ws =
+                measure_process_tree_working_set_bytes(&[std::process::id(), wv_now, side_now]);
+            if total_ws > BG_RETRIM_THRESHOLD_BYTES {
+                dispatch_memory_event(&app_clone, "pmusic:background-gc-tick");
+                post_sidecar_trim_memory(port_now);
+                trim_process_tree_working_set(&[std::process::id(), wv_now, side_now], false);
+            }
         }
     });
 }
@@ -393,10 +397,12 @@ fn exit_background_memory_mode(app: &AppHandle) {
 fn spawn_active_memory_watchdog(app: &AppHandle) {
     let app_clone = app.clone();
     std::thread::spawn(move || {
-        const ACTIVE_FOCUSED_THRESHOLD_BYTES: u64 = 235 * 1024 * 1024;
-        const ACTIVE_UNFOCUSED_THRESHOLD_BYTES: u64 = 190 * 1024 * 1024;
+        const ACTIVE_FOCUSED_THRESHOLD_BYTES: u64 = 275 * 1024 * 1024;
+        const ACTIVE_UNFOCUSED_THRESHOLD_BYTES: u64 = 255 * 1024 * 1024;
+        const TRIM_COOLDOWN: Duration = Duration::from_secs(120);
+        let mut last_trim_at: Option<Instant> = None;
         loop {
-            std::thread::sleep(Duration::from_secs(20));
+            std::thread::sleep(Duration::from_secs(45));
             let (quitting, hidden, focused, wv_pid, sidecar_pid, api_port) = {
                 let st = app_clone.state::<AppState>();
                 (
@@ -414,6 +420,11 @@ fn spawn_active_memory_watchdog(app: &AppHandle) {
             if hidden {
                 continue;
             }
+            if let Some(prev) = last_trim_at {
+                if prev.elapsed() < TRIM_COOLDOWN {
+                    continue;
+                }
+            }
             if wv_pid == 0 {
                 capture_webview_browser_pid(&app_clone);
             }
@@ -425,17 +436,10 @@ fn spawn_active_memory_watchdog(app: &AppHandle) {
                 ACTIVE_UNFOCUSED_THRESHOLD_BYTES
             };
             if total_ws > threshold {
+                last_trim_at = Some(Instant::now());
                 dispatch_memory_event(&app_clone, "pmusic:soft-memory-trim");
                 post_sidecar_trim_memory(api_port);
-                set_webview_memory_target_low(&app_clone, true);
-                trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid]);
-                std::thread::sleep(Duration::from_millis(1800));
-                let st_after = app_clone.state::<AppState>();
-                if !st_after.is_quitting.load(Ordering::SeqCst)
-                    && !st_after.is_window_hidden.load(Ordering::SeqCst)
-                {
-                    set_webview_memory_target_low(&app_clone, false);
-                }
+                trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid], false);
             }
         }
     });
@@ -574,7 +578,7 @@ fn spawn_sidecar_instance(
     sidecar_child_ref: &Arc<Mutex<Option<Child>>>,
 ) -> Option<std::thread::JoinHandle<()>> {
     let mut cmd = Command::new(node_bin);
-    cmd.arg("--max-old-space-size=128")
+    cmd.arg("--max-old-space-size=160")
         .arg("--no-warnings")
         .arg(script_path)
         .stdout(Stdio::piped())
@@ -1285,15 +1289,34 @@ pub fn run() {
                     let u_gen = state.unfocused_gen.fetch_add(1, Ordering::SeqCst) + 1;
                     let app_clone = app.clone();
                     std::thread::spawn(move || {
-                        std::thread::sleep(Duration::from_secs(12));
-                        let st = app_clone.state::<AppState>();
-                        if st.is_quitting.load(Ordering::SeqCst)
-                            || st.is_window_focused.load(Ordering::SeqCst)
-                            || st.unfocused_gen.load(Ordering::SeqCst) != u_gen
-                        {
-                            return;
+                        std::thread::sleep(Duration::from_secs(30));
+                        let (wv_pid, sidecar_pid, api_port) = {
+                            let st = app_clone.state::<AppState>();
+                            if st.is_quitting.load(Ordering::SeqCst)
+                                || st.is_window_focused.load(Ordering::SeqCst)
+                                || st.unfocused_gen.load(Ordering::SeqCst) != u_gen
+                            {
+                                return;
+                            }
+                            (
+                                st.webview_browser_pid.load(Ordering::Relaxed),
+                                st.sidecar_pid.load(Ordering::Relaxed),
+                                st.api_port.load(Ordering::Relaxed),
+                            )
+                        };
+                        let total_ws = measure_process_tree_working_set_bytes(&[
+                            std::process::id(),
+                            wv_pid,
+                            sidecar_pid,
+                        ]);
+                        if total_ws > 250 * 1024 * 1024 {
+                            dispatch_memory_event(&app_clone, "pmusic:soft-memory-trim");
+                            post_sidecar_trim_memory(api_port);
+                            trim_process_tree_working_set(
+                                &[std::process::id(), wv_pid, sidecar_pid],
+                                false,
+                            );
                         }
-                        set_webview_memory_target_low(&app_clone, true);
                     });
                 }
                 _ => {}

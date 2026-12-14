@@ -1034,7 +1034,15 @@ const NowPlayingSheetInner: React.FC = () => {
     let rafId = 0;
     let lastFrameMs = typeof performance !== 'undefined' ? performance.now() : 0;
     const step = (now: number) => {
-      const dtSec = Math.min(0.05, Math.max(0.001, (now - lastFrameMs) / 1000));
+      const highRate =
+        Boolean(sheetBarRewindRef.current) ||
+        sheetScrubbingRef.current ||
+        nowPlayingTabRef.current === 'Letras';
+      if (!highRate && lastFrameMs > 0 && now - lastFrameMs < 42) {
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+      const dtSec = Math.min(0.08, Math.max(0.001, (now - lastFrameMs) / 1000));
       lastFrameMs = now;
 
       const live = getLivePlaybackPosition();

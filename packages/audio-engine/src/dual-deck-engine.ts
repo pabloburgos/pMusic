@@ -629,7 +629,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     if (!this.loudnessTimer && this.preMasterAnalyserNode) {
       this.loudnessTimer = setInterval(() => {
         this.tickLoudnessLeveler();
-      }, 150);
+      }, 300);
     }
 
     if (!this.watchdogTimer) {
@@ -2077,6 +2077,12 @@ export class DualDeckAudioEngine implements IAudioEngine {
     if (existing && existing.blocks.length >= 300) {
       return;
     }
+    const isDocHidden =
+      (typeof document !== 'undefined' && document.hidden) ||
+      Boolean((typeof window !== 'undefined' ? (window as { __pmusicAppBackgrounded?: boolean }).__pmusicAppBackgrounded : false));
+    if (isDocHidden && existing && existing.blocks.length >= 24) {
+      return;
+    }
 
     let sumSq = 0;
     const pre = this.preMasterAnalyserNode;
@@ -2131,7 +2137,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       }
     }
 
-    if (acc.blocks.length >= 16) {
+    if (acc.blocks.length >= 16 && (acc.blocks.length === 16 || acc.blocks.length % 4 === 0)) {
       let ungatedSum = 0;
       for (let i = 0; i < acc.blocks.length; i++) {
         ungatedSum += acc.blocks[i]!;
