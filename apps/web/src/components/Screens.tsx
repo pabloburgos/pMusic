@@ -6054,7 +6054,7 @@ export const HomeScreen: React.FC = React.memo(() => {
     const discoverMix = rawMixes.find((m) => m.id === 'mix_daily_discover');
 
     // 1. Descubre lo Nuevo FIRST
-    if (descubreMix) {
+    if (descubreMix && descubreMix.tracks.length > 0) {
       const descCover = pickDistinctCover(descubreMix.tracks, descubreMix.coverUrl);
       cards.push({
         id: descubreMix.id,
@@ -6075,21 +6075,23 @@ export const HomeScreen: React.FC = React.memo(() => {
     // 2 & 3. Strictly 2 Daily Mixes of 50 songs each
     if (dailyMix) {
       const dm1Tracks = fillToFifty(dailyMix.tracks.slice(0, 50));
-      const dm1Cover = pickDistinctCover(dm1Tracks, dailyMix.coverUrl);
-      cards.push({
-        id: dailyMix.id,
-        title: 'Daily Mix 1',
-        subtitle: formatMixArtistsSubtitle(dm1Tracks, dailyMix.subtitle),
-        coverUrl: dm1Cover,
-        coverUrls: pickMixCardCovers(dm1Tracks, dm1Cover),
-        accentColor: LINER_MIX_PALETTES[1],
-        variant: 'mix',
-        kicker: 'DAILY',
-        badgeText: String(dm1Tracks.length),
-        labelLeft: 'MIX',
-        labelRight: '01',
-        tracks: dm1Tracks,
-      });
+      if (dm1Tracks.length > 0) {
+        const dm1Cover = pickDistinctCover(dm1Tracks, dailyMix.coverUrl);
+        cards.push({
+          id: dailyMix.id,
+          title: 'Daily Mix 1',
+          subtitle: formatMixArtistsSubtitle(dm1Tracks, dailyMix.subtitle),
+          coverUrl: dm1Cover,
+          coverUrls: pickMixCardCovers(dm1Tracks, dm1Cover),
+          accentColor: LINER_MIX_PALETTES[1],
+          variant: 'mix',
+          kicker: 'DAILY',
+          badgeText: String(dm1Tracks.length),
+          labelLeft: 'MIX',
+          labelRight: '01',
+          tracks: dm1Tracks,
+        });
+      }
 
       const dm1LeadIds = new Set(dm1Tracks.slice(0, 25).map((t) => t.id));
       const tailTracks = dailyMix.tracks.slice(50, 100);
@@ -6135,6 +6137,7 @@ export const HomeScreen: React.FC = React.memo(() => {
         .forEach((m, i) => {
           const mixNum = i + 1;
           const sliced = fillToFifty(m.tracks);
+          if (sliced.length === 0) return;
           const mCover = pickDistinctCover(sliced, m.coverUrl);
           cards.push({
             id: m.id,
@@ -6154,7 +6157,7 @@ export const HomeScreen: React.FC = React.memo(() => {
     }
 
     // 4. Daily Discover LAST
-    if (discoverMix) {
+    if (discoverMix && discoverMix.tracks.length > 0) {
       const discCover = pickDistinctCover(discoverMix.tracks, discoverMix.coverUrl);
       cards.push({
         id: discoverMix.id,

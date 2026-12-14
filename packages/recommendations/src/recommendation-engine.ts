@@ -2513,7 +2513,11 @@ export class RecommendationEngine implements IRecommendationEngine {
     const usedDailyMixKeys = new Set<string>();
 
     const freshDiscoveries = catalogSongs.filter((t) => !isInUserLibrary(t));
-    const familiarPool = catalogSongs.filter((t) => isInUserLibrary(t));
+    const familiarPrimary = catalogSongs.filter((t) => isInUserLibrary(t));
+    const familiarPool =
+      familiarPrimary.length >= 20
+        ? familiarPrimary
+        : [...familiarPrimary, ...userOwnedTracks.filter((t) => !isBrokenOrSyntheticTrack(t))];
 
     const familiarQuota = Math.min(40, familiarPool.length);
     const familiarSlice = pickDistinctMixTracks(
@@ -2544,6 +2548,23 @@ export class RecommendationEngine implements IRecommendationEngine {
       }
       for (let k = 0; k < 3 && nIdx < freshSlice.length && dailyMixTracks.length < DAILY_TARGET; k++) {
         dailyMixTracks.push(freshSlice[nIdx++]!);
+      }
+    }
+
+    if (dailyMixTracks.length < 30) {
+      const dmBackfillPool = [
+        ...userOwnedTracks,
+        ...Array.from(collectedTrackMap.values()),
+        ...catalogSongs,
+      ];
+      for (const t of dmBackfillPool) {
+        if (dailyMixTracks.length >= Math.min(50, DAILY_TARGET)) break;
+        if (!t?.id || isBrokenOrSyntheticTrack(t)) continue;
+        const tk = makeTrackKey(t);
+        if (usedDailyMixIds.has(t.id) || (tk !== '::' && usedDailyMixKeys.has(tk))) continue;
+        usedDailyMixIds.add(t.id);
+        if (tk !== '::') usedDailyMixKeys.add(tk);
+        dailyMixTracks.push(t);
       }
     }
 

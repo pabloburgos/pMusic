@@ -218,9 +218,32 @@ export function mergeIncrementalDescubrePool(
 }
 
 /**
+ * Returns true only when today's Daily Mix (>=25), Daily Discover (>=25), and Descubre scan
+ * have already completed for the given local calendar day. Once true, they MUST stay locked
+ * for the rest of that calendar day without regenerating on every app open.
+ */
+export function isDailyEditorialLockedForToday(
+  state: SyncedEditorialMixesState | null | undefined,
+  todayKey: string = getLocalDayKey()
+): boolean {
+  if (!state) return false;
+  if ((state.descubre?.algoVersion ?? 1) < DESCUBRE_ALGO_VERSION) return false;
+  const dmOk = Boolean(
+    state.dailyMix && state.dailyMix.dayKey === todayKey && state.dailyMix.tracks.length >= 25
+  );
+  const ddOk = Boolean(
+    state.dailyDiscover &&
+      state.dailyDiscover.dayKey === todayKey &&
+      state.dailyDiscover.tracks.length >= 25
+  );
+  const scannedToday = state.descubre?.lastScanDay === todayKey;
+  return dmOk && ddOk && scannedToday;
+}
+
+/**
  * 24-hour Daily Mix / Daily Discover lock & gradual rotation:
  * - Same calendar day -> stays 100% locked identical across reloads and devices.
- * - Weak fresh response (< 20 tracks) when yesterday had >= 25 tracks -> protects saved playlist.
+ * - Weak fresh response (< 15 tracks) when yesterday had >= 15 tracks -> protects saved playlist.
  * - New calendar day (24h rollover) -> keeps ~keepRatio (60-65%) from previous day and swaps ~35-40% fresh songs.
  */
 export function evolveDailyPlaylistForNewDay(
@@ -238,11 +261,24 @@ export function evolveDailyPlaylistForNewDay(
     return prevEntry;
   }
 
-  if (prevEntry && prevEntry.tracks.length >= 25 && validFresh.length < 20) {
+  if (prevEntry && prevEntry.tracks.length >= 15 && validFresh.length < 15) {
     return prevEntry;
   }
 
-  if (!prevEntry || prevEntry.tracks.length < 20) {
+  if (!prevEntry || prevEntry.tracks.length < 15) {
+    if (validFresh.length < 15) {
+      const fallbackTracks =
+        validFresh.length >= (prevEntry?.tracks.length ?? 0)
+          ? validFresh.slice(0, 100)
+          : (prevEntry?.tracks ?? []);
+      // Do not stamp dayKey = todayKey on an incomplete/empty cold-start result
+      return {
+        dayKey: '',
+        generatedAt: Date.now(),
+        subtitle: freshSubtitle || prevEntry?.subtitle || '',
+        tracks: fallbackTracks,
+      };
+    }
     return {
       dayKey: todayKey,
       generatedAt: Date.now(),
@@ -410,11 +446,50 @@ export function applySyncedMixesToShelves(
   const dmTracks = (state.dailyMix?.tracks ?? []).map(fromCompactSyncedTrack);
   const ddTracks = (state.dailyDiscover?.tracks ?? []).map(fromCompactSyncedTrack);
 
+  const buildMixFromState = (mixId: 'mix_descubre_lo_nuevo' | 'mix_daily_mix' | 'mix_daily_discover'): HomeEditorialMix | null => {
+    if (mixId === 'mix_descubre_lo_nuevo' && descubreTracks.length > 0) {
+      return {
+        id: 'mix_descubre_lo_nuevo',
+        title: 'Descubre lo Nuevo',
+        subtitle: 'Estrenos y colaboraciones de los últimos 15 días · Actualizada cada día',
+        badge: 'ÚLTIMOS 15 DÍAS',
+        coverUrl: descubreTracks[0]?.thumbnailHighUrl ?? descubreTracks[0]?.thumbnailUrl ?? '',
+        accentColor: '#1E293B',
+        tracks: descubreTracks,
+      };
+    }
+    if (mixId === 'mix_daily_mix' && dmTracks.length > 0) {
+      return {
+        id: 'mix_daily_mix',
+        title: 'Daily Mix',
+        subtitle: state.dailyMix?.subtitle || `${dmTracks.length} temas para ti`,
+        badge: 'DAILY MIX',
+        coverUrl: dmTracks[0]?.thumbnailHighUrl ?? dmTracks[0]?.thumbnailUrl ?? '',
+        accentColor: '#312E81',
+        tracks: dmTracks,
+      };
+    }
+    if (mixId === 'mix_daily_discover' && ddTracks.length > 0) {
+      return {
+        id: 'mix_daily_discover',
+        title: 'Daily Discover',
+        subtitle: state.dailyDiscover?.subtitle || `${ddTracks.length} descubrimientos diarios`,
+        badge: 'DAILY DISCOVER',
+        coverUrl: ddTracks[0]?.thumbnailHighUrl ?? ddTracks[0]?.thumbnailUrl ?? '',
+        accentColor: '#1E3A5F',
+        tracks: ddTracks,
+      };
+    }
+    return null;
+  };
+
   let foundMixShelf = false;
   const updated = shelves.map((shelf) => {
     if (shelf.kind !== 'mixes_for_you' || !Array.isArray(shelf.mixes)) return shelf;
     foundMixShelf = true;
+    const seenIds = new Set<string>();
     const nextMixes: HomeEditorialMix[] = shelf.mixes.map((mix) => {
+      if (mix?.id) seenIds.add(mix.id);
       if (mix.id === 'mix_descubre_lo_nuevo' && descubreTracks.length > 0) {
         return {
           ...mix,
@@ -444,11 +519,37 @@ export function applySyncedMixesToShelves(
       }
       return mix;
     });
+    for (const mixId of ['mix_descubre_lo_nuevo', 'mix_daily_mix', 'mix_daily_discover'] as const) {
+      if (!seenIds.has(mixId)) {
+        const syn = buildMixFromState(mixId);
+        if (syn) nextMixes.push(syn);
+      }
+    }
     return { ...shelf, mixes: nextMixes };
   });
 
   if (foundMixShelf) return updated;
-  return updated;
+
+  const synthesizedMixes = (
+    ['mix_descubre_lo_nuevo', 'mix_daily_mix', 'mix_daily_discover'] as const
+  )
+    .map((id) => buildMixFromState(id))
+    .filter((m): m is HomeEditorialMix => Boolean(m));
+
+  if (synthesizedMixes.length === 0) return updated;
+
+  const mixShelf: HomeEditorialShelf = {
+    id: 'shelf_mixes_for_you',
+    kind: 'mixes_for_you',
+    title: 'Mixes para ti',
+    subtitle: 'Estrenos de los últimos 15 días, tu Daily Mix y Daily Discover',
+    mixes: synthesizedMixes,
+  };
+  const listenIdx = updated.findIndex((s) => s.kind === 'listen_again');
+  if (listenIdx >= 0) {
+    return [...updated.slice(0, listenIdx + 1), mixShelf, ...updated.slice(listenIdx + 1)];
+  }
+  return [mixShelf, ...updated];
 }
 
 export function readSyncedEditorialMixes(
@@ -484,12 +585,10 @@ export function writeSyncedEditorialMixes(state: SyncedEditorialMixesState): voi
 export function hasHealthyDailyMixes(shelves: readonly HomeEditorialShelf[]): boolean {
   if (!Array.isArray(shelves) || shelves.length === 0) return false;
   const allMixes = shelves.flatMap((s) => s.mixes ?? []);
-  const descubre = allMixes.find((m) => m.id === 'mix_descubre_lo_nuevo');
-  if (!descubre || (descubre.tracks?.length ?? 0) < 25) return false;
   const dailyMix = allMixes.find((m) => m.id === 'mix_daily_mix');
-  if (dailyMix && (dailyMix.tracks?.length ?? 0) < 25) return false;
   const dailyDiscover = allMixes.find((m) => m.id === 'mix_daily_discover');
-  if (dailyDiscover && (dailyDiscover.tracks?.length ?? 0) < 25) return false;
+  if (!dailyMix || (dailyMix.tracks?.length ?? 0) < 25) return false;
+  if (!dailyDiscover || (dailyDiscover.tracks?.length ?? 0) < 25) return false;
   return true;
 }
 
@@ -524,8 +623,8 @@ export function mergeProtectedEditorialShelves(
       const prevMix = prevMixById.get(freshMix.id);
       if (
         prevMix &&
-        (prevMix.tracks?.length ?? 0) >= 20 &&
-        (freshMix.tracks?.length ?? 0) < 15
+        (((prevMix.tracks?.length ?? 0) >= 20 && (freshMix.tracks?.length ?? 0) < 15) ||
+          ((prevMix.tracks?.length ?? 0) >= 10 && (freshMix.tracks?.length ?? 0) < 10))
       ) {
         return prevMix;
       }

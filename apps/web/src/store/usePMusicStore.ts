@@ -10,13 +10,13 @@ import {
 } from '../utils/offline-covers.ts';
 import {
   DESCUBRE_ALGO_VERSION,
-  DESCUBRE_RESCAN_INTERVAL_MS,
   DETAIL_STALE_REFRESH_MS,
   applySyncedMixesToShelves,
   evolveDailyPlaylistForNewDay,
   getLocalDayKey,
   getRollingDaysAgoIso,
   hasHealthyDailyMixes,
+  isDailyEditorialLockedForToday,
   mergeCloudEditorialMixes,
   mergeIncrementalDescubrePool,
   mergeProtectedEditorialShelves,
@@ -1570,6 +1570,7 @@ let hiddenSkipTick = 0;
 let lastMediaSessionSyncKey = '';
 let lastMediaSessionSyncWallMs = 0;
 let homeShelvesBuildEpoch = 0;
+let dailyMixRetryScheduledForDay = '';
 let socialRealtimeChannel: any = null;
 let socialSubscribedUserId = '';
 let friendPresenceChannel: any = null;
@@ -5358,39 +5359,55 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
 
     if (!options?.skipShelfRebuild) {
-      // Trigger immediate shelf refresh under the latest epoch so merged account taste wins over initial cold shelves
-      const myEpoch = ++homeShelvesBuildEpoch;
-      try {
-        const freshShelves = await recommendationEngine.buildHomeShelves();
-        if (myEpoch !== homeShelvesBuildEpoch) return;
-        const allReal = Array.from(
-          new Map(freshShelves.flatMap((s) => s.tracks ?? []).map((t) => [t.id, t])).values()
-        );
-        set((prev) => {
-          const isFallbackNow =
-            !hasUserPlayedThisSession &&
-            !prev.isPlaying &&
-            isFallbackDefaultTrack(prev.currentTrack) &&
-            !isRealPlaybackSnapshot(readLastPlaybackSnapshot());
-          return {
-            homeShelves: allReal.length > 0 ? freshShelves : prev.homeShelves,
-            ...(allReal.length > 0 && isFallbackNow
-              ? {
-                  currentTrack: allReal[0]!,
-                  queue: allReal.slice(0, 10),
-                  recommendedQueue: allReal.slice(10, 20),
-                  queueIndex: 0,
-                  durationSec: allReal[0]!.durationSec,
-                  positionSec: 0,
-                }
-              : {}),
-          };
-        });
-        if (isLiveRuntime()) {
-          void get().refreshExploreDiscovery(true);
+      // If today's Daily Mixes are already locked and healthy, preserve them without regenerating mid-day
+      const syncedLocked = activeEditorialMixesState ?? readSyncedEditorialMixes(get().authState.connected ? get().authState.userId : null);
+      if (isDailyEditorialLockedForToday(syncedLocked)) {
+        const applied = applySyncedMixesToShelves(get().homeShelves, syncedLocked);
+        set({ homeShelves: applied, homeFeedReady: true });
+      } else {
+        // Trigger immediate shelf refresh under the latest epoch so merged account taste wins over initial cold shelves
+        const myEpoch = ++homeShelvesBuildEpoch;
+        try {
+          const rawShelves = await recommendationEngine.buildHomeShelves();
+          if (myEpoch !== homeShelvesBuildEpoch) return;
+          const ownerForMerge = get().authState.connected ? get().authState.userId : null;
+          const protectedShelves = mergeProtectedEditorialShelves(
+            get().homeShelves,
+            rawShelves
+          );
+          const freshShelves = syncEditorialMixesFromShelves(protectedShelves, ownerForMerge, {
+            markDescubreScan: true,
+          });
+          saveCachedHomeShelves(freshShelves, ownerForMerge);
+          const allReal = Array.from(
+            new Map(freshShelves.flatMap((s) => s.tracks ?? []).map((t) => [t.id, t])).values()
+          );
+          set((prev) => {
+            const isFallbackNow =
+              !hasUserPlayedThisSession &&
+              !prev.isPlaying &&
+              isFallbackDefaultTrack(prev.currentTrack) &&
+              !isRealPlaybackSnapshot(readLastPlaybackSnapshot());
+            return {
+              homeShelves: freshShelves.length > 0 ? freshShelves : prev.homeShelves,
+              ...(allReal.length > 0 && isFallbackNow
+                ? {
+                    currentTrack: allReal[0]!,
+                    queue: allReal.slice(0, 10),
+                    recommendedQueue: allReal.slice(10, 20),
+                    queueIndex: 0,
+                    durationSec: allReal[0]!.durationSec,
+                    positionSec: 0,
+                  }
+                : {}),
+            };
+          });
+          if (isLiveRuntime()) {
+            void get().refreshExploreDiscovery(true);
+          }
+        } catch {
+          // keep existing shelves if offline
         }
-      } catch {
-        // keep existing shelves if offline
       }
     }
 
@@ -5452,12 +5469,18 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     );
     const prevDm = prev?.dailyMix;
     const prevDd = prev?.dailyDiscover;
-    const nextDailyMix = dmMix
-      ? evolveDailyPlaylistForNewDay(prevDm, dmMix.tracks ?? [], dmMix.subtitle ?? '', todayKey, 0.65)
-      : prevDm ?? null;
-    const nextDailyDiscover = ddMix
-      ? evolveDailyPlaylistForNewDay(prevDd, ddMix.tracks ?? [], ddMix.subtitle ?? '', todayKey, 0.6)
-      : prevDd ?? null;
+    const rawDmCandidate =
+      dmMix && (dmMix.tracks?.length ?? 0) > 0
+        ? evolveDailyPlaylistForNewDay(prevDm, dmMix.tracks ?? [], dmMix.subtitle ?? '', todayKey, 0.65)
+        : prevDm ?? null;
+    const nextDailyMix =
+      rawDmCandidate && rawDmCandidate.tracks.length > 0 ? rawDmCandidate : null;
+    const rawDdCandidate =
+      ddMix && (ddMix.tracks?.length ?? 0) > 0
+        ? evolveDailyPlaylistForNewDay(prevDd, ddMix.tracks ?? [], ddMix.subtitle ?? '', todayKey, 0.6)
+        : prevDd ?? null;
+    const nextDailyDiscover =
+      rawDdCandidate && rawDdCandidate.tracks.length > 0 ? rawDdCandidate : null;
 
     const nowMs = Date.now();
     const nextState: SyncedEditorialMixesState = {
@@ -7275,15 +7298,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         shelves
           .map(
             (s) =>
-              `${s.id}:${s.tracks?.length ?? 0}:${s.tracks?.[0]?.id ?? ''}:${s.tracks?.[s.tracks.length - 1]?.id ?? ''}`
+              `${s.id}:${s.tracks?.length ?? 0}:${s.tracks?.[0]?.id ?? ''}:${s.tracks?.[s.tracks.length - 1]?.id ?? ''}:m:${(s.mixes ?? []).map((m) => `${m.id}:${m.tracks?.length ?? 0}:${m.tracks?.[0]?.id ?? ''}`).join(',')}`
           )
           .join('|');
       const currentShelves = get().homeShelves;
       const shelvesChanged =
         getShelfSignature(currentShelves) !== getShelfSignature(canonicalShelves);
+      const hasAnyContent = canonicalShelves.some(
+        (s) =>
+          (s.tracks?.length ?? 0) > 0 ||
+          (s.mixes ?? []).some((m) => (m.tracks?.length ?? 0) > 0)
+      );
 
       set((prev) => ({
-        ...(shelvesChanged && canonicalShelves.some((s) => (s.tracks?.length ?? 0) > 0)
+        ...(shelvesChanged && hasAnyContent
           ? { homeShelves: canonicalShelves }
           : {}),
         homeFeedReady: true,
@@ -7361,6 +7389,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
     const ownerKey = restoredAuth.connected ? restoredAuth.userId : null;
     activeEditorialMixesState = readSyncedEditorialMixes(ownerKey);
+    if (hydratedPrefs?.editorialMixes && typeof hydratedPrefs.editorialMixes === 'object') {
+      const mergedFromPrefs = mergeCloudEditorialMixes(
+        activeEditorialMixesState,
+        hydratedPrefs.editorialMixes,
+        new Date(),
+        restoredFavoriteArtists.map((a) => a.artistName),
+        collectLibraryArtistNames()
+      );
+      if (mergedFromPrefs) {
+        activeEditorialMixesState = mergedFromPrefs;
+        writeSyncedEditorialMixes(mergedFromPrefs);
+      }
+    }
     const cachedHomeEntry = readCachedHomeShelves(ownerKey);
     const cachedHomeRaw = cachedHomeEntry?.shelves ?? null;
     const cachedHome = cachedHomeRaw
@@ -7401,23 +7442,22 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             .map((t) => [t.id, t])
         ).values()
       );
-      if (localSeedTracks.length > 0) {
-        commitShelvesAndSeedPlayer([
-          {
-            id: 'listen_again',
-            kind: 'listen_again',
-            title: 'Volver a escuchar',
-            subtitle: 'Tus canciones recientes y favoritas',
-            tracks: localSeedTracks.slice(0, 20),
-          },
-          {
-            id: 'mix_daily_mix',
-            kind: 'mixes_for_you',
-            title: 'Daily Mix',
-            subtitle: 'Cargando mezclas del día…',
-            tracks: localSeedTracks.slice(0, 30),
-          },
-        ]);
+      const coldWarmShelves = applySyncedMixesToShelves(
+        localSeedTracks.length > 0
+          ? [
+              {
+                id: 'listen_again',
+                kind: 'listen_again',
+                title: 'Volver a escuchar',
+                subtitle: 'Tus canciones recientes y favoritas',
+                tracks: localSeedTracks.slice(0, 20),
+              },
+            ]
+          : [],
+        activeEditorialMixesState
+      );
+      if (coldWarmShelves.length > 0) {
+        commitShelvesAndSeedPlayer(coldWarmShelves);
       }
     }
 
@@ -7587,41 +7627,52 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         }
       }
 
+      const syncedNow = activeEditorialMixesState;
+      const lockedToday = isDailyEditorialLockedForToday(syncedNow, todayLocalIso);
+      if (lockedToday) {
+        const baseForToday =
+          cachedHome && cachedHome.length > 0 ? cachedHome : get().homeShelves;
+        const syncedCachedHome = applySyncedMixesToShelves(baseForToday, syncedNow);
+        if (hasHealthyDailyMixes(syncedCachedHome)) {
+          await commitShelvesAndSeedPlayer(syncedCachedHome);
+          saveCachedHomeShelves(syncedCachedHome, ownerKey);
+          return;
+        }
+      }
+
       if (!isOnline && hasWarmHome) {
         await commitShelvesAndSeedPlayer(cachedHome!);
         return;
       }
 
       if (hasWarmHome && cachedHome) {
-        const syncedCachedHome = applySyncedMixesToShelves(cachedHome, activeEditorialMixesState);
+        const syncedCachedHome = applySyncedMixesToShelves(cachedHome, syncedNow);
         const shelfSig = (shelves: HomeEditorialShelf[]) =>
           shelves
-            .map((s) => `${s.id}:${s.tracks?.length ?? 0}:${s.tracks?.[0]?.id ?? ''}`)
+            .map(
+              (s) =>
+                `${s.id}:${s.tracks?.length ?? 0}:${s.tracks?.[0]?.id ?? ''}:m:${(s.mixes ?? []).map((m) => `${m.id}:${m.tracks?.length ?? 0}`).join(',')}`
+            )
             .join('|');
         if (shelfSig(get().homeShelves) !== shelfSig(syncedCachedHome)) {
           await commitShelvesAndSeedPlayer(syncedCachedHome);
         }
-        const syncedNow = activeEditorialMixesState;
         const needsDescubreAlgoUpgrade =
           !syncedNow || (syncedNow.descubre.algoVersion ?? 1) < DESCUBRE_ALGO_VERSION;
-        const isLockedDailyHealthy = Boolean(
-          syncedNow &&
-            !needsDescubreAlgoUpgrade &&
-            syncedNow.dailyMix?.dayKey === todayLocalIso &&
-            syncedNow.dailyMix.tracks.length >= 25 &&
-            syncedNow.dailyDiscover?.dayKey === todayLocalIso &&
-            syncedNow.dailyDiscover.tracks.length >= 25 &&
-            syncedNow.descubre.tracks.length >= 35 &&
-            Date.now() - syncedNow.descubre.lastScanAt < DESCUBRE_RESCAN_INTERVAL_MS
-        );
-        if (
-          isLockedDailyHealthy ||
-          (!needsDescubreAlgoUpgrade && isSameLocalDay && hasHealthyDailyMixes(syncedCachedHome))
-        ) {
+        if (lockedToday || (!needsDescubreAlgoUpgrade && isSameLocalDay && hasHealthyDailyMixes(syncedCachedHome))) {
+          if (!lockedToday) {
+            const stamped = syncEditorialMixesFromShelves(syncedCachedHome, ownerKey, {
+              markDescubreScan: true,
+            });
+            saveCachedHomeShelves(stamped, ownerKey);
+          }
           return;
         }
         if (isOnline && isLiveRuntime()) {
-          // New 24h day, incomplete pool (<35), or >6h incremental radar refresh: protect & evolve cleanly
+          // First run of a new calendar day or incomplete pool: generate once and lock for today
+          if (!isVitestEnv()) {
+            await waitForLocalApiReady(2500);
+          }
           void recommendationEngine
             .buildHomeShelves()
             .then((fresh) => {
@@ -7641,6 +7692,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         return;
       }
 
+      if (isLiveRuntime() && !isVitestEnv()) {
+        await waitForLocalApiReady(2500);
+      }
       const freshShelves = await recommendationEngine
         .buildHomeShelves()
         .then((built) => {
@@ -7658,6 +7712,34 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         .catch(() => cachedHome ?? get().homeShelves);
       if (shelfEpoch === homeShelvesBuildEpoch) {
         await commitShelvesAndSeedPlayer(freshShelves);
+        if (
+          isOnline &&
+          isLiveRuntime() &&
+          !isVitestEnv() &&
+          !isDailyEditorialLockedForToday(activeEditorialMixesState, todayLocalIso) &&
+          dailyMixRetryScheduledForDay !== todayLocalIso
+        ) {
+          dailyMixRetryScheduledForDay = todayLocalIso;
+          setTimeout(() => {
+            if (isDailyEditorialLockedForToday(activeEditorialMixesState, todayLocalIso)) return;
+            syncUserLibraryContextToEngine();
+            void recommendationEngine
+              .buildHomeShelves()
+              .then((retryBuilt) => {
+                const retryProtected = mergeProtectedEditorialShelves(
+                  get().homeShelves,
+                  canonicalizeShelves(retryBuilt)
+                );
+                const retrySynced = syncEditorialMixesFromShelves(retryProtected, ownerKey, {
+                  markDescubreScan: true,
+                });
+                saveCachedHomeShelves(retrySynced, ownerKey);
+                void commitShelvesAndSeedPlayer(retrySynced);
+                if (get().authState.connected) persistPrefsFromStore();
+              })
+              .catch(() => {});
+          }, 8000);
+        }
       }
     };
 
@@ -11669,11 +11751,24 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       ...current.filter((s) => s.displayName.toLowerCase() !== trimmed.toLowerCase()),
     ];
     await recommendationEngine.updateSeedArtists(updated);
-    const shelves = await recommendationEngine.buildHomeShelves();
+    const seedOwner = get().authState.connected ? get().authState.userId : null;
+    const lockedSeedState = activeEditorialMixesState ?? readSyncedEditorialMixes(seedOwner);
+    let nextSeedShelves = get().homeShelves;
+    if (!isDailyEditorialLockedForToday(lockedSeedState)) {
+      const builtShelves = await recommendationEngine.buildHomeShelves();
+      nextSeedShelves = syncEditorialMixesFromShelves(
+        mergeProtectedEditorialShelves(get().homeShelves, builtShelves),
+        seedOwner,
+        { markDescubreScan: true }
+      );
+      saveCachedHomeShelves(nextSeedShelves, seedOwner);
+    } else {
+      nextSeedShelves = applySyncedMixesToShelves(get().homeShelves, lockedSeedState);
+    }
     set({
       seedArtists: recommendationEngine.getSeedArtists(),
       affinityProfile: recommendationEngine.getAffinityProfile(),
-      homeShelves: shelves,
+      homeShelves: nextSeedShelves,
     });
   },
 
@@ -11710,10 +11805,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       affinityProfile: recommendationEngine.getAffinityProfile(),
     });
     persistPrefsFromStore();
-    void recommendationEngine.buildHomeShelves().then((shelves) => {
-      set({ homeShelves: shelves });
-      saveCachedHomeShelves(shelves, get().authState.userId);
-    });
+    const favOwner = get().authState.connected ? get().authState.userId : null;
+    const lockedFavState = activeEditorialMixesState ?? readSyncedEditorialMixes(favOwner);
+    if (!isDailyEditorialLockedForToday(lockedFavState)) {
+      void recommendationEngine.buildHomeShelves().then((shelves) => {
+        const syncedFavShelves = syncEditorialMixesFromShelves(
+          mergeProtectedEditorialShelves(get().homeShelves, shelves),
+          favOwner,
+          { markDescubreScan: true }
+        );
+        set({ homeShelves: syncedFavShelves });
+        saveCachedHomeShelves(syncedFavShelves, favOwner);
+      });
+    }
     return likedNow;
   },
 
@@ -13057,7 +13161,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
   resetTasteProfile: async () => {
     await recommendationEngine.resetTastes();
-    const shelves = await recommendationEngine.buildHomeShelves();
+    const resetOwner = get().authState.connected ? get().authState.userId : null;
+    const rawResetShelves = await recommendationEngine.buildHomeShelves();
+    const shelves = syncEditorialMixesFromShelves(rawResetShelves, resetOwner, {
+      forceReset: true,
+      markDescubreScan: true,
+    });
+    saveCachedHomeShelves(shelves, resetOwner);
     set({
       seedArtists: recommendationEngine.getSeedArtists(),
       affinityProfile: recommendationEngine.getAffinityProfile(),
@@ -13920,11 +14030,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     const likedNow = await libraryStore.toggleLikeTrack(target);
     await recommendationEngine.recordSignal(target, likedNow ? 'like' : 'unlike');
     syncUserLibraryContextToEngine();
-    const shelves = await recommendationEngine.buildHomeShelves();
     set({
       likedTracks: libraryStore.getLikedTracks(),
       affinityProfile: recommendationEngine.getAffinityProfile(),
-      homeShelves: shelves,
     });
     const relStateAfterLike = loadReleaseNotificationsState();
     syncAndroidReleaseArtists({
@@ -14721,12 +14829,23 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           }),
           get().hydrateSocialAndSubscribe(),
           isLiveRuntime()
-            ? recommendationEngine.buildHomeShelves().then((fresh) => {
-                if (fresh.length > 0) {
-                  saveCachedHomeShelves(fresh, auth.userId);
-                  set({ homeShelves: fresh, homeFeedReady: true });
-                }
-              })
+            ? isDailyEditorialLockedForToday(
+                activeEditorialMixesState ?? readSyncedEditorialMixes(auth.userId)
+              )
+              ? Promise.resolve()
+              : recommendationEngine.buildHomeShelves().then((fresh) => {
+                  const protectedOauth = mergeProtectedEditorialShelves(
+                    get().homeShelves,
+                    fresh
+                  );
+                  const syncedOauth = syncEditorialMixesFromShelves(protectedOauth, auth.userId, {
+                    markDescubreScan: true,
+                  });
+                  if (syncedOauth.length > 0) {
+                    saveCachedHomeShelves(syncedOauth, auth.userId);
+                    set({ homeShelves: syncedOauth, homeFeedReady: true });
+                  }
+                })
             : Promise.resolve(),
         ]).then(() => {
           set({
