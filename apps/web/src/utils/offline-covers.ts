@@ -4,7 +4,7 @@ import { upgradeCoverUrlToHd } from './image-opt.ts';
 const OFFLINE_COVERS_DB_NAME = 'pmusic_offline_covers_v1';
 const OFFLINE_COVERS_STORE = 'covers';
 const MIN_HD_COVER_BYTES = 20_000;
-const MAX_MEMORY_COVER_BLOBS = 48;
+const MAX_MEMORY_COVER_BLOBS = 20;
 
 interface StoredCoverEntry {
   key: string;

@@ -72,6 +72,7 @@ struct NativeMediaSessionPayload {
 }
 
 fn show_and_focus_main_window(app: &AppHandle) {
+    exit_background_memory_mode(app);
     if let Some(win) = app.get_webview_window("main") {
         let _ = win.unminimize();
         let _ = win.show();
@@ -91,8 +92,50 @@ fn show_and_focus_main_window(app: &AppHandle) {
             "try{window.dispatchEvent(new Event('resize'));window.dispatchEvent(new CustomEvent('pmusic:window-restored'));document.documentElement.style.opacity='0.998';requestAnimationFrame(()=>{document.documentElement.style.opacity='';});}catch(e){}",
         );
     }
-    exit_background_memory_mode(app);
 }
+
+#[cfg(target_os = "windows")]
+fn capture_webview_browser_pid(app: &AppHandle) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let webview_pid_ref = Arc::clone(&app.state::<AppState>().webview_browser_pid);
+    let _ = win.with_webview(move |wv| {
+        let controller = wv.controller();
+        if let Ok(core_webview) = unsafe { controller.CoreWebView2() } {
+            let mut pid = 0u32;
+            if unsafe { core_webview.BrowserProcessId(&mut pid) }.is_ok() && pid > 0 {
+                webview_pid_ref.store(pid, Ordering::Relaxed);
+            }
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn capture_webview_browser_pid(_app: &AppHandle) {}
+
+#[cfg(target_os = "windows")]
+fn set_webview_visible(app: &AppHandle, visible: bool) {
+    let Some(win) = app.get_webview_window("main") else {
+        return;
+    };
+    let webview_pid_ref = Arc::clone(&app.state::<AppState>().webview_browser_pid);
+    let _ = win.with_webview(move |wv| {
+        let controller = wv.controller();
+        if let Ok(core_webview) = unsafe { controller.CoreWebView2() } {
+            let mut pid = 0u32;
+            if unsafe { core_webview.BrowserProcessId(&mut pid) }.is_ok() && pid > 0 {
+                webview_pid_ref.store(pid, Ordering::Relaxed);
+            }
+        }
+        unsafe {
+            let _ = controller.SetIsVisible(visible);
+        }
+    });
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_webview_visible(_app: &AppHandle, _visible: bool) {}
 
 #[cfg(target_os = "windows")]
 fn set_webview_memory_target_low(app: &AppHandle, low: bool) {
@@ -130,19 +173,16 @@ fn set_webview_memory_target_low(app: &AppHandle, low: bool) {
 fn set_webview_memory_target_low(_app: &AppHandle, _low: bool) {}
 
 #[cfg(target_os = "windows")]
-fn trim_process_tree_working_set(root_pids: &[u32]) {
+fn collect_process_tree_pids(root_pids: &[u32]) -> HashSet<u32> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
         TH32CS_SNAPPROCESS,
     };
-    use windows::Win32::System::Threading::{
-        OpenProcess, SetProcessWorkingSetSize, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
-    };
 
-    let mut roots: Vec<u32> = root_pids.iter().copied().filter(|&p| p > 0).collect();
+    let roots: Vec<u32> = root_pids.iter().copied().filter(|&p| p > 0).collect();
     if roots.is_empty() {
-        return;
+        return HashSet::new();
     }
 
     let mut children_by_parent: HashMap<u32, Vec<u32>> = HashMap::new();
@@ -169,7 +209,7 @@ fn trim_process_tree_working_set(root_pids: &[u32]) {
 
     let mut visited = HashSet::new();
     let mut queue = VecDeque::new();
-    for pid in roots.drain(..) {
+    for pid in roots {
         if visited.insert(pid) {
             queue.push_back(pid);
         }
@@ -183,7 +223,46 @@ fn trim_process_tree_working_set(root_pids: &[u32]) {
             }
         }
     }
+    visited
+}
 
+#[cfg(target_os = "windows")]
+fn measure_process_tree_working_set_bytes(root_pids: &[u32]) -> u64 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    let visited = collect_process_tree_pids(root_pids);
+    let mut total_bytes: u64 = 0;
+    for pid in visited {
+        if let Ok(handle) = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) } {
+            let mut counters = PROCESS_MEMORY_COUNTERS::default();
+            let size = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            if unsafe { K32GetProcessMemoryInfo(handle, &mut counters, size) }.as_bool() {
+                total_bytes = total_bytes.saturating_add(counters.WorkingSetSize as u64);
+            }
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+        }
+    }
+    total_bytes
+}
+
+#[cfg(not(target_os = "windows"))]
+fn measure_process_tree_working_set_bytes(_root_pids: &[u32]) -> u64 {
+    0
+}
+
+#[cfg(target_os = "windows")]
+fn trim_process_tree_working_set(root_pids: &[u32]) {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::K32EmptyWorkingSet;
+    use windows::Win32::System::Threading::{
+        OpenProcess, SetProcessWorkingSetSize, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_QUOTA,
+    };
+
+    let visited = collect_process_tree_pids(root_pids);
     for pid in visited {
         if let Ok(handle) = unsafe {
             OpenProcess(
@@ -193,6 +272,7 @@ fn trim_process_tree_working_set(root_pids: &[u32]) {
             )
         } {
             unsafe {
+                let _ = K32EmptyWorkingSet(handle);
                 let _ = SetProcessWorkingSetSize(handle, usize::MAX, usize::MAX);
                 let _ = CloseHandle(handle);
             }
@@ -202,6 +282,22 @@ fn trim_process_tree_working_set(root_pids: &[u32]) {
 
 #[cfg(not(target_os = "windows"))]
 fn trim_process_tree_working_set(_root_pids: &[u32]) {}
+
+fn post_sidecar_trim_memory(port: u16) {
+    if port == 0 {
+        return;
+    }
+    let addr: std::net::SocketAddr = ([127, 0, 0, 1], port).into();
+    if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) {
+        let _ = stream.set_write_timeout(Some(Duration::from_millis(200)));
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+        let req = format!(
+            "POST /api/internal/trim-memory HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+            port
+        );
+        let _ = stream.write_all(req.as_bytes());
+    }
+}
 
 fn dispatch_window_visibility(app: &AppHandle, visible: bool) {
     if let Some(win) = app.get_webview_window("main") {
@@ -214,6 +310,13 @@ fn dispatch_window_visibility(app: &AppHandle, visible: bool) {
     }
 }
 
+fn dispatch_memory_event(app: &AppHandle, event_name: &str) {
+    if let Some(win) = app.get_webview_window("main") {
+        let script = format!("try{{window.dispatchEvent(new CustomEvent('{event_name}'));}}catch(e){{}}");
+        let _ = win.eval(&script);
+    }
+}
+
 fn enter_background_memory_mode(app: &AppHandle) {
     let state = app.state::<AppState>();
     state.is_window_hidden.store(true, Ordering::SeqCst);
@@ -222,21 +325,11 @@ fn enter_background_memory_mode(app: &AppHandle) {
 
     let app_clone = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(4));
-        {
+        std::thread::sleep(Duration::from_millis(2800));
+        let (wv_pid, sidecar_pid, api_port) = {
             let st = app_clone.state::<AppState>();
-            if st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
-                || !st.is_window_hidden.load(Ordering::SeqCst)
-            {
-                return;
-            }
-        }
-        set_webview_memory_target_low(&app_clone, true);
-
-        std::thread::sleep(Duration::from_secs(3));
-        let (wv_pid, sidecar_pid) = {
-            let st = app_clone.state::<AppState>();
-            if st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
+            if st.is_quitting.load(Ordering::SeqCst)
+                || st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
                 || !st.is_window_hidden.load(Ordering::SeqCst)
             {
                 return;
@@ -244,24 +337,47 @@ fn enter_background_memory_mode(app: &AppHandle) {
             (
                 st.webview_browser_pid.load(Ordering::Relaxed),
                 st.sidecar_pid.load(Ordering::Relaxed),
+                st.api_port.load(Ordering::Relaxed),
             )
         };
+        set_webview_memory_target_low(&app_clone, true);
+        set_webview_visible(&app_clone, false);
+        post_sidecar_trim_memory(api_port);
         trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid]);
 
-        std::thread::sleep(Duration::from_secs(8));
-        let (wv_pid2, sidecar_pid2) = {
+        std::thread::sleep(Duration::from_secs(6));
+        {
             let st = app_clone.state::<AppState>();
-            if st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
+            if st.is_quitting.load(Ordering::SeqCst)
+                || st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
                 || !st.is_window_hidden.load(Ordering::SeqCst)
             {
                 return;
             }
-            (
-                st.webview_browser_pid.load(Ordering::Relaxed),
-                st.sidecar_pid.load(Ordering::Relaxed),
-            )
-        };
-        trim_process_tree_working_set(&[std::process::id(), wv_pid2, sidecar_pid2]);
+            let port_now = st.api_port.load(Ordering::Relaxed);
+            let wv_now = st.webview_browser_pid.load(Ordering::Relaxed);
+            let side_now = st.sidecar_pid.load(Ordering::Relaxed);
+            post_sidecar_trim_memory(port_now);
+            trim_process_tree_working_set(&[std::process::id(), wv_now, side_now]);
+        }
+
+        // Continuous low-memory enforcement every 35s while minimized ("Modo Solo Música")
+        loop {
+            std::thread::sleep(Duration::from_secs(35));
+            let st = app_clone.state::<AppState>();
+            if st.is_quitting.load(Ordering::SeqCst)
+                || st.memory_trim_gen.load(Ordering::SeqCst) != gen_id
+                || !st.is_window_hidden.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            let port_now = st.api_port.load(Ordering::Relaxed);
+            let wv_now = st.webview_browser_pid.load(Ordering::Relaxed);
+            let side_now = st.sidecar_pid.load(Ordering::Relaxed);
+            dispatch_memory_event(&app_clone, "pmusic:background-gc-tick");
+            post_sidecar_trim_memory(port_now);
+            trim_process_tree_working_set(&[std::process::id(), wv_now, side_now]);
+        }
     });
 }
 
@@ -269,8 +385,60 @@ fn exit_background_memory_mode(app: &AppHandle) {
     let state = app.state::<AppState>();
     state.is_window_hidden.store(false, Ordering::SeqCst);
     state.memory_trim_gen.fetch_add(1, Ordering::SeqCst);
+    set_webview_visible(app, true);
     set_webview_memory_target_low(app, false);
     dispatch_window_visibility(app, true);
+}
+
+fn spawn_active_memory_watchdog(app: &AppHandle) {
+    let app_clone = app.clone();
+    std::thread::spawn(move || {
+        const ACTIVE_FOCUSED_THRESHOLD_BYTES: u64 = 235 * 1024 * 1024;
+        const ACTIVE_UNFOCUSED_THRESHOLD_BYTES: u64 = 190 * 1024 * 1024;
+        loop {
+            std::thread::sleep(Duration::from_secs(20));
+            let (quitting, hidden, focused, wv_pid, sidecar_pid, api_port) = {
+                let st = app_clone.state::<AppState>();
+                (
+                    st.is_quitting.load(Ordering::SeqCst),
+                    st.is_window_hidden.load(Ordering::SeqCst),
+                    st.is_window_focused.load(Ordering::SeqCst),
+                    st.webview_browser_pid.load(Ordering::Relaxed),
+                    st.sidecar_pid.load(Ordering::Relaxed),
+                    st.api_port.load(Ordering::Relaxed),
+                )
+            };
+            if quitting {
+                return;
+            }
+            if hidden {
+                continue;
+            }
+            if wv_pid == 0 {
+                capture_webview_browser_pid(&app_clone);
+            }
+            let total_ws =
+                measure_process_tree_working_set_bytes(&[std::process::id(), wv_pid, sidecar_pid]);
+            let threshold = if focused {
+                ACTIVE_FOCUSED_THRESHOLD_BYTES
+            } else {
+                ACTIVE_UNFOCUSED_THRESHOLD_BYTES
+            };
+            if total_ws > threshold {
+                dispatch_memory_event(&app_clone, "pmusic:soft-memory-trim");
+                post_sidecar_trim_memory(api_port);
+                set_webview_memory_target_low(&app_clone, true);
+                trim_process_tree_working_set(&[std::process::id(), wv_pid, sidecar_pid]);
+                std::thread::sleep(Duration::from_millis(1800));
+                let st_after = app_clone.state::<AppState>();
+                if !st_after.is_quitting.load(Ordering::SeqCst)
+                    && !st_after.is_window_hidden.load(Ordering::SeqCst)
+                {
+                    set_webview_memory_target_low(&app_clone, false);
+                }
+            }
+        }
+    });
 }
 
 fn app_data_file(app: &AppHandle, filename: &str) -> Option<PathBuf> {
@@ -406,7 +574,7 @@ fn spawn_sidecar_instance(
     sidecar_child_ref: &Arc<Mutex<Option<Child>>>,
 ) -> Option<std::thread::JoinHandle<()>> {
     let mut cmd = Command::new(node_bin);
-    cmd.arg("--max-old-space-size=512")
+    cmd.arg("--max-old-space-size=128")
         .arg("--no-warnings")
         .arg(script_path)
         .stdout(Stdio::piped())
@@ -970,6 +1138,8 @@ pub fn run() {
             let state = app.state::<AppState>();
             spawn_api_sidecar(handle, &state);
             show_and_focus_main_window(handle);
+            capture_webview_browser_pid(handle);
+            spawn_active_memory_watchdog(handle);
 
             #[cfg(target_os = "windows")]
             let hwnd = app.get_webview_window("main").and_then(|win| {

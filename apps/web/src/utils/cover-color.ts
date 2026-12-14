@@ -232,7 +232,7 @@ export function toCoverProxyUrl(srcUrl: string): string {
   return `${apiBase.replace(/\/+$/, '')}/api/cover-proxy?url=${encodeURIComponent(srcUrl)}`;
 }
 
-const MAX_SHARED_CORS_COVER_CACHE = 8;
+const MAX_SHARED_CORS_COVER_CACHE = 4;
 const sharedCorsCoverCache = new Map<string, HTMLImageElement>();
 const corsBlockedHosts = new Set<string>();
 const sharedCorsCoverWaiters = new Map<
@@ -314,7 +314,7 @@ function setPaletteCacheEntry(
     paletteCache.delete(k);
     paletteCache.set(k, entry);
   }
-  while (paletteCache.size > 48) {
+  while (paletteCache.size > 24) {
     const oldest = paletteCache.keys().next().value;
     if (!oldest) break;
     paletteCache.delete(oldest);
@@ -763,7 +763,7 @@ export function prebakeMobileBackdrop(url?: string | null, loadedImg?: HTMLImage
     const pair = buildBakedCanvasPair(img);
     if (!pair) return;
     prebakedBackdropCache.set(url, pair);
-    if (prebakedBackdropCache.size > 6) {
+    if (prebakedBackdropCache.size > 2) {
       const oldest = prebakedBackdropCache.keys().next().value;
       if (oldest) {
         const oldPair = prebakedBackdropCache.get(oldest);
@@ -811,7 +811,12 @@ export function registerBackdropCleanupHook(fn: () => void): void {
   backdropCleanupHooks.add(fn);
 }
 
-export function trimBackdropMemoryCaches(): void {
+export function clearSharedCorsCoverCache(): void {
+  sharedCorsCoverCache.clear();
+  sharedCorsCoverWaiters.clear();
+}
+
+export function trimBackdropMemoryCaches(clearAll = true): void {
   for (const [cA, cB] of prebakedBackdropCache.values()) {
     cA.width = 0;
     cA.height = 0;
@@ -820,13 +825,27 @@ export function trimBackdropMemoryCaches(): void {
   }
   prebakedBackdropCache.clear();
   prebakedBackdropInFlight.clear();
-  sharedCorsCoverCache.clear();
-  for (const fn of backdropCleanupHooks) {
-    try {
-      fn();
-    } catch {
-      // ignore cleanup failure
+  if (clearAll) {
+    clearSharedCorsCoverCache();
+    paletteCache.clear();
+    for (const fn of backdropCleanupHooks) {
+      try {
+        fn();
+      } catch {
+        // ignore cleanup failure
+      }
     }
+    return;
+  }
+  while (sharedCorsCoverCache.size > 4) {
+    const oldest = sharedCorsCoverCache.keys().next().value;
+    if (!oldest) break;
+    sharedCorsCoverCache.delete(oldest);
+  }
+  while (paletteCache.size > 16) {
+    const oldest = paletteCache.keys().next().value;
+    if (!oldest) break;
+    paletteCache.delete(oldest);
   }
 }
 

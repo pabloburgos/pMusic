@@ -1479,27 +1479,39 @@ const PMusicMainApp: React.FC<{
     }
   }, [initApp]);
 
-  const [visitedTabs, setVisitedTabs] = useState<Record<MainNavTab, boolean>>(() => ({
-    Inicio: true,
-    Explorar: false,
-    Buscar: activeTab === 'Buscar',
-    Biblioteca: activeTab === 'Biblioteca',
-    Social: activeTab === 'Social',
-  }));
-  const [hydratingTab, setHydratingTab] = useState<MainNavTab | null>(null);
+  const tabScrollMapRef = useRef<Record<string, number>>({});
+  const [bgUiHibernated, setBgUiHibernated] = useState(false);
 
   useEffect(() => {
-    if (visitedTabs[activeTab]) {
-      setHydratingTab(null);
-      return;
+    const el = mainScrollRef.current;
+    if (!el) return;
+    if (activeDetailView) {
+      el.scrollTop = 0;
+    } else {
+      el.scrollTop = tabScrollMapRef.current[activeTab] ?? 0;
     }
-    setHydratingTab(activeTab);
-    const raf = window.requestAnimationFrame(() => {
-      setVisitedTabs((prev) => (prev[activeTab] ? prev : { ...prev, [activeTab]: true }));
-      setHydratingTab(null);
-    });
-    return () => window.cancelAnimationFrame(raf);
-  }, [activeTab, visitedTabs]);
+  }, [activeTab, activeDetailView]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isTestEnv =
+      Boolean((import.meta as any).vitest) || (import.meta as any).env?.MODE === 'test';
+    const onRestore = () => setBgUiHibernated(false);
+    window.addEventListener('pmusic:window-restored', onRestore);
+    if (isTestEnv || !isAppHidden || isMobileViewport) {
+      setBgUiHibernated(false);
+      return () => window.removeEventListener('pmusic:window-restored', onRestore);
+    }
+    const timer = window.setTimeout(() => {
+      if (usePMusicStore.getState().isAppHidden) {
+        setBgUiHibernated(true);
+      }
+    }, 2200);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pmusic:window-restored', onRestore);
+    };
+  }, [isAppHidden, isMobileViewport]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -2120,6 +2132,16 @@ const PMusicMainApp: React.FC<{
       <Suspense fallback={<div className="fixed inset-0 bg-[#050507]" />}>
         <PublicJamGuestPage code={initialJamCode} />
       </Suspense>
+    );
+  }
+
+  if (bgUiHibernated && isAppHidden && !isMobileViewport) {
+    return (
+      <div
+        data-testid="pm-audio-only-hibernated"
+        aria-hidden="true"
+        className="fixed inset-0 bg-black"
+      />
     );
   }
 
@@ -3340,6 +3362,9 @@ const PMusicMainApp: React.FC<{
             ref={mainScrollRef}
             data-surface="content"
             data-testid="main-content-frame"
+            onScroll={(e) => {
+              if (!activeDetailView) tabScrollMapRef.current[activeTab] = e.currentTarget.scrollTop;
+            }}
             className={
               isMobileChatView
                 ? `flex min-h-0 flex-1 flex-col overflow-hidden px-3 pt-1.5 ${
@@ -3352,40 +3377,7 @@ const PMusicMainApp: React.FC<{
                   }`
             }
           >
-            <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
-              <HomeScreen />
-            </div>
-            {visitedTabs.Buscar && (
-              <div className={!activeDetailView && activeTab === 'Buscar' ? 'pm-view-transition' : 'hidden'}>
-                <SearchScreen />
-              </div>
-            )}
-            {visitedTabs.Biblioteca && (
-              <div className={!activeDetailView && activeTab === 'Biblioteca' ? 'pm-view-transition' : 'hidden'}>
-                <LibraryScreen />
-              </div>
-            )}
-            {visitedTabs.Social && (
-              <div
-                className={
-                  !activeDetailView && activeTab === 'Social'
-                    ? isMobileChatView
-                      ? 'pm-view-transition flex min-h-0 flex-1 flex-col'
-                      : 'pm-view-transition'
-                    : 'hidden'
-                }
-              >
-                <Suspense fallback={<TabPageSkeleton />}>
-                  <SocialScreen />
-                </Suspense>
-              </div>
-            )}
-            {!activeDetailView && hydratingTab === activeTab && !visitedTabs[activeTab] && (
-              <div className="pm-view-transition">
-                <TabPageSkeleton />
-              </div>
-            )}
-            {activeDetailView && (
+            {activeDetailView ? (
               <div
                 className={
                   activeDetailView.kind === 'playlist' &&
@@ -3397,6 +3389,30 @@ const PMusicMainApp: React.FC<{
               >
                 <DetailViewPanel />
               </div>
+            ) : activeTab === 'Inicio' ? (
+              <div className="pm-view-transition">
+                <HomeScreen />
+              </div>
+            ) : activeTab === 'Buscar' ? (
+              <div className="pm-view-transition">
+                <SearchScreen />
+              </div>
+            ) : activeTab === 'Biblioteca' ? (
+              <div className="pm-view-transition">
+                <LibraryScreen />
+              </div>
+            ) : (
+              <div
+                className={
+                  isMobileChatView
+                    ? 'pm-view-transition flex min-h-0 flex-1 flex-col'
+                    : 'pm-view-transition'
+                }
+              >
+                <Suspense fallback={<TabPageSkeleton />}>
+                  <SocialScreen />
+                </Suspense>
+              </div>
             )}
           </main>
         ) : (
@@ -3407,6 +3423,9 @@ const PMusicMainApp: React.FC<{
             <main
               ref={mainScrollRef}
               data-surface="content"
+              onScroll={(e) => {
+                if (!activeDetailView) tabScrollMapRef.current[activeTab] = e.currentTarget.scrollTop;
+              }}
               className={
                 isDesktopChatView
                   ? 'flex h-full w-full flex-col overflow-hidden bg-transparent px-2.5 sm:px-4 md:px-5 xl:px-7 pt-3 sm:pt-4 pb-3'
@@ -3415,40 +3434,7 @@ const PMusicMainApp: React.FC<{
                     } ${playerBarStyle === 'floating-island' ? 'pb-24 sm:pb-28' : 'pb-6 sm:pb-8'}`
               }
             >
-              <div className={!activeDetailView && activeTab === 'Inicio' ? 'pm-view-transition' : 'hidden'}>
-                <HomeScreen />
-              </div>
-              {visitedTabs.Buscar && (
-                <div className={!activeDetailView && activeTab === 'Buscar' ? 'pm-view-transition' : 'hidden'}>
-                  <SearchScreen />
-                </div>
-              )}
-              {visitedTabs.Biblioteca && (
-                <div className={!activeDetailView && activeTab === 'Biblioteca' ? 'pm-view-transition' : 'hidden'}>
-                  <LibraryScreen />
-                </div>
-              )}
-              {visitedTabs.Social && (
-                <div
-                  className={
-                    !activeDetailView && activeTab === 'Social'
-                      ? isDesktopChatView
-                        ? 'pm-view-transition flex h-full min-h-0 flex-col'
-                        : 'pm-view-transition'
-                      : 'hidden'
-                  }
-                >
-                  <Suspense fallback={<TabPageSkeleton />}>
-                    <SocialScreen />
-                  </Suspense>
-                </div>
-              )}
-              {!activeDetailView && hydratingTab === activeTab && !visitedTabs[activeTab] && (
-                <div className="pm-view-transition">
-                  <TabPageSkeleton />
-                </div>
-              )}
-              {activeDetailView && (
+              {activeDetailView ? (
                 <div
                   className={
                     activeDetailView.kind === 'playlist' &&
@@ -3459,6 +3445,30 @@ const PMusicMainApp: React.FC<{
                   }
                 >
                   <DetailViewPanel />
+                </div>
+              ) : activeTab === 'Inicio' ? (
+                <div className="pm-view-transition">
+                  <HomeScreen />
+                </div>
+              ) : activeTab === 'Buscar' ? (
+                <div className="pm-view-transition">
+                  <SearchScreen />
+                </div>
+              ) : activeTab === 'Biblioteca' ? (
+                <div className="pm-view-transition">
+                  <LibraryScreen />
+                </div>
+              ) : (
+                <div
+                  className={
+                    isDesktopChatView
+                      ? 'pm-view-transition flex h-full min-h-0 flex-col'
+                      : 'pm-view-transition'
+                  }
+                >
+                  <Suspense fallback={<TabPageSkeleton />}>
+                    <SocialScreen />
+                  </Suspense>
                 </div>
               )}
             </main>

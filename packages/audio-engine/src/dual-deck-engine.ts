@@ -1255,6 +1255,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
           deck.audio.pause();
         }
         this.resetDeckDsp(deck, 0);
+        this.releaseDeckMediaBuffer(deck, this.activeDeck);
 
         this.activeDeck = otherDeckId;
         this.streamRetryCount.delete(track.id);
@@ -3005,6 +3006,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
             : 1.0;
           outgoing.audio.pause();
           this.resetDeckDsp(outgoing, 0);
+          this.releaseDeckMediaBuffer(outgoing, outgoingId);
           this.finalizeLiveIncomingDeck(incoming, preservedTrim);
           this.activeDeck = incomingId;
           this.currentAppliedTrimDb = preservedTrim > 0.01 ? 20 * Math.log10(preservedTrim) : 0;
@@ -3234,6 +3236,52 @@ export class DualDeckAudioEngine implements IAudioEngine {
     const snapshot = this.getState();
     for (const listener of this.stateListeners) {
       listener(snapshot);
+    }
+  }
+
+  private releaseDeckMediaBuffer(deck: DeckChannelNodes, deckId: DeckId): void {
+    try {
+      deck.audio.pause();
+    } catch {
+      // ignore in synthetic audio contexts
+    }
+    deck.track = null;
+    delete this.preloadedSrcByDeck[deckId];
+    try {
+      if (typeof deck.audio.removeAttribute === 'function') {
+        deck.audio.removeAttribute('src');
+      } else {
+        deck.audio.src = '';
+      }
+      if (typeof deck.audio.load === 'function') {
+        deck.audio.load();
+      }
+    } catch {
+      // ignore in synthetic audio contexts
+    }
+  }
+
+  /**
+   * Releases the decoded media buffer of the paused inactive deck to save 15-45 MB
+   * unless the active track is within 22 seconds of finishing (preserves crossfade/gapless preload).
+   */
+  public releaseInactiveDeckMemory(): void {
+    if (this.isTransitioning || !this.deckA || !this.deckB) return;
+    const active = this.getDeck(this.activeDeck);
+    const activeDur =
+      Number.isFinite(active.audio.duration) && active.audio.duration > 0
+        ? active.audio.duration
+        : this.durationSec;
+    const activePos = Number.isFinite(active.audio.currentTime)
+      ? active.audio.currentTime
+      : this.positionSec;
+    if (this.isPlaying && activeDur > 0 && activeDur - activePos <= 22) {
+      return;
+    }
+    const inactiveId = this.getInactiveDeckId();
+    const inactive = this.getDeck(inactiveId);
+    if (inactive.audio.paused && (inactive.track || inactive.audio.src || this.preloadedSrcByDeck[inactiveId])) {
+      this.releaseDeckMediaBuffer(inactive, inactiveId);
     }
   }
 

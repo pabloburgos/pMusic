@@ -488,6 +488,7 @@ import {
   createResilientSupabaseFetch,
   defaultPlatformBridge,
   downloadNativeAndroidOffline,
+  getCachedTauriApiBaseUrl,
   getDesktopTrayPrefs,
   isAndroidAppAssetsHost,
   isDesktopRuntime,
@@ -829,13 +830,62 @@ function readClientCache<T>(map: Map<string, { at: number; data: T }>, key: stri
   return hit.data;
 }
 
-function writeClientCache<T>(map: Map<string, { at: number; data: T }>, key: string, data: T): void {
+function trimMapToMax<K, V>(map: Map<K, V>, maxEntries: number): void {
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
+
+function writeClientCache<T>(
+  map: Map<string, { at: number; data: T }>,
+  key: string,
+  data: T,
+  maxEntries = 6
+): void {
   map.delete(key);
   map.set(key, { at: Date.now(), data });
-  if (map.size > 10) {
-    const oldest = map.keys().next().value;
-    if (oldest !== undefined) map.delete(oldest);
-  }
+  trimMapToMax(map, maxEntries);
+}
+
+function notifySidecarTrimMemory(): void {
+  if (typeof fetch !== 'function' || !isTauriDesktopRuntime()) return;
+  const apiBase = (getCachedTauriApiBaseUrl() || 'http://127.0.0.1:47820').replace(/\/+$/, '');
+  void fetch(`${apiBase}/api/internal/trim-memory`, { method: 'POST' }).catch(() => {});
+}
+
+function performSoftMemoryTrim(
+  currentTrackId?: string,
+  nextTrackId?: string
+): void {
+  trimBackdropMemoryCaches(false);
+  trimOfflineCoversMemory(14);
+  trimMapToMax(artistClientCache, 3);
+  trimMapToMax(albumClientCache, 3);
+  trimMapToMax(playlistClientCache, 3);
+  trimMapToMax(clientSearchCache, 4);
+  trimMapToMax(prefetchedStreamMap, 6);
+  const keepIds = [currentTrackId, nextTrackId].filter((id): id is string => Boolean(id));
+  trimOfflineAudioMemory(keepIds);
+  audioEngine.releaseInactiveDeckMemory();
+}
+
+function performDeepBackgroundMemoryFlush(
+  currentTrackId?: string,
+  nextTrackId?: string
+): void {
+  trimBackdropMemoryCaches(true);
+  trimOfflineCoversMemory(0);
+  artistClientCache.clear();
+  albumClientCache.clear();
+  playlistClientCache.clear();
+  clientSearchCache.clear();
+  prefetchedStreamMap.clear();
+  const keepIds = [currentTrackId, nextTrackId].filter((id): id is string => Boolean(id));
+  trimOfflineAudioMemory(keepIds);
+  audioEngine.releaseInactiveDeckMemory();
+  notifySidecarTrimMemory();
 }
 
 // Instantiate domain services once
@@ -3767,6 +3817,22 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         const detail = (ev as CustomEvent<{ visible?: boolean }>).detail;
         if (typeof detail?.visible === 'boolean') {
           get().setAppHidden(!detail.visible);
+        }
+      });
+      window.addEventListener('pmusic:soft-memory-trim', () => {
+        const stMem = get();
+        performSoftMemoryTrim(
+          stMem.currentTrack?.id,
+          stMem.queue[stMem.queueIndex + 1]?.id
+        );
+      });
+      window.addEventListener('pmusic:background-gc-tick', () => {
+        const stMem = get();
+        if (stMem.isAppHidden) {
+          performDeepBackgroundMemoryFlush(
+            stMem.currentTrack?.id,
+            stMem.queue[stMem.queueIndex + 1]?.id
+          );
         }
       });
       (window as unknown as { __pmusicOnAppResume?: () => void }).__pmusicOnAppResume = () => {
@@ -7933,25 +7999,18 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       hiddenCoverTrimTimer = null;
     }
     if (hidden) {
-      trimBackdropMemoryCaches();
+      trimBackdropMemoryCaches(true);
       if (typeof setTimeout === 'function') {
         hiddenCoverTrimTimer = setTimeout(() => {
           hiddenCoverTrimTimer = null;
           if (get().isAppHidden) {
-            trimOfflineCoversMemory(28);
-            artistClientCache.clear();
-            albumClientCache.clear();
-            playlistClientCache.clear();
-            clientSearchCache.clear();
-            prefetchedStreamMap.clear();
             const stHide = get();
-            trimOfflineAudioMemory(
-              [stHide.currentTrack?.id, stHide.queue[stHide.queueIndex + 1]?.id].filter(
-                (id): id is string => Boolean(id)
-              )
+            performDeepBackgroundMemoryFlush(
+              stHide.currentTrack?.id,
+              stHide.queue[stHide.queueIndex + 1]?.id
             );
           }
-        }, 5000);
+        }, 2600);
         (hiddenCoverTrimTimer as { unref?: () => void }).unref?.();
       }
     } else {
@@ -11501,7 +11560,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         best,
         suggestions: [],
       });
-      if (clientSearchCache.size > 16) {
+      if (clientSearchCache.size > 10) {
         clientSearchCache.delete(clientSearchCache.keys().next().value as string);
       }
       set({

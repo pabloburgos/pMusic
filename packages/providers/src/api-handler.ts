@@ -117,10 +117,11 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
     staleTtlMs: 4 * 3600_000,
   });
 
-  // Fast Drive FLAC redirect + head-chunk memory LRU + progressive disk LRU cache (0ms playback & instant seeks)
+  // Fast Drive FLAC redirect + lean head-chunk memory LRU + progressive disk LRU cache
   const DRIVE_HEAD_CHUNK_BYTES = 524_288; // 512 KB instant-start buffer
-  const DRIVE_HEAD_CACHE_MAX_ENTRIES = 16;
-  const DRIVE_REDIRECT_CACHE_MAX_ENTRIES = 64;
+  const DRIVE_HEAD_CACHE_MAX_ENTRIES = 4;
+  const DRIVE_HEAD_CHUNK_CACHE_MAX_BYTES = 2 * 1024 * 1024;
+  const DRIVE_REDIRECT_CACHE_MAX_ENTRIES = 24;
   const driveRedirectCache = new Map<
     string,
     { finalUrl: string; contentType: string; totalSize: number; expiresAt: number }
@@ -173,6 +174,9 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
       expiresAt: number;
     }
   ) => {
+    if (entry.chunk.byteLength > DRIVE_HEAD_CHUNK_CACHE_MAX_BYTES) {
+      return;
+    }
     driveHeadChunkCache.delete(fileId);
     driveHeadChunkCache.set(fileId, entry);
     if (driveHeadChunkCache.size > DRIVE_HEAD_CACHE_MAX_ENTRIES) {
@@ -543,6 +547,26 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         res.statusCode = 204;
         res.setHeader('Cache-Control', 'no-store');
         res.end();
+        return true;
+      }
+
+      if (pathname === '/api/internal/trim-memory' && req.method === 'POST') {
+        driveHeadChunkCache.clear();
+        driveRedirectCache.clear();
+        apiSearchCache.clear();
+        apiSuggestionsCache.clear();
+        apiArtistCache.clear();
+        apiAlbumCache.clear();
+        apiPlaylistCache.clear();
+        apiRelatedCache.clear();
+        apiTrackCache.clear();
+        try {
+          const gcFn = (globalThis as unknown as { gc?: () => void }).gc;
+          if (typeof gcFn === 'function') gcFn();
+        } catch {
+          // ignore
+        }
+        sendJson(res, 200, { ok: true });
         return true;
       }
 
