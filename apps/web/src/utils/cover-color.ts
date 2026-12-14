@@ -1070,6 +1070,10 @@ export function detectSolidCoverBackground(
   let totalMatches = 0;
   let bottomStripAll = 0;
   let bottomStripMatch = 0;
+  let botRefR = 0;
+  let botRefG = 0;
+  let botRefB = 0;
+  let botRefCount = 0;
   let insetRingAll = 0;
   let insetRingMatch = 0;
   for (let p = 0; p < pixelCount; p++) {
@@ -1089,6 +1093,10 @@ export function detectSolidCoverBackground(
       bottomStripAll++;
       if (dist <= 36) {
         bottomStripMatch++;
+        botRefR += r;
+        botRefG += g;
+        botRefB += b;
+        botRefCount++;
       }
     }
     if (
@@ -1141,19 +1149,32 @@ export function detectSolidCoverBackground(
 
   const isSolid = isSolidAllEdges || isSolidWithContrastingBottom || isSolidFourCorners;
 
+  const outR =
+    isSolid && bottomMatchesBg && botRefCount > 0
+      ? Math.round(cr * 0.35 + (botRefR / botRefCount) * 0.65)
+      : cr;
+  const outG =
+    isSolid && bottomMatchesBg && botRefCount > 0
+      ? Math.round(cg * 0.35 + (botRefG / botRefCount) * 0.65)
+      : cg;
+  const outB =
+    isSolid && bottomMatchesBg && botRefCount > 0
+      ? Math.round(cb * 0.35 + (botRefB / botRefCount) * 0.65)
+      : cb;
+
   const hex =
     '#' +
-    [cr, cg, cb]
+    [outR, outG, outB]
       .map((v) => Math.max(0, Math.min(255, v)).toString(16).padStart(2, '0'))
       .join('');
   const relLuma =
-    0.2126 * srgbChannelToLinear(cr) +
-    0.7152 * srgbChannelToLinear(cg) +
-    0.0722 * srgbChannelToLinear(cb);
+    0.2126 * srgbChannelToLinear(outR) +
+    0.7152 * srgbChannelToLinear(outG) +
+    0.0722 * srgbChannelToLinear(outB);
 
   return {
     isSolid,
-    rgb: [cr, cg, cb],
+    rgb: [outR, outG, outB],
     hex,
     isLight: relLuma >= 0.48,
     borderCoverage,

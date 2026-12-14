@@ -1828,9 +1828,7 @@ const NowPlayingSheetInner: React.FC = () => {
           className={`w-full shrink-0 transition-[height] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
             mobileQueuePeek && !musicOnlyActive
               ? 'h-[max(0px,calc(min(100vw,46dvh)-2.5rem-max(0.5rem,var(--pm-safe-top,env(safe-area-inset-top)))))]'
-              : activeSolidMobileBg && activeSolidMobileBg.bottomMatchesBg && !nowPlayingForceDark
-                ? 'h-[max(34dvh,calc(min(100vw,54dvh)-2.8rem-max(0.5rem,var(--pm-safe-top,env(safe-area-inset-top)))))]'
-                : 'h-[44dvh]'
+              : 'h-[44dvh]'
           }`}
         />
       ) : (
@@ -2818,20 +2816,18 @@ const NowPlayingSheetInner: React.FC = () => {
                     ? Math.min(1, Math.abs(mobileStageDragY) / 72)
                     : 0;
                 const coverShiftYPct = isPeeked ? 0 : -dragProgress * 3;
-                const needsBottomFade =
-                  !activeSolidMobileBg || !activeSolidMobileBg.bottomMatchesBg || nowPlayingForceDark;
                 const maskGrad = isPeeked
-                  ? undefined
-                  : !needsBottomFade
-                    ? undefined
+                  ? isSeamlessSolidCover
+                    ? 'linear-gradient(180deg, #000 0%, #000 76%, rgba(0,0,0,0.68) 89%, transparent 100%)'
+                    : 'linear-gradient(180deg, #000 0%, #000 66%, rgba(0,0,0,0.58) 84%, rgba(0,0,0,0.18) 94%, transparent 100%)'
+                  : isSeamlessSolidCover
+                    ? 'linear-gradient(180deg, #000 0%, #000 74%, rgba(0,0,0,0.70) 87%, rgba(0,0,0,0.22) 95%, transparent 100%)'
                     : activeSolidMobileBg
                       ? 'linear-gradient(180deg, #000 0%, #000 58%, rgba(0,0,0,0.68) 78%, rgba(0,0,0,0.20) 92%, transparent 100%)'
                       : 'linear-gradient(180deg, #000 0%, #000 48%, rgba(0,0,0,0.62) 68%, rgba(0,0,0,0.16) 86%, transparent 100%)';
                 const coverFrameHeightClass = isPeeked
                   ? 'h-[min(100vw,46dvh)]'
-                  : isSeamlessSolidCover
-                    ? 'h-[min(100vw,54dvh)]'
-                    : 'h-[56dvh]';
+                  : 'h-[56dvh]';
                 const coverImgFilterClass = forceDarkStrong
                   ? 'brightness-[0.58] contrast-[1.06] saturate-[0.84]'
                   : forceDarkActive

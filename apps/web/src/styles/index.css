@@ -1685,37 +1685,32 @@ input[type="range"].pm-eq-vertical {
 @keyframes pmAmbientCoverIn {
   0% {
     opacity: 0;
-    transform: scale(1.015);
   }
   100% {
     opacity: 1;
-    transform: scale(1);
   }
 }
 
 @keyframes pmAmbientCoverOut {
   0% {
     opacity: 1;
-    transform: scale(1);
   }
   35% {
     opacity: 1;
-    transform: scale(1.006);
   }
   100% {
     opacity: 0;
-    transform: scale(1.02);
   }
 }
 
 .pm-ambient-cover-in {
   animation: pmAmbientCoverIn var(--pm-ambient-cover-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  will-change: opacity;
 }
 
 .pm-ambient-cover-out {
   animation: pmAmbientCoverOut var(--pm-ambient-cover-ms, 760ms) cubic-bezier(0.22, 1, 0.36, 1) both;
-  will-change: opacity, transform;
+  will-change: opacity;
 }
 
 .pm-ambient-cover-frame {
