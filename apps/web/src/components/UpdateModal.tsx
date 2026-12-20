@@ -6,6 +6,7 @@ import {
   applyAvailableUpdate,
   type AvailableUpdateInfo,
 } from '../utils/app-updater.ts';
+import { openExternalUrl } from '../platform/web-bridge.ts';
 import { PMusicLogo } from './PMusicLogo.tsx';
 
 export interface UpdateModalProps {
@@ -243,6 +244,23 @@ export const UpdateModal: React.FC<UpdateModalProps> = React.memo(
                 Reintentar
               </button>
             </div>
+            {(update.exeUrl || update.apkUrl) && (
+              <button
+                type="button"
+                data-testid="update-manual-download-btn"
+                onClick={() => {
+                  const target =
+                    update.exeUrl ||
+                    update.apkUrl ||
+                    'https://github.com/pabloburgos/pMusic/releases/latest';
+                  void openExternalUrl(target);
+                }}
+                className="pm-pressable inline-flex w-full items-center justify-center gap-2 rounded-[12px] bg-[var(--pm-bg-input)] py-2 text-xs font-semibold pm-text-secondary transition hover:bg-[var(--pm-bg-hover)] hover:pm-text-primary"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Descargar manualmente</span>
+              </button>
+            )}
           </div>
         )}
       </div>

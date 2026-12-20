@@ -720,12 +720,22 @@ export class AudioStreamResolver {
         mod.Parser?.setParserErrorHandler?.(() => {});
         mod.Log?.setLevel?.(mod.Log.Level.NONE);
         const Innertube = mod.Innertube ?? mod.default;
-        return Innertube.create({
+        const ytClient = await Innertube.create({
           lang: 'es',
           location: 'ES',
           retrieve_player: true,
           fetch: getLargeHeaderFetch(),
         });
+        // Reclaim temporary AST parse garbage from youtubei.js player compilation
+        const gcTimer = setTimeout(() => {
+          try {
+            (globalThis as { gc?: () => void }).gc?.();
+          } catch {
+            // ignore when --expose-gc is disabled
+          }
+        }, 150);
+        (gcTimer as { unref?: () => void }).unref?.();
+        return ytClient;
       })().catch((e) => {
         this.ytPromise = null;
         this.ytCreatedAtMs = 0;

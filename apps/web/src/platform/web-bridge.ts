@@ -807,6 +807,21 @@ export async function isDesktopWindowMaximized(): Promise<boolean> {
   return (await win.pmusicDesktop?.isWindowMaximized?.()) ?? false;
 }
 
+export async function downloadTauriUpdateNative(
+  url: string,
+  version: string
+): Promise<string | null> {
+  if (typeof window === 'undefined' || !url) return null;
+  const tauriInvoke = getTauriInvoke();
+  if (!tauriInvoke) return null;
+  try {
+    const path = await tauriInvoke<string>('download_tauri_update', { url, version });
+    return typeof path === 'string' && path.trim().length > 0 ? path.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function launchTauriInstallerAndExit(installerPath: string): Promise<boolean> {
   if (typeof window === 'undefined' || !installerPath) return false;
   const tauriInvoke = getTauriInvoke();

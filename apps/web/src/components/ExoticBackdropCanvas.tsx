@@ -19,8 +19,8 @@ interface ExoticBackdropCanvasProps {
   mobileMode?: boolean;
 }
 
-const TEX_SIZE = 128;
-const NOISE_TEX_SIZE = 64;
+const TEX_SIZE = 256;
+const NOISE_TEX_SIZE = 128;
 
 // Pre-computed seamlessly blurred 64x64 2-channel RGBA noise buffer:
 // eliminates blocky bilinear texels in Pintura & Pulso at zero runtime GPU cost!
@@ -68,7 +68,7 @@ function getNoiseTextureBytes(): Uint8Array {
     }
     return dst;
   };
-  for (let pass = 0; pass < 4; pass++) {
+  for (let pass = 0; pass < 1; pass++) {
     ch0 = blurPass(ch0);
     ch1 = blurPass(ch1);
     ch2 = blurPass(ch2);
@@ -128,7 +128,7 @@ vec2 fbm2(vec2 p) {
   vec2 v = vec2(0.0);
   float a = 0.54;
   mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-  vec2 q = p * 0.045;
+  vec2 q = p * 0.14;
   for (int i = 0; i < 3; i++) {
     v += a * texture2D(u_noiseTex, q).rg;
     q = rot * q * 2.02 + vec2(0.17, 0.31);
@@ -145,8 +145,9 @@ vec2 rot2(vec2 p, float a) {
 
 vec3 sampleCover(vec2 uv) {
   if (u_hasTex < 0.5) {
-    float g = clamp(uv.x * 0.5 + uv.y * 0.5, 0.0, 1.0);
-    return mix(mix(u_c4, u_c1, g), mix(u_c2, u_c3, uv.y), 0.45);
+    float waveA = 0.5 + 0.5 * sin(uv.x * 4.2 + uv.y * 2.6);
+    float waveB = 0.5 + 0.5 * cos(uv.y * 3.8 - uv.x * 2.4);
+    return mix(mix(u_c4, u_c1, waveA), mix(u_c2, u_c3, waveB), 0.5);
   }
   vec3 cPrev = texture2D(u_texPrev, uv).rgb;
   vec3 cCurr = texture2D(u_texCurr, uv).rgb;
@@ -171,9 +172,9 @@ void main() {
   );
 
   vec2 q = fbm2(uv + driftQ);
-  vec2 r = fbm2(uv + 1.95 * q + vec2(1.7, 9.2) + driftR);
-  float f = texture2D(u_noiseTex, (uv + 1.8 * r) * 0.06 + driftQ * 0.08).r * 0.65 +
-            texture2D(u_noiseTex, (uv + 1.8 * r) * 0.13 + vec2(0.23, 0.41) - driftR * 0.07).g * 0.35;
+  vec2 r = fbm2(uv + 2.35 * q + vec2(1.7, 9.2) + driftR);
+  float f = texture2D(u_noiseTex, (uv + 1.8 * r) * 0.14 + driftQ * 0.08).r * 0.65 +
+            texture2D(u_noiseTex, (uv + 1.8 * r) * 0.28 + vec2(0.23, 0.41) - driftR * 0.07).g * 0.35;
 
   // Identical desktop flow on both wide and 9:16 cropped screens
   float motionScale = 1.0;
@@ -181,10 +182,10 @@ void main() {
   vec2 wander1 = vec2(sin(t * 0.29 + 0.4), cos(t * 0.24 + 1.1)) * (0.11 * motionScale);
   vec2 wander2 = vec2(cos(t * 0.21 + 2.2), sin(t * 0.27 + 0.8)) * (0.12 * motionScale);
   vec2 wander3 = vec2(sin(t * 0.18 + 3.5), cos(t * 0.32 + 2.0)) * (0.10 * motionScale);
-  vec2 flow = ((q - 0.5) * 0.46 + (r - 0.5) * 0.38) * motionScale;
+  vec2 flow = ((q - 0.5) * 0.68 + (r - 0.5) * 0.56) * motionScale;
   vec2 coverUv1 = rot2(baseSample, 0.92 + (sin(t * 0.19) * 0.42 + cos(t * 0.11) * 0.18) * motionScale) + vec2(0.28, 0.74) + flow + wander1;
-  vec2 coverUv2 = rot2(vec2(-baseSample.x, baseSample.y), -1.48 + cos(t * 0.17 + 1.0) * (0.38 * motionScale)) * 0.94 + vec2(0.76, 0.26) + (r - 0.5) * (0.48 * motionScale) + wander2;
-  vec2 coverUv3 = rot2(baseSample, 2.35 + sin(t * 0.15 + 2.1) * (0.45 * motionScale)) * 0.88 + vec2(0.68, 0.78) + (q.yx - 0.5) * (0.40 * motionScale) + wander3;
+  vec2 coverUv2 = rot2(vec2(-baseSample.x, baseSample.y), -1.48 + cos(t * 0.17 + 1.0) * (0.38 * motionScale)) * 0.94 + vec2(0.76, 0.26) + (r - 0.5) * (0.58 * motionScale) + wander2;
+  vec2 coverUv3 = rot2(baseSample, 2.35 + sin(t * 0.15 + 2.1) * (0.45 * motionScale)) * 0.88 + vec2(0.68, 0.78) + (q.yx - 0.5) * (0.50 * motionScale) + wander3;
 
   vec3 s1 = sampleCover(coverUv1);
   vec3 s2 = sampleCover(coverUv2);
@@ -194,7 +195,7 @@ void main() {
   col = mix(col, s3, smoothstep(0.26, 0.84, length(q) * 0.76) * 0.68);
 
   float l = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(l), col, 1.09);
+  col = mix(vec3(l), col, 1.18);
 
   float vigDist = length(centered);
   float vig = 1.0 - smoothstep(0.42, 1.24, vigDist * 0.95);
@@ -485,7 +486,7 @@ function buildSoftCoverCanvas(
     const sx = (iw - side) * 0.5;
     const sy = (ih - side) * 0.5;
 
-    const pass2Dim = style === 'paint' ? 22 : 18;
+    const pass2Dim = style === 'paint' ? 64 : 36;
 
     if (!exoticScratch1) {
       exoticScratch1 = document.createElement('canvas');
@@ -514,18 +515,15 @@ function buildSoftCoverCanvas(
     if ('imageSmoothingQuality' in c1) c1.imageSmoothingQuality = 'high';
     c1.drawImage(img, sx, sy, side, side, 0, 0, 96, 96);
 
-    // Multi-step smooth Gaussian pyramid prevents blockiness in cover-sampled paint & pulse
-    c1.drawImage(exoticScratch1, 0, 0, 96, 96, 0, 0, 48, 48);
-
     c2.clearRect(0, 0, pass2Dim, pass2Dim);
     c2.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in c2) c2.imageSmoothingQuality = 'high';
-    c2.drawImage(exoticScratch1, 0, 0, 48, 48, 0, 0, pass2Dim, pass2Dim);
+    c2.drawImage(exoticScratch1, 0, 0, 96, 96, 0, 0, pass2Dim, pass2Dim);
 
     cOut.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in cOut) cOut.imageSmoothingQuality = 'high';
     if ('filter' in cOut) {
-      cOut.filter = 'blur(4px)';
+      cOut.filter = style === 'paint' ? 'blur(1.5px)' : 'blur(2.5px)';
     }
     cOut.drawImage(exoticScratch2, -6, -6, TEX_SIZE + 12, TEX_SIZE + 12);
     if ('filter' in cOut) {
@@ -802,10 +800,10 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
           rect.height || (typeof window !== 'undefined' ? window.innerHeight : 640)
         );
         if (glProg && gl) {
-          // Balanced fluid WebGL buffer paired with blurred noise + pyramid cover texture (zero lag & zero pixel blocks)
-          const scale = isMobileLike ? 0.30 : 0.36;
+          // Crisp, silky WebGL resolution with rich oil-paint marbling and low GPU/CPU cost
+          const scale = isMobileLike ? 0.36 : 0.50;
           const aspectRatio = baseW / Math.max(1, baseH);
-          const maxLongEdge = isMobileLike ? 340 : 400;
+          const maxLongEdge = isMobileLike ? 400 : 640;
           if (baseH >= baseW) {
             canvas.height = Math.min(maxLongEdge, Math.max(180, Math.round(baseH * scale)));
             canvas.width = Math.max(88, Math.round(canvas.height * aspectRatio));
@@ -846,12 +844,12 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
         const frameBudgetMs = staticMode
           ? 120
           : !glProg
-            ? 28
+            ? 32
             : !isPlayingRef.current && media.mix >= 1
               ? 64
-              : throttleFpsRef.current
+              : throttleFpsRef.current || isMobileLike
                 ? 40
-                : 24;
+                : 32;
         if (frameBudgetMs > 0 && now - lastDrawMs < frameBudgetMs && lastDrawMs > 0) {
           if (!staticMode && typeof requestAnimationFrame === 'function') {
             rafId = requestAnimationFrame(renderFrame);
@@ -928,7 +926,9 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
                 ctx2d!.restore();
 
                 ctx2d!.save();
-                ctx2d!.globalAlpha = alpha * 0.42;
+                ctx2d!.globalCompositeOperation = 'soft-light';
+                ctx2d!.globalAlpha = alpha * 0.52;
+                if ('filter' in ctx2d!) ctx2d!.filter = 'saturate(1.16)';
                 ctx2d!.translate(
                   w * 0.5 - minDim2d * 0.12 * motion2d * Math.sin(t * 0.29),
                   h * 0.5 + minDim2d * 0.12 * motion2d * Math.cos(t * 0.34)
@@ -936,6 +936,7 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
                 ctx2d!.rotate(2.2 - t * 0.18 * motion2d);
                 ctx2d!.scale(1.48, 1.48);
                 ctx2d!.drawImage(source, -coverDim2d * 0.5, -coverDim2d * 0.5, coverDim2d, coverDim2d);
+                if ('filter' in ctx2d!) ctx2d!.filter = 'none';
                 ctx2d!.restore();
               } else {
                 const cx = w * 0.5;

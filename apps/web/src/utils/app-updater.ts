@@ -1,6 +1,7 @@
 import rootPkg from '../../../../package.json';
 import {
   defaultPlatformBridge,
+  downloadTauriUpdateNative,
   isTauriDesktopRuntime,
   launchTauriInstallerAndExit,
 } from '../platform/web-bridge.ts';
@@ -287,52 +288,58 @@ export async function applyAvailableUpdate(
         ]);
         const dlUrl = `${baseUrl}/api/tauri-update-download?url=${encodeURIComponent(exeUrl)}&version=${encodeURIComponent(targetVersion)}`;
         const dlRes = await fetch(dlUrl, { headers: authHeaders });
-        if (!dlRes.ok || !dlRes.body) return null;
-        const reader = dlRes.body.getReader();
-        const decoder = new TextDecoder();
-        let buf = '';
-        let readyPath = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buf += decoder.decode(value, { stream: true });
-          const lines = buf.split('\n');
-          buf = lines.pop() ?? '';
-          for (const rawLine of lines) {
-            const line = rawLine.trim();
-            if (!line) continue;
-            try {
-              const evt = JSON.parse(line) as {
-                percent?: number;
-                message?: string;
-                ready?: boolean;
-                path?: string;
-                error?: string;
-              };
-              if (evt.error) return null;
-              const pct = typeof evt.percent === 'number' ? evt.percent : 15;
-              const msg = evt.message || `Descargando pMusic v${targetVersion}…`;
-              emit(pct, msg);
-              if (evt.ready && evt.path) {
-                readyPath = evt.path;
+        if (dlRes.ok && dlRes.body) {
+          const reader = dlRes.body.getReader();
+          const decoder = new TextDecoder();
+          let buf = '';
+          let readyPath = '';
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buf += decoder.decode(value, { stream: true });
+            const lines = buf.split('\n');
+            buf = lines.pop() ?? '';
+            for (const rawLine of lines) {
+              const line = rawLine.trim();
+              if (!line) continue;
+              try {
+                const evt = JSON.parse(line) as {
+                  percent?: number;
+                  message?: string;
+                  ready?: boolean;
+                  path?: string;
+                  error?: string;
+                };
+                if (evt.error) {
+                  readyPath = '';
+                  break;
+                }
+                const pct = typeof evt.percent === 'number' ? evt.percent : 15;
+                const msg = evt.message || `Descargando pMusic v${targetVersion}…`;
+                emit(pct, msg);
+                if (evt.ready && evt.path) {
+                  readyPath = evt.path;
+                }
+              } catch {
+                // ignore malformed progress chunk
               }
-            } catch {
-              // ignore malformed progress chunk
             }
           }
-        }
-        if (buf.trim()) {
-          try {
-            const evt = JSON.parse(buf.trim()) as { ready?: boolean; path?: string };
-            if (evt.ready && evt.path) readyPath = evt.path;
-          } catch {
-            // ignore
+          if (buf.trim()) {
+            try {
+              const evt = JSON.parse(buf.trim()) as { ready?: boolean; path?: string };
+              if (evt.ready && evt.path) readyPath = evt.path;
+            } catch {
+              // ignore
+            }
           }
+          if (readyPath) return readyPath;
         }
-        return readyPath || null;
       } catch {
-        return null;
+        // fall through to native Rust downloader
       }
+      emit(24, 'Descargando instalador (modo directo)…');
+      return downloadTauriUpdateNative(exeUrl, targetVersion);
     };
 
     try {
@@ -347,6 +354,7 @@ export async function applyAvailableUpdate(
         emit(100, `Instalando pMusic v${info.version}…`);
         const launched = await launchTauriInstallerAndExit(readyPath);
         if (launched) return { ok: true };
+        return { ok: false, error: 'No se pudo ejecutar el instalador de Windows.' };
       }
     } catch {
       return { ok: false, error: 'Error descargando el instalador para Windows.' };

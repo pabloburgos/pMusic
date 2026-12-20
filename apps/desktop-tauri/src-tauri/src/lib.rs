@@ -578,7 +578,8 @@ fn spawn_sidecar_instance(
     sidecar_child_ref: &Arc<Mutex<Option<Child>>>,
 ) -> Option<std::thread::JoinHandle<()>> {
     let mut cmd = Command::new(node_bin);
-    cmd.arg("--max-old-space-size=160")
+    cmd.arg("--max-old-space-size=384")
+        .arg("--expose-gc")
         .arg("--no-warnings")
         .arg(script_path)
         .stdout(Stdio::piped())
@@ -720,6 +721,111 @@ fn window_toggle_maximize(window: Window) -> bool {
         let _ = window.maximize();
         true
     }
+}
+
+#[tauri::command]
+fn download_tauri_update(url: String, version: String) -> Result<String, String> {
+    let trimmed_url = url.trim();
+    if !trimmed_url.starts_with("https://") {
+        return Err("URL de actualización inválida (solo HTTPS)".to_string());
+    }
+    let after_scheme = &trimmed_url["https://".len()..];
+    let host = after_scheme
+        .split('/')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let allowed_host = host == "github.com"
+        || host.ends_with(".github.com")
+        || host.ends_with(".githubusercontent.com");
+    if !allowed_host {
+        return Err("Origen de descarga no permitido".to_string());
+    }
+
+    let safe_ver: String = version
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
+        .take(32)
+        .collect();
+    let safe_ver = if safe_ver.is_empty() {
+        "latest".to_string()
+    } else {
+        safe_ver
+    };
+
+    let dest_path = strip_verbatim_prefix(
+        std::env::temp_dir().join(format!("pMusic-Setup-{safe_ver}.exe")),
+    );
+    let dest_str = dest_path.to_string_lossy().to_string();
+
+    #[cfg(target_os = "windows")]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let curl_ok = Command::new("curl.exe")
+            .args([
+                "-fSL",
+                "--retry",
+                "2",
+                "--connect-timeout",
+                "20",
+                "--max-time",
+                "180",
+                "-o",
+                &dest_str,
+                trimmed_url,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+
+        let size_after_curl = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+        if !curl_ok || size_after_curl < 100_000 {
+            let escaped_url = trimmed_url.replace('\'', "''");
+            let escaped_dest = dest_str.replace('\'', "''");
+            let ps_script = format!(
+                "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; Invoke-WebRequest -UseBasicParsing -Uri '{escaped_url}' -OutFile '{escaped_dest}'"
+            );
+            let _ = Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-WindowStyle",
+                    "Hidden",
+                    "-Command",
+                    &ps_script,
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = Command::new("curl")
+            .args(["-fSL", "--max-time", "180", "-o", &dest_str, trimmed_url])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+
+    let final_size = fs::metadata(&dest_path).map(|m| m.len()).unwrap_or(0);
+    if final_size < 100_000 {
+        let _ = fs::remove_file(&dest_path);
+        return Err("No se pudo descargar el instalador completo".to_string());
+    }
+    Ok(dest_str)
 }
 
 #[tauri::command]
@@ -1343,6 +1449,7 @@ pub fn run() {
             get_desktop_tray_prefs,
             set_desktop_tray_prefs,
             update_media_session,
+            download_tauri_update,
             launch_installer_and_exit,
         ])
         .build(tauri::generate_context!())

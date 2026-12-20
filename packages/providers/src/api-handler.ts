@@ -60,16 +60,6 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
   const streamResolver = new AudioStreamResolver(deezerCatalog);
   const importer = new PlaylistImporter({ musicProvider: provider });
 
-  // Non-blocking warm-up at handler initialization
-  try {
-    const warmRes = (streamResolver as any).warmUp?.();
-    if (warmRes && typeof (warmRes as Promise<unknown>).catch === 'function') {
-      void (warmRes as Promise<unknown>).catch(() => {});
-    }
-  } catch {
-    // ignore warmup failure
-  }
-
   // Server-side Stale-While-Revalidate (SWR) LRU caches for fast sub-300ms catalog responses
   const apiSearchCache = new SwrLruCache<unknown>({
     maxEntries: 128,
@@ -487,17 +477,6 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
 
     const fallbackPlain = await fetchPlainFromLetrasAndOvh(title, artist);
     return { syncedLyrics: null, plainLyrics: fallbackPlain };
-  }
-
-  // Pre-warm InnerTube decryptor on server boot so first song click starts immediately
-  if (typeof queueMicrotask === 'function') {
-    queueMicrotask(() => {
-      try {
-        (streamResolver as unknown as { warmup?: () => void }).warmup?.();
-      } catch {
-        // ignore warmup failure in restricted runtimes
-      }
-    });
   }
 
   return async function handleApiRequest(
