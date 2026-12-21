@@ -585,7 +585,7 @@ const MobileHubPageInner: React.FC = () => {
                     onClick={() => void transferPlaybackToDevice(dev.device_id)}
                     className="pm-btn-primary pm-pressable shrink-0 rounded-full px-3 py-1.5 text-[11px] font-bold"
                   >
-                    Enviar aquí
+                    Enviar allí
                   </button>
                 </div>
               ))}

@@ -26,6 +26,7 @@ import {
   prefetchPlaylistCoverDataUrls,
   randomizePlaylistCoverDesign,
   randomizePlaylistCoverLettering,
+  rasterizeSvgDataUrlToImage,
   type PlaylistCoverDesignConfig,
 } from '../utils/playlist-cover-designer.ts';
 import {
@@ -283,8 +284,9 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     setSavingCover(true);
     try {
       setCoverUrlInput('');
+      const hdCoverUrl = await rasterizeSvgDataUrlToImage(designedPreviewUrl, 640, 640, 0.90);
       await updatePlaylistAppearance(kind, activeId, {
-        coverUrl: designedPreviewUrl,
+        coverUrl: hdCoverUrl,
         collageUrls: [],
       });
       showToast('Portada editorial guardada');
@@ -299,8 +301,9 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     setSavingCover(true);
     try {
       setBannerUrlInput('');
+      const hdBannerUrl = await rasterizeSvgDataUrlToImage(designedBannerUrl, 1600, 540, 0.90);
       await updatePlaylistAppearance(kind, activeId, {
-        bannerUrl: designedBannerUrl,
+        bannerUrl: hdBannerUrl,
         bannerEnabled: true,
       });
       showToast('Banner guardado');
@@ -320,8 +323,8 @@ const PlaylistAppearanceModalInner: React.FC = () => {
     try {
       const dataUrl =
         target === 'cover'
-          ? await compressImageFileToDataUrl(file, 512, 512)
-          : await compressImageFileToDataUrl(file, 1400, 520);
+          ? await compressImageFileToDataUrl(file, 640, 640)
+          : await compressImageFileToDataUrl(file, 1600, 560);
       if (target === 'cover') {
         await updatePlaylistAppearance(kind, activeId, {
           coverUrl: dataUrl,

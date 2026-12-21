@@ -1,7 +1,7 @@
 import { optimizeArtworkUrl } from './image-opt.ts';
 import { MIX_LOGO_SPECS } from './mix-logos.ts';
 
-const DB_NAME = 'pmusic_daily_banner_cache_v1';
+const DB_NAME = 'pmusic_daily_banner_cache_v2';
 const STORE_NAME = 'banners';
 const MAX_MEM_ENTRIES = 6;
 
@@ -415,7 +415,7 @@ export async function bakeDailyMixBannerWall(
       for (let i = 0; i < uniqueUrls.length; i += 6) {
         const batch = uniqueUrls.slice(i, i + 6);
         const imgs = await Promise.all(
-          batch.map((u) => loadCorsImage(optimizeArtworkUrl(u, 'thumb')))
+          batch.map((u) => loadCorsImage(optimizeArtworkUrl(u, 'row')))
         );
         batch.forEach((u, bIdx) => {
           if (imgs[bIdx]) loadedMap.set(u, imgs[bIdx]!);
@@ -423,13 +423,15 @@ export async function bakeDailyMixBannerWall(
       }
       if (loadedMap.size === 0) return null;
 
-      const W = 1200;
-      const H = 420;
+      const W = 1600;
+      const H = 560;
       const canvas = document.createElement('canvas');
       canvas.width = W;
       canvas.height = H;
       const ctx = canvas.getContext('2d');
       if (!ctx) return null;
+      ctx.imageSmoothingEnabled = true;
+      if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
 
       ctx.fillStyle = '#0A0A0D';
       ctx.fillRect(0, 0, W, H);
@@ -523,7 +525,7 @@ export async function bakeDailyMixBannerWall(
 
       let blob = await new Promise<Blob | null>((resolve) => {
         try {
-          canvas.toBlob((b) => resolve(b), 'image/webp', 0.84);
+          canvas.toBlob((b) => resolve(b), 'image/webp', 0.88);
         } catch {
           resolve(null);
         }
@@ -531,7 +533,7 @@ export async function bakeDailyMixBannerWall(
       if (!blob) {
         blob = await new Promise<Blob | null>((resolve) => {
           try {
-            canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.86);
+            canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.90);
           } catch {
             resolve(null);
           }
@@ -604,7 +606,7 @@ export function prewarmDailyMixBannersInBackground(
     let warmed = 0;
     for (const rawUrl of mix.coverUrls) {
       if (warmed >= 16) break;
-      const optUrl = optimizeArtworkUrl(rawUrl, 'thumb');
+      const optUrl = optimizeArtworkUrl(rawUrl, 'row');
       if (!optUrl || seen.has(optUrl)) continue;
       seen.add(optUrl);
       warmed++;

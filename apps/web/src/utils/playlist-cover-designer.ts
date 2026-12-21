@@ -1,3 +1,5 @@
+import { upgradeCoverUrlToHd } from './image-opt.ts';
+
 export interface CoverDesignBackground {
   id: string;
   label: string;
@@ -2198,41 +2200,63 @@ export function samplePlaylistCoverPool(
   return copy.slice(0, count);
 }
 
-async function imageUrlToCompactDataUrl(url: string): Promise<string | null> {
+async function loadAndEncodeSquare(
+  candidateUrl: string,
+  targetSize: number,
+  quality: number
+): Promise<string | null> {
+  return await new Promise<string | null>((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.decoding = 'async';
+    const timer = setTimeout(() => resolve(null), 5500);
+    img.onload = () => {
+      clearTimeout(timer);
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = targetSize;
+        canvas.height = targetSize;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve(null);
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+        const minSide = Math.min(img.naturalWidth || targetSize, img.naturalHeight || targetSize);
+        const sx = Math.max(0, Math.floor(((img.naturalWidth || minSide) - minSide) / 2));
+        const sy = Math.max(0, Math.floor(((img.naturalHeight || minSide) - minSide) / 2));
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, targetSize, targetSize);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => {
+      clearTimeout(timer);
+      resolve(null);
+    };
+    img.src = candidateUrl;
+  });
+}
+
+async function imageUrlToCompactDataUrl(
+  url: string,
+  targetSize = 512,
+  quality = 0.86
+): Promise<string | null> {
   if (!url || url.startsWith('data:image/')) return url || null;
   if (typeof window === 'undefined' || typeof document === 'undefined') return null;
 
   try {
-    return await new Promise<string | null>((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      const timer = setTimeout(() => resolve(null), 4500);
-      img.onload = () => {
-        clearTimeout(timer);
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = 160;
-          canvas.height = 160;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(null);
-            return;
-          }
-          const minSide = Math.min(img.naturalWidth || 160, img.naturalHeight || 160);
-          const sx = Math.max(0, Math.floor(((img.naturalWidth || minSide) - minSide) / 2));
-          const sy = Math.max(0, Math.floor(((img.naturalHeight || minSide) - minSide) / 2));
-          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 160, 160);
-          resolve(canvas.toDataURL('image/jpeg', 0.62));
-        } catch {
-          resolve(null);
-        }
-      };
-      img.onerror = () => {
-        clearTimeout(timer);
-        resolve(null);
-      };
-      img.src = url;
-    });
+    const candidates = Array.from(
+      new Set([upgradeCoverUrlToHd(url), url].filter((u): u is string => Boolean(u && u.trim())))
+    );
+    for (const candidate of candidates) {
+      const encoded = await loadAndEncodeSquare(candidate, targetSize, quality);
+      if (encoded) return encoded;
+    }
+    return null;
   } catch {
     return null;
   }
@@ -2241,7 +2265,8 @@ async function imageUrlToCompactDataUrl(url: string): Promise<string | null> {
 export async function prefetchPlaylistCoverDataUrls(
   tracks: ReadonlyArray<{ thumbnailUrl?: string; thumbnailHighUrl?: string }>,
   maxCount = 9,
-  shuffleSeed = 0
+  shuffleSeed = 0,
+  targetSize = 512
 ): Promise<string[]> {
   const candidates =
     shuffleSeed === 0
@@ -2255,6 +2280,76 @@ export async function prefetchPlaylistCoverDataUrls(
       : samplePlaylistCoverPool(tracks, maxCount * 2, shuffleSeed);
 
   if (candidates.length === 0) return [];
-  const loaded = await Promise.all(candidates.map((u) => imageUrlToCompactDataUrl(u)));
+  const loaded = await Promise.all(
+    candidates.map((u) => imageUrlToCompactDataUrl(u, targetSize))
+  );
   return loaded.filter((u): u is string => Boolean(u)).slice(0, maxCount);
+}
+
+/**
+ * Rasterizes an inline SVG cover/banner data URL into a crisp HD WebP/JPEG data URL
+ * so persisted banners are razor-sharp, much lighter in storage/sync, and skip SVG filter repaints.
+ */
+export async function rasterizeSvgDataUrlToImage(
+  svgDataUrl: string,
+  width: number,
+  height: number,
+  quality = 0.90
+): Promise<string> {
+  if (
+    !svgDataUrl ||
+    !svgDataUrl.startsWith('data:image/svg+xml') ||
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined' ||
+    (typeof navigator !== 'undefined' && /jsdom/i.test(navigator.userAgent || ''))
+  ) {
+    return svgDataUrl;
+  }
+
+  try {
+    return await new Promise<string>((resolve) => {
+      const img = new Image();
+      img.decoding = 'async';
+      let settled = false;
+      const done = (result: string) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(result);
+      };
+      const timer = setTimeout(() => done(svgDataUrl), 2500);
+      img.onload = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = width;
+          canvas.height = height;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            done(svgDataUrl);
+            return;
+          }
+          ctx.imageSmoothingEnabled = true;
+          if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
+          ctx.drawImage(img, 0, 0, width, height);
+          const webp = canvas.toDataURL('image/webp', quality);
+          if (webp.startsWith('data:image/webp') && webp.length > 1000) {
+            done(webp);
+            return;
+          }
+          const jpeg = canvas.toDataURL('image/jpeg', quality);
+          if (jpeg.startsWith('data:image/jpeg') && jpeg.length > 1000) {
+            done(jpeg);
+            return;
+          }
+          done(svgDataUrl);
+        } catch {
+          done(svgDataUrl);
+        }
+      };
+      img.onerror = () => done(svgDataUrl);
+      img.src = svgDataUrl;
+    });
+  } catch {
+    return svgDataUrl;
+  }
 }

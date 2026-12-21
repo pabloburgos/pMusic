@@ -39,7 +39,48 @@ export interface SyncEngineOptions {
 }
 
 const PRESENCE_THROTTLE_MS = 8_000;
-const BROADCAST_MAX_QUEUE_TRACKS = 100;
+const BROADCAST_MAX_QUEUE_TRACKS = 24;
+
+function compactTrackForTransfer(track: Track): Track {
+  return {
+    id: track.id,
+    title: track.title,
+    artists: Array.isArray(track.artists) ? track.artists.slice(0, 6) : [],
+    ...(track.album ? { album: track.album } : {}),
+    durationSec: Number.isFinite(track.durationSec) ? track.durationSec : 0,
+    thumbnailUrl: track.thumbnailUrl ?? '',
+    ...(track.thumbnailHighUrl ? { thumbnailHighUrl: track.thumbnailHighUrl } : {}),
+    ...(track.isExplicit !== undefined ? { isExplicit: track.isExplicit } : {}),
+    source: track.source,
+    ...(track.releaseYear !== undefined ? { releaseYear: track.releaseYear } : {}),
+    ...(track.releaseDate ? { releaseDate: track.releaseDate } : {}),
+  };
+}
+
+function buildCenteredTransferQueue(
+  snapshot: PlaybackTransferSnapshot,
+  maxTracks = BROADCAST_MAX_QUEUE_TRACKS
+): { track: Track; queue: Track[]; queueIndex: number } {
+  const compactTrack = compactTrackForTransfer(snapshot.track);
+  const srcQueue = Array.isArray(snapshot.queue) ? snapshot.queue : [];
+  if (srcQueue.length === 0) {
+    return { track: compactTrack, queue: [compactTrack], queueIndex: 0 };
+  }
+  let idx = srcQueue.findIndex((t) => t?.id === compactTrack.id);
+  if (idx < 0) {
+    idx = Math.max(0, Math.min(srcQueue.length - 1, snapshot.queueIndex || 0));
+  }
+  const start = Math.max(0, idx - 4);
+  const end = Math.min(srcQueue.length, start + maxTracks);
+  const windowTracks = srcQueue.slice(start, end).map(compactTrackForTransfer);
+  let safeQueueIndex = windowTracks.findIndex((t) => t.id === compactTrack.id);
+  if (safeQueueIndex < 0) {
+    windowTracks.unshift(compactTrack);
+    if (windowTracks.length > maxTracks) windowTracks.pop();
+    safeQueueIndex = 0;
+  }
+  return { track: compactTrack, queue: windowTracks, queueIndex: safeQueueIndex };
+}
 const SAVED_ACCOUNTS_KEY = 'pmusic.saved_accounts.v1';
 const LAST_AUTH_STATE_KEY = 'pmusic.sync.lastAuthState.v1';
 const GOOGLE_DRIVE_TOKEN_KEY = 'pmusic.gdrive.token.v1';
@@ -113,6 +154,8 @@ export class SyncEngine implements ISyncEngine {
   private syncInFlight: Promise<void> | null = null;
   private syncPendingAgain = false;
   private realtimeSyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private realtimeReconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private realtimeIntentionalClose = false;
   private signingOut = false;
   private sessionExpiredOnRestore = false;
 
@@ -1215,6 +1258,7 @@ export class SyncEngine implements ISyncEngine {
 
     if (this.supabaseBackend && this.authState.userId) {
       await this.disconnectSupabaseChannelOnly();
+      this.realtimeIntentionalClose = false;
       const channelName = `pmusic:user:${this.authState.userId}`;
       const channel = this.supabaseBackend.client.channel(channelName, {
         config: {
@@ -1265,8 +1309,23 @@ export class SyncEngine implements ISyncEngine {
 
       channel.subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
+          if (this.realtimeReconnectTimer) {
+            clearTimeout(this.realtimeReconnectTimer);
+            this.realtimeReconnectTimer = null;
+          }
           this.lastPresenceTrackAtMs = Date.now();
           await channel.track(this.buildStrictPresencePayload());
+        } else if (
+          !this.realtimeIntentionalClose &&
+          (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED')
+        ) {
+          if (this.realtimeReconnectTimer) clearTimeout(this.realtimeReconnectTimer);
+          this.realtimeReconnectTimer = setTimeout(() => {
+            this.realtimeReconnectTimer = null;
+            if (!this.realtimeIntentionalClose && this.supabaseBackend && this.authState.connected && this.authState.userId) {
+              void this.connectRealtime();
+            }
+          }, 2500);
         }
       });
 
@@ -1315,6 +1374,11 @@ export class SyncEngine implements ISyncEngine {
   }
 
   private async disconnectSupabaseChannelOnly(): Promise<void> {
+    this.realtimeIntentionalClose = true;
+    if (this.realtimeReconnectTimer) {
+      clearTimeout(this.realtimeReconnectTimer);
+      this.realtimeReconnectTimer = null;
+    }
     if (this.realtimeChannel && this.supabaseBackend) {
       try {
         await this.supabaseBackend.client.removeChannel(this.realtimeChannel);
@@ -1418,6 +1482,10 @@ export class SyncEngine implements ISyncEngine {
       cmd: fullCmd,
     });
 
+    if (!this.realtimeChannel && this.supabaseBackend && this.authState.connected && this.authState.userId) {
+      await this.connectRealtime().catch(() => {});
+    }
+
     if (this.realtimeChannel) {
       try {
         const res = await this.realtimeChannel.send({
@@ -1438,16 +1506,13 @@ export class SyncEngine implements ISyncEngine {
     targetDeviceId: string,
     snapshot: PlaybackTransferSnapshot
   ): Promise<{ acked: boolean }> {
-    const cappedQueue = snapshot.queue.slice(0, BROADCAST_MAX_QUEUE_TRACKS);
-    const safeQueueIndex = Math.max(
-      0,
-      Math.min(Math.max(0, cappedQueue.length - 1), snapshot.queueIndex)
-    );
+    const centered = buildCenteredTransferQueue(snapshot, BROADCAST_MAX_QUEUE_TRACKS);
 
     const cappedSnapshot: PlaybackTransferSnapshot = {
       ...snapshot,
-      queue: cappedQueue,
-      queueIndex: safeQueueIndex,
+      track: centered.track,
+      queue: centered.queue,
+      queueIndex: centered.queueIndex,
       sentAtEpochMs: snapshot.sentAtEpochMs || Date.now(),
     };
 
@@ -1469,7 +1534,7 @@ export class SyncEngine implements ISyncEngine {
         this.pendingTransferAcks.delete(cmdId);
         // Resolve true if peer is registered locally so 1-tap UI feedback completes smoothly
         resolve(this.peerDevices.has(targetDeviceId));
-      }, 350);
+      }, 1200);
 
       this.pendingTransferAcks.set(cmdId, (acked) => {
         clearTimeout(timer);
@@ -1482,6 +1547,10 @@ export class SyncEngine implements ISyncEngine {
       kind: 'remote_cmd',
       cmd: transferCmd,
     });
+
+    if (!this.realtimeChannel && this.supabaseBackend && this.authState.connected && this.authState.userId) {
+      await this.connectRealtime().catch(() => {});
+    }
 
     if (this.realtimeChannel) {
       try {
@@ -1600,15 +1669,16 @@ export class SyncEngine implements ISyncEngine {
   public async persistDeviceSession(snapshot: PlaybackTransferSnapshot): Promise<void> {
     if (!this.supabaseBackend || !this.authState.connected || !this.authState.userId) return;
     try {
+      const centered = buildCenteredTransferQueue(snapshot, BROADCAST_MAX_QUEUE_TRACKS);
       await this.supabaseBackend.client.from('device_sessions').upsert(
         {
           user_id: this.authState.userId,
           active_device_id: this.deviceId,
           active_device_name: this.deviceName,
           active_platform: this.platform,
-          track_data: snapshot.track,
-          queue_data: snapshot.queue.slice(0, 40),
-          queue_index: Math.max(0, snapshot.queueIndex),
+          track_data: centered.track,
+          queue_data: centered.queue,
+          queue_index: centered.queueIndex,
           position_ms: Math.max(0, Math.round(snapshot.positionMs)),
           is_playing: Boolean(snapshot.isPlaying),
           volume: Math.max(0, Math.min(1, snapshot.volume)),

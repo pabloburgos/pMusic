@@ -4181,7 +4181,7 @@ const activeArtistLatestAppearanceCandidate = (() => {
             renderCharacteristicHeroBackdrop(heroTintRgb)
           ) : (
             <img
-              src={resolvedBanner}
+              src={optimizeArtworkUrl(resolvedBanner, 'banner')}
               alt=""
               aria-hidden="true"
               className="pointer-events-none absolute inset-0 h-full w-full scale-[1.02] object-cover object-[50%_25%] opacity-90"

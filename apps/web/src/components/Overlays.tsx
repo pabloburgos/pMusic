@@ -5972,33 +5972,50 @@ const DevicesConnectSheetInner: React.FC = () => {
                   </div>
 
                   <div className="grid grid-cols-2 gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => void transferPlaybackToDevice(dev.device_id)}
-                      className="rounded-[10px] bg-white py-1.5 text-[11px] font-bold text-[#070709] shadow-sm transition-opacity hover:opacity-90"
-                    >
-                      Transferir aquí
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => void pullPlaybackFromDevice(dev.device_id)}
-                      className="rounded-[10px] bg-white/[0.08] py-1.5 text-[11px] font-semibold hover:bg-white/[0.15]"
-                    >
-                      Traer aquí
-                    </button>
+                    {(() => {
+                      const remoteHasMedia = Boolean(
+                        devPlaying || isRemoteTarget || (dev.track_title && dev.track_title.trim())
+                      );
+                      return (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => void transferPlaybackToDevice(dev.device_id)}
+                            className={`rounded-[10px] py-1.5 text-[11px] transition-opacity ${
+                              remoteHasMedia
+                                ? 'bg-white/[0.08] font-semibold hover:bg-white/[0.15]'
+                                : 'bg-white font-bold text-[#070709] shadow-sm hover:opacity-90'
+                            }`}
+                          >
+                            Enviar allí
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void pullPlaybackFromDevice(dev.device_id)}
+                            className={`rounded-[10px] py-1.5 text-[11px] transition-opacity ${
+                              remoteHasMedia
+                                ? 'bg-white font-bold text-[#070709] shadow-sm hover:opacity-90'
+                                : 'bg-white/[0.08] font-semibold hover:bg-white/[0.15]'
+                            }`}
+                          >
+                            Traer aquí
+                          </button>
+                        </>
+                      );
+                    })()}
                   </div>
 
                   {/* Spotify Connect Style Remote Player Controls, Live Seekbar & Volume */}
                   <div
                     data-testid="connect-remote-player"
-                    className="space-y-2.5 rounded-[14px] bg-black/35 p-2.5"
+                    className="space-y-2.5 rounded-[14px] bg-white/[0.04] p-3"
                   >
                     <div className="flex items-center gap-2.5">
                       {snap?.thumbnailUrl ? (
                         <img
                           src={snap.thumbnailUrl}
                           alt={trackTitle}
-                          className="h-9 w-9 shrink-0 rounded-[8px] object-cover ring-1 ring-white/15"
+                          className="h-9 w-9 shrink-0 rounded-[8px] object-cover"
                         />
                       ) : (
                         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] bg-white/10 text-white/70">
@@ -6047,34 +6064,34 @@ const DevicesConnectSheetInner: React.FC = () => {
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-center gap-3">
+                    <div className="flex items-center justify-center gap-5 py-0.5">
                       <button
                         type="button"
                         aria-label={`Anterior en ${dev.device_name}`}
                         onClick={() => void sendRemoteDeviceCommand(dev.device_id, 'prev')}
-                        className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/85 transition-colors hover:bg-white/[0.18] hover:text-white"
+                        className="pm-pressable flex h-9 w-9 items-center justify-center text-white/80 transition-all hover:scale-110 hover:text-white active:scale-95"
                       >
-                        <AnimatedSkipBackIcon className="h-4 w-4" filled animate={false} />
+                        <AnimatedSkipBackIcon className="h-5 w-5" filled animate={false} />
                       </button>
                       <button
                         type="button"
                         aria-label={`Play/Pausa en ${dev.device_name}`}
                         onClick={() => void sendRemoteDeviceCommand(dev.device_id, 'toggle')}
-                        className="pm-pressable flex h-9 w-9 items-center justify-center rounded-full bg-white text-[#070709] shadow-md transition-transform hover:scale-105 active:scale-95"
+                        className="pm-pressable flex h-10 w-10 items-center justify-center text-white transition-transform hover:scale-110 active:scale-95"
                       >
                         {devPlaying ? (
-                          <RoundedPauseIcon className="h-6 w-6" />
+                          <RoundedPauseIcon className="h-8 w-8" />
                         ) : (
-                          <RoundedPlayIcon className="h-6 w-6 translate-x-[0.5px]" />
+                          <RoundedPlayIcon className="h-8 w-8 translate-x-[1.5px]" />
                         )}
                       </button>
                       <button
                         type="button"
                         aria-label={`Siguiente en ${dev.device_name}`}
                         onClick={() => void sendRemoteDeviceCommand(dev.device_id, 'next')}
-                        className="pm-pressable flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] text-white/85 transition-colors hover:bg-white/[0.18] hover:text-white"
+                        className="pm-pressable flex h-9 w-9 items-center justify-center text-white/80 transition-all hover:scale-110 hover:text-white active:scale-95"
                       >
-                        <AnimatedSkipForwardIcon className="h-4 w-4" filled animate={false} />
+                        <AnimatedSkipForwardIcon className="h-5 w-5" filled animate={false} />
                       </button>
                     </div>
 

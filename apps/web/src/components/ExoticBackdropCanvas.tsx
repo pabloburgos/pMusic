@@ -20,78 +20,64 @@ interface ExoticBackdropCanvasProps {
 }
 
 const TEX_SIZE = 128;
-const NOISE_TEX_SIZE = 64;
+const NOISE_TEX_SIZE = 128;
 
-// Pre-computed seamlessly blurred 64x64 2-channel RGBA noise buffer:
-// eliminates blocky bilinear texels in Pintura & Pulso at zero runtime GPU cost!
+// Pre-computed C2-smooth quintic periodic value-noise texture (32x32 lattice -> 128x128 RGBA):
+// eliminates bilinear square/diamond pixelation while keeping crisp sweeping contrast for Pintura & Pulso.
 let cachedNoiseBytes: Uint8Array | null = null;
 function getNoiseTextureBytes(): Uint8Array {
   if (cachedNoiseBytes) return cachedNoiseBytes;
   const N = NOISE_TEX_SIZE;
-  const total = N * N;
+  const G = 32;
+  const gridTotal = G * G;
   let state = 0x9e3779b9;
-  const nextByte = () => {
+  const next01 = () => {
     state ^= state << 13;
     state ^= state >>> 17;
     state ^= state << 5;
-    return (state >>> 24) & 255;
+    return ((state >>> 0) / 4294967296);
   };
-  let ch0: Float32Array<ArrayBufferLike> = new Float32Array(total);
-  let ch1: Float32Array<ArrayBufferLike> = new Float32Array(total);
-  let ch2: Float32Array<ArrayBufferLike> = new Float32Array(total);
-  for (let i = 0; i < total; i++) {
-    ch0[i] = nextByte();
-    ch1[i] = nextByte();
-    ch2[i] = nextByte();
-  }
-  const blurPass = (src: Float32Array<ArrayBufferLike>): Float32Array<ArrayBufferLike> => {
-    const dst: Float32Array<ArrayBufferLike> = new Float32Array(total);
-    for (let y = 0; y < N; y++) {
-      const ym = ((y - 1 + N) % N) * N;
-      const y0 = y * N;
-      const yp = ((y + 1) % N) * N;
-      for (let x = 0; x < N; x++) {
-        const xm = (x - 1 + N) % N;
-        const xp = (x + 1) % N;
-        dst[y0 + x] =
-          (src[ym + xm]! +
-            2 * src[ym + x]! +
-            src[ym + xp]! +
-            2 * src[y0 + xm]! +
-            4 * src[y0 + x]! +
-            2 * src[y0 + xp]! +
-            src[yp + xm]! +
-            2 * src[yp + x]! +
-            src[yp + xp]!) /
-          16;
-      }
-    }
-    return dst;
+  const buildLattice = () => {
+    const arr = new Float32Array(gridTotal);
+    for (let i = 0; i < gridTotal; i++) arr[i] = next01();
+    return arr;
   };
-  for (let pass = 0; pass < 4; pass++) {
-    ch0 = blurPass(ch0);
-    ch1 = blurPass(ch1);
-    ch2 = blurPass(ch2);
-  }
-  const normalizeCh = (arr: Float32Array<ArrayBufferLike>, outIdx: number, bytes: Uint8Array) => {
-    let minV = Infinity;
-    let maxV = -Infinity;
-    for (let i = 0; i < total; i++) {
-      const v = arr[i]!;
-      if (v < minV) minV = v;
-      if (v > maxV) maxV = v;
-    }
-    const span = Math.max(1, maxV - minV);
-    for (let i = 0; i < total; i++) {
-      bytes[i * 4 + outIdx] = Math.round(8 + ((arr[i]! - minV) / span) * 240);
-    }
+  const ch0 = buildLattice();
+  const ch1 = buildLattice();
+  const ch2 = buildLattice();
+
+  const quintic = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+  const samplePeriodic = (grid: Float32Array, gx: number, gy: number) => {
+    const x0 = Math.floor(gx);
+    const y0 = Math.floor(gy);
+    const fx = quintic(gx - x0);
+    const fy = quintic(gy - y0);
+    const ix0 = ((x0 % G) + G) % G;
+    const ix1 = (ix0 + 1) % G;
+    const iy0 = (((y0 % G) + G) % G) * G;
+    const iy1 = (((y0 + 1) % G + G) % G) * G;
+    const v00 = grid[iy0 + ix0]!;
+    const v10 = grid[iy0 + ix1]!;
+    const v01 = grid[iy1 + ix0]!;
+    const v11 = grid[iy1 + ix1]!;
+    const vx0 = v00 + (v10 - v00) * fx;
+    const vx1 = v01 + (v11 - v01) * fx;
+    return vx0 + (vx1 - vx0) * fy;
   };
-  const bytes = new Uint8Array(total * 4);
-  normalizeCh(ch0, 0, bytes);
-  normalizeCh(ch1, 1, bytes);
-  normalizeCh(ch2, 2, bytes);
-  for (let i = 0; i < total; i++) {
-    bytes[i * 4 + 3] = 255;
+
+  const bytes = new Uint8Array(N * N * 4);
+  const invN = G / N;
+  for (let y = 0; y < N; y++) {
+    const gy = y * invN;
+    const rowOff = y * N * 4;
+    for (let x = 0; x < N; x++) {
+      const gx = x * invN;
+      const idx = rowOff + x * 4;
+      bytes[idx] = Math.round(samplePeriodic(ch0, gx, gy) * 255);
+      bytes[idx + 1] = Math.round(samplePeriodic(ch1, gx, gy) * 255);
+      bytes[idx + 2] = Math.round(samplePeriodic(ch2, gx, gy) * 255);
+      bytes[idx + 3] = 255;
+    }
   }
   cachedNoiseBytes = bytes;
   return bytes;
@@ -128,7 +114,7 @@ vec2 fbm2(vec2 p) {
   vec2 v = vec2(0.0);
   float a = 0.54;
   mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-  vec2 q = p * 0.045;
+  vec2 q = p * 0.085;
   for (int i = 0; i < 3; i++) {
     v += a * texture2D(u_noiseTex, q).rg;
     q = rot * q * 2.02 + vec2(0.17, 0.31);
@@ -172,8 +158,8 @@ void main() {
 
   vec2 q = fbm2(uv + driftQ);
   vec2 r = fbm2(uv + 1.95 * q + vec2(1.7, 9.2) + driftR);
-  float f = texture2D(u_noiseTex, (uv + 1.8 * r) * 0.06 + driftQ * 0.08).r * 0.65 +
-            texture2D(u_noiseTex, (uv + 1.8 * r) * 0.13 + vec2(0.23, 0.41) - driftR * 0.07).g * 0.35;
+  float f = texture2D(u_noiseTex, (uv + 1.8 * r) * 0.10 + driftQ * 0.08).r * 0.65 +
+            texture2D(u_noiseTex, (uv + 1.8 * r) * 0.21 + vec2(0.23, 0.41) - driftR * 0.07).g * 0.35;
 
   // Identical desktop flow on both wide and 9:16 cropped screens
   float motionScale = 1.0;
@@ -181,10 +167,10 @@ void main() {
   vec2 wander1 = vec2(sin(t * 0.29 + 0.4), cos(t * 0.24 + 1.1)) * (0.11 * motionScale);
   vec2 wander2 = vec2(cos(t * 0.21 + 2.2), sin(t * 0.27 + 0.8)) * (0.12 * motionScale);
   vec2 wander3 = vec2(sin(t * 0.18 + 3.5), cos(t * 0.32 + 2.0)) * (0.10 * motionScale);
-  vec2 flow = ((q - 0.5) * 0.46 + (r - 0.5) * 0.38) * motionScale;
+  vec2 flow = ((q - 0.5) * 0.62 + (r - 0.5) * 0.52) * motionScale;
   vec2 coverUv1 = rot2(baseSample, 0.92 + (sin(t * 0.19) * 0.42 + cos(t * 0.11) * 0.18) * motionScale) + vec2(0.28, 0.74) + flow + wander1;
-  vec2 coverUv2 = rot2(vec2(-baseSample.x, baseSample.y), -1.48 + cos(t * 0.17 + 1.0) * (0.38 * motionScale)) * 0.94 + vec2(0.76, 0.26) + (r - 0.5) * (0.48 * motionScale) + wander2;
-  vec2 coverUv3 = rot2(baseSample, 2.35 + sin(t * 0.15 + 2.1) * (0.45 * motionScale)) * 0.88 + vec2(0.68, 0.78) + (q.yx - 0.5) * (0.40 * motionScale) + wander3;
+  vec2 coverUv2 = rot2(vec2(-baseSample.x, baseSample.y), -1.48 + cos(t * 0.17 + 1.0) * (0.38 * motionScale)) * 0.94 + vec2(0.76, 0.26) + (r - 0.5) * (0.58 * motionScale) + wander2;
+  vec2 coverUv3 = rot2(baseSample, 2.35 + sin(t * 0.15 + 2.1) * (0.45 * motionScale)) * 0.88 + vec2(0.68, 0.78) + (q.yx - 0.5) * (0.48 * motionScale) + wander3;
 
   vec3 s1 = sampleCover(coverUv1);
   vec3 s2 = sampleCover(coverUv2);
@@ -194,7 +180,7 @@ void main() {
   col = mix(col, s3, smoothstep(0.26, 0.84, length(q) * 0.76) * 0.68);
 
   float l = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(l), col, 1.09);
+  col = mix(vec3(l), col, 1.16);
 
   float vigDist = length(centered);
   float vig = 1.0 - smoothstep(0.42, 1.24, vigDist * 0.95);
@@ -224,7 +210,7 @@ vec2 fbm2(vec2 p) {
   vec2 v = vec2(0.0);
   float a = 0.54;
   mat2 rot = mat2(0.76, 0.65, -0.65, 0.76);
-  vec2 q = p * 0.05;
+  vec2 q = p * 0.09;
   for (int i = 0; i < 3; i++) {
     v += a * texture2D(u_noiseTex, q).rg;
     q = rot * q * 1.95 + vec2(0.21, 0.43);
@@ -257,16 +243,19 @@ void main() {
   float n1 = n.x;
   float n2 = n.y;
 
-  float breath = 1.0 + 0.075 * sin(t * 1.25);
-  float pulsePhase = r * 4.5 - t * 1.8 + (n1 - 0.5) * 1.55;
-  float wave = 0.5 + 0.5 * sin(pulsePhase);
-  float ringGlow = wave * wave;
+  float breath = 1.0 + 0.095 * sin(t * 1.35);
+  float pulsePhase = r * 5.6 - t * 2.1 + (n1 - 0.5) * 1.45;
+  float pulsePhase2 = r * 2.8 - t * 1.15 - (n2 - 0.5) * 1.15;
+  float wave1 = 0.5 + 0.5 * sin(pulsePhase);
+  float wave2 = 0.5 + 0.5 * sin(pulsePhase2);
+  float ringCrest = pow(smoothstep(0.24, 0.98, wave1), 1.65);
+  float ringGlow = ringCrest * 0.72 + wave2 * 0.28;
 
   float spinA = t * 0.16;
   float cA = cos(spinA);
   float sA = sin(spinA);
   vec2 spinP = vec2(p.x * cA - p.y * sA, p.x * sA + p.y * cA);
-  vec2 radialDrift = dir * (0.08 * sin(pulsePhase) + (n1 - 0.5) * 0.18) * mix(1.0, 0.58, isPortrait);
+  vec2 radialDrift = dir * (0.12 * sin(pulsePhase) + (n1 - 0.5) * 0.20) * mix(1.0, 0.58, isPortrait);
 
   vec2 uvA = p * (mix(0.58, 0.40, isPortrait) * breath) + 0.5 + radialDrift;
   vec2 uvB = spinP * mix(0.52, 0.36, isPortrait) + 0.5 + vec2(n2 - 0.5, n1 - 0.5) * mix(0.28, 0.16, isPortrait);
@@ -276,9 +265,9 @@ void main() {
   vec3 col = mix(sAcol, sBcol, smoothstep(0.22, 0.78, n2));
 
   float l = dot(col, vec3(0.299, 0.587, 0.114));
-  col = mix(vec3(l), col, 1.08);
-  float halo = exp(-r * r * mix(1.35, 1.05, isPortrait)) * (0.14 + 0.10 * sin(t * 1.25));
-  col = col * (0.86 + 0.24 * ringGlow) + halo * mix(u_c1, u_c2, wave) * 0.45;
+  col = mix(vec3(l), col, 1.18);
+  float halo = exp(-r * r * mix(1.25, 1.0, isPortrait)) * (0.18 + 0.14 * sin(t * 1.35));
+  col = col * (0.76 + 0.44 * ringGlow) + (halo + ringCrest * 0.16) * mix(u_c1, u_c2, wave1) * 0.52;
 
   float coreSoft = 1.0 - smoothstep(0.22, mix(1.22, 1.48, isPortrait), r);
   col *= mix(0.74, 1.02, coreSoft);
@@ -308,7 +297,7 @@ vec2 fbm2(vec2 p) {
   vec2 v = vec2(0.0);
   float a = 0.54;
   mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-  vec2 q = p * 0.055;
+  vec2 q = p * 0.095;
   for (int i = 0; i < 3; i++) {
     v += a * texture2D(u_noiseTex, q).rg;
     q = rot * q * 2.02 + vec2(0.19, 0.37);
@@ -342,7 +331,7 @@ void main() {
 
   vec2 silk = fbm2(vec2(p.x * 1.15, p.y * 0.65) + vec2(sin(t * 0.38) * 0.35, cos(t * 0.29) * 0.42));
   vec2 curl = fbm2(p * 1.45 + silk * 1.55 + vec2(cos(t * 0.27 + 1.4) * 0.32, sin(t * 0.24) * 0.36));
-  float washMask = texture2D(u_noiseTex, (p + curl * 0.9) * 0.075 + vec2(0.11, -t * 0.04)).r;
+  float washMask = texture2D(u_noiseTex, (p + curl * 0.9) * 0.13 + vec2(0.11, -t * 0.04)).r;
 
   // Flowing painterly brush washes sculpted vertically so colors embrace cover + lyrics + controls
   vec2 uv1 = rot2(p * 0.38, 0.42 + sin(t * 0.22) * 0.24) + vec2(0.5, 0.56) + (silk - 0.5) * 0.26;
@@ -392,7 +381,7 @@ vec2 fbm2(vec2 p) {
   vec2 v = vec2(0.0);
   float a = 0.54;
   mat2 rot = mat2(0.76, 0.65, -0.65, 0.76);
-  vec2 q = p * 0.055;
+  vec2 q = p * 0.095;
   for (int i = 0; i < 3; i++) {
     v += a * texture2D(u_noiseTex, q).rg;
     q = rot * q * 1.95 + vec2(0.23, 0.41);
@@ -485,7 +474,7 @@ function buildSoftCoverCanvas(
     const sx = (iw - side) * 0.5;
     const sy = (ih - side) * 0.5;
 
-    const pass2Dim = style === 'paint' ? 22 : 18;
+    const pass2Dim = style === 'paint' ? 38 : 30;
 
     if (!exoticScratch1) {
       exoticScratch1 = document.createElement('canvas');
@@ -524,13 +513,7 @@ function buildSoftCoverCanvas(
 
     cOut.imageSmoothingEnabled = true;
     if ('imageSmoothingQuality' in cOut) cOut.imageSmoothingQuality = 'high';
-    if ('filter' in cOut) {
-      cOut.filter = 'blur(4px)';
-    }
-    cOut.drawImage(exoticScratch2, -6, -6, TEX_SIZE + 12, TEX_SIZE + 12);
-    if ('filter' in cOut) {
-      cOut.filter = 'none';
-    }
+    cOut.drawImage(exoticScratch2, 0, 0, TEX_SIZE, TEX_SIZE);
 
     return out;
   } catch {
@@ -802,10 +785,10 @@ export const ExoticBackdropCanvas: React.FC<ExoticBackdropCanvasProps> = React.m
           rect.height || (typeof window !== 'undefined' ? window.innerHeight : 640)
         );
         if (glProg && gl) {
-          // Balanced fluid WebGL buffer paired with blurred noise + pyramid cover texture (zero lag & zero pixel blocks)
-          const scale = isMobileLike ? 0.30 : 0.36;
+          // Crisp WebGL buffer paired with C2 quintic noise + rich color-band cover pyramid
+          const scale = isMobileLike ? 0.38 : 0.48;
           const aspectRatio = baseW / Math.max(1, baseH);
-          const maxLongEdge = isMobileLike ? 340 : 400;
+          const maxLongEdge = isMobileLike ? 440 : 600;
           if (baseH >= baseW) {
             canvas.height = Math.min(maxLongEdge, Math.max(180, Math.round(baseH * scale)));
             canvas.width = Math.max(88, Math.round(canvas.height * aspectRatio));

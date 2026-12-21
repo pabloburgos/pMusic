@@ -341,7 +341,7 @@ export const DailyMixHeroBanner: React.FC<DailyMixHeroBannerProps> = React.memo(
                 >
                   {tile.url ? (
                     <img
-                      src={optimizeArtworkUrl(tile.url, 'thumb')}
+                      src={optimizeArtworkUrl(tile.url, 'row')}
                       alt=""
                       loading={tile.idx < 16 ? 'eager' : 'lazy'}
                       decoding={tile.idx < 16 ? 'sync' : 'async'}

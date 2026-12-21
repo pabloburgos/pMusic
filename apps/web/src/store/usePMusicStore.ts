@@ -3093,6 +3093,32 @@ export function writeLastPlaybackSnapshot(
 }
 
 const canonicalFallbackQueue = FALLBACK_TRACKS.map(canonicalizeTrackArtists);
+let lastTransferReceivedAtMs = 0;
+let lastTransferOriginDeviceId = '';
+let lastPersistedSessionAtMs = 0;
+
+function persistActivePlaybackSession(force = false): void {
+  const st = usePMusicStore.getState();
+  if (!st.currentTrack?.id || st.isOfflineNetwork || st.isRecapPlayback) return;
+  if (!syncEngine.getAuthState().connected) return;
+  const now = Date.now();
+  if (!force && now - lastPersistedSessionAtMs < 12_000) return;
+  lastPersistedSessionAtMs = now;
+  const livePos = getLivePlaybackPosition();
+  void syncEngine
+    .persistDeviceSession({
+      track: st.currentTrack,
+      queue: st.queue,
+      queueIndex: st.queueIndex,
+      positionMs: Math.round(Math.max(0, livePos.positionSec) * 1000),
+      isPlaying: st.isPlaying,
+      volume: st.volume,
+      djModeEnabled: st.djMode.enabled,
+      djSessionStyle: st.djMode.style,
+      sentAtEpochMs: now,
+    })
+    .catch(() => {});
+}
 const restoredPlaybackSnapshot = readLastPlaybackSnapshot();
 const initialTrack = restoredPlaybackSnapshot?.track ?? canonicalFallbackQueue[0]!;
 const initialQueue = restoredPlaybackSnapshot?.queue ?? canonicalFallbackQueue;
@@ -3758,16 +3784,33 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         }));
       } else if (cmd.type === 'transfer') {
         const snap = cmd.snapshot;
+        if (!snap?.track) return;
+        lastTransferReceivedAtMs = Date.now();
+        lastTransferOriginDeviceId = cmd.originDeviceId;
+        const safeQueue =
+          Array.isArray(snap.queue) && snap.queue.length > 0 ? snap.queue : [snap.track];
+        const finalQueue = safeQueue.some((t) => t?.id === snap.track.id)
+          ? safeQueue
+          : [snap.track, ...safeQueue];
+        const safeQueueIdx = Math.max(
+          0,
+          finalQueue.findIndex((t) => t?.id === snap.track.id)
+        );
+        const startSec = Math.max(0, (snap.positionMs || 0) / 1000);
         set({
           currentTrack: snap.track,
-          queue: snap.queue.length > 0 ? snap.queue : [snap.track],
-          queueIndex: snap.queueIndex,
+          queue: finalQueue,
+          queueIndex: safeQueueIdx,
           volume: snap.volume,
           remoteControlledDeviceId: null,
           remoteDeviceSnapshot: null,
-          lastTransferBanner: `Reproducción recibida en ${Math.round(snap.positionMs / 1000)}s`,
+          lastTransferBanner: `Reproducción recibida en ${Math.round(startSec)}s`,
         });
-        void st.playTrack(snap.track, snap.queue, snap.positionMs / 1000);
+        void st
+          .playTrack(snap.track, finalQueue, startSec, 'next', {
+            preserveQueueOrder: true,
+          })
+          .then(() => sendPulseBack());
         st.showToast(`Escuchando aquí: ${snap.track.title}`);
       } else if (cmd.type === 'library_sync') {
         void Promise.all([
@@ -4148,6 +4191,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           is_playing: true,
           track_title: `${nextTrack.title} — ${nextTrack.artists.map((a) => a.name).join(', ')}`,
         });
+        persistActivePlaybackSession(true);
         syncDiscordPresenceState();
       }, settleDelayMs);
     };
@@ -9735,6 +9779,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             is_playing: true,
             track_title: `${track.title} — ${track.artists.map((a) => a.name).join(', ')}`,
           });
+          persistActivePlaybackSession(true);
         }
         syncDiscordPresenceState();
         syncAndroidWidgetRecents();
@@ -15875,19 +15920,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
   transferPlaybackToDevice: async (targetDeviceId) => {
     const st = get();
+    if (!st.currentTrack?.id) return;
+    const livePosSec = Math.max(0, getLivePlaybackPosition().positionSec);
     const snapshot: PlaybackTransferSnapshot = {
       track: st.currentTrack,
       queue: st.queue,
       queueIndex: st.queueIndex,
-      positionMs: Math.round(st.positionSec * 1000),
+      positionMs: Math.round(livePosSec * 1000),
       isPlaying: st.isPlaying || true,
       volume: st.volume,
       djModeEnabled: st.djMode.enabled,
       djSessionStyle: st.djMode.style,
       sentAtEpochMs: Date.now(),
     };
+    await syncEngine.persistDeviceSession(snapshot);
     const res = await syncEngine.transferPlaybackTo(targetDeviceId, snapshot);
-    void syncEngine.persistDeviceSession(snapshot);
 
     // Spotify Connect handoff: pause local playback and switch to remote-control mode
     if (st.isPlaying) {
@@ -15917,18 +15964,45 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       },
       onlineDevices: syncEngine.getOnlineDevices(),
       lastTransferBanner: res.acked
-        ? `Transferido a ${targetDev?.device_name ?? targetDeviceId} en ${Math.round(st.positionSec)}s`
+        ? `Transferido a ${targetDev?.device_name ?? targetDeviceId} en ${Math.round(livePosSec)}s`
         : `Enviado a ${targetDev?.device_name ?? targetDeviceId}`,
     }));
   },
 
   pullPlaybackFromDevice: async (sourceDeviceId) => {
+    const startedAt = Date.now();
+    set({
+      lastTransferBanner: 'Solicitando reproducción al otro dispositivo…',
+    });
     await syncEngine.sendRemoteCommand({
       targetDeviceId: sourceDeviceId,
       type: 'pull_transfer',
     });
+
+    // Wait briefly for live transfer reply from peer with exact millisecond position
+    for (let i = 0; i < 9; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (
+        lastTransferReceivedAtMs >= startedAt &&
+        lastTransferOriginDeviceId === sourceDeviceId
+      ) {
+        return;
+      }
+    }
+
     const latest = await syncEngine.fetchLatestDeviceSession();
-    if (latest?.track && latest.activeDeviceId === sourceDeviceId) {
+    if (
+      latest?.track &&
+      (latest.activeDeviceId === sourceDeviceId ||
+        latest.activeDeviceId !== get().selfDeviceId)
+    ) {
+      const safeQueue =
+        Array.isArray(latest.queue) && latest.queue.length > 0
+          ? latest.queue
+          : [latest.track];
+      const finalQueue = safeQueue.some((t) => t?.id === latest.track!.id)
+        ? safeQueue
+        : [latest.track, ...safeQueue];
       set({
         remoteControlledDeviceId: null,
         remoteDeviceSnapshot: null,
@@ -15936,15 +16010,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       });
       await get().playTrack(
         latest.track,
-        latest.queue.length > 0 ? latest.queue : [latest.track],
-        latest.positionMs / 1000
+        finalQueue,
+        Math.max(0, latest.positionMs / 1000),
+        'next',
+        { preserveQueueOrder: true }
       );
+      get().showToast(`Escuchando aquí: ${latest.track.title}`);
       return;
     }
+
     set({
       remoteControlledDeviceId: null,
-      lastTransferBanner: 'Solicitando reproducción al otro dispositivo…',
+      lastTransferBanner: 'No se pudo traer la canción desde el otro dispositivo',
     });
+    get().showToast('No se pudo traer la canción desde el otro dispositivo');
   },
 
   setRemoteControlledDevice: (deviceId) => {

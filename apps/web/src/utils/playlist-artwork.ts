@@ -315,9 +315,11 @@ export async function compressImageFileToDataUrl(
           resolve(dataUrl);
           return;
         }
+        ctx.imageSmoothingEnabled = true;
+        if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
         ctx.drawImage(img, 0, 0, tw, th);
-        const webp = canvas.toDataURL('image/webp', 0.82);
-        resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.84));
+        const webp = canvas.toDataURL('image/webp', 0.90);
+        resolve(webp.startsWith('data:image/webp') ? webp : canvas.toDataURL('image/jpeg', 0.90));
       } catch {
         resolve(dataUrl);
       }
