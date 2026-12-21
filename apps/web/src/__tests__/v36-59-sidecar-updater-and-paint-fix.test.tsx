@@ -41,14 +41,13 @@ describe('v0.36.59 sidecar OOM fix, native Rust updater fallback, and vivid Pint
     expect(modalSrc).toContain('openExternalUrl');
   });
 
-  it('restores vivid oil-paint marbling in ExoticBackdropCanvas without muddy blur(4px)', () => {
+  it('restores smooth silky Pintura shader from v0.36.54 (no noisy high-frequency marbling)', () => {
     const exoticSrc = readRepoFile('apps/web/src/components/ExoticBackdropCanvas.tsx');
-    expect(exoticSrc).toContain('const TEX_SIZE = 256;');
-    expect(exoticSrc).toContain('const NOISE_TEX_SIZE = 128;');
-    expect(exoticSrc).toContain('for (let pass = 0; pass < 1; pass++)');
-    expect(exoticSrc).toContain("const pass2Dim = style === 'paint' ? 64 : 36;");
-    expect(exoticSrc).toContain('vec2 q = p * 0.14;');
-    expect(exoticSrc).toContain("style === 'paint' ? 'blur(1.5px)' : 'blur(2.5px)'");
-    expect(exoticSrc).not.toContain("cOut.filter = 'blur(4px)'");
+    expect(exoticSrc).toContain('const TEX_SIZE = 128;');
+    expect(exoticSrc).toContain('const NOISE_TEX_SIZE = 64;');
+    expect(exoticSrc).toContain('for (let pass = 0; pass < 4; pass++)');
+    expect(exoticSrc).toContain("const pass2Dim = style === 'paint' ? 22 : 18;");
+    expect(exoticSrc).toContain('vec2 q = p * 0.045;');
+    expect(exoticSrc).toContain("cOut.filter = 'blur(4px)';");
   });
 });
