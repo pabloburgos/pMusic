@@ -424,11 +424,18 @@ export const SEARCH_CONNECTOR_STOPWORDS = new Set([
   'to', 'in', 'by', 'ft', 'feat', 'featuring',
 ]);
 
+const LEADING_ARTICLE_RE = /^(?:un|una|unos|unas|el|la|los|las|the|a|an)\s+/i;
+
+function stripLeadingArticle(normText: string): string {
+  const stripped = normText.replace(LEADING_ARTICLE_RE, '').trim();
+  return stripped.length >= 2 ? stripped : normText;
+}
+
 const LOW_QUALITY_COVER_RE =
-  /\b(karaoke|tribute|tributo|cover\s+version|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of)\b/i;
+  /\b(karaoke|tribute|tributo|cover\s+version|covers?\s+vol|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of|homenaje\s+a|m[uú]sica\s+variada\s+rom[aá]ntica|pop\s+rock\s+espa[ñn]ol\s+de\s+los)\b/i;
 
 const UNREQUESTED_ALT_VERSION_RE =
-  /\b(live|en\s+vivo|ac[uú]stic[oa]|acoustic|sped\s+up|slowed|8d|instrumental|remix)\b/i;
+  /\b(live|en\s+vivo|en\s+directo|directo|en\s+concierto|concierto|ac[uú]stic[oa]|acoustic|unplugged|versi[oó]n\s+cumbia|cumbia|salsa|bachata|mariachi|banda|llanera|hardstyle|techno|tabata|sped\s+up|slowed|8d|instrumental|remix|demo|ensayo|rehearsal)\b/i;
 
 const ARTIST_CREDIT_SPLIT_RE = /\s*(?:,|&|\/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\bcon\b|\bx\b)\s*/i;
 
@@ -572,9 +579,13 @@ function scoreFieldTokens(
   const normAlbum = albumName ? normalizeSearchStr(albumName) : '';
   const albumWords = new Set(normAlbum ? tokenizeSearchStr(normAlbum) : []);
 
+  const normTitleCore = stripLeadingArticle(normTitle);
+  const normQueryCore = stripLeadingArticle(normQuery);
   let score = 0;
 
-  if (normTitle === normQuery) score += 180;
+  if (normTitle === normQuery || (normTitleCore === normQueryCore && normQueryCore.length >= 4)) {
+    score += 180;
+  }
   if (collapsedArtists.some((a) => a === collapsedQuery)) score += 155;
   for (const a of normArtists) {
     if (`${a} ${normTitle}` === normQuery || `${normTitle} ${a}` === normQuery) {
@@ -599,10 +610,10 @@ function scoreFieldTokens(
       score += 7;
     }
 
-    if (inArtistWord) {
+    if (inArtistWord && !inTitleWord) {
       matchedInArtistCount++;
       score += 32;
-    } else if (normArtists.some((a) => a.includes(tok))) {
+    } else if (!inTitleWord && normArtists.some((a) => a.includes(tok))) {
       score += 6;
     }
 
@@ -616,7 +627,14 @@ function scoreFieldTokens(
   }
 
   // Split Artist + Track intent (e.g. "zapatillas del canto del loco" -> zapatillas in title AND canto/loco in artist)
-  if (evalTokens.length >= 2 && matchedInTitleCount >= 1 && matchedInArtistCount >= 1) {
+  // Do NOT trigger when every query token already matched inside the song title (prevents
+  // "Blinding Lights" by "The Northern Lights Quintet" from beating The Weeknd).
+  if (
+    evalTokens.length >= 2 &&
+    matchedInTitleCount >= 1 &&
+    matchedInArtistCount >= 1 &&
+    matchedInTitleCount < evalTokens.length
+  ) {
     score += 150;
     if (totalCoveredTokens === evalTokens.length) {
       score += 45;
@@ -625,8 +643,10 @@ function scoreFieldTokens(
     score += 95;
   }
 
-  // Boost clean exact/prefix matches on title when single or short query
-  if (normTitle.startsWith(normQuery)) score += 18;
+  // Boost clean exact/prefix matches on title when single or short query (ignoring leading article)
+  if (normTitle.startsWith(normQuery) || (normQueryCore.length >= 4 && normTitleCore.startsWith(normQueryCore))) {
+    score += 18;
+  }
   if (normArtists.some((a) => a === normQuery)) score += 145;
 
   return score;
@@ -646,7 +666,7 @@ export function scoreTrackForQuery(track: Track, query: string): number {
   if (LOW_QUALITY_COVER_RE.test(hay) && !LOW_QUALITY_COVER_RE.test(query)) {
     score -= 180;
   } else if (UNREQUESTED_ALT_VERSION_RE.test(track.title) && !UNREQUESTED_ALT_VERSION_RE.test(query)) {
-    score -= 45;
+    score -= 65;
   }
   return score;
 }
@@ -1137,7 +1157,9 @@ export class DeezerCatalog {
     const shortTitle = String(t.title_short ?? t.title ?? '');
     const hasRemixOrVersionInFullTitle =
       rawTitle.length > shortTitle.length &&
-      /\b(?:remix|version|versión|live|en vivo|acústico|acoustic|edit|vip)\b/i.test(rawTitle);
+      /\b(?:remix|version|versión|live|en\s+vivo|en\s+directo|directo|en\s+concierto|concierto|acústico|acoustic|unplugged|cumbia|salsa|bachata|mariachi|banda|instrumental|karaoke|tributo|tribute|cover|edit|vip|session|sesión|demo)\b/i.test(rawTitle);
+    const rawRank = Number(t.rank ?? 0);
+    const popularity = Number.isFinite(rawRank) && rawRank > 0 ? rawRank : undefined;
 
     const maxAllowedIso = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
     const validReleaseDates = [t?.release_date, album?.release_date, t?.album?.release_date]
@@ -1162,6 +1184,7 @@ export class DeezerCatalog {
           ? Number(String(album.release_date).slice(0, 4))
           : undefined,
       ...(rawReleaseDate ? { releaseDate: rawReleaseDate } : {}),
+      ...(popularity !== undefined ? { popularity } : {}),
     };
   }
 
@@ -1707,23 +1730,37 @@ export class DeezerCatalog {
         pushRawUnique(extraArtistTracks);
         pushRawUnique(primaryRawSongs);
 
-        // Direct zero-latency mapping in search with popularity + quality ranking
-        const songList = mergedRaw
-          .map((raw: Json, idx: number) => {
-            const track = this.mapTrack(raw);
-            const rankNum = Number(raw?.rank ?? 0);
-            const popularityBoost =
-              Number.isFinite(rankNum) && rankNum > 0
-                ? Math.min(85, Math.log10(rankNum + 1) * 14)
-                : 0;
-            return {
-              track,
-              idx,
-              score: scoreTrackForQuery(track, rawQ) + popularityBoost,
-            };
-          })
-          .sort((a, b) => b.score - a.score || a.idx - b.idx)
-          .map((x) => x.track);
+        // Direct zero-latency mapping in search with strong popularity + quality ranking
+        // so the most famous authentic version always leads when no specific artist/cover is requested.
+        const computePopBoost = (rankVal?: number): number =>
+          rankVal !== undefined && Number.isFinite(rankVal) && rankVal > 0
+            ? Math.min(130, Math.log10(rankVal + 1) * 22)
+            : 0;
+
+        const dedupBestTracks = (items: Array<{ track: Track; idx: number; score: number }>): Array<{ track: Track; idx: number; score: number }> => {
+          const sorted = [...items].sort((a, b) => b.score - a.score || a.idx - b.idx);
+          const seen = new Set<string>();
+          const out: Array<{ track: Track; idx: number; score: number }> = [];
+          for (const entry of sorted) {
+            const titleKey = stripLeadingArticle(normalizeSearchStr(entry.track.title));
+            const artistKey = normalizeSearchStr(entry.track.artists[0]?.name ?? '');
+            const sig = `${titleKey}::${artistKey}`;
+            if (sig !== '::' && seen.has(sig)) continue;
+            if (sig !== '::') seen.add(sig);
+            out.push(entry);
+          }
+          return out;
+        };
+
+        const rankedDz = mergedRaw.map((raw: Json, idx: number) => {
+          const track = this.mapTrack(raw);
+          return {
+            track,
+            idx,
+            score: scoreTrackForQuery(track, rawQ) + computePopBoost(track.popularity),
+          };
+        });
+        const songList = dedupBestTracks(rankedDz).map((x) => x.track);
 
         const topDzScore = songList[0] ? scoreTrackForQuery(songList[0], rawQ) : 0;
         const topDzIsLowQualityCover = Boolean(
@@ -1744,29 +1781,36 @@ export class DeezerCatalog {
           itunesTracksToMerge = await this.searchItunesCatalogFallback(rawQ, reqSig);
         }
         if (wantSongsOrVideos && itunesTracksToMerge.length > 0) {
-          const existingSigSet = new Set(
-            songList.map(
-              (t) => `${normalizeReleaseTitle(t.title)}::${normalizeSearchStr(t.artists[0]?.name ?? '')}`
-            )
-          );
-          const rankedCombined = songList.map((track, idx) => ({
-            track,
-            idx,
-            score: scoreTrackForQuery(track, rawQ),
-          }));
+          const existingBySig = new Map<string, number>();
+          const rankedCombined = songList.map((track, idx) => {
+            const sig = `${normalizeReleaseTitle(track.title)}::${normalizeSearchStr(track.artists[0]?.name ?? '')}`;
+            if (sig !== '::' && !existingBySig.has(sig)) {
+              existingBySig.set(sig, idx);
+            }
+            return {
+              track,
+              idx,
+              score: scoreTrackForQuery(track, rawQ) + computePopBoost(track.popularity),
+            };
+          });
           itunesTracksToMerge.forEach((itTrack, itIdx) => {
             const sig = `${normalizeReleaseTitle(itTrack.title)}::${normalizeSearchStr(itTrack.artists[0]?.name ?? '')}`;
-            if (sig !== '::' && existingSigSet.has(sig)) return;
-            if (sig !== '::') existingSigSet.add(sig);
-            const itOrderBoost = Math.max(0, 35 - itIdx * 5);
+            const itOrderBoost = Math.max(0, 72 - itIdx * 9);
+            const existingIdx = sig !== '::' ? existingBySig.get(sig) : undefined;
+            if (existingIdx !== undefined) {
+              // Promote Deezer track when Apple/iTunes ES also ranks it near the top
+              rankedCombined[existingIdx]!.score += Math.round(itOrderBoost * 0.35);
+              return;
+            }
+            if (sig !== '::') existingBySig.set(sig, rankedCombined.length);
             rankedCombined.push({
               track: itTrack,
               idx: rankedCombined.length,
               score: scoreTrackForQuery(itTrack, rawQ) + itOrderBoost,
             });
           });
-          rankedCombined.sort((a, b) => b.score - a.score || a.idx - b.idx);
-          songList.splice(0, songList.length, ...rankedCombined.map((x) => x.track));
+          const mergedClean = dedupBestTracks(rankedCombined).map((x) => x.track);
+          songList.splice(0, songList.length, ...mergedClean);
         }
 
         const songHitsByArtistNorm = new Map<string, number>();
@@ -1932,7 +1976,9 @@ export class DeezerCatalog {
               (qTokens.length === 1 && topSongTitleHits === 1))
         );
 
-        const rawSongScore = topSong ? scoreTrackForQuery(topSong, rawQ) : -1;
+        const rawSongScore = topSong
+          ? scoreTrackForQuery(topSong, rawQ) + computePopBoost(topSong.popularity)
+          : -1;
         const songScore = topSong
           ? topSongIsTitleIntent
             ? rawSongScore

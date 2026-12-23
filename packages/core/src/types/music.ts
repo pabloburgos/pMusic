@@ -37,6 +37,8 @@ export interface Track {
   releaseDate?: string;
   /** Optional metadata for DJ / Recommendation engines */
   genres?: string[];
+  /** Catalog popularity rank (e.g. Deezer rank) used to surface the most famous version first */
+  popularity?: number;
   /** Present when track belongs to a collaborative/shared playlist */
   addedBy?: TrackContributor;
 }

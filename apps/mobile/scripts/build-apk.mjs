@@ -1391,8 +1391,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="165"
-    android:versionName="0.36.62">
+    android:versionCode="166"
+    android:versionName="0.36.63">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2615,7 +2615,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.62";
+    private static final String NATIVE_APP_VERSION = "0.36.63";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -7257,23 +7257,30 @@ public class MainActivity extends Activity {
             String focusedQuery = (primaryArtist.isEmpty() ? strippedTitle : primaryArtist + " " + strippedTitle).trim();
 
             if (System.currentTimeMillis() >= ytBotCooldownUntilMs) {
-                // Race YouTube Music Songs (WEB_REMIX) & Standard YouTube (WEB) concurrently; short-circuit immediately on high-confidence hit
+                // Race fast HTML YouTube results (~550ms) + YouTube Music Songs (WEB_REMIX) concurrently;
+                // short-circuit immediately on high-confidence hit to eliminate 5-10s youtubei/v1/search stalls.
                 final String fQuery = focusedQuery;
                 final String sTitle = strippedTitle;
                 final String pArtist = primaryArtist;
                 final int tDur = targetDur;
                 final String ytPrimaryQuery = pArtist.isEmpty() ? sTitle + " audio" : fQuery + " audio";
                 CompletionService<List<Candidate>> searchEcs = new ExecutorCompletionService<List<Candidate>>(streamRacePool);
+                Future<List<Candidate>> htmlAudioFuture = searchEcs.submit(new Callable<List<Candidate>>() {
+                    @Override
+                    public List<Candidate> call() {
+                        return searchYoutubeHtml(ytPrimaryQuery, sTitle, pArtist, tDur);
+                    }
+                });
+                Future<List<Candidate>> htmlFocusedFuture = searchEcs.submit(new Callable<List<Candidate>>() {
+                    @Override
+                    public List<Candidate> call() {
+                        return searchYoutubeHtml(fQuery, sTitle, pArtist, tDur);
+                    }
+                });
                 Future<List<Candidate>> ytmFuture = searchEcs.submit(new Callable<List<Candidate>>() {
                     @Override
                     public List<Candidate> call() {
                         return searchYtMusicSongs(fQuery, sTitle, pArtist, tDur);
-                    }
-                });
-                Future<List<Candidate>> ytParallelFuture = searchEcs.submit(new Callable<List<Candidate>>() {
-                    @Override
-                    public List<Candidate> call() {
-                        return searchStandardYoutube(ytPrimaryQuery, sTitle, pArtist, tDur);
                     }
                 });
 
@@ -7306,8 +7313,9 @@ public class MainActivity extends Activity {
                     }
                 } catch (Exception ignoredSearch) {
                 } finally {
+                    htmlAudioFuture.cancel(true);
+                    htmlFocusedFuture.cancel(true);
                     ytmFuture.cancel(true);
-                    ytParallelFuture.cancel(true);
                 }
                 Collections.sort(mergedCandidates, new Comparator<Candidate>() {
                     @Override
@@ -7326,7 +7334,7 @@ public class MainActivity extends Activity {
                     }
                 }
 
-                // Fallback secondary YouTube queries only if both primary concurrent searches failed
+                // Fallback secondary queries: prefer fast HTML search first, then youtubei/v1/search only if HTML returned empty
                 String[] ytFallbackQueries = primaryArtist.isEmpty()
                         ? new String[] { strippedTitle }
                         : new String[] {
@@ -7335,7 +7343,10 @@ public class MainActivity extends Activity {
                         };
                 for (int q = 0; q < ytFallbackQueries.length; q++) {
                     if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
-                    List<Candidate> ytCandidates = searchStandardYoutube(ytFallbackQueries[q], strippedTitle, primaryArtist, targetDur);
+                    List<Candidate> ytCandidates = searchYoutubeHtml(ytFallbackQueries[q], strippedTitle, primaryArtist, targetDur);
+                    if (ytCandidates.isEmpty()) {
+                        ytCandidates = searchStandardYoutube(ytFallbackQueries[q], strippedTitle, primaryArtist, targetDur);
+                    }
                     for (int i = 0; i < Math.min(2, ytCandidates.size()); i++) {
                         if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
                         String candVid = ytCandidates.get(i).videoId;
@@ -7506,6 +7517,77 @@ public class MainActivity extends Activity {
                 }
             });
         } catch (Exception ignored) {
+        }
+        return results;
+    }
+
+    private List<Candidate> searchYoutubeHtml(String query, String targetTitle, String targetArtist, int targetDurSec) {
+        List<Candidate> results = new ArrayList<Candidate>();
+        List<Candidate> relaxed = new ArrayList<Candidate>();
+        HttpURLConnection conn = null;
+        try {
+            String urlStr = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(query, "UTF-8") + "&hl=es&gl=ES";
+            conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(2500);
+            conn.setReadTimeout(3500);
+            conn.setInstanceFollowRedirects(true);
+            conn.setRequestProperty("User-Agent", YT_WEB_UA);
+            conn.setRequestProperty("Accept-Language", "es-ES,es;q=0.9");
+            if (conn.getResponseCode() < 200 || conn.getResponseCode() >= 300) return results;
+            InputStream in = conn.getInputStream();
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                bos.write(buf, 0, n);
+            }
+            in.close();
+            String html = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            String marker = "var ytInitialData = ";
+            int startIdx = html.indexOf(marker);
+            if (startIdx < 0) return results;
+            int jsonStart = startIdx + marker.length();
+            int jsonEnd = html.indexOf(";</script>", jsonStart);
+            if (jsonEnd <= jsonStart) return results;
+            JSONObject root = new JSONObject(html.substring(jsonStart, jsonEnd));
+            List<JSONObject> renderers = new ArrayList<JSONObject>();
+            collectObjectsByKey(root, "videoRenderer", renderers);
+
+            for (int i = 0; i < renderers.size(); i++) {
+                JSONObject r = renderers.get(i);
+                String vid = r.optString("videoId", "").trim();
+                if (!YT_ID_PATTERN.matcher(vid).matches()) continue;
+                String candTitle = extractRunsText(r.optJSONObject("title"));
+                String candAuthor = extractRunsText(r.optJSONObject("ownerText"));
+                if (candAuthor.isEmpty()) candAuthor = extractRunsText(r.optJSONObject("longBylineText"));
+                String lenText = extractRunsText(r.optJSONObject("lengthText"));
+                int durSec = parseDurationSec(lenText);
+                if (durSec < 40) continue;
+                int score = scoreAudioCandidate(targetTitle, targetArtist, targetDurSec, candTitle, candAuthor, durSec, false);
+                if (score >= 10) {
+                    results.add(new Candidate(vid, score));
+                } else if (score >= 6 && durSec >= 45) {
+                    relaxed.add(new Candidate(vid, score));
+                }
+            }
+            if (results.isEmpty() && !relaxed.isEmpty()) {
+                results.addAll(relaxed);
+            }
+            Collections.sort(results, new Comparator<Candidate>() {
+                @Override
+                public int compare(Candidate a, Candidate b) {
+                    return Integer.compare(b.score, a.score);
+                }
+            });
+        } catch (Exception ignored) {
+        } finally {
+            if (conn != null) {
+                try {
+                    conn.disconnect();
+                } catch (Exception ignored2) {
+                }
+            }
         }
         return results;
     }
@@ -7712,7 +7794,7 @@ public class MainActivity extends Activity {
                 }
             }));
         }
-        long deadlineMs = System.currentTimeMillis() + 5500L;
+        long deadlineMs = System.currentTimeMillis() + 2200L;
         ResolvedStream winner = null;
         for (int i = 0; i < wave1.length; i++) {
             long rem = deadlineMs - System.currentTimeMillis();

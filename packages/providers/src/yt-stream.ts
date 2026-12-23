@@ -488,7 +488,87 @@ export class AudioStreamResolver {
   private botCheckCooldownUntilMs = 0;
   private directMobileBlockedUntilMs = 0;
   private adaptiveBlockedUntilMs = 0;
+  private ytSearchBlockedUntilMs = 0;
   private preferredDirectClient: 'IOS' | 'ANDROID' | null = null;
+
+  private static parseDurationTextSec(raw?: string): number {
+    if (!raw) return 0;
+    const parts = String(raw).trim().split(':').map((p) => Number.parseInt(p, 10));
+    if (parts.length === 0 || parts.some((n) => !Number.isFinite(n) || n < 0)) return 0;
+    if (parts.length === 2) return parts[0]! * 60 + parts[1]!;
+    if (parts.length === 3) return parts[0]! * 3600 + parts[1]! * 60 + parts[2]!;
+    return parts[0]!;
+  }
+
+  private async searchYoutubeHtml(
+    query: string,
+    timeoutMs = 2400
+  ): Promise<Array<{ id: string; title: string; author: string; durationSec: number }>> {
+    const cleanQ = query.trim();
+    if (!cleanQ) return [];
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const fetchImpl = getLargeHeaderFetch();
+      const res = await fetchImpl(
+        `https://www.youtube.com/results?search_query=${encodeURIComponent(cleanQ)}&hl=es&gl=ES`,
+        {
+          method: 'GET',
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+            'Accept-Language': 'es-ES,es;q=0.9',
+          },
+          signal: ac.signal,
+        }
+      );
+      if (!res.ok) return [];
+      const html = await res.text();
+      const marker = 'var ytInitialData = ';
+      let jsonStr = '';
+      const startIdx = html.indexOf(marker);
+      if (startIdx >= 0) {
+        const jStart = startIdx + marker.length;
+        const jEnd = html.indexOf(';</script>', jStart);
+        if (jEnd > jStart) {
+          jsonStr = html.slice(jStart, jEnd);
+        }
+      }
+      if (!jsonStr) {
+        const match = /var ytInitialData = (\{[\s\S]*?\});<\/script>/.exec(html);
+        if (match?.[1]) jsonStr = match[1];
+      }
+      if (!jsonStr) return [];
+      const data: any = JSON.parse(jsonStr);
+      const sections =
+        data?.contents?.twoColumnSearchResultsRenderer?.primaryContents?.sectionListRenderer
+          ?.contents ?? [];
+      const out: Array<{ id: string; title: string; author: string; durationSec: number }> = [];
+      for (const sec of sections) {
+        for (const item of sec?.itemSectionRenderer?.contents ?? []) {
+          const vr = item?.videoRenderer;
+          const id = typeof vr?.videoId === 'string' ? vr.videoId : '';
+          if (!id || !YOUTUBE_ID_RE.test(id)) continue;
+          const title = Array.isArray(vr?.title?.runs)
+            ? vr.title.runs.map((x: any) => String(x?.text ?? '')).join('')
+            : '';
+          const author = Array.isArray(vr?.ownerText?.runs)
+            ? vr.ownerText.runs.map((x: any) => String(x?.text ?? '')).join('')
+            : '';
+          const durationSec = AudioStreamResolver.parseDurationTextSec(
+            vr?.lengthText?.simpleText
+          );
+          if (!title || durationSec < 40) continue;
+          out.push({ id, title, author, durationSec });
+        }
+      }
+      return out;
+    } catch {
+      return [];
+    } finally {
+      clearTimeout(timer);
+    }
+  }
 
   public constructor(catalog: DeezerCatalog) {
     this.catalog = catalog;
@@ -1268,7 +1348,10 @@ export class AudioStreamResolver {
       }
     };
 
-    const primaryHit = await raceInnerTubeWave(['YTMUSIC', 'ANDROID']);
+    const primaryHit =
+      Date.now() < this.adaptiveBlockedUntilMs
+        ? (await tryInnerTubeClient('YTMUSIC')) ?? (await raceInnerTubeWave(['ANDROID']))
+        : await raceInnerTubeWave(['YTMUSIC', 'ANDROID']);
     if (primaryHit) return primaryHit;
 
     const secondaryHit = await raceInnerTubeWave(['IOS', 'MWEB']);
@@ -1376,6 +1459,29 @@ export class AudioStreamResolver {
       if (directFast) return directFast;
     }
 
+    // Fast parallel kick-off: start YouTube HTML search (~550ms) AT THE SAME TIME as Innertube init
+    // when metadata is already known so the very first track of the session doesn't pay sequential latency.
+    const htmlTimeoutMs = !this.ytPromise ? 4500 : 3200;
+    const canParallelHtml =
+      !isDirectYtId && !cachedVideoId && Boolean(meta?.title?.trim() && meta?.artist?.trim());
+    const parallelHtmlPromise = canParallelHtml
+      ? (() => {
+          const sTitle = stripTrackTitleNoise(meta!.title!.trim()) || meta!.title!.trim();
+          const aParts = meta!.artist!.trim().split(/,|&|\bfeat\.?\b|\bft\.?\b/i).map((s) => s.trim()).filter(Boolean);
+          const pArtist = aParts[0] || meta!.artist!.trim();
+          const mArtist = aParts.slice(0, 3).join(' ').trim();
+          const fQuery = `${pArtist} ${sTitle}`.trim();
+          const hQueries = Array.from(
+            new Set([
+              pArtist ? `${pArtist} ${sTitle} audio` : sTitle,
+              fQuery,
+              mArtist && mArtist !== pArtist ? `${mArtist} ${sTitle} audio` : '',
+            ].filter(Boolean))
+          );
+          return Promise.allSettled(hQueries.slice(0, 2).map((q) => this.searchYoutubeHtml(q, htmlTimeoutMs)));
+        })()
+      : null;
+
     const [yt, info] = await Promise.all([
       this.yt().catch(() => null),
       isDirectYtId ? Promise.resolve(null) : this.lookupTrackInfo(trackId, meta),
@@ -1457,9 +1563,82 @@ export class AudioStreamResolver {
 
     const rawNormInfoTitle = normText(info.title);
     const artistTokens = tokenize(primaryArtist).filter((t) => t.length >= 2);
-
-    // 1) Priority: YouTube Music official songs search (strict then relaxed for underground tracks)
     const relaxedYtm: Array<{ id: string; score: number }> = [];
+    const relaxedYt: Array<{ id: string; score: number }> = [];
+
+    // 0) Ultra-fast HTML YouTube search (~550-750ms) runs BEFORE potentially hanging youtubei/v1/search endpoints!
+    const htmlQueries = Array.from(
+      new Set([
+        primaryArtist ? `${primaryArtist} ${strippedTitle} audio` : strippedTitle,
+        focusedQuery,
+        multiArtistQuery ? `${multiArtistQuery} audio` : '',
+      ].filter(Boolean))
+    );
+    let htmlResults = parallelHtmlPromise
+      ? await parallelHtmlPromise
+      : await Promise.allSettled(
+          htmlQueries.slice(0, 2).map((q) => this.searchYoutubeHtml(q, htmlTimeoutMs))
+        );
+    const totalParallelHtmlHits = htmlResults.reduce(
+      (sum, r) => sum + (r.status === 'fulfilled' ? r.value.length : 0),
+      0
+    );
+    if (parallelHtmlPromise && totalParallelHtmlHits === 0) {
+      // Cold-start event-loop stall during Innertube.create() can starve the first fetch; retry once warm
+      htmlResults = await Promise.allSettled([this.searchYoutubeHtml(focusedQuery, 3000)]);
+    }
+    const htmlCandidates: Array<{ id: string; score: number }> = [];
+    for (const hRes of htmlResults) {
+      if (hRes.status !== 'fulfilled') continue;
+      for (const v of hRes.value) {
+        if (skipIds.has(v.id)) continue;
+        const sc = scoreAudioCandidate(info, {
+          candidateTitle: v.title,
+          candidateAuthor: v.author,
+          candidateDurationSec: v.durationSec,
+          isYtMusicSong: false,
+        });
+        if (sc >= 6) {
+          htmlCandidates.push({ id: v.id, score: sc });
+        } else if (isRelaxDurationOk(v.durationSec)) {
+          const normCand = normText(v.title);
+          const normAuth = normText(v.author);
+          const normCombined = normText(`${v.title} ${v.author}`);
+          const normTok = tokenize(strippedTitle).filter((t) => t.length >= 3);
+          const artistOk =
+            artistTokens.length === 0 || artistTokens.some((a) => normCombined.includes(a));
+          if (
+            normTok.some((t) => normCand.includes(t)) &&
+            artistOk &&
+            !isCandidateVersionDisallowed(rawNormInfoTitle, normCand, normAuth)
+          ) {
+            relaxedYt.push({ id: v.id, score: Number.isFinite(sc) ? sc : 0 });
+          }
+        }
+      }
+    }
+    htmlCandidates.sort((a, b) => b.score - a.score);
+    const triedHtmlIds = new Set<string>();
+    for (const c of htmlCandidates) {
+      if (triedHtmlIds.has(c.id)) continue;
+      triedHtmlIds.add(c.id);
+      const resolved = await this.decipherVideo(
+        yt,
+        c.id,
+        info.durationSec,
+        quality,
+        false,
+        retainForRange
+      );
+      if (resolved) {
+        this.setCachedVideoId(trackId, c.id, metaKey);
+        return resolved;
+      }
+      if (this.lastFailureReason === 'bot_check') return null;
+      if (triedHtmlIds.size >= 3) break;
+    }
+
+    // 1) Fallback: YouTube Music official songs search (tight 2.2s timeout + circuit breaker)
     const ytmSearchQueries = Array.from(
       new Set(
         meta?.fresh && multiArtistQuery
@@ -1467,75 +1646,91 @@ export class AudioStreamResolver {
           : [focusedQuery, multiArtistQuery].filter(Boolean)
       )
     );
-    try {
-      const musicCandidates: Array<{ id: string; score: number }> = [];
-      for (const ytmQuery of ytmSearchQueries) {
-        const ytMusicRes = await yt.music.search(ytmQuery, { type: 'song' });
-        for (const sec of ytMusicRes?.contents ?? []) {
-          for (const item of sec?.contents ?? []) {
-            const id = item?.id ?? item?.video_id;
-            const dur = Number(item?.duration?.seconds ?? 0);
-            if (typeof id !== 'string' || !YOUTUBE_ID_RE.test(id) || dur < 40 || skipIds.has(id)) {
-              continue;
-            }
-            const artistArr = Array.isArray(item?.artists) ? item.artists : [];
-            const itemArtists = artistArr
-              .map((a: any) => a?.name ?? '')
-              .filter(Boolean)
-              .join(', ');
-            const candTitleStr = String(item?.title ?? item?.name ?? '');
-            const score = scoreAudioCandidate(info, {
-              candidateTitle: candTitleStr,
-              candidateArtists: itemArtists,
-              candidateDurationSec: dur,
-              isYtMusicSong: true,
-            });
-            if (score >= 6) {
-              musicCandidates.push({ id, score });
-            } else if (isRelaxDurationOk(dur)) {
-              const normCand = normText(candTitleStr);
-              const normArt = normText(itemArtists);
-              const normCombined = normText(`${candTitleStr} ${itemArtists}`);
-              const normTok = tokenize(strippedTitle).filter((t) => t.length >= 3);
-              const artistOk =
-                artistTokens.length === 0 || artistTokens.some((a) => normCombined.includes(a));
-              if (
-                normTok.some((t) => normCand.includes(t)) &&
-                artistOk &&
-                !isCandidateVersionDisallowed(rawNormInfoTitle, normCand, normArt)
-              ) {
-                relaxedYtm.push({ id, score: Number.isFinite(score) ? score : 0 });
+    if (Date.now() >= this.ytSearchBlockedUntilMs) {
+      try {
+        const musicCandidates: Array<{ id: string; score: number }> = [];
+        for (const ytmQuery of ytmSearchQueries) {
+          let timedOut = false;
+          const ytMusicRes: any = await Promise.race([
+            yt.music.search(ytmQuery, { type: 'song' }).catch(() => null),
+            new Promise<null>((resolve) => {
+              const t = setTimeout(() => {
+                timedOut = true;
+                resolve(null);
+              }, 2200);
+              (t as { unref?: () => void }).unref?.();
+            }),
+          ]);
+          if (timedOut) {
+            this.ytSearchBlockedUntilMs = Date.now() + 5 * 60_000;
+            break;
+          }
+          for (const sec of ytMusicRes?.contents ?? []) {
+            for (const item of sec?.contents ?? []) {
+              const id = item?.id ?? item?.video_id;
+              const dur = Number(item?.duration?.seconds ?? 0);
+              if (typeof id !== 'string' || !YOUTUBE_ID_RE.test(id) || dur < 40 || skipIds.has(id)) {
+                continue;
+              }
+              const artistArr = Array.isArray(item?.artists) ? item.artists : [];
+              const itemArtists = artistArr
+                .map((a: any) => a?.name ?? '')
+                .filter(Boolean)
+                .join(', ');
+              const candTitleStr = String(item?.title ?? item?.name ?? '');
+              const score = scoreAudioCandidate(info, {
+                candidateTitle: candTitleStr,
+                candidateArtists: itemArtists,
+                candidateDurationSec: dur,
+                isYtMusicSong: true,
+              });
+              if (score >= 6) {
+                musicCandidates.push({ id, score });
+              } else if (isRelaxDurationOk(dur)) {
+                const normCand = normText(candTitleStr);
+                const normArt = normText(itemArtists);
+                const normCombined = normText(`${candTitleStr} ${itemArtists}`);
+                const normTok = tokenize(strippedTitle).filter((t) => t.length >= 3);
+                const artistOk =
+                  artistTokens.length === 0 || artistTokens.some((a) => normCombined.includes(a));
+                if (
+                  normTok.some((t) => normCand.includes(t)) &&
+                  artistOk &&
+                  !isCandidateVersionDisallowed(rawNormInfoTitle, normCand, normArt)
+                ) {
+                  relaxedYtm.push({ id, score: Number.isFinite(score) ? score : 0 });
+                }
               }
             }
           }
+          if (musicCandidates.length > 0 && !meta?.fresh) break;
         }
-        if (musicCandidates.length > 0 && !meta?.fresh) break;
-      }
-      musicCandidates.sort((a, b) => b.score - a.score);
-      const triedMusicIds = new Set<string>();
-      for (const c of musicCandidates) {
-        if (triedMusicIds.has(c.id)) continue;
-        triedMusicIds.add(c.id);
-        const resolved = await this.decipherVideo(
-          yt,
-          c.id,
-          info.durationSec,
-          quality,
-          false,
-          retainForRange
-        );
-        if (resolved) {
-          this.setCachedVideoId(trackId, c.id, metaKey);
-          return resolved;
+        musicCandidates.sort((a, b) => b.score - a.score);
+        const triedMusicIds = new Set<string>();
+        for (const c of musicCandidates) {
+          if (triedMusicIds.has(c.id)) continue;
+          triedMusicIds.add(c.id);
+          const resolved = await this.decipherVideo(
+            yt,
+            c.id,
+            info.durationSec,
+            quality,
+            false,
+            retainForRange
+          );
+          if (resolved) {
+            this.setCachedVideoId(trackId, c.id, metaKey);
+            return resolved;
+          }
+          if (this.lastFailureReason === 'bot_check') return null;
+          if (triedMusicIds.size >= 5) break;
         }
-        if (this.lastFailureReason === 'bot_check') return null;
-        if (triedMusicIds.size >= 5) break;
+      } catch {
+        // fall through to standard YouTube video search
       }
-    } catch {
-      // fall through to standard YouTube video search
     }
 
-    // 2) Fallback: Standard YouTube video search — run top 2 focused queries in parallel for speed
+    // 2) Fallback: Standard YouTube video search (tight timeout + circuit breaker)
     const queries = Array.from(
       new Set([
         primaryArtist ? `${primaryArtist} - ${strippedTitle} audio` : strippedTitle,
@@ -1545,14 +1740,29 @@ export class AudioStreamResolver {
         primaryArtist ? `${strippedTitle} ${primaryArtist}` : '',
       ].filter(Boolean))
     );
-    const relaxedYt: Array<{ id: string; score: number }> = [];
     const primaryQueries = queries.slice(0, 2);
     const secondaryQueries = queries.slice(2);
 
     const runSearchQueries = async (batch: string[]): Promise<Resolved | null> => {
+      if (Date.now() < this.ytSearchBlockedUntilMs) return null;
+      let anyTimedOut = false;
       const searchResults = await Promise.allSettled(
-        batch.map((q) => yt.search(q, { type: 'video' }))
+        batch.map((q) =>
+          Promise.race([
+            yt.search(q, { type: 'video' }),
+            new Promise<never>((_, reject) => {
+              const t = setTimeout(() => {
+                anyTimedOut = true;
+                reject(new Error('YT_SEARCH_TIMEOUT'));
+              }, 2200);
+              (t as { unref?: () => void }).unref?.();
+            }),
+          ])
+        )
       );
+      if (anyTimedOut) {
+        this.ytSearchBlockedUntilMs = Date.now() + 5 * 60_000;
+      }
       const candidates: Array<{ id: string; score: number }> = [];
       for (const sRes of searchResults) {
         if (sRes.status !== 'fulfilled') continue;

@@ -419,11 +419,24 @@ const QUERY_CONNECTOR_STOPWORDS = new Set([
   'to', 'in', 'by', 'ft', 'feat', 'featuring',
 ]);
 
+const LEADING_ARTICLE_RE = /^(?:un|una|unos|unas|el|la|los|las|the|a|an)\s+/i;
+
+function stripLeadingArticle(normStr: string): string {
+  const stripped = normStr.replace(LEADING_ARTICLE_RE, '').trim();
+  return stripped.length >= 2 ? stripped : normStr;
+}
+
+function scoreTrackPopularityBoost(track: Track): number {
+  const pop = track.popularity;
+  if (typeof pop !== 'number' || !Number.isFinite(pop) || pop <= 0) return 0;
+  return Math.min(130, Math.log10(pop + 1) * 22);
+}
+
 const LOW_QUALITY_VERSION_RE =
-  /\b(karaoke|tribute|cover\s+version|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of)\b/i;
+  /\b(karaoke|tribute|tributo|cover\s+version|covers?\s+vol|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of|homenaje\s+a|m[uú]sica\s+variada\s+rom[aá]ntica|pop\s+rock\s+espa[ñn]ol\s+de\s+los)\b/i;
 
 const UNREQUESTED_ALT_VERSION_RE =
-  /\b(live|en\s+vivo|ac[uú]stic[oa]|acoustic|sped\s+up|slowed|8d|instrumental|remix)\b/i;
+  /\b(live|en\s+vivo|en\s+directo|directo|en\s+concierto|concierto|ac[uú]stic[oa]|acoustic|unplugged|versi[oó]n\s+cumbia|cumbia|salsa|bachata|mariachi|banda|llanera|hardstyle|techno|tabata|sped\s+up|slowed|8d|instrumental|remix|demo|ensayo|rehearsal)\b/i;
 
 function scoreEntityQueryMatch(
   query: string,
@@ -450,8 +463,12 @@ function scoreEntityQueryMatch(
   const albumWords = new Set(albumName ? tokenizeNormalized(albumName) : []);
   const normAlbum = albumName ? normalizeSearchText(albumName).replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
 
+  const normTitleCore = stripLeadingArticle(normTitle);
+  const normQueryCore = stripLeadingArticle(normQuery);
   let score = 0;
-  if (normTitle === normQuery) score += 180;
+  if (normTitle === normQuery || (normQueryCore.length >= 4 && normTitleCore === normQueryCore)) {
+    score += 180;
+  }
   if (collapsedQuery.length >= 4 && collapsedArtists.some((a) => a === collapsedQuery)) {
     score += 155;
   }
@@ -481,14 +498,16 @@ function scoreEntityQueryMatch(
       score += Math.round(14 * titleSim);
     }
 
-    if (artistSim === 1.0) {
-      matchedArtist++;
-      score += 32;
-    } else if (artistSim >= 0.68) {
-      matchedArtist++;
-      score += Math.round(32 * artistSim);
-    } else if (artistSim > 0) {
-      score += Math.round(12 * artistSim);
+    if (titleSim < 0.68) {
+      if (artistSim === 1.0) {
+        matchedArtist++;
+        score += 32;
+      } else if (artistSim >= 0.68) {
+        matchedArtist++;
+        score += Math.round(32 * artistSim);
+      } else if (artistSim > 0) {
+        score += Math.round(12 * artistSim);
+      }
     }
 
     if (titleSim < 0.68 && artistSim < 0.68 && hitAlbum) {
@@ -500,19 +519,26 @@ function scoreEntityQueryMatch(
     }
   }
 
-  if (evalTokens.length >= 2 && matchedTitle >= 1 && matchedArtist >= 1) {
+  if (
+    evalTokens.length >= 2 &&
+    matchedTitle >= 1 &&
+    matchedArtist >= 1 &&
+    matchedTitle < evalTokens.length
+  ) {
     score += 150;
     if (covered === evalTokens.length) score += 45;
   } else if (covered === evalTokens.length) {
     score += 95;
   }
 
-  if (normTitle.startsWith(normQuery)) score += 18;
+  if (normTitle.startsWith(normQuery) || (normQueryCore.length >= 4 && normTitleCore.startsWith(normQueryCore))) {
+    score += 18;
+  }
   const hay = `${title} ${artists.join(' ')} ${albumName ?? ''}`;
   if (LOW_QUALITY_VERSION_RE.test(hay) && !LOW_QUALITY_VERSION_RE.test(query)) {
     score -= 180;
   } else if (UNREQUESTED_ALT_VERSION_RE.test(title) && !UNREQUESTED_ALT_VERSION_RE.test(query)) {
-    score -= 45;
+    score -= 65;
   }
   return score;
 }
@@ -808,16 +834,21 @@ export class RecommendationEngine implements IRecommendationEngine {
           track.artists.map((a) => a.name),
           track.album?.name
         );
-        const sceneFit = this.isSpanishSceneDominant() ? this.scoreTrackSceneFit(track) : 0;
+        const rawSceneFit = this.isSpanishSceneDominant() ? this.scoreTrackSceneFit(track) : 0;
+        const popBoost = scoreTrackPopularityBoost(track);
+        // On catalog tracks with real popularity ranks (Deezer), cap sceneFit to a tiny tie-breaker
+        // so SEO-stuffed Spanish cover albums never outrank the authentic original artist.
+        const sceneFit = popBoost > 0 ? Math.min(14, Math.round(rawSceneFit * 0.12)) : rawSceneFit * 3.0;
         return {
           track,
           primaryArtistKey: normalizeArtistKey(track.artists[0]?.name ?? ''),
           queryScore,
           score:
             queryScore +
+            popBoost +
             artistScore * 0.25 +
             genreBonus * 0.15 +
-            sceneFit * 3.0 +
+            sceneFit +
             skipPenalty +
             positionBonus * 0.2,
         };
@@ -1060,7 +1091,8 @@ export class RecommendationEngine implements IRecommendationEngine {
                   )
                 : 0;
             const cappedPersonal = qScore >= 140 ? Math.min(110, pBonus + affBonus) : Math.min(35, pBonus);
-            return { track, idx, score: qScore + cappedPersonal - idx * 1.4 };
+            const popBoost = scoreTrackPopularityBoost(track);
+            return { track, idx, score: qScore + popBoost + cappedPersonal - idx * 1.4 };
           })
           .sort((a, b) => b.score - a.score || a.idx - b.idx)
           .map((x) => x.track)
@@ -1288,8 +1320,11 @@ export class RecommendationEngine implements IRecommendationEngine {
           0
         ) * 0.35;
       const personalBonus = this.scoreTrackPersonalBonus(song, queryMatch, personalSignals) * 0.65;
-      const sceneFit = spanishDom ? this.scoreTrackSceneFit(song) * 2.5 : 0;
-      const score = cappedQueryMatch + artistAffinity + personalBonus + sceneFit;
+      const sceneFit = spanishDom
+        ? Math.min(14, Math.round(this.scoreTrackSceneFit(song) * 0.12))
+        : 0;
+      const popBoost = scoreTrackPopularityBoost(song);
+      const score = cappedQueryMatch + popBoost + artistAffinity + personalBonus + sceneFit;
       if (score > bestScore) {
         bestScore = score;
         bestCandidate = { kind: 'song', item: song };

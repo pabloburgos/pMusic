@@ -463,9 +463,17 @@ function scoreLocalTrack(
     if (evalTokens[i]!.length > longestToken.length) longestToken = evalTokens[i]!;
   }
 
+  const normTitleCore = normTitle.replace(/^(?:un|una|unos|unas|el|la|los|las|the|a|an)\s+/i, '').trim();
+  const normQueryCore = normQuery.replace(/^(?:un|una|unos|unas|el|la|los|las|the|a|an)\s+/i, '').trim();
   let score = 0;
-  if (normTitle === normQuery) score += 220;
-  else if (normTitle.startsWith(normQuery) && normQuery.length >= 2) score += 130;
+  if (normTitle === normQuery || (normQueryCore.length >= 4 && normTitleCore === normQueryCore)) {
+    score += 220;
+  } else if (
+    (normTitle.startsWith(normQuery) && normQuery.length >= 2) ||
+    (normQueryCore.length >= 4 && normTitleCore.startsWith(normQueryCore))
+  ) {
+    score += 130;
+  }
 
   let covered = 0;
   let titleHits = 0;
