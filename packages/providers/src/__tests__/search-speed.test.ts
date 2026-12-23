@@ -110,7 +110,7 @@ describe('Search & Catalog Speed Optimizations', () => {
         );
       }
 
-      if (u.includes('/search?')) {
+      if (u.includes('api.deezer.com/search?')) {
         wave1StartTimes.songs = now;
         return new Response(
           JSON.stringify({

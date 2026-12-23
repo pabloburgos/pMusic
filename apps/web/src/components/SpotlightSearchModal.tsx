@@ -313,7 +313,10 @@ const SpotlightSearchModalInner: React.FC = () => {
                                 thumbnailUrl: item.thumbnailUrl,
                               });
                               setSpotlightOpen(false);
-                              void openArtistDetail(item.artistId);
+                              void openArtistDetail(item.artistId, {
+                                name: item.name,
+                                thumbnailUrl: item.thumbnailUrl,
+                              });
                             }}
                             className="flex min-w-0 flex-1 items-center gap-3 text-left"
                           >
@@ -983,6 +986,16 @@ const SpotlightSearchModalInner: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {isSearching &&
+                searchResults.songs.length === 0 &&
+                searchResults.artists.length === 0 &&
+                !bestResult && (
+                  <div className="flex items-center justify-center gap-2 py-8 text-xs font-medium pm-text-tertiary">
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                    <span>Buscando en el catálogo…</span>
+                  </div>
+                )}
 
               <button
                 type="button"

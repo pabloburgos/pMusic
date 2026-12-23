@@ -440,6 +440,12 @@ export function buildPersonalSearchSignals(ctx: {
   };
 }
 
+const LOCAL_SEARCH_STOPWORDS = new Set([
+  'el', 'la', 'los', 'las', 'de', 'del', 'al', 'en', 'y', 'e', 'o', 'a',
+  'un', 'una', 'unos', 'unas', 'con', 'por', 'para', 'the', 'of', 'and',
+  'to', 'in', 'by', 'ft', 'feat', 'featuring',
+]);
+
 function scoreLocalTrack(
   qTokens: readonly string[],
   normQuery: string,
@@ -448,6 +454,15 @@ function scoreLocalTrack(
   const { normTitle, titleWords, normArtistsJoined, artistWords, albumNorm, albumWords } =
     getTrackMeta(track);
 
+  const sigRaw = qTokens.filter((t) => !LOCAL_SEARCH_STOPWORDS.has(t));
+  const evalTokens = sigRaw.length > 0 ? sigRaw : qTokens;
+  if (evalTokens.length === 0) return 0;
+
+  let longestToken = evalTokens[0]!;
+  for (let i = 1; i < evalTokens.length; i++) {
+    if (evalTokens[i]!.length > longestToken.length) longestToken = evalTokens[i]!;
+  }
+
   let score = 0;
   if (normTitle === normQuery) score += 220;
   else if (normTitle.startsWith(normQuery) && normQuery.length >= 2) score += 130;
@@ -455,11 +470,14 @@ function scoreLocalTrack(
   let covered = 0;
   let titleHits = 0;
   let artistHits = 0;
-  for (let i = 0; i < qTokens.length; i++) {
-    const tok = qTokens[i]!;
+  let longestMatched = false;
+  for (let i = 0; i < evalTokens.length; i++) {
+    const tok = evalTokens[i]!;
     const tSim = scoreFuzzyTokenMatch(tok, titleWords, normTitle);
     const aSim = scoreFuzzyTokenMatch(tok, artistWords, normArtistsJoined);
     const albSim = albumNorm ? scoreFuzzyTokenMatch(tok, albumWords, albumNorm) : 0;
+    const matched = tSim >= 0.68 || aSim >= 0.68 || albSim >= 0.68;
+    if (tok === longestToken && matched) longestMatched = true;
     if (tSim >= 0.68) {
       titleHits++;
       score += Math.round(60 * tSim);
@@ -475,16 +493,33 @@ function scoreLocalTrack(
     if (tSim < 0.68 && aSim < 0.68 && albSim >= 0.68) {
       score += 20;
     }
-    if (tSim >= 0.68 || aSim >= 0.68 || albSim >= 0.68 || (tok.length >= 3 && (tSim > 0 || aSim > 0))) {
+    if (matched) {
       covered++;
     }
   }
 
   if (covered === 0) return 0;
-  if (covered < qTokens.length && score < 90) return 0;
-  if (qTokens.length >= 2 && titleHits >= 1 && artistHits >= 1) score += 140;
-  else if (covered === qTokens.length) score += 85;
+  if (evalTokens.length <= 2) {
+    if (covered < evalTokens.length) return 0;
+  } else {
+    const required = Math.ceil(evalTokens.length * 0.75);
+    if (covered < required || !longestMatched) return 0;
+  }
+  if (evalTokens.length >= 2 && titleHits >= 1 && artistHits >= 1) score += 140;
+  else if (covered === evalTokens.length) score += 85;
   return score;
+}
+
+/**
+ * Pure query-match score without personal affinity/like boosts so Spotlight can compare
+ * instant local hits fairly against freshly fetched catalog results.
+ */
+export function scoreLocalTrackQueryOnly(query: string, track: Track): number {
+  const trimmed = query.trim();
+  const normQuery = fastFoldText(trimmed);
+  const qTokens = normTokens(trimmed);
+  if (!normQuery || qTokens.length === 0) return 0;
+  return scoreLocalTrack(qTokens, normQuery, track);
 }
 
 export function buildInstantLocalSearchBundle(

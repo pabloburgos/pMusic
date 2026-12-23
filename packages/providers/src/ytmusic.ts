@@ -397,19 +397,30 @@ export class YouTubeMusicProvider implements IMusicProvider {
             if (/^\d+$/.test(artistId)) {
               return await this.catalog.artist(artistId, reqSig, hint?.name);
             }
-            const lookupName = artistId.startsWith('UC_')
-              ? artistId.slice(3).replace(/_/g, ' ')
-              : artistId;
-            if (lookupName.trim()) {
+          } catch {
+            // Fall back to name resolution when hint is available
+          }
+          try {
+            const lookupName = hint?.name?.trim()
+              ? hint.name.trim()
+              : artistId.startsWith('UC_')
+                ? artistId.slice(3).replace(/_/g, ' ')
+                : artistId;
+            if (lookupName.trim() && !/^\d+$/.test(lookupName.trim())) {
               return await this.catalog.artistByName(lookupName, reqSig);
             }
           } catch {
-            // fallback
+            // fallback cleanly without returning another artist
           }
         }
-        return getFallbackArtistDetail(artistId);
+        return getFallbackArtistDetail(artistId, hint?.name);
       },
-      { bypassInFlight: Boolean(_signal) }
+      {
+        bypassInFlight: Boolean(_signal),
+        cacheResult: (val) =>
+          Boolean(val?.artist?.name) &&
+          (val.topSongs.length > 0 || val.albums.length > 0 || (val.singles?.length ?? 0) > 0),
+      }
     );
   }
 
@@ -724,7 +735,7 @@ export class HttpProxyMusicProvider implements IMusicProvider {
     if (remote && remote.artist) {
       return remote;
     }
-    return getFallbackArtistDetail(artistId);
+    return getFallbackArtistDetail(artistId, hint?.name);
   }
 
   public async getTrack(trackId: string, signal?: AbortSignal): Promise<Track | null> {

@@ -413,6 +413,18 @@ export function scoreFuzzyTokenMatch(
   return best;
 }
 
+const QUERY_CONNECTOR_STOPWORDS = new Set([
+  'el', 'la', 'los', 'las', 'de', 'del', 'al', 'en', 'y', 'e', 'o', 'a',
+  'un', 'una', 'unos', 'unas', 'con', 'por', 'para', 'the', 'of', 'and',
+  'to', 'in', 'by', 'ft', 'feat', 'featuring',
+]);
+
+const LOW_QUALITY_VERSION_RE =
+  /\b(karaoke|tribute|cover\s+version|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of)\b/i;
+
+const UNREQUESTED_ALT_VERSION_RE =
+  /\b(live|en\s+vivo|ac[uú]stic[oa]|acoustic|sped\s+up|slowed|8d|instrumental|remix)\b/i;
+
 function scoreEntityQueryMatch(
   query: string,
   title: string,
@@ -423,6 +435,9 @@ function scoreEntityQueryMatch(
   const collapsedQuery = collapseNormalized(query);
   const queryTokens = tokenizeNormalized(query);
   if (!normQuery || queryTokens.length === 0) return 0;
+
+  const sigTokensRaw = queryTokens.filter((t) => !QUERY_CONNECTOR_STOPWORDS.has(t));
+  const evalTokens = sigTokensRaw.length > 0 ? sigTokensRaw : queryTokens;
 
   const normTitle = normalizeSearchText(title).replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
   const titleWords = new Set(tokenizeNormalized(title));
@@ -451,27 +466,27 @@ function scoreEntityQueryMatch(
   let matchedArtist = 0;
   let covered = 0;
 
-  for (const tok of queryTokens) {
+  for (const tok of evalTokens) {
     const titleSim = scoreFuzzyTokenMatch(tok, titleWords, normTitle);
     const artistSim = scoreFuzzyTokenMatch(tok, artistWords, normArtistJoined);
     const hitAlbum = scoreFuzzyTokenMatch(tok, albumWords, normAlbum) >= 0.68;
 
     if (titleSim === 1.0) {
       matchedTitle++;
-      score += 34;
+      score += 36;
     } else if (titleSim >= 0.68) {
       matchedTitle++;
-      score += Math.round(34 * titleSim);
+      score += Math.round(36 * titleSim);
     } else if (titleSim > 0) {
       score += Math.round(14 * titleSim);
     }
 
     if (artistSim === 1.0) {
       matchedArtist++;
-      score += 30;
+      score += 32;
     } else if (artistSim >= 0.68) {
       matchedArtist++;
-      score += Math.round(30 * artistSim);
+      score += Math.round(32 * artistSim);
     } else if (artistSim > 0) {
       score += Math.round(12 * artistSim);
     }
@@ -485,14 +500,20 @@ function scoreEntityQueryMatch(
     }
   }
 
-  if (queryTokens.length >= 2 && matchedTitle >= 1 && matchedArtist >= 1) {
+  if (evalTokens.length >= 2 && matchedTitle >= 1 && matchedArtist >= 1) {
     score += 150;
-    if (covered === queryTokens.length) score += 40;
-  } else if (covered === queryTokens.length) {
+    if (covered === evalTokens.length) score += 45;
+  } else if (covered === evalTokens.length) {
     score += 95;
   }
 
   if (normTitle.startsWith(normQuery)) score += 18;
+  const hay = `${title} ${artists.join(' ')} ${albumName ?? ''}`;
+  if (LOW_QUALITY_VERSION_RE.test(hay) && !LOW_QUALITY_VERSION_RE.test(query)) {
+    score -= 180;
+  } else if (UNREQUESTED_ALT_VERSION_RE.test(title) && !UNREQUESTED_ALT_VERSION_RE.test(query)) {
+    score -= 45;
+  }
   return score;
 }
 
@@ -1027,15 +1048,19 @@ export class RecommendationEngine implements IRecommendationEngine {
                   track.album?.name
                 )
               : 100;
-            const pBonus = this.scoreTrackPersonalBonus(track, qScore, personalSignals);
+            const pBonus =
+              qScore >= 60
+                ? this.scoreTrackPersonalBonus(track, qScore, personalSignals)
+                : 0;
             const affBonus =
-              qScore > 0
+              qScore >= 140
                 ? Math.min(
-                    90,
-                    track.artists.reduce((m, a) => Math.max(m, this.getEffectiveAffinity(a.name)), 0) * 6
+                    50,
+                    track.artists.reduce((m, a) => Math.max(m, this.getEffectiveAffinity(a.name)), 0) * 5
                   )
                 : 0;
-            return { track, idx, score: qScore + pBonus + affBonus - idx * 0.25 };
+            const cappedPersonal = qScore >= 140 ? Math.min(110, pBonus + affBonus) : Math.min(35, pBonus);
+            return { track, idx, score: qScore + cappedPersonal - idx * 1.4 };
           })
           .sort((a, b) => b.score - a.score || a.idx - b.idx)
           .map((x) => x.track)

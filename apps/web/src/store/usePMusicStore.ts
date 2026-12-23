@@ -42,6 +42,7 @@ import {
   buildPersonalSearchSignals,
   mergeSearchBundles,
   preferExactArtistTopResult,
+  scoreLocalTrackQueryOnly,
 } from '../utils/instant-search.ts';
 import {
   areReleaseNotificationsSameRelease,
@@ -660,6 +661,31 @@ function buildNavPatch(
     selectedCollections: [] as SelectableCollectionItem[],
     lastSelectedAnchorId: null,
     selectedPlaylistId: detailView?.kind === 'local_playlist' ? detailView.playlistId : null,
+  };
+}
+
+function replaceCurrentNavEntry(
+  s: { navHistory: NavHistoryEntry[]; navHistoryIndex: number },
+  tab: MainNavTab,
+  detailView: ActiveDetailView
+) {
+  const updated = s.navHistory.slice();
+  if (updated.length === 0) {
+    updated.push({ tab, detailView });
+    return {
+      navHistory: updated,
+      navHistoryIndex: 0,
+      canGoBack: false,
+      canGoForward: false,
+    };
+  }
+  const idx = Math.max(0, Math.min(updated.length - 1, s.navHistoryIndex));
+  updated[idx] = { tab, detailView };
+  return {
+    navHistory: updated,
+    navHistoryIndex: idx,
+    canGoBack: idx > 0,
+    canGoForward: idx < updated.length - 1,
   };
 }
 
@@ -8294,10 +8320,13 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     };
 
     const isFallbackArtist = (detail: ArtistDetail) =>
+      (detail.topSongs.length === 0 &&
+        detail.albums.length === 0 &&
+        (detail.singles?.length ?? 0) === 0) ||
       Boolean(detail.description?.includes('Escena urbana y tendencias en pMusic')) ||
       (detail.topSongs.length > 0 &&
         detail.topSongs.length <= 5 &&
-        detail.topSongs.every((t) => !t.id.startsWith('dz:')));
+        detail.topSongs.every((t) => !t.id.startsWith('dz:') && !t.id.startsWith('it_')));
 
     if (memCached) {
       set((s) => {
@@ -8476,11 +8505,72 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
     });
 
-    const data = await musicProvider.getArtist(
+    let data = await musicProvider.getArtist(
       cleanId,
       undefined,
       effectiveHintName ? { name: effectiveHintName } : undefined
     );
+    // Strict identity guard: never render a completely unrelated artist when navigating by name/hint
+    if (effectiveHintName?.trim() && !/^\d+$/.test(cleanId)) {
+      const normHintCheck = effectiveHintName
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const normGotCheck = (data.artist?.name ?? '')
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const isCruzAliasPair =
+        (normHintCheck === 'cruzzi' || normHintCheck === 'cruz cafune') &&
+        (normGotCheck === 'cruzzi' || normGotCheck === 'cruz cafune');
+      const hintTokens = normHintCheck.split(' ').filter((w) => w.length >= 2);
+      const hasTokenOverlap =
+        isCruzAliasPair ||
+        normGotCheck === normHintCheck ||
+        hintTokens.some((tok) => normGotCheck.includes(tok));
+      if (normHintCheck && normGotCheck && !hasTokenOverlap) {
+        const retried = await musicProvider
+          .getArtist(effectiveHintName.trim(), undefined, { name: effectiveHintName.trim() })
+          .catch(() => null);
+        const normRetry = (retried?.artist?.name ?? '')
+          .trim()
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        if (
+          retried &&
+          (normRetry === normHintCheck || hintTokens.some((tok) => normRetry.includes(tok)))
+        ) {
+          data = retried;
+        } else {
+          data = {
+            artist: {
+              id: cleanId,
+              name: effectiveHintName.trim(),
+              thumbnailUrl: knownThumb,
+            },
+            bannerUrl: knownThumb || undefined,
+            description: '',
+            topSongs: [],
+            appearances: [],
+            albums: [],
+            singles: [],
+            relatedArtists: [],
+          };
+        }
+      }
+    }
     if (!isFallbackArtist(data)) {
       saveArtistBoth(data);
       const ownerForPassive = get().authState.connected ? get().authState.userId : null;
@@ -8498,7 +8588,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       };
       return {
         activeDetailView: nextView,
-        ...buildNavPatch(s, s.activeTab, nextView),
+        ...replaceCurrentNavEntry(s, s.activeTab, nextView),
       };
     });
     if (!get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
@@ -11623,56 +11713,74 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       });
 
       const mergedRaw = mergeSearchBundles(instantLocal, rawBundle);
+      const unifiedBundle = recommendationEngine.rerankSearchBundle(
+        query,
+        mergedRaw,
+        latestSignals
+      );
       let bundle: SearchResultBundle;
       let best: SearchResultBundle['topResult'];
-      if (hasInstantHits && instantLocal.songs.length > 0) {
-        // Preserve already-displayed top instant songs in place (zero-jump!),
-        // and only rerank the newly discovered remote tail appended below them.
-        const anchoredCount = Math.min(mergedRaw.songs.length, instantLocal.songs.length);
-        const anchoredSongs = mergedRaw.songs.slice(0, anchoredCount);
-        const tailSongs = mergedRaw.songs.slice(anchoredCount);
-        const rerankedTail =
-          tailSongs.length > 1
-            ? recommendationEngine.rerankSearchBundle(
-                query,
-                { ...mergedRaw, songs: tailSongs },
-                latestSignals
-              ).songs
-            : tailSongs;
-        const stableSongs = [...anchoredSongs, ...rerankedTail];
-        const stableBundleBase: SearchResultBundle = {
-          ...mergedRaw,
-          songs: stableSongs,
-          videos: stableSongs.slice(0, 4),
-        };
-        const upgradedInstantTop =
-          instantBest && instantBest.kind === 'artist'
-            ? {
-                kind: 'artist' as const,
-                item:
-                  stableBundleBase.artists.find(
-                    (a) =>
-                      a.id === instantBest.item.id ||
-                      a.name.trim().toLowerCase() === instantBest.item.name.trim().toLowerCase()
-                  ) ?? instantBest.item,
-              }
-            : instantBest && instantBest.kind === 'song'
+      if (hasInstantHits && instantLocal.songs.length > 0 && unifiedBundle.songs.length > 0) {
+        const topInstantSong = instantLocal.songs[0]!;
+        const topUnifiedSong = unifiedBundle.songs[0]!;
+        const instantTopQueryScore = scoreLocalTrackQueryOnly(query, topInstantSong);
+        const unifiedTopQueryScore = scoreLocalTrackQueryOnly(query, topUnifiedSong);
+        const keepInstantAnchored =
+          instantTopQueryScore >= 130 && instantTopQueryScore >= unifiedTopQueryScore - 35;
+
+        if (keepInstantAnchored) {
+          // Preserve genuinely strong instant hits at top (zero-jump!),
+          // and rerank newly discovered remote tail appended below them.
+          const anchoredCount = Math.min(mergedRaw.songs.length, instantLocal.songs.length);
+          const anchoredSongs = mergedRaw.songs
+            .slice(0, anchoredCount)
+            .filter((s) => scoreLocalTrackQueryOnly(query, s) >= 120);
+          const anchoredIds = new Set(anchoredSongs.map((s) => s.id));
+          const tailSongs = unifiedBundle.songs.filter((s) => !anchoredIds.has(s.id));
+          const stableSongs = [...anchoredSongs, ...tailSongs];
+          const stableBundleBase: SearchResultBundle = {
+            ...unifiedBundle,
+            songs: stableSongs,
+            videos: stableSongs.slice(0, 4),
+          };
+          const upgradedInstantTop =
+            instantBest && instantBest.kind === 'artist'
               ? {
-                  kind: 'song' as const,
+                  kind: 'artist' as const,
                   item:
-                    stableSongs.find((s) => s.id === instantBest.item.id) ?? instantBest.item,
+                    stableBundleBase.artists.find(
+                      (a) =>
+                        a.id === instantBest.item.id ||
+                        a.name.trim().toLowerCase() === instantBest.item.name.trim().toLowerCase()
+                    ) ?? instantBest.item,
                 }
-              : instantBest;
-        best = preferExactArtistTopResult(
-          query,
-          stableBundleBase,
-          upgradedInstantTop ??
-            stableBundleBase.topResult ??
-            recommendationEngine.selectBestResult(query, stableBundleBase, latestSignals)
-        );
-        bundle = { ...stableBundleBase, topResult: best };
+              : instantBest && instantBest.kind === 'song' && anchoredIds.has(instantBest.item.id)
+                ? {
+                    kind: 'song' as const,
+                    item:
+                      stableSongs.find((s) => s.id === instantBest.item.id) ?? instantBest.item,
+                  }
+                : unifiedBundle.topResult;
+          best = preferExactArtistTopResult(
+            query,
+            stableBundleBase,
+            upgradedInstantTop ??
+              stableBundleBase.topResult ??
+              recommendationEngine.selectBestResult(query, stableBundleBase, latestSignals)
+          );
+          bundle = { ...stableBundleBase, topResult: best };
+        } else {
+          // Remote catalog has a significantly better match (e.g. "zapatillas del canto del loco")
+          bundle = unifiedBundle;
+          best = preferExactArtistTopResult(
+            query,
+            bundle,
+            bundle.topResult ??
+              recommendationEngine.selectBestResult(query, bundle, latestSignals)
+          );
+        }
       } else {
-        bundle = recommendationEngine.rerankSearchBundle(query, mergedRaw, latestSignals);
+        bundle = unifiedBundle;
         best = preferExactArtistTopResult(
           query,
           bundle,
@@ -11687,7 +11795,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         best,
         suggestions: [],
       });
-      if (clientSearchCache.size > 10) {
+      if (clientSearchCache.size > 30) {
         clientSearchCache.delete(clientSearchCache.keys().next().value as string);
       }
       set({

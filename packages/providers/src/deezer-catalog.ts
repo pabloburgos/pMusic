@@ -418,6 +418,140 @@ function tokenizeSearchStr(input: string): string[] {
   return clean ? clean.split(' ') : [];
 }
 
+export const SEARCH_CONNECTOR_STOPWORDS = new Set([
+  'el', 'la', 'los', 'las', 'de', 'del', 'al', 'en', 'y', 'e', 'o', 'a',
+  'un', 'una', 'unos', 'unas', 'con', 'por', 'para', 'the', 'of', 'and',
+  'to', 'in', 'by', 'ft', 'feat', 'featuring',
+]);
+
+const LOW_QUALITY_COVER_RE =
+  /\b(karaoke|tribute|tributo|cover\s+version|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of)\b/i;
+
+const UNREQUESTED_ALT_VERSION_RE =
+  /\b(live|en\s+vivo|ac[uú]stic[oa]|acoustic|sped\s+up|slowed|8d|instrumental|remix)\b/i;
+
+const ARTIST_CREDIT_SPLIT_RE = /\s*(?:,|&|\/|\bfeat\.?\b|\bft\.?\b|\bfeaturing\b|\bwith\b|\bcon\b|\bx\b)\s*/i;
+
+/**
+ * Spotify/Apple-grade strict artist identity matching.
+ * Never uses loose substring `.includes()` so homonyms, partial words, or tributes never leak into a profile.
+ */
+export function isStrictArtistMatch(
+  candidateName: string,
+  targetName: string,
+  candidateId?: string,
+  allowedIds?: ReadonlySet<string>
+): boolean {
+  if (candidateId && allowedIds?.has(String(candidateId))) {
+    return true;
+  }
+  const cleanCand = String(candidateName ?? '').trim();
+  const cleanTarget = String(targetName ?? '').trim();
+  if (!cleanCand || !cleanTarget) return false;
+  if (LOW_QUALITY_COVER_RE.test(cleanCand) && !LOW_QUALITY_COVER_RE.test(cleanTarget)) {
+    return false;
+  }
+  const normTarget = normalizeSearchStr(cleanTarget);
+  if (!normTarget) return false;
+  const targetAlias = CANONICAL_ARTIST_ALIASES[normTarget];
+  const targetAliasNorm = targetAlias ? normalizeSearchStr(targetAlias.canonicalName) : '';
+
+  const checkSingle = (namePart: string): boolean => {
+    const kn = normalizeSearchStr(namePart);
+    if (!kn) return false;
+    if (kn === normTarget) return true;
+    if (targetAliasNorm && kn === targetAliasNorm) return true;
+    const candAlias = CANONICAL_ARTIST_ALIASES[kn];
+    if (candAlias && targetAlias && candAlias.canonicalDeezerId === targetAlias.canonicalDeezerId) {
+      return true;
+    }
+    if (candAlias && normalizeSearchStr(candAlias.canonicalName) === normTarget) {
+      return true;
+    }
+    return false;
+  };
+
+  if (checkSingle(cleanCand)) return true;
+  const parts = cleanCand.split(ARTIST_CREDIT_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+  if (parts.length > 1) {
+    return parts.some(checkSingle);
+  }
+  return false;
+}
+
+export interface ParsedNaturalMusicQuery {
+  normalized: string;
+  significantTokens: string[];
+  strippedQuery: string;
+  structuredPairs: Array<{ track: string; artist: string }>;
+}
+
+/**
+ * Parses natural Spanish/English search phrases such as "zapatillas del canto del loco"
+ * into clean stripped queries and structured { track, artist } pairs.
+ */
+export function parseNaturalMusicQuery(rawQ: string): ParsedNaturalMusicQuery {
+  const trimmed = String(rawQ ?? '').trim();
+  const normalized = normalizeSearchStr(trimmed);
+  const allTokens = normalized ? normalized.split(' ') : [];
+  const sigRaw = allTokens.filter((t) => !SEARCH_CONNECTOR_STOPWORDS.has(t));
+  const significantTokens = sigRaw.length > 0 ? sigRaw : allTokens;
+
+  const structuredPairs: Array<{ track: string; artist: string }> = [];
+  const seenPairs = new Set<string>();
+  const pushPair = (track: string, artist: string) => {
+    const tr = track.trim();
+    const ar = artist.trim();
+    if (!tr || !ar) return;
+    const key = `${normalizeSearchStr(tr)}::${normalizeSearchStr(ar)}`;
+    if (seenPairs.has(key)) return;
+    seenPairs.add(key);
+    structuredPairs.push({ track: tr, artist: ar });
+  };
+
+  // Detect Spanish/English prepositional song-by-artist connectors ("zapatillas del canto del loco")
+  let strippedQuery = trimmed;
+  const connectorRe = /\s+(del|de\s+el|de\s+la|de\s+los|de\s+las|de|por|by)\s+/i;
+  const connMatch = connectorRe.exec(trimmed);
+  if (connMatch && connMatch.index > 0) {
+    const left = trimmed.slice(0, connMatch.index).trim();
+    const connector = connMatch[1]!.toLowerCase().replace(/\s+/g, ' ');
+    const right = trimmed.slice(connMatch.index + connMatch[0].length).trim();
+    if (left && right) {
+      if (connector === 'del' || connector === 'de el') {
+        pushPair(left, `el ${right}`);
+        pushPair(left, right);
+        strippedQuery = `${left} el ${right}`;
+      } else if (connector === 'de la') {
+        pushPair(left, `la ${right}`);
+        pushPair(left, right);
+        strippedQuery = `${left} la ${right}`;
+      } else if (connector === 'de los') {
+        pushPair(left, `los ${right}`);
+        pushPair(left, right);
+        strippedQuery = `${left} los ${right}`;
+      } else if (connector === 'de las') {
+        pushPair(left, `las ${right}`);
+        pushPair(left, right);
+        strippedQuery = `${left} las ${right}`;
+      } else {
+        pushPair(left, right);
+        strippedQuery = `${left} ${right}`;
+      }
+    }
+  } else if (allTokens.length >= 2) {
+    pushPair(allTokens.slice(1).join(' '), allTokens[0]!);
+    pushPair(allTokens.slice(0, -1).join(' '), allTokens[allTokens.length - 1]!);
+  }
+
+  return {
+    normalized,
+    significantTokens,
+    strippedQuery: strippedQuery.trim() || trimmed,
+    structuredPairs,
+  };
+}
+
 function scoreFieldTokens(
   queryTokens: readonly string[],
   normQuery: string,
@@ -426,6 +560,9 @@ function scoreFieldTokens(
   albumName?: string
 ): number {
   if (!normQuery || queryTokens.length === 0) return 0;
+  const sigRaw = queryTokens.filter((t) => !SEARCH_CONNECTOR_STOPWORDS.has(t));
+  const evalTokens = sigRaw.length > 0 ? sigRaw : queryTokens;
+
   const collapsedQuery = normQuery.replace(/\s+/g, '');
   const normTitle = normalizeSearchStr(title);
   const titleWords = new Set(tokenizeSearchStr(title));
@@ -450,21 +587,21 @@ function scoreFieldTokens(
   let matchedInArtistCount = 0;
   let totalCoveredTokens = 0;
 
-  for (const tok of queryTokens) {
+  for (const tok of evalTokens) {
     const inTitleWord = titleWords.has(tok);
     const inArtistWord = artistWordSet.has(tok);
     const inAlbumWord = albumWords.has(tok);
 
     if (inTitleWord) {
       matchedInTitleCount++;
-      score += 34;
+      score += 36;
     } else if (normTitle.includes(tok)) {
       score += 7;
     }
 
     if (inArtistWord) {
       matchedInArtistCount++;
-      score += 30;
+      score += 32;
     } else if (normArtists.some((a) => a.includes(tok))) {
       score += 6;
     }
@@ -478,13 +615,13 @@ function scoreFieldTokens(
     }
   }
 
-  // Split Artist + Track intent (e.g. "pablete diabla" -> Pablete in artists AND diabla in title)
-  if (queryTokens.length >= 2 && matchedInTitleCount >= 1 && matchedInArtistCount >= 1) {
+  // Split Artist + Track intent (e.g. "zapatillas del canto del loco" -> zapatillas in title AND canto/loco in artist)
+  if (evalTokens.length >= 2 && matchedInTitleCount >= 1 && matchedInArtistCount >= 1) {
     score += 150;
-    if (totalCoveredTokens === queryTokens.length) {
-      score += 40;
+    if (totalCoveredTokens === evalTokens.length) {
+      score += 45;
     }
-  } else if (totalCoveredTokens === queryTokens.length) {
+  } else if (totalCoveredTokens === evalTokens.length) {
     score += 95;
   }
 
@@ -494,9 +631,6 @@ function scoreFieldTokens(
 
   return score;
 }
-
-const LOW_QUALITY_COVER_RE =
-  /\b(karaoke|tribute|cover\s+version|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of)\b/i;
 
 export function scoreTrackForQuery(track: Track, query: string): number {
   const normQuery = normalizeSearchStr(query);
@@ -510,7 +644,9 @@ export function scoreTrackForQuery(track: Track, query: string): number {
   );
   const hay = `${track.title} ${track.artists.map((a) => a.name).join(' ')} ${track.album?.name ?? ''}`;
   if (LOW_QUALITY_COVER_RE.test(hay) && !LOW_QUALITY_COVER_RE.test(query)) {
-    score -= 150;
+    score -= 180;
+  } else if (UNREQUESTED_ALT_VERSION_RE.test(track.title) && !UNREQUESTED_ALT_VERSION_RE.test(query)) {
+    score -= 45;
   }
   return score;
 }
@@ -1374,12 +1510,16 @@ export class DeezerCatalog {
         const extraArtistTracks: Json[] = [];
         const aliasAlbums: Json[] = [];
         const structuredTracks: Array<Json | null> = [];
-
-        const shouldFireStructuredWave1 = wantSongsOrVideos && tokens.length >= 2;
-        const first = shouldFireStructuredWave1 ? tokens[0]! : '';
-        const rest = shouldFireStructuredWave1 ? tokens.slice(1).join(' ') : '';
-        const last = shouldFireStructuredWave1 ? tokens[tokens.length - 1]! : '';
-        const head = shouldFireStructuredWave1 ? tokens.slice(0, -1).join(' ') : '';
+        const parsedNat = parseNaturalMusicQuery(rawQ);
+        const hasStrippedVariant =
+          parsedNat.strippedQuery.trim().toLowerCase() !== rawQ.toLowerCase() &&
+          parsedNat.strippedQuery.trim().length >= 2;
+        const shouldFireStructuredWave1 = wantSongsOrVideos && parsedNat.structuredPairs.length > 0;
+        const wave1Pairs = shouldFireStructuredWave1 ? parsedNat.structuredPairs.slice(0, 2) : [];
+        const shouldFireItunesWave1 =
+          wantSongsOrVideos && (tokens.length >= 2 || rawQ.length >= 4);
+        let wave1ItunesTracks: Track[] = [];
+        let wave1ItunesAttempted = false;
 
         const [songs, artists, albums, playlists] = await Promise.all([
           wantSongsOrVideos
@@ -1394,25 +1534,45 @@ export class DeezerCatalog {
           want('playlist')
             ? this.runTimedGet(`/search/playlist?q=${q}&limit=8`, 900, reqSig)
             : Promise.resolve(null),
-          // Structured artist+track queries fired in parallel inside Wave 1 (eliminates Wave 2 waterfall)
-          ...(shouldFireStructuredWave1
+          // Natural Spanish/English stripped query (e.g. "zapatillas el canto del loco") in Wave 1
+          ...(hasStrippedVariant && wantSongsOrVideos
             ? [
                 this.runTimedGet(
-                  `/search/track?q=${encodeURIComponent(`artist:"${first}" track:"${rest}"`)}&limit=8`,
-                  850,
+                  `/search?q=${encodeURIComponent(parsedNat.strippedQuery)}&limit=15`,
+                  900,
                   reqSig
                 ).then((res) => {
                   if (res) structuredTracks.push(res);
                   return null;
                 }),
-                this.runTimedGet(
-                  `/search/track?q=${encodeURIComponent(`artist:"${last}" track:"${head}"`)}&limit=8`,
-                  850,
-                  reqSig
-                ).then((res) => {
-                  if (res) structuredTracks.push(res);
-                  return null;
-                }),
+              ]
+            : []),
+          // Structured artist+track queries fired in parallel inside Wave 1 (eliminates Wave 2 waterfall)
+          ...wave1Pairs.map((pair) =>
+            this.runTimedGet(
+              `/search/track?q=${encodeURIComponent(`artist:"${pair.artist}" track:"${pair.track}"`)}&limit=8`,
+              850,
+              reqSig
+            ).then((res) => {
+              if (res) structuredTracks.push(res);
+              return null;
+            })
+          ),
+          // Parallel iTunes Spain catalog lookup in Wave 1 so Spanish classics always appear instantly
+          ...(shouldFireItunesWave1
+            ? [
+                (() => {
+                  wave1ItunesAttempted = true;
+                  const linkedIt = linkTimeoutSignal(reqSig, 950);
+                  const itQuery = hasStrippedVariant ? parsedNat.strippedQuery : rawQ;
+                  return this.searchItunesCatalogFallback(itQuery, linkedIt.signal)
+                    .then((res) => {
+                      wave1ItunesTracks = res;
+                      return null;
+                    })
+                    .catch(() => null)
+                    .finally(() => linkedIt.cleanup());
+                })(),
               ]
             : []),
           // Companion alias queries in parallel inside Wave 1
@@ -1573,36 +1733,40 @@ export class DeezerCatalog {
             ) &&
             !LOW_QUALITY_COVER_RE.test(rawQ)
         );
+        let itunesTracksToMerge = wave1ItunesTracks;
         if (
           wantSongsOrVideos &&
           !reqSig?.aborted &&
+          !wave1ItunesAttempted &&
+          itunesTracksToMerge.length === 0 &&
           (songList.length < 5 || topDzScore < 210 || topDzIsLowQualityCover)
         ) {
-          const itunesTracks = await this.searchItunesCatalogFallback(rawQ, reqSig);
-          if (itunesTracks.length > 0) {
-            const existingSigSet = new Set(
-              songList.map(
-                (t) => `${normalizeSearchStr(t.title)}::${normalizeSearchStr(t.artists[0]?.name ?? '')}`
-              )
-            );
-            const rankedCombined = songList.map((track, idx) => ({
-              track,
-              idx,
-              score: scoreTrackForQuery(track, rawQ),
-            }));
-            for (const itTrack of itunesTracks) {
-              const sig = `${normalizeSearchStr(itTrack.title)}::${normalizeSearchStr(itTrack.artists[0]?.name ?? '')}`;
-              if (sig !== '::' && existingSigSet.has(sig)) continue;
-              if (sig !== '::') existingSigSet.add(sig);
-              rankedCombined.push({
-                track: itTrack,
-                idx: rankedCombined.length,
-                score: scoreTrackForQuery(itTrack, rawQ) + 18,
-              });
-            }
-            rankedCombined.sort((a, b) => b.score - a.score || a.idx - b.idx);
-            songList.splice(0, songList.length, ...rankedCombined.map((x) => x.track));
-          }
+          itunesTracksToMerge = await this.searchItunesCatalogFallback(rawQ, reqSig);
+        }
+        if (wantSongsOrVideos && itunesTracksToMerge.length > 0) {
+          const existingSigSet = new Set(
+            songList.map(
+              (t) => `${normalizeReleaseTitle(t.title)}::${normalizeSearchStr(t.artists[0]?.name ?? '')}`
+            )
+          );
+          const rankedCombined = songList.map((track, idx) => ({
+            track,
+            idx,
+            score: scoreTrackForQuery(track, rawQ),
+          }));
+          itunesTracksToMerge.forEach((itTrack, itIdx) => {
+            const sig = `${normalizeReleaseTitle(itTrack.title)}::${normalizeSearchStr(itTrack.artists[0]?.name ?? '')}`;
+            if (sig !== '::' && existingSigSet.has(sig)) return;
+            if (sig !== '::') existingSigSet.add(sig);
+            const itOrderBoost = Math.max(0, 35 - itIdx * 5);
+            rankedCombined.push({
+              track: itTrack,
+              idx: rankedCombined.length,
+              score: scoreTrackForQuery(itTrack, rawQ) + itOrderBoost,
+            });
+          });
+          rankedCombined.sort((a, b) => b.score - a.score || a.idx - b.idx);
+          songList.splice(0, songList.length, ...rankedCombined.map((x) => x.track));
         }
 
         const songHitsByArtistNorm = new Map<string, number>();
@@ -2353,6 +2517,204 @@ export class DeezerCatalog {
     return out;
   }
 
+  private async fetchAppleArtistCatalog(
+    artistName: string,
+    signal?: AbortSignal
+  ): Promise<{
+    appleArtistId: string;
+    artistName: string;
+    albumTrackCounts: Map<string, number>;
+    verifiedAlbumTitles: Set<string>;
+    verifiedSingleEpTitles: Set<string>;
+    albums: AlbumSummary[];
+    singles: AlbumSummary[];
+    topSongs: Track[];
+  } | null> {
+    const cleanName = String(artistName ?? '').trim();
+    if (!cleanName || signal?.aborted) return null;
+    const searchQ = canonicalizeArtistIdentity(undefined, cleanName).name === 'Cruzzi' ? 'Cruz Cafuné' : cleanName;
+    const normTarget = normalizeSearchStr(cleanName);
+
+    const linkedSearch = linkTimeoutSignal(signal, 2500);
+    let appleArtistId = '';
+    let resolvedArtistName = cleanName;
+    try {
+      const res = await this.fetchFn(
+        `https://itunes.apple.com/search?term=${encodeURIComponent(searchQ)}&entity=musicArtist&country=ES&limit=12`,
+        { signal: linkedSearch.signal }
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as { results?: Array<Record<string, any>> };
+      const rows = Array.isArray(json?.results) ? json.results : [];
+      const strictMatches = rows.filter((row) => {
+        const candName = String(row?.artistName ?? '').trim();
+        if (!candName || !row?.artistId) return false;
+        if (LOW_QUALITY_COVER_RE.test(candName) && !LOW_QUALITY_COVER_RE.test(cleanName)) return false;
+        return isStrictArtistMatch(candName, cleanName) || isStrictArtistMatch(candName, searchQ);
+      });
+      if (strictMatches.length === 0) return null;
+      const exactBest =
+        strictMatches.find((r) => normalizeSearchStr(String(r.artistName ?? '')) === normTarget) ??
+        strictMatches[0]!;
+      appleArtistId = String(exactBest.artistId);
+      resolvedArtistName = String(exactBest.artistName ?? cleanName).trim() || cleanName;
+    } catch {
+      return null;
+    } finally {
+      linkedSearch.cleanup();
+    }
+
+    if (!appleArtistId || signal?.aborted) return null;
+
+    const linkedLookup = linkTimeoutSignal(signal, 2500);
+    try {
+      const [albRes, songRes] = await Promise.all([
+        this.fetchFn(
+          `https://itunes.apple.com/lookup?id=${encodeURIComponent(appleArtistId)}&entity=album&country=ES&limit=150`,
+          { signal: linkedLookup.signal }
+        ).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+        this.fetchFn(
+          `https://itunes.apple.com/lookup?id=${encodeURIComponent(appleArtistId)}&entity=song&country=ES&limit=40`,
+          { signal: linkedLookup.signal }
+        ).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+
+      const isJunkRelease = (title: string, collectionType?: string, arName?: string): boolean => {
+        if (collectionType && collectionType.toLowerCase() === 'compilation') return true;
+        if (arName && /\b(?:various artists|varios artistas)\b/i.test(arName)) return true;
+        const hay = `${title} ${arName ?? ''}`;
+        return (
+          (LOW_QUALITY_COVER_RE.test(hay) && !LOW_QUALITY_COVER_RE.test(cleanName)) ||
+          /\b(?:hits\s*20\d{2}|éxitos\s*20\d{2}|exitos\s*20\d{2}|summer\s*hits|lo\s*mejor\s*de|megamix|soundtrack\s*collection)\b/i.test(hay)
+        );
+      };
+
+      const albumTrackCounts = new Map<string, number>();
+      const verifiedAlbumTitles = new Set<string>();
+      const verifiedSingleEpTitles = new Set<string>();
+      const albums: AlbumSummary[] = [];
+      const singles: AlbumSummary[] = [];
+      const seenColl = new Set<string>();
+
+      const albRows: Array<Record<string, any>> = Array.isArray((albRes as any)?.results)
+        ? (albRes as any).results
+        : [];
+      for (const row of albRows) {
+        if (row?.wrapperType !== 'collection' || !row?.collectionName) continue;
+        const rowArId = String(row?.artistId ?? '');
+        const rowArName = String(row?.artistName ?? '').trim();
+        if (rowArId !== appleArtistId && !isStrictArtistMatch(rowArName, cleanName) && !isStrictArtistMatch(rowArName, searchQ)) {
+          continue;
+        }
+        const rawColl = String(row.collectionName).trim();
+        if (isJunkRelease(rawColl, typeof row?.collectionType === 'string' ? row.collectionType : undefined, rowArName)) {
+          continue;
+        }
+        const isSingleSuffix = /\s*-\s*single\s*$/i.test(rawColl);
+        const isEpSuffix = /\s*-\s*ep\s*$/i.test(rawColl);
+        const cleanColl = rawColl.replace(/\s*-\s*(?:single|ep)\s*$/i, '').trim();
+        const normColl = normalizeReleaseTitle(cleanColl);
+        if (!normColl) continue;
+        const tc = Number(row?.trackCount ?? 0);
+        if (Number.isFinite(tc) && tc > 0) {
+          const prev = albumTrackCounts.get(normColl) ?? 0;
+          if (tc > prev) albumTrackCounts.set(normColl, Math.round(tc));
+        }
+        const isSingleOrEp = isSingleSuffix || isEpSuffix || (Number.isFinite(tc) && tc > 0 && tc <= 6);
+        if (isSingleOrEp) verifiedSingleEpTitles.add(normColl);
+        else verifiedAlbumTitles.add(normColl);
+
+        if (seenColl.has(normColl)) continue;
+        seenColl.add(normColl);
+        const art100 = String(row?.artworkUrl100 ?? row?.artworkUrl60 ?? '').trim();
+        const artHigh = art100 ? art100.replace(/\/\d+x\d+bb\./, '/600x600bb.') : '';
+        const relDateRaw = String(row?.releaseDate ?? '').trim().slice(0, 10);
+        const relDate = /^\d{4}-\d{2}-\d{2}$/.test(relDateRaw) ? relDateRaw : undefined;
+        const summary: AlbumSummary = {
+          id: row?.collectionId ? `it_alb_${row.collectionId}` : `it_alb_${normColl}`,
+          title: cleanColl,
+          artists: [{ id: appleArtistId, name: resolvedArtistName }],
+          thumbnailUrl: artHigh || art100,
+          ...(relDate ? { releaseDate: relDate, year: Number(relDate.slice(0, 4)) } : {}),
+          ...(Number.isFinite(tc) && tc > 0 ? { trackCount: Math.round(tc) } : {}),
+          recordType: isSingleOrEp
+            ? tc > 1 || isEpSuffix
+              ? 'ep'
+              : 'single'
+            : 'album',
+        };
+        if (isSingleOrEp) singles.push(summary);
+        else albums.push(summary);
+      }
+
+      const sortNewest = (list: AlbumSummary[]) =>
+        list.sort((a, b) => (b.releaseDate ?? `${b.year ?? 0}-01-01`).localeCompare(a.releaseDate ?? `${a.year ?? 0}-01-01`));
+      sortNewest(albums);
+      sortNewest(singles);
+
+      const topSongs: Track[] = [];
+      const seenSongs = new Set<string>();
+      const songRows: Array<Record<string, any>> = Array.isArray((songRes as any)?.results)
+        ? (songRes as any).results
+        : [];
+      for (const row of songRows) {
+        if (row?.wrapperType !== 'track' || row?.kind !== 'song' || !row?.trackName) continue;
+        const rowArId = String(row?.artistId ?? '');
+        const rowArName = String(row?.artistName ?? '').trim();
+        if (rowArId !== appleArtistId && !isStrictArtistMatch(rowArName, cleanName) && !isStrictArtistMatch(rowArName, searchQ)) {
+          continue;
+        }
+        const title = String(row.trackName).trim();
+        if (isJunkRelease(String(row?.collectionName ?? ''), undefined, rowArName)) continue;
+        if (LOW_QUALITY_COVER_RE.test(title) && !LOW_QUALITY_COVER_RE.test(cleanName)) continue;
+        const normTitle = normalizeReleaseTitle(title);
+        if (!normTitle || seenSongs.has(normTitle)) continue;
+        seenSongs.add(normTitle);
+        const art100 = String(row?.artworkUrl100 ?? row?.artworkUrl60 ?? '').trim();
+        const artHigh = art100 ? art100.replace(/\/\d+x\d+bb\./, '/600x600bb.') : '';
+        const relDateRaw = String(row?.releaseDate ?? '').trim().slice(0, 10);
+        const relDate = /^\d{4}-\d{2}-\d{2}$/.test(relDateRaw) ? relDateRaw : undefined;
+        const artistsParsed = rowArName
+          .split(/\s*(?:,|&|\bfeat\.?\b|\bft\.?\b)\s*/i)
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((name) => ({ name }));
+        topSongs.push({
+          id: row?.trackId ? `it_${row.trackId}` : `it_${normTitle}`,
+          title,
+          artists: artistsParsed.length > 0 ? artistsParsed : [{ id: appleArtistId, name: resolvedArtistName }],
+          album: row?.collectionName
+            ? {
+                id: row?.collectionId ? `it_alb_${row.collectionId}` : `it_alb_${normTitle}`,
+                name: String(row.collectionName).replace(/\s*-\s*(?:single|ep)\s*$/i, '').trim(),
+              }
+            : undefined,
+          durationSec: Math.max(30, Math.round(Number(row?.trackTimeMillis ?? 180_000) / 1000)),
+          thumbnailUrl: artHigh || art100,
+          thumbnailHighUrl: artHigh || art100,
+          isExplicit: String(row?.trackExplicitness ?? '').toLowerCase() === 'explicit',
+          source: 'youtube',
+          ...(relDate ? { releaseDate: relDate, releaseYear: Number(relDate.slice(0, 4)) } : {}),
+        });
+      }
+
+      return {
+        appleArtistId,
+        artistName: resolvedArtistName,
+        albumTrackCounts,
+        verifiedAlbumTitles,
+        verifiedSingleEpTitles,
+        albums,
+        singles,
+        topSongs,
+      };
+    } catch {
+      return null;
+    } finally {
+      linkedLookup.cleanup();
+    }
+  }
+
   public async artistByName(name: string, signal?: AbortSignal): Promise<ArtistDetail> {
     const canon = canonicalizeArtistIdentity(undefined, name);
     const cleaned = (canon.name || name).trim();
@@ -2364,20 +2726,31 @@ export class DeezerCatalog {
     if (cachedId) {
       if (cachedId.stale) {
         this.artistNameIdCache.revalidate(cacheKey, async () => {
-          const r = await this.get(`/search/artist?q=${encodeURIComponent(cleaned)}&limit=10`, undefined, 1200);
-          const rows = (r.data ?? []) as Json[];
+          const r = await this.get(`/search/artist?q=${encodeURIComponent(cleaned)}&limit=15`, undefined, 3000);
+          const rows = ((r.data ?? []) as Json[]).filter((a) => !LOW_QUALITY_COVER_RE.test(String(a?.name ?? '')));
           return rows[0]?.id ? String(rows[0].id) : cachedId.value;
         });
       }
       return this.artist(cachedId.value, signal, canon.name);
     }
-    const res = await this.get(`/search/artist?q=${encodeURIComponent(cleaned)}&limit=15`, signal, 1300);
-    const list = (res.data ?? []) as Json[];
-    if (list.length === 0) {
-      throw new Error(`Artista no encontrado: ${name}`);
+
+    let list: Json[] = [];
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await this.get(`/search/artist?q=${encodeURIComponent(cleaned)}&limit=20`, signal, 3200);
+        list = (res.data ?? []) as Json[];
+        if (list.length > 0) break;
+      } catch {
+        if (signal?.aborted || attempt === 1) break;
+        await new Promise((r) => setTimeout(r, 150));
+      }
     }
+
+    const cleanList = list.filter(
+      (a) => a?.id && (!LOW_QUALITY_COVER_RE.test(String(a?.name ?? '')) || LOW_QUALITY_COVER_RE.test(cleaned))
+    );
     const normTarget = normalizeSearchStr(cleaned);
-    const exactMatches = list
+    const exactMatches = cleanList
       .filter((a) => {
         const mappedName = canonicalizeArtistIdentity(String(a.id), String(a.name ?? '')).name;
         return normalizeSearchStr(mappedName) === normTarget;
@@ -2386,18 +2759,57 @@ export class DeezerCatalog {
 
     const best =
       exactMatches[0] ??
-      [...list].sort((a, b) => {
-        const sA =
-          scoreArtistForQuery(this.mapArtist(a), cleaned) +
-          Math.log10(Math.max(1, Number(a.nb_fan) || 0) + 1) * 18;
-        const sB =
-          scoreArtistForQuery(this.mapArtist(b), cleaned) +
-          Math.log10(Math.max(1, Number(b.nb_fan) || 0) + 1) * 18;
-        return sB - sA;
-      })[0]!;
-    const resolvedId = String(best.id);
-    if (cacheKey) this.artistNameIdCache.set(cacheKey, resolvedId);
-    return this.artist(resolvedId, signal, canon.name);
+      [...cleanList]
+        .filter((a) => scoreArtistForQuery(this.mapArtist(a), cleaned) >= 240)
+        .sort((a, b) => {
+          const sA =
+            scoreArtistForQuery(this.mapArtist(a), cleaned) +
+            Math.log10(Math.max(1, Number(a.nb_fan) || 0) + 1) * 18;
+          const sB =
+            scoreArtistForQuery(this.mapArtist(b), cleaned) +
+            Math.log10(Math.max(1, Number(b.nb_fan) || 0) + 1) * 18;
+          return sB - sA;
+        })[0];
+
+    if (best?.id) {
+      const resolvedId = String(best.id);
+      if (cacheKey) this.artistNameIdCache.set(cacheKey, resolvedId);
+      return this.artist(resolvedId, signal, canon.name);
+    }
+
+    // Authentic Apple Music fallback when Deezer artist search misses or times out (never returns wrong artist)
+    const [appleCat, ytmVis] = await Promise.all([
+      this.fetchAppleArtistCatalog(cleaned, signal).catch(() => null),
+      this.fetchYtMusicArtistVisuals(cleaned, signal).catch(() => null),
+    ]);
+    if (appleCat && (appleCat.topSongs.length > 0 || appleCat.albums.length > 0 || appleCat.singles.length > 0)) {
+      const thumb =
+        sanitizeArtistImageUrl(ytmVis?.avatarUrl) ||
+        appleCat.albums[0]?.thumbnailUrl ||
+        appleCat.topSongs[0]?.thumbnailUrl ||
+        '';
+      const banner =
+        sanitizeArtistImageUrl(ytmVis?.bannerUrl) ||
+        sanitizeArtistImageUrl(ytmVis?.avatarUrl) ||
+        thumb;
+      return {
+        artist: {
+          id: `it_art_${appleCat.appleArtistId}`,
+          name: appleCat.artistName,
+          thumbnailUrl: thumb,
+          ...(ytmVis?.listenersText ? { subscribersText: ytmVis.listenersText } : {}),
+        },
+        bannerUrl: banner || undefined,
+        description: ytmVis?.bio || ytmVis?.listenersText || '',
+        topSongs: appleCat.topSongs,
+        appearances: [],
+        albums: appleCat.albums,
+        singles: appleCat.singles,
+        relatedArtists: [],
+      };
+    }
+
+    throw new Error(`Artista no encontrado: ${name}`);
   }
 
   private async fetchYtMusicArtistVisuals(
@@ -2621,7 +3033,21 @@ export class DeezerCatalog {
       resolvedId,
       async (isBg) => {
         const reqSig = isBg ? undefined : signal;
-        const artistPromise = this.get(`/artist/${encodeURIComponent(resolvedId)}`, reqSig, 1400);
+        const fetchArtistWithRetry = async (): Promise<Json> => {
+          try {
+            const first = await this.get(`/artist/${encodeURIComponent(resolvedId)}`, reqSig, 3500);
+            if (first && !first.error && first.id) return first;
+          } catch {
+            if (reqSig?.aborted) throw new Error('Aborted');
+          }
+          await new Promise((r) => setTimeout(r, 150));
+          const retry = await this.get(`/artist/${encodeURIComponent(resolvedId)}`, reqSig, 3500);
+          if (!retry || retry.error || !retry.id) {
+            throw new Error(`Artista inválido: ${resolvedId}`);
+          }
+          return retry;
+        };
+        const artistPromise = fetchArtistWithRetry();
         const canonHint = hintName?.trim()
           ? canonicalizeArtistIdentity(resolvedId, hintName.trim()).name
           : resolvedId === '73148212'
@@ -2643,7 +3069,7 @@ export class DeezerCatalog {
         const sourceIds = MERGED_CANONICAL_ARTIST_IDS[resolvedId] ?? [resolvedId];
         const topTracksPromise = Promise.all(
           sourceIds.map((sid) =>
-            this.get(`/artist/${encodeURIComponent(sid)}/top?limit=50`, reqSig, 1300)
+            this.get(`/artist/${encodeURIComponent(sid)}/top?limit=50`, reqSig, 3500)
               .then((top) => (top?.data ?? []) as Json[])
               .catch(() => [] as Json[])
           )
@@ -2679,7 +3105,7 @@ export class DeezerCatalog {
 
         const albumsPromise = Promise.all(
           sourceIds.map((sid) =>
-            this.get(`/artist/${encodeURIComponent(sid)}/albums?limit=60`, reqSig, 1400)
+            this.get(`/artist/${encodeURIComponent(sid)}/albums?limit=80`, reqSig, 3500)
               .then((res) => (Array.isArray(res?.data) ? (res.data as Json[]) : []))
               .catch(() => [] as Json[])
           )
@@ -2695,53 +3121,9 @@ export class DeezerCatalog {
               )
               .catch(() => '');
 
-        const itunesAlbumsTrackCountPromise = (async (): Promise<Map<string, number>> => {
-          const map = new Map<string, number>();
-          try {
-            const targetName = (await lookupNamePromise).trim();
-            if (!targetName) return map;
-            const searchQ = targetName === 'Cruzzi' ? 'Cruz Cafuné' : targetName;
-            const linkedIt = linkTimeoutSignal(reqSig, 1100);
-            try {
-              const res = await this.fetchFn(
-                `https://itunes.apple.com/search?term=${encodeURIComponent(searchQ)}&entity=album&country=ES&limit=80`,
-                { signal: linkedIt.signal }
-              );
-              if (!res.ok) return map;
-              const json = (await res.json()) as { results?: Array<Record<string, any>> };
-              const normTarget = normalizeSearchStr(targetName);
-              for (const row of Array.isArray(json?.results) ? json.results : []) {
-                const arName = normalizeSearchStr(String(row?.artistName ?? ''));
-                if (
-                  normTarget &&
-                  arName &&
-                  !arName.includes(normTarget) &&
-                  !normTarget.includes(arName) &&
-                  !(
-                    (normTarget === 'cruzzi' || normTarget === 'cruz cafune') &&
-                    (arName.includes('cruzzi') || arName.includes('cruz cafune'))
-                  )
-                ) {
-                  continue;
-                }
-                const rawColl = String(row?.collectionName ?? '')
-                  .replace(/\s*-\s*(?:single|ep)\s*$/i, '')
-                  .trim();
-                const normColl = normalizeReleaseTitle(rawColl);
-                const tc = Number(row?.trackCount ?? 0);
-                if (normColl && Number.isFinite(tc) && tc > 0) {
-                  const prev = map.get(normColl) ?? 0;
-                  if (tc > prev) map.set(normColl, Math.round(tc));
-                }
-              }
-            } finally {
-              linkedIt.cleanup();
-            }
-          } catch {
-            // ignore iTunes album count lookup errors
-          }
-          return map;
-        })();
+        const appleCatalogPromise = lookupNamePromise.then((name) =>
+          name.trim() ? this.fetchAppleArtistCatalog(name.trim(), reqSig).catch(() => null) : null
+        );
 
         const rawAppearancesPromise = (async (): Promise<Track[]> => {
           try {
@@ -2847,19 +3229,8 @@ export class DeezerCatalog {
             }
 
             const sourceIdSet = new Set(sourceIds);
-            const normTarget = normalizeSearchStr(targetName);
-            const matchesTargetArtist = (n: string): boolean => {
-              const kn = normalizeSearchStr(n);
-              if (!kn) return false;
-              if (kn === normTarget) return true;
-              if (
-                (normTarget === 'cruzzi' || normTarget === 'cruz cafune') &&
-                (kn === 'cruzzi' || kn === 'cruz cafune')
-              ) {
-                return true;
-              }
-              return false;
-            };
+            const matchesTargetArtist = (n: string, candId?: string): boolean =>
+              isStrictArtistMatch(n, targetName, candId, sourceIdSet);
 
             const stripTitleExtras = (title: string): string =>
               normalizeSearchStr(
@@ -2871,14 +3242,12 @@ export class DeezerCatalog {
             const existingTitleSet = new Set(rawHits.map((t) => stripTitleExtras(String(t?.title ?? ''))));
             const authenticItunesCollabs = itunesHits
               .filter((it) => {
-                const normItArtists = normalizeSearchStr(it.artistName);
-                const titlePlusArtist = `${normItArtists} ${normalizeSearchStr(it.trackName)}`;
+                const featuredNames = parseFeaturedArtistsFromTitle(it.trackName);
                 const involvesTarget =
-                  titlePlusArtist.includes(normTarget) ||
-                  ((normTarget === 'cruzzi' || normTarget === 'cruz cafune') &&
-                    (titlePlusArtist.includes('cruzzi') || titlePlusArtist.includes('cruz cafune')));
+                  isStrictArtistMatch(it.artistName, targetName) ||
+                  featuredNames.some((fn) => isStrictArtistMatch(fn, targetName));
                 if (!involvesTarget) return false;
-                const firstArtist = it.artistName.split(/\s*(?:,|&|\bx\b)\s*/i)[0]?.trim() ?? '';
+                const firstArtist = it.artistName.split(ARTIST_CREDIT_SPLIT_RE)[0]?.trim() ?? '';
                 const isCollabOrGuest =
                   !matchesTargetArtist(firstArtist) ||
                   /\((?:feat\.?|ft\.?|with|con)\b/i.test(it.trackName) ||
@@ -2994,13 +3363,13 @@ export class DeezerCatalog {
             const kept: Track[] = [];
             for (const tr of enriched) {
               if (isCompilationOrJunkAppearance(tr.album?.name ?? '', tr.title)) continue;
-              const involvesArtist = tr.artists.some(
-                (ar) => (ar.id && sourceIdSet.has(ar.id)) || matchesTargetArtist(ar.name)
+              const involvesArtist = tr.artists.some((ar) =>
+                matchesTargetArtist(ar.name, ar.id)
               );
               if (!involvesArtist) continue;
               const isGuestOrCollab =
                 tr.artists.length > 1 ||
-                !matchesTargetArtist(tr.artists[0]?.name ?? '');
+                !matchesTargetArtist(tr.artists[0]?.name ?? '', tr.artists[0]?.id);
               if (!isGuestOrCollab) continue;
               const dedupKey = `${stripTitleExtras(tr.title)}::${normalizeSearchStr(tr.artists[0]?.name ?? '')}`;
               if (seenKey.has(dedupKey)) continue;
@@ -3067,7 +3436,7 @@ export class DeezerCatalog {
           new Promise<Track[]>((resolve) => setTimeout(() => resolve([]), 1450)),
         ]);
 
-        const [a, topSongs, mergedRawReleases, related, ytmVisuals, appearances, itunesTrackCountByTitle] =
+        const [a, rawTopSongs, mergedRawReleases, related, ytmVisuals, appearances, appleCatalog] =
           await Promise.all([
             artistPromise,
             topTracksPromise,
@@ -3075,10 +3444,12 @@ export class DeezerCatalog {
             this.get(`/artist/${encodeURIComponent(resolvedId)}/related?limit=10`, reqSig, 1200).catch(() => ({ data: [] })),
             ytmVisualsPromise,
             appearancesPromise,
-            itunesAlbumsTrackCountPromise,
+            appleCatalogPromise,
           ]);
 
         const baseArtist = this.mapArtist(a);
+        const targetArtistName = baseArtist.name || canonHint;
+        const sourceIdSetStrict = new Set(sourceIds);
         const artist: ArtistSummary = {
           ...baseArtist,
           thumbnailUrl:
@@ -3087,14 +3458,44 @@ export class DeezerCatalog {
           subscribersText: ytmVisuals?.listenersText || baseArtist.subscribersText,
         };
 
+        // Strict Spotify/Apple-grade topSongs verification: only genuine studio credits by THIS artist
+        const seenTopNormTitles = new Set<string>();
+        const topSongs: Track[] = [];
+        for (const tr of rawTopSongs) {
+          const hay = `${tr.title} ${tr.album?.name ?? ''}`;
+          if (LOW_QUALITY_COVER_RE.test(hay) && !LOW_QUALITY_COVER_RE.test(targetArtistName)) continue;
+          const credited = tr.artists.some((ar) =>
+            isStrictArtistMatch(ar.name, targetArtistName, ar.id, sourceIdSetStrict)
+          );
+          if (!credited) continue;
+          const normTitle = normalizeReleaseTitle(tr.title);
+          if (normTitle && seenTopNormTitles.has(normTitle)) continue;
+          if (normTitle) seenTopNormTitles.add(normTitle);
+          topSongs.push(tr);
+        }
+        if (topSongs.length < 3 && appleCatalog?.topSongs?.length) {
+          for (const itTr of appleCatalog.topSongs) {
+            const normTitle = normalizeReleaseTitle(itTr.title);
+            if (!normTitle || seenTopNormTitles.has(normTitle)) continue;
+            seenTopNormTitles.add(normTitle);
+            topSongs.push(itTr);
+            if (topSongs.length >= 25) break;
+          }
+        }
+
         const rawReleases = mergedRawReleases;
+        const appleAlbumSet = appleCatalog?.verifiedAlbumTitles ?? new Set<string>();
+        const appleSingleSet = appleCatalog?.verifiedSingleEpTitles ?? new Set<string>();
+        const appleAllSet = new Set<string>([...appleAlbumSet, ...appleSingleSet]);
+        const hasAppleCatalog = appleAllSet.size >= 3;
         const ytmAlbumSet = new Set(ytmVisuals?.ytmAlbumTitles ?? []);
         const ytmSingleSet = new Set(ytmVisuals?.ytmSingleOrEpTitles ?? []);
         const ytmAllSet = new Set<string>([...ytmAlbumSet, ...ytmSingleSet]);
         const hasYtmCatalog = ytmAllSet.size >= 2;
+        const itunesTrackCountByTitle = appleCatalog?.albumTrackCounts ?? new Map<string, number>();
         const artistFans = Number(a?.nb_fan ?? 0);
 
-        const matchesYtmCatalog = (normTitle: string, set: Set<string>): boolean => {
+        const matchesCatalogSet = (normTitle: string, set: Set<string>): boolean => {
           if (!normTitle) return false;
           if (set.has(normTitle)) return true;
           if (normTitle.length < 4) return false;
@@ -3106,11 +3507,27 @@ export class DeezerCatalog {
           return false;
         };
 
+        const isReleaseJunk = (title: string, arName?: string): boolean => {
+          const hay = `${title} ${arName ?? ''}`;
+          if (/\b(?:various artists|varios artistas)\b/i.test(arName ?? '')) return true;
+          if (LOW_QUALITY_COVER_RE.test(hay) && !LOW_QUALITY_COVER_RE.test(targetArtistName)) return true;
+          return /\b(?:hits\s*20\d{2}|éxitos\s*20\d{2}|exitos\s*20\d{2}|summer\s*hits|lo\s*mejor\s*de|megamix|soundtrack\s*collection)\b/i.test(hay);
+        };
+
         const keptByTitle = new Map<string, Json>();
-        const recentCutoffMs = Date.now() - 45 * 86_400_000;
+        const recentCutoffMs = Date.now() - 30 * 86_400_000;
         for (const al of rawReleases) {
           const recType = String(al?.record_type ?? '').toLowerCase();
           if (recType === 'compile') continue;
+          const relArName = typeof al?.artist?.name === 'string' ? al.artist.name.trim() : '';
+          const relArId = al?.artist?.id ? String(al.artist.id).trim() : undefined;
+          if (isReleaseJunk(String(al?.title ?? ''), relArName)) continue;
+          if (
+            (relArName || relArId) &&
+            !isStrictArtistMatch(relArName || targetArtistName, targetArtistName, relArId, sourceIdSetStrict)
+          ) {
+            continue;
+          }
           const normTitle = normalizeReleaseTitle(String(al?.title ?? ''));
           if (!normTitle) continue;
           const fans = Number(al?.fans ?? 0);
@@ -3118,8 +3535,13 @@ export class DeezerCatalog {
           const relMs = /^\d{4}-\d{2}-\d{2}$/.test(relDateStr) ? Date.parse(`${relDateStr}T00:00:00Z`) : 0;
           const isRecentRelease = relMs > recentCutoffMs;
 
-          if (hasYtmCatalog) {
-            const matchedYtm = matchesYtmCatalog(normTitle, ytmAllSet);
+          // Primary: curated Apple Music homonym guard; Secondary fallback: YTMusic official discography when Apple unavailable
+          if (hasAppleCatalog) {
+            if (artistFans >= 5000 && !isRecentRelease && fans < 30 && !matchesCatalogSet(normTitle, appleAllSet)) {
+              continue;
+            }
+          } else if (hasYtmCatalog) {
+            const matchedYtm = matchesCatalogSet(normTitle, ytmAllSet);
             if (!matchedYtm) {
               if (isRecentRelease) {
                 if (artistFans >= 1500 && fans === 0) continue;
@@ -3155,14 +3577,17 @@ export class DeezerCatalog {
         const isAlbumRelease = (al: Json): boolean => {
           const normTitle = normalizeReleaseTitle(String(al?.title ?? ''));
           const recType = String(al?.record_type ?? '').toLowerCase();
-          if (hasYtmCatalog) {
-            if (matchesYtmCatalog(normTitle, ytmAlbumSet)) return true;
-            if (matchesYtmCatalog(normTitle, ytmSingleSet)) return false;
+          if (hasAppleCatalog) {
+            if (matchesCatalogSet(normTitle, appleAlbumSet)) return true;
+            if (matchesCatalogSet(normTitle, appleSingleSet)) return false;
+          } else if (hasYtmCatalog) {
+            if (matchesCatalogSet(normTitle, ytmAlbumSet)) return true;
+            if (matchesCatalogSet(normTitle, ytmSingleSet)) return false;
           }
           return recType !== 'single' && recType !== 'ep';
         };
 
-        const albumsList = sortNewestFirst(
+        let albumsList = sortNewestFirst(
           filteredReleases.filter((al) => isAlbumRelease(al))
         ).map((al) => this.mapAlbum(al, a));
 
@@ -3228,7 +3653,7 @@ export class DeezerCatalog {
           }
         }
 
-        const singlesList = filteredSinglesBase.map((sg) => {
+        let singlesList: AlbumSummary[] = filteredSinglesBase.map((sg) => {
           const dzCount = dzTrackCountByAlbumId.get(sg.id) ?? 0;
           const trackCount = Math.max(sg.trackCount ?? 0, dzCount) || undefined;
           const isEp =
@@ -3241,6 +3666,11 @@ export class DeezerCatalog {
             recordType: (isEp ? 'ep' : 'single') as AlbumSummary['recordType'],
           };
         });
+
+        if (albumsList.length === 0 && singlesList.length === 0 && appleCatalog) {
+          albumsList = appleCatalog.albums;
+          singlesList = appleCatalog.singles;
+        }
 
         const sanitizedBanner =
           sanitizeArtistImageUrl(ytmVisuals?.bannerUrl) ||
@@ -3259,7 +3689,12 @@ export class DeezerCatalog {
           relatedArtists: (related?.data ?? []).map((r: Json) => this.mapArtist(r)),
         } as ArtistDetail;
       },
-      { bypassInFlight: Boolean(signal) }
+      {
+        bypassInFlight: Boolean(signal),
+        cacheResult: (val) =>
+          Boolean(val?.artist?.name) &&
+          (val.topSongs.length > 0 || val.albums.length > 0 || (val.singles?.length ?? 0) > 0),
+      }
     );
   }
 

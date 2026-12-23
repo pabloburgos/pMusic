@@ -379,29 +379,60 @@ export function getFallbackHomeFeed(): HomeFeedResult {
   };
 }
 
-export function getFallbackArtistDetail(artistId: string): ArtistDetail {
-  const normId = normalizeSearchText(artistId);
+export function getFallbackArtistDetail(artistId: string, hintName?: string): ArtistDetail {
+  const cleanId = String(artistId ?? '').trim();
+  const normId = normalizeSearchText(cleanId);
+  const normHint = normalizeSearchText(hintName ?? '');
   const canonicalId =
-    artistId === '10125390' || normId === 'cruz cafune' || normId === 'cruzzi'
+    cleanId === '10125390' ||
+    normId === 'cruz cafune' ||
+    normId === 'cruzzi' ||
+    normHint === 'cruz cafune' ||
+    normHint === 'cruzzi'
       ? '73148212'
-      : artistId;
-  const artist =
-    FALLBACK_ARTISTS.find(
-      (a) => a.id === canonicalId || normalizeSearchText(a.name) === normalizeSearchText(canonicalId)
-    ) ?? FALLBACK_ARTISTS[0]!;
+      : cleanId;
+  const normCanon = normalizeSearchText(canonicalId);
+  const exactArtist = FALLBACK_ARTISTS.find(
+    (a) =>
+      a.id === canonicalId ||
+      (normCanon.length > 0 && normalizeSearchText(a.name) === normCanon) ||
+      (normHint.length > 0 && normalizeSearchText(a.name) === normHint)
+  );
+  if (!exactArtist) {
+    const fallbackName =
+      hintName?.trim() ||
+      (cleanId.startsWith('UC_')
+        ? cleanId.slice(3).replace(/_/g, ' ')
+        : !/^\d+$/.test(cleanId) && !cleanId.startsWith('UC')
+          ? cleanId
+          : 'Artista');
+    return {
+      artist: {
+        id: cleanId || fallbackName || 'artist',
+        name: fallbackName || 'Artista',
+        thumbnailUrl: '',
+      },
+      description: '',
+      topSongs: [],
+      appearances: [],
+      albums: [],
+      singles: [],
+      relatedArtists: [],
+    };
+  }
   const topSongs = FALLBACK_TRACKS.filter((t) =>
-    t.artists.some((a) => a.id === artist.id || normalizeSearchText(a.name) === normalizeSearchText(artist.name))
+    t.artists.some((a) => a.id === exactArtist.id || normalizeSearchText(a.name) === normalizeSearchText(exactArtist.name))
   );
   return {
-    artist,
-    bannerUrl: artist.thumbnailUrl,
-    description: `${artist.name} — Escena urbana y tendencias en pMusic.`,
+    artist: exactArtist,
+    bannerUrl: exactArtist.thumbnailUrl,
+    description: `${exactArtist.name} — Escena urbana y tendencias en pMusic.`,
     topSongs: topSongs.length > 0 ? topSongs : FALLBACK_TRACKS.slice(0, 5),
     albums: FALLBACK_ALBUMS.filter((al) =>
-      al.artists.some((a) => a.id === artist.id || normalizeSearchText(a.name) === normalizeSearchText(artist.name))
+      al.artists.some((a) => a.id === exactArtist.id || normalizeSearchText(a.name) === normalizeSearchText(exactArtist.name))
     ),
     singles: [],
-    relatedArtists: FALLBACK_ARTISTS.filter((a) => a.id !== artist.id).slice(0, 5),
+    relatedArtists: FALLBACK_ARTISTS.filter((a) => a.id !== exactArtist.id).slice(0, 5),
   };
 }
 
