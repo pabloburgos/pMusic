@@ -158,15 +158,18 @@ export class YouTubeMusicProvider implements IMusicProvider {
           }
         }
         const wantSongs = filter === 'all' || filter === 'song' || filter === 'video';
-        const bestCatalogScore = catalogBundle?.songs?.[0]
-          ? scoreTrackForQuery(catalogBundle.songs[0], query)
-          : 0;
-        if (
+        const hasCatalogResults = Boolean(
           catalogBundle &&
-          (catalogBundle.songs.length || catalogBundle.artists.length || catalogBundle.albums.length) &&
-          (!wantSongs || (catalogBundle.songs.length >= 4 && bestCatalogScore >= 220))
+            (catalogBundle.songs.length || catalogBundle.artists.length || catalogBundle.albums.length)
+        );
+        // DeezerCatalog.search() now integrates direct fast YTMusic WEB_REMIX + iTunes + Deezer in Wave 1
+        // on both Desktop and Mobile (~350-650ms). Only fall back to heavy youtubei.js Innertube if
+        // catalogBundle returned completely empty (or zero songs when songs were requested) so search never stalls 2-4s.
+        if (
+          hasCatalogResults &&
+          (!wantSongs || (catalogBundle?.songs.length ?? 0) > 0)
         ) {
-          return catalogBundle;
+          return catalogBundle!;
         }
         const yt = await this.getInnertube();
         if (yt && !reqSig?.aborted) {
@@ -205,19 +208,22 @@ export class YouTubeMusicProvider implements IMusicProvider {
 
             const res = await raceWithTimeout<any>(
               yt.music.search(query, { type: filter === 'all' ? 'song' : filter }),
-              1400,
+              900,
               null
             );
             let songs = parseYtSongs(res);
             if (songs.length === 0 && typeof yt.search === 'function' && !reqSig?.aborted) {
               const genRes = await raceWithTimeout<any>(
                 yt.search(`${query} audio`, { type: 'video' }),
-                1200,
+                800,
                 null
               ).catch(() => null);
               songs = parseYtSongs(genRes);
             }
             if (songs.length > 0) {
+              const bestCatalogScore = catalogBundle?.songs?.[0]
+                ? scoreTrackForQuery(catalogBundle.songs[0], query)
+                : 0;
               if (catalogBundle) {
                 const seenIds = new Set(catalogBundle.songs.map((s) => s.id));
                 const seenKeys = new Set(
@@ -263,11 +269,8 @@ export class YouTubeMusicProvider implements IMusicProvider {
             // Fallback to curated Spanish urban catalog or catalogBundle
           }
         }
-        if (
-          catalogBundle &&
-          (catalogBundle.songs.length || catalogBundle.artists.length || catalogBundle.albums.length)
-        ) {
-          return catalogBundle;
+        if (hasCatalogResults) {
+          return catalogBundle!;
         }
         return searchFallbackCatalog(query, filter);
       },
@@ -579,6 +582,15 @@ export class HttpProxyMusicProvider implements IMusicProvider {
               init
             );
           }
+          if (rawUrl.startsWith('https://itunes.apple.com/')) {
+            const itPath = rawUrl.slice('https://itunes.apple.com'.length);
+            if (itPath.startsWith('/search?') || itPath.startsWith('/lookup?')) {
+              return this.fetchFn(
+                `https://appassets.pmusic.local/api/itunes-proxy?path=${encodeURIComponent(itPath)}`,
+                init
+              ).then((res) => (res.ok ? res : this.fetchFn(input, init))).catch(() => this.fetchFn(input, init));
+            }
+          }
           if (rawUrl.startsWith('https://music.youtube.com/youtubei/v1/')) {
             const ep =
               rawUrl
@@ -645,6 +657,9 @@ export class HttpProxyMusicProvider implements IMusicProvider {
     const remote = await this.fetchApiJson<SearchResultBundle>(`/api/search?${params.toString()}`, signal);
     if (remote && Array.isArray(remote.songs)) {
       return remote;
+    }
+    if (signal?.aborted) {
+      return { query, songs: [], videos: [], artists: [], albums: [], playlists: [] };
     }
     return searchFallbackCatalog(query, filter);
   }

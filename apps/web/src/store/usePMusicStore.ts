@@ -973,10 +973,24 @@ let fastStartOverrideForTrack: {
   quality: ConcreteStreamQuality;
   skipDrive: boolean;
 } | null = null;
+export const PLAYBACK_LOAD_TIMEOUT_MS = 5000;
+export const MAX_CONSECUTIVE_AUTO_SKIPS = 5;
+const SEARCH_REQUEST_TIMEOUT_MS = 9000;
+
 let consecutivePlaybackErrors = 0;
 let lastErrorSkipGuard: { trackId: string; atMs: number } = { trackId: '', atMs: 0 };
 let firstTrackColdRetryId = '';
 let hasSuccessfulAudioPlay = false;
+let playbackWatchdogTicket = 0;
+let playbackWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+let playbackWatchdogTrackId = '';
+let playbackWatchdogStartSec = 0;
+let playbackWatchdogStartedAtMs = 0;
+let playbackWatchdogTimeoutMs = PLAYBACK_LOAD_TIMEOUT_MS;
+let playbackWatchdogConfirmed = false;
+let playbackWatchdogAutoSkipTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingLoadFailureSkipContext: { failedTrackId: string } | null = null;
+let queuePrefetchDelayTimer: ReturnType<typeof setTimeout> | null = null;
 
 function isFlacQualityInfo(q?: AudioPlaybackQualityInfo | null): boolean {
   if (!q) return false;
@@ -1091,7 +1105,7 @@ async function buildDriveProxyStreamUrl(
   apiKey: string
 ): Promise<string> {
   if (isLiveRuntime() && !isVitestEnv()) {
-    await waitForLocalApiReady(3500);
+    await waitForLocalApiReady(1200);
   }
   const [resolvedBase, authHeaders] = await Promise.all([
     defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
@@ -1131,7 +1145,7 @@ async function buildOnlineStreamBaseUrl(
   quality: ConcreteStreamQuality
 ): Promise<string> {
   if (isLiveRuntime() && !isVitestEnv()) {
-    await waitForLocalApiReady(3500);
+    await waitForLocalApiReady(1200);
   }
   const [resolvedBase, authHeaders] = await Promise.all([
     defaultPlatformBridge.getApiBaseUrl().catch(() => ''),
@@ -1252,26 +1266,41 @@ export async function resolveTrackStreamUrl(
   const allowDriveForTrack = !options?.skipDrive && !fastOverride?.skipDrive && wantLossless;
 
   if (allowDriveForTrack) {
-    // Give an active/configured GDrive FLAC index sync up to 2500ms when user explicitly selected Máxima
+    // Only wait briefly during downloads or when a GDrive sync is already in-flight;
+    // during live playback, kick off background sync and let syncGoogleDriveFlacIndex upgrade seamlessly.
     if (
       activeGdriveIndex.length === 0 &&
       (options?.forDownload || activeStreamPref === 'lossless') &&
       (gdriveIndexSyncPromise || storeSnap?.gdriveFolderId)
     ) {
-      const syncTask =
-        gdriveIndexSyncPromise ??
-        storeSnap?.syncGoogleDriveFlacIndex?.({ silent: true }) ??
-        null;
-      if (syncTask) {
+      if (options?.forDownload) {
+        const syncTask =
+          gdriveIndexSyncPromise ??
+          storeSnap?.syncGoogleDriveFlacIndex?.({ silent: true }) ??
+          null;
+        if (syncTask) {
+          await Promise.race([
+            syncTask.catch(() => 0),
+            new Promise<void>((r) => setTimeout(r, 900)),
+          ]);
+          try {
+            activeGdriveIndex = usePMusicStore.getState().gdriveIndex;
+          } catch {
+            activeGdriveIndex = currentGdriveIndex;
+          }
+        }
+      } else if (gdriveIndexSyncPromise) {
         await Promise.race([
-          syncTask.catch(() => 0),
-          new Promise<void>((r) => setTimeout(r, 900)),
+          gdriveIndexSyncPromise.catch(() => 0),
+          new Promise<void>((r) => setTimeout(r, 250)),
         ]);
         try {
           activeGdriveIndex = usePMusicStore.getState().gdriveIndex;
         } catch {
           activeGdriveIndex = currentGdriveIndex;
         }
+      } else {
+        void storeSnap?.syncGoogleDriveFlacIndex?.({ silent: true });
       }
     }
     const match = activeGdriveIndex.length > 0 ? matchTrackToDriveFlac(track, activeGdriveIndex) : null;
@@ -1279,7 +1308,7 @@ export async function resolveTrackStreamUrl(
       if (
         !currentGdriveAccessToken &&
         !activeGdriveApiKey &&
-        (options?.forDownload || activeStreamPref === 'lossless')
+        options?.forDownload
       ) {
         await Promise.race([
           syncEngine
@@ -1290,6 +1319,13 @@ export async function resolveTrackStreamUrl(
             .catch(() => {}),
           new Promise<void>((r) => setTimeout(r, 450)),
         ]);
+      } else if (!currentGdriveAccessToken && !activeGdriveApiKey) {
+        void syncEngine
+          .getGoogleProviderToken()
+          .then((tok) => {
+            if (tok?.accessToken) currentGdriveAccessToken = tok.accessToken;
+          })
+          .catch(() => {});
       }
       const driveUrl = await buildDriveProxyStreamUrl(
         match.fileId,
@@ -1368,6 +1404,7 @@ export async function resolveTrackStreamUrl(
 const djPlanner = new DjCuePlanner();
 const audioEngine = new DualDeckAudioEngine({
   resolveStreamUrl: resolveTrackStreamUrl,
+  loadTimeoutMs: PLAYBACK_LOAD_TIMEOUT_MS,
   onStreamTelemetry: (durationMs, failed) => {
     recordStreamLoadTelemetry(durationMs, failed);
   },
@@ -1583,6 +1620,7 @@ let lyricsTicket = 0;
 let djAutoTransitionInFlight = false;
 let djAutoTransitionStartedAtMs = 0;
 let autoAdvanceInFlight = false;
+let autoAdvanceEpoch = 0;
 let manualTrackSwitchInFlight = false;
 let manualSwitchEpoch = 0;
 let djPreloadedKey = '';
@@ -2671,7 +2709,12 @@ export interface PMusicStoreState {
     newQueue?: Track[],
     startSec?: number,
     direction?: 'next' | 'prev',
-    opts?: { preserveQueueOrder?: boolean }
+    opts?: {
+      preserveQueueOrder?: boolean;
+      isAutoErrorSkip?: boolean;
+      isAutoAdvance?: boolean;
+      loadTimeoutMs?: number;
+    }
   ) => Promise<void>;
   playCollection: (
     tracks: Track[],
@@ -3221,6 +3264,208 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     return mediaController;
   }
 
+  function cancelPlaybackLoadWatchdog(): void {
+    ++playbackWatchdogTicket;
+    if (playbackWatchdogTimer) {
+      clearTimeout(playbackWatchdogTimer);
+      playbackWatchdogTimer = null;
+    }
+    if (playbackWatchdogAutoSkipTimer) {
+      clearTimeout(playbackWatchdogAutoSkipTimer);
+      playbackWatchdogAutoSkipTimer = null;
+    }
+    playbackWatchdogTrackId = '';
+    playbackWatchdogStartSec = 0;
+    playbackWatchdogStartedAtMs = 0;
+    playbackWatchdogTimeoutMs = PLAYBACK_LOAD_TIMEOUT_MS;
+    playbackWatchdogConfirmed = false;
+  }
+
+  function confirmPlaybackLoadStarted(trackId: string): void {
+    if (!trackId || playbackWatchdogTrackId !== trackId || playbackWatchdogConfirmed) return;
+    playbackWatchdogConfirmed = true;
+    if (playbackWatchdogTimer) {
+      clearTimeout(playbackWatchdogTimer);
+      playbackWatchdogTimer = null;
+    }
+  }
+
+  function handlePlaybackLoadFailure(
+    failedTrack: Track | null | undefined,
+    reason: 'timeout' | 'error',
+    errMessage?: string
+  ): void {
+    const loadStartedAt = playbackWatchdogStartedAtMs;
+    cancelPlaybackLoadWatchdog();
+    const st = get();
+    if (!failedTrack?.id || st.currentTrack?.id !== failedTrack.id) {
+      return;
+    }
+    const onlineNow =
+      !st.isOfflineNetwork && (typeof navigator === 'undefined' || navigator.onLine !== false);
+    const isGuest = st.activeJamRole === 'guest' && st.activeJamSession?.active;
+    const hasNextInQueue = Boolean(
+      getUpcomingDjTarget(st) || (st.autoplayEnabled && onlineNow && st.recommendedQueue.length > 0)
+    );
+    const nowMs = Date.now();
+    const isDuplicateErr =
+      lastErrorSkipGuard.trackId === failedTrack.id && nowMs - lastErrorSkipGuard.atMs < 1200;
+    if (isDuplicateErr) return;
+
+    // On very first track after app launch/update, allow at most ONE quick cold-start retry
+    // ONLY when the failure arrived fast (< 2.2s elapsed) and strictly within the original 5s deadline.
+    const elapsedSinceLoadStart =
+      loadStartedAt > 0 ? nowMs - loadStartedAt : PLAYBACK_LOAD_TIMEOUT_MS;
+    const originalDeadlineMs =
+      loadStartedAt > 0 ? loadStartedAt + PLAYBACK_LOAD_TIMEOUT_MS : nowMs;
+    if (
+      reason === 'error' &&
+      isLiveRuntime() &&
+      !isVitestEnv() &&
+      onlineNow &&
+      !isGuest &&
+      !st.isRecapPlayback &&
+      !hasSuccessfulAudioPlay &&
+      firstTrackColdRetryId !== failedTrack.id &&
+      elapsedSinceLoadStart < 2200 &&
+      originalDeadlineMs - nowMs >= 2000
+    ) {
+      firstTrackColdRetryId = failedTrack.id;
+      fastStartOverrideForTrack = null;
+      const coldRetryTrack = failedTrack;
+      const probeWaitMs = Math.min(1000, Math.max(250, originalDeadlineMs - nowMs - 1600));
+      set({ isBuffering: true });
+      void waitForLocalApiReady(probeWaitMs).then(() => {
+        const cur = get();
+        if (cur.currentTrack?.id !== coldRetryTrack.id || (!cur.isPlaying && !cur.isBuffering)) {
+          return;
+        }
+        const remainingAfterReadyMs = originalDeadlineMs - Date.now();
+        if (remainingAfterReadyMs < 1600) {
+          handlePlaybackLoadFailure(coldRetryTrack, 'error', errMessage);
+          return;
+        }
+        void cur.playTrack(
+          coldRetryTrack,
+          cur.queue.length > 0 ? cur.queue : undefined,
+          cur.positionSec || 0,
+          'next',
+          {
+            preserveQueueOrder: true,
+            isAutoErrorSkip: true,
+            loadTimeoutMs: remainingAfterReadyMs,
+          }
+        );
+      });
+      return;
+    }
+
+    if (!onlineNow) {
+      audioEngine.abortActiveLoad();
+      set({ isBuffering: false, isPlaying: false });
+      syncDiscordPresenceState();
+      st.showToast('Sin conexión — reproducción detenida');
+      return;
+    }
+
+    if (
+      !isGuest &&
+      !st.isRecapPlayback &&
+      hasNextInQueue &&
+      consecutivePlaybackErrors < 5
+    ) {
+      consecutivePlaybackErrors += 1;
+      lastErrorSkipGuard = { trackId: failedTrack.id, atMs: nowMs };
+      if (reason === 'timeout') {
+        st.showToast(`No se pudo cargar «${failedTrack.title}» — pasando a la siguiente`);
+      } else {
+        st.showToast(`Saltando «${failedTrack.title}» — no disponible`);
+      }
+      const failedId = failedTrack.id;
+      if (reason === 'timeout') {
+        if (get().currentTrack?.id === failedId) {
+          pendingLoadFailureSkipContext = { failedTrackId: failedId };
+          void get().nextTrack(true);
+        }
+      } else {
+        playbackWatchdogAutoSkipTimer = setTimeout(() => {
+          playbackWatchdogAutoSkipTimer = null;
+          if (get().currentTrack?.id === failedId) {
+            pendingLoadFailureSkipContext = { failedTrackId: failedId };
+            void get().nextTrack(true);
+          }
+        }, 120);
+        (playbackWatchdogAutoSkipTimer as { unref?: () => void }).unref?.();
+      }
+      return;
+    }
+
+    audioEngine.abortActiveLoad();
+    set({ isBuffering: false, isPlaying: false });
+    syncDiscordPresenceState();
+    if (hasNextInQueue && consecutivePlaybackErrors >= MAX_CONSECUTIVE_AUTO_SKIPS) {
+      st.showToast(
+        'No se pudieron cargar 5 canciones seguidas. Comprueba tu conexión e inténtalo de nuevo.'
+      );
+    } else if (reason === 'timeout') {
+      st.showToast(`No se pudo cargar «${failedTrack.title}» — no hay más canciones en la cola`);
+    } else {
+      st.showToast(errMessage || 'No se pudo cargar el audio completo de esta pista');
+    }
+  }
+
+  function armPlaybackLoadWatchdog(
+    track: Track,
+    startSec: number,
+    timeoutMs = PLAYBACK_LOAD_TIMEOUT_MS
+  ): void {
+    cancelPlaybackLoadWatchdog();
+    if (!track?.id) return;
+    const safeTimeoutMs =
+      typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.max(250, timeoutMs)
+        : PLAYBACK_LOAD_TIMEOUT_MS;
+    const ticket = ++playbackWatchdogTicket;
+    playbackWatchdogTrackId = track.id;
+    playbackWatchdogStartSec = Math.max(0, startSec);
+    playbackWatchdogStartedAtMs = Date.now();
+    playbackWatchdogTimeoutMs = safeTimeoutMs;
+    playbackWatchdogConfirmed = false;
+
+    if (typeof setTimeout === 'function') {
+      playbackWatchdogTimer = setTimeout(() => {
+        playbackWatchdogTimer = null;
+        if (ticket !== playbackWatchdogTicket || playbackWatchdogConfirmed) return;
+        const cur = get();
+        if (
+          cur.currentTrack?.id !== track.id ||
+          cur.isTransitioning ||
+          cur.isRecapPlayback ||
+          (!cur.isPlaying && !cur.isBuffering)
+        ) {
+          return;
+        }
+        const snap = audioEngine.getLivePlaybackSnapshot();
+        if (
+          !snap.isPaused &&
+          !snap.isBuffering &&
+          (snap.positionSec >= playbackWatchdogStartSec + 0.08 ||
+            audioEngine.isActiveLoadPlaybackConfirmed())
+        ) {
+          confirmPlaybackLoadStarted(track.id);
+          return;
+        }
+        audioEngine.abortActiveLoad();
+        handlePlaybackLoadFailure(
+          track,
+          'timeout',
+          'La canción tardó más de 5 segundos en cargar'
+        );
+      }, safeTimeoutMs);
+      (playbackWatchdogTimer as { unref?: () => void }).unref?.();
+    }
+  }
+
   function checkLivePlaybackTriggers(engineStateOverride?: Partial<AudioEngineState>): void {
     if (
       djAutoTransitionInFlight &&
@@ -3276,10 +3521,25 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       safeDur > 2 &&
       Math.abs(safeDur - curBeforeUpdate.currentTrack.durationSec) >= 1.5;
 
+    const isAwaitingInitialEngineStart = Boolean(
+      !engineStateOverride &&
+        playbackWatchdogTrackId === curBeforeUpdate.currentTrack.id &&
+        !playbackWatchdogConfirmed &&
+        !engineState.isPlaying &&
+        !engineState.isBuffering &&
+        (curBeforeUpdate.isPlaying || curBeforeUpdate.isBuffering)
+    );
+    const effectiveEngineIsPlaying = isAwaitingInitialEngineStart
+      ? curBeforeUpdate.isPlaying
+      : engineState.isPlaying;
+    const effectiveEngineIsBuffering = isAwaitingInitialEngineStart
+      ? curBeforeUpdate.isBuffering
+      : Boolean(engineState.isBuffering);
+
     const criticalStateChanged =
       curBeforeUpdate.activeDeck !== engineState.activeDeck ||
-      curBeforeUpdate.isPlaying !== engineState.isPlaying ||
-      curBeforeUpdate.isBuffering !== Boolean(engineState.isBuffering) ||
+      curBeforeUpdate.isPlaying !== effectiveEngineIsPlaying ||
+      curBeforeUpdate.isBuffering !== effectiveEngineIsBuffering ||
       curBeforeUpdate.volume !== engineState.volume ||
       curBeforeUpdate.isTransitioning !== engineState.isTransitioning ||
       durationChanged;
@@ -3297,8 +3557,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     if (needsStorePatch) {
       set((prev) => ({
         activeDeck: engineState.activeDeck,
-        isPlaying: engineState.isPlaying,
-        isBuffering: Boolean(engineState.isBuffering),
+        isPlaying: effectiveEngineIsPlaying,
+        isBuffering: effectiveEngineIsBuffering,
         positionSec: safePos,
         durationSec: safeDur,
         volume: engineState.volume,
@@ -3326,7 +3586,43 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       void recomputeActiveDjPlan();
     }
 
-    const activeTrack = get().currentTrack;
+    const stLive = get();
+    const activeTrack = stLive.currentTrack;
+    if (
+      !stLive.isPlaying &&
+      !stLive.isBuffering &&
+      !engineState.isPlaying &&
+      !engineState.isBuffering &&
+      playbackWatchdogTrackId
+    ) {
+      cancelPlaybackLoadWatchdog();
+    } else if (
+      (stLive.isPlaying || engineState.isPlaying) &&
+      !engineState.isTransitioning &&
+      playbackWatchdogTrackId === activeTrack.id &&
+      !playbackWatchdogConfirmed
+    ) {
+      const progressedSinceLoad =
+        !snap.isPaused && snap.positionSec >= playbackWatchdogStartSec + 0.08;
+      const confirmedByEngine =
+        !snap.isPaused &&
+        !engineState.isBuffering &&
+        audioEngine.isActiveLoadPlaybackConfirmed();
+      if (progressedSinceLoad || confirmedByEngine) {
+        confirmPlaybackLoadStarted(activeTrack.id);
+      } else if (
+        playbackWatchdogStartedAtMs > 0 &&
+        Date.now() - playbackWatchdogStartedAtMs >= playbackWatchdogTimeoutMs
+      ) {
+        audioEngine.abortActiveLoad();
+        handlePlaybackLoadFailure(
+          activeTrack,
+          'timeout',
+          'La canción tardó más de 5 segundos en cargar'
+        );
+        return;
+      }
+    }
     const mediaSessionKey = `${activeTrack.id}|${engineState.isPlaying}|${Math.round(safeDur)}|${get().shuffleEnabled}|${get().repeatMode}`;
     const nowWallMs = Date.now();
     const minSessionIntervalMs = appHidden ? 15_000 : 1000;
@@ -3539,7 +3835,15 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       return;
     }
 
-    if (engineState.isPlaying && safePos > 0.4) {
+    const circuitBreakerResetThresholdSec =
+      playbackWatchdogTrackId === liveState.currentTrack.id
+        ? playbackWatchdogStartSec + 1.0
+        : 1.0;
+    if (
+      engineState.isPlaying &&
+      !engineState.isBuffering &&
+      safePos >= circuitBreakerResetThresholdSec
+    ) {
       consecutivePlaybackErrors = 0;
       hasSuccessfulAudioPlay = true;
     }
@@ -3599,6 +3903,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
 
     audioEngine.onTrackEnded(() => {
+      cancelPlaybackLoadWatchdog();
       const st = get();
       if (st.sleepTimerMode === 'end_of_track') {
         audioEngine.pause();
@@ -3648,72 +3953,8 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     });
 
     audioEngine.onError?.((err) => {
-      const st = get();
-      const onlineNow =
-        !st.isOfflineNetwork && (typeof navigator === 'undefined' || navigator.onLine !== false);
-      const isGuest = st.activeJamRole === 'guest' && st.activeJamSession?.active;
-      const hasNextInQueue = st.queue.length > 1 || st.recommendedQueue.length > 0;
-      const failedTrack = st.currentTrack;
-      const nowMs = Date.now();
-      const isDuplicateErr =
-        lastErrorSkipGuard.trackId === failedTrack?.id && nowMs - lastErrorSkipGuard.atMs < 1200;
-
-      // On very first track after app launch/update, wait briefly for sidecar/proxy readiness and retry silently once before skipping
-      if (
-        isLiveRuntime() &&
-        !isVitestEnv() &&
-        onlineNow &&
-        !isGuest &&
-        !st.isRecapPlayback &&
-        failedTrack?.id &&
-        !hasSuccessfulAudioPlay &&
-        firstTrackColdRetryId !== failedTrack.id
-      ) {
-        firstTrackColdRetryId = failedTrack.id;
-        fastStartOverrideForTrack = null;
-        const coldRetryTrack = failedTrack;
-        set({ isBuffering: true });
-        void waitForLocalApiReady(3500).then(() => {
-          setTimeout(() => {
-            const cur = get();
-            if (cur.currentTrack?.id === coldRetryTrack.id) {
-              void cur.playTrack(
-                coldRetryTrack,
-                cur.queue.length > 0 ? cur.queue : undefined,
-                cur.positionSec || 0,
-                'next',
-                { preserveQueueOrder: true }
-              );
-            }
-          }, 420);
-        });
-        return;
-      }
-
-      if (
-        onlineNow &&
-        !isGuest &&
-        !st.isRecapPlayback &&
-        failedTrack?.id &&
-        hasNextInQueue &&
-        consecutivePlaybackErrors < 5 &&
-        !isDuplicateErr
-      ) {
-        consecutivePlaybackErrors += 1;
-        lastErrorSkipGuard = { trackId: failedTrack.id, atMs: nowMs };
-        st.showToast(`Saltando «${failedTrack.title}» — no disponible`);
-        const failedId = failedTrack.id;
-        setTimeout(() => {
-          if (get().currentTrack?.id === failedId) {
-            void get().nextTrack(true);
-          }
-        }, 180);
-        return;
-      }
-
-      set({ isBuffering: false, isPlaying: false });
-      syncDiscordPresenceState();
-      get().showToast(err.message || 'No se pudo cargar el audio completo de esta pista');
+      const reason = err?.cause === 'LOAD_TIMEOUT' ? 'timeout' : 'error';
+      handlePlaybackLoadFailure(get().currentTrack, reason, err?.message);
     });
 
     syncEngine.onDevicesChanged((devices) => {
@@ -9057,7 +9298,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               driveMatch.fileId
             )}?${driveParams.toString()}`;
           } else {
-            const artist = track.artists?.[0]?.name ?? '';
+            const artist =
+              track.artists
+                .slice(0, 3)
+                .map((a) => a.name)
+                .filter(Boolean)
+                .join(', ') || '';
             const duration = Math.round(track.durationSec || 200);
             url = `${cleanBase}/api/stream/prefetch/${encodeURIComponent(
               track.id
@@ -9457,14 +9703,24 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     recapNeedsTrackReloadOnPlay = false;
     const requestedTrack = canonicalizeTrackArtists(rawTrack);
     ensureAudioEngineBindings();
+    cancelPlaybackLoadWatchdog();
+    if (queuePrefetchDelayTimer) {
+      clearTimeout(queuePrefetchDelayTimer);
+      queuePrefetchDelayTimer = null;
+    }
     if (seekAutoTriggerTimer) {
       clearTimeout(seekAutoTriggerTimer);
       seekAutoTriggerTimer = null;
     }
     const mySwitchEpoch = ++manualSwitchEpoch;
     const myUpgradeEpoch = ++fastUpgradeEpoch;
-    if (!autoAdvanceInFlight) {
+    if (!opts?.isAutoErrorSkip) {
       consecutivePlaybackErrors = 0;
+      pendingLoadFailureSkipContext = null;
+    }
+    if (!opts?.isAutoAdvance) {
+      ++autoAdvanceEpoch;
+      autoAdvanceInFlight = false;
     }
     manualTrackSwitchInFlight = true;
     try {
@@ -9672,9 +9928,15 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       } else {
         runNonCriticalPreAudio();
       }
-      void get().loadLyricsForTrack(track);
       audioEngine.setPlaybackRate(get().playbackRate, get().preservesPitch);
-      const loadPlayPromise = audioEngine.loadAndPlay(track, effectiveStartSec);
+      if (!st.isRecapPlayback) {
+        armPlaybackLoadWatchdog(track, effectiveStartSec, opts?.loadTimeoutMs);
+      }
+      const loadPlayPromise =
+        opts?.loadTimeoutMs !== undefined
+          ? audioEngine.loadAndPlay(track, effectiveStartSec, opts.loadTimeoutMs)
+          : audioEngine.loadAndPlay(track, effectiveStartSec);
+      void get().loadLyricsForTrack(track);
       const isInitFlac = isFlacQualityInfo(get().currentAudioQuality);
       audioEngine.setNormalization(
         get().audioNormalization,
@@ -9937,8 +10199,23 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
               }
             }
           }
-          for (const up of upcomingToWarm) {
-            stAfterPlay.prefetchTrackStream(up, true, true);
+          const dispatchUpcomingPrefetch = () => {
+            if (get().currentTrack?.id !== track.id) return;
+            for (const up of upcomingToWarm) {
+              stAfterPlay.prefetchTrackStream(up, true, true);
+            }
+          };
+          if (isLiveRuntime() && !isVitestEnv()) {
+            if (queuePrefetchDelayTimer) {
+              clearTimeout(queuePrefetchDelayTimer);
+            }
+            queuePrefetchDelayTimer = setTimeout(() => {
+              queuePrefetchDelayTimer = null;
+              dispatchUpcomingPrefetch();
+            }, 250);
+            (queuePrefetchDelayTimer as { unref?: () => void }).unref?.();
+          } else {
+            dispatchUpcomingPrefetch();
           }
         }
         void recomputeActiveDjPlan();
@@ -10037,6 +10314,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     ensureAudioEngineBindings();
     const st = get();
     if (st.isPlaying) {
+      cancelPlaybackLoadWatchdog();
       const livePos = audioEngine.getLivePositionSec();
       const dur = audioEngine.getState().durationSec || st.durationSec;
       const clampedLivePos =
@@ -10062,6 +10340,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       syncAndroidWidgetRecents();
       broadcastHostJamState();
     } else {
+      consecutivePlaybackErrors = 0;
       const snapshots =
         typeof document !== 'undefined'
           ? Array.from(document.querySelectorAll('audio'))
@@ -10071,6 +10350,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         recapNeedsTrackReloadOnPlay = false;
         await st.playTrack(st.currentTrack, st.queue, st.positionSec);
       } else {
+        if (!audioEngine.isActiveLoadPlaybackConfirmed() && !st.isRecapPlayback) {
+          armPlaybackLoadWatchdog(st.currentTrack, st.positionSec);
+        }
         await audioEngine.play();
         recordSessionPlayedTrack(st.currentTrack);
         set({ isPlaying: true });
@@ -10082,6 +10364,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
   },
 
   nextTrack: async (isAutoAdvance = false) => {
+    const failureSkipCtx = isAutoAdvance ? pendingLoadFailureSkipContext : null;
+    pendingLoadFailureSkipContext = null;
+    const fromLoadFailure = Boolean(failureSkipCtx);
     const preSt = get();
     if (preSt.activeJamRole === 'guest' && preSt.activeJamSession?.active) {
       if (isAutoAdvance) return;
@@ -10101,11 +10386,20 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       preSt.showToast('Solo el jefe de la Jam controla la reproducción');
       return;
     }
-    if (isAutoAdvance && (autoAdvanceInFlight || manualTrackSwitchInFlight)) return;
+    if (isAutoAdvance && !fromLoadFailure && (autoAdvanceInFlight || manualTrackSwitchInFlight)) {
+      return;
+    }
+    if (!isAutoAdvance) {
+      cancelPlaybackLoadWatchdog();
+      consecutivePlaybackErrors = 0;
+      ++autoAdvanceEpoch;
+      autoAdvanceInFlight = false;
+    }
     if (seekAutoTriggerTimer) {
       clearTimeout(seekAutoTriggerTimer);
       seekAutoTriggerTimer = null;
     }
+    const myAutoEpoch = isAutoAdvance ? ++autoAdvanceEpoch : autoAdvanceEpoch;
     if (isAutoAdvance) autoAdvanceInFlight = true;
     const mySwitchEpoch = !isAutoAdvance ? ++manualSwitchEpoch : manualSwitchEpoch;
     if (!isAutoAdvance) manualTrackSwitchInFlight = true;
@@ -10124,7 +10418,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         }
       }
 
-      if (isAutoAdvance && st.repeatMode === 'one') {
+      if (isAutoAdvance && st.repeatMode === 'one' && !fromLoadFailure) {
         await st.playTrack(st.currentTrack, st.queue, 0);
         return;
       }
@@ -10154,14 +10448,18 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         }
       }
       if (!target && st.autoplayEnabled && !offlineNow) {
-        await st.replenishRecommendedQueue(true);
+        if (fromLoadFailure) {
+          await runWithTimeout(st.replenishRecommendedQueue(true), 2000);
+        } else {
+          await st.replenishRecommendedQueue(true);
+        }
         target = getUpcomingDjTarget(get());
       }
 
       if (!target) {
-        if (isAutoAdvance && st.repeatMode === 'off') {
+        if (isAutoAdvance && (st.repeatMode === 'off' || fromLoadFailure)) {
           audioEngine.pause();
-          set({ isPlaying: false });
+          set({ isPlaying: false, isBuffering: false });
         }
         return;
       }
@@ -10199,7 +10497,11 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         sessionPrevStack: nextPrevStack,
         recommendedQueue: nextRecommended,
       });
-      await get().playTrack(next, nextQueue, undefined, 'next', { preserveQueueOrder: true });
+      await get().playTrack(next, nextQueue, undefined, 'next', {
+        preserveQueueOrder: true,
+        isAutoErrorSkip: fromLoadFailure,
+        isAutoAdvance,
+      });
       set({
         affinityProfile: recommendationEngine.getAffinityProfile(),
         playHistory: libraryStore.getPlayHistory(),
@@ -10208,7 +10510,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         persistPrefsFromStore();
       }
     } finally {
-      if (isAutoAdvance) autoAdvanceInFlight = false;
+      if (isAutoAdvance && myAutoEpoch === autoAdvanceEpoch) autoAdvanceInFlight = false;
       if (!isAutoAdvance && mySwitchEpoch === manualSwitchEpoch) {
         manualTrackSwitchInFlight = false;
       }
@@ -10238,6 +10540,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
       st.seekTo(0);
       return;
     }
+    cancelPlaybackLoadWatchdog();
+    consecutivePlaybackErrors = 0;
+    ++autoAdvanceEpoch;
+    autoAdvanceInFlight = false;
     if (seekAutoTriggerTimer) {
       clearTimeout(seekAutoTriggerTimer);
       seekAutoTriggerTimer = null;
@@ -10410,6 +10716,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
     }
 
     audioEngine.seek(positionSec);
+    if (playbackWatchdogTrackId === st.currentTrack.id && !playbackWatchdogConfirmed) {
+      playbackWatchdogStartSec = Math.max(0, positionSec);
+    }
     lastObservedPlayback = { trackId: st.currentTrack.id, posSec: positionSec };
     set({ positionSec, activeLyricIndex: activeIdx });
 
@@ -11678,6 +11987,12 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         )
       : undefined;
 
+    const prevQNorm = (st.searchResults.query ?? '').trim().toLowerCase();
+    const sharesTwoCharPrefix =
+      prevQNorm.length >= 2 &&
+      cacheKey.length >= 2 &&
+      prevQNorm.slice(0, 2) === cacheKey.slice(0, 2);
+
     set({
       searchQuery: query,
       autocompleteSuggestions: [],
@@ -11686,7 +12001,19 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             searchResults: { ...instantLocal, topResult: instantBest },
             bestResult: instantBest,
           }
-        : {}),
+        : !sharesTwoCharPrefix
+          ? {
+              searchResults: {
+                query,
+                songs: [],
+                videos: [],
+                artists: [],
+                albums: [],
+                playlists: [],
+              },
+              bestResult: undefined,
+            }
+          : {}),
       isSearching: true,
     });
 
@@ -11698,6 +12025,15 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
 
     const abortCtrl = new AbortController();
     activeSearchAbort = abortCtrl;
+    const searchTimeoutId =
+      typeof setTimeout === 'function'
+        ? setTimeout(() => {
+            if (!abortCtrl.signal.aborted) {
+              abortCtrl.abort();
+            }
+          }, SEARCH_REQUEST_TIMEOUT_MS)
+        : null;
+    (searchTimeoutId as { unref?: () => void } | null)?.unref?.();
 
     try {
       const rawBundle = await musicProvider.search(query, 'all', abortCtrl.signal);
@@ -11726,15 +12062,15 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         const instantTopQueryScore = scoreLocalTrackQueryOnly(query, topInstantSong);
         const unifiedTopQueryScore = scoreLocalTrackQueryOnly(query, topUnifiedSong);
         const keepInstantAnchored =
-          instantTopQueryScore >= 130 && instantTopQueryScore >= unifiedTopQueryScore - 35;
+          instantTopQueryScore >= 180 && instantTopQueryScore >= unifiedTopQueryScore;
 
         if (keepInstantAnchored) {
-          // Preserve genuinely strong instant hits at top (zero-jump!),
-          // and rerank newly discovered remote tail appended below them.
+          // Preserve genuinely exact instant hits at top (zero-jump!),
+          // while letting stronger remote catalog matches take #1 whenever they outscore local items.
           const anchoredCount = Math.min(mergedRaw.songs.length, instantLocal.songs.length);
           const anchoredSongs = mergedRaw.songs
             .slice(0, anchoredCount)
-            .filter((s) => scoreLocalTrackQueryOnly(query, s) >= 120);
+            .filter((s) => scoreLocalTrackQueryOnly(query, s) >= 160);
           const anchoredIds = new Set(anchoredSongs.map((s) => s.id));
           const tailSongs = unifiedBundle.songs.filter((s) => !anchoredIds.has(s.id));
           const stableSongs = [...anchoredSongs, ...tailSongs];
@@ -11744,7 +12080,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
             videos: stableSongs.slice(0, 4),
           };
           const upgradedInstantTop =
-            instantBest && instantBest.kind === 'artist'
+            instantBest &&
+            instantBest.kind === 'artist' &&
+            unifiedBundle.topResult?.kind === 'artist'
               ? {
                   kind: 'artist' as const,
                   item:
@@ -11754,7 +12092,10 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
                         a.name.trim().toLowerCase() === instantBest.item.name.trim().toLowerCase()
                     ) ?? instantBest.item,
                 }
-              : instantBest && instantBest.kind === 'song' && anchoredIds.has(instantBest.item.id)
+              : instantBest &&
+                  instantBest.kind === 'song' &&
+                  anchoredIds.has(instantBest.item.id) &&
+                  unifiedBundle.topResult?.kind !== 'artist'
                 ? {
                     kind: 'song' as const,
                     item:
@@ -11770,7 +12111,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
           );
           bundle = { ...stableBundleBase, topResult: best };
         } else {
-          // Remote catalog has a significantly better match (e.g. "zapatillas del canto del loco")
+          // Remote catalog has a better match (e.g. "zapatillas del canto del loco" or exact hit)
           bundle = unifiedBundle;
           best = preferExactArtistTopResult(
             query,
@@ -11789,14 +12130,21 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         );
       }
 
-      clientSearchCache.set(cacheKey, {
-        at: Date.now(),
-        bundle,
-        best,
-        suggestions: [],
-      });
-      if (clientSearchCache.size > 30) {
-        clientSearchCache.delete(clientSearchCache.keys().next().value as string);
+      const hasAnyRemoteResult =
+        rawBundle.songs.length > 0 ||
+        rawBundle.artists.length > 0 ||
+        rawBundle.albums.length > 0 ||
+        rawBundle.playlists.length > 0;
+      if (hasAnyRemoteResult) {
+        clientSearchCache.set(cacheKey, {
+          at: Date.now(),
+          bundle,
+          best,
+          suggestions: [],
+        });
+        if (clientSearchCache.size > 30) {
+          clientSearchCache.delete(clientSearchCache.keys().next().value as string);
+        }
       }
       set({
         autocompleteSuggestions: [],
@@ -11805,8 +12153,9 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         isSearching: false,
       });
       if (!get().isOfflineNetwork && resolveEffectiveStreamQuality(get().streamQuality) !== 'low') {
-        for (const tr of bundle.songs.slice(0, 1)) {
-          get().prefetchTrackStream(tr, true);
+        const topPlayableSong = best?.kind === 'song' ? best.item : bundle.songs[0];
+        if (topPlayableSong) {
+          get().prefetchTrackStream(topPlayableSong, true);
         }
       }
     } catch (err) {
@@ -11819,6 +12168,7 @@ export const usePMusicStore = create<PMusicStoreState>((set, get) => {
         set({ isSearching: false });
       }
     } finally {
+      if (searchTimeoutId) clearTimeout(searchTimeoutId);
       if (activeSearchAbort === abortCtrl) {
         activeSearchAbort = null;
       }

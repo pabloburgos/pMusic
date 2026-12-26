@@ -429,14 +429,69 @@ function stripLeadingArticle(normStr: string): string {
 function scoreTrackPopularityBoost(track: Track): number {
   const pop = track.popularity;
   if (typeof pop !== 'number' || !Number.isFinite(pop) || pop <= 0) return 0;
-  return Math.min(130, Math.log10(pop + 1) * 22);
+  const norm = Math.min(1, pop / 1_000_000);
+  return Math.round(Math.pow(norm, 0.72) * 215);
 }
 
 const LOW_QUALITY_VERSION_RE =
-  /\b(karaoke|tribute|tributo|cover\s+version|covers?\s+vol|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of|homenaje\s+a|m[uú]sica\s+variada\s+rom[aá]ntica|pop\s+rock\s+espa[ñn]ol\s+de\s+los)\b/i;
+  /\b(karaoke|tribute|tributo|cover\s+version|cover\s+of|covers?\s+vol|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|in\s+the\s+style\s+of|homenaje\s+a|m[uú]sica\s+variada\s+rom[aá]ntica|pop\s+rock\s+espa[ñn]ol\s+de\s+los|sweet\s+little\s+band|rockabye\s+baby|vitamin\s+string|twinkle\s+twinkle|parodia|parody|reacci[oó]n|reaction|modo\s+letra)\b|\(\s*cover\b|\[\s*cover\b/i;
 
 const UNREQUESTED_ALT_VERSION_RE =
-  /\b(live|en\s+vivo|en\s+directo|directo|en\s+concierto|concierto|ac[uú]stic[oa]|acoustic|unplugged|versi[oó]n\s+cumbia|cumbia|salsa|bachata|mariachi|banda|llanera|hardstyle|techno|tabata|sped\s+up|slowed|8d|instrumental|remix|demo|ensayo|rehearsal)\b/i;
+  /\b(live|en\s+vivo|en\s+directo|directo|en\s+concierto|concierto|ac[uú]stic[oa]|acoustic|unplugged|versi[oó]n\s+cumbia|cumbia|salsa|bachata|mariachi|banda|llanera|hardstyle|techno|tabata|sped\s+up|slowed|nightcore|8d|instrumental|remix|mashup|demo|ensayo|rehearsal|cover)\b|\sx\s+.*(?:\bft\.?\b|\bfeat\.?\b|-)/i;
+
+function foldStylizedText(input: string): string {
+  return normalizeSearchText(input)
+    .replace(/(?<=[a-z0-9])!(?=[a-z0-9])/g, 'i')
+    .replace(/(?<=[a-z0-9])\$/g, 's')
+    .replace(/\$(?=[a-z0-9])/g, 's')
+    .replace(/(?<=[a-z0-9])@(?=[a-z0-9])/g, 'a')
+    .replace(/['’]/g, '')
+    .replace(/(?<=[a-z0-9])\.(?=[a-z0-9])/g, '')
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function stripFeaturedForMatch(title: string): string {
+  return String(title ?? '')
+    .replace(/\s*[([]\s*(?:feat\.?|ft\.?|featuring|with|con)\s+[^)\]]+[)\]]/gi, '')
+    .replace(/\s+(?:feat\.?|ft\.?|featuring)\s+[^(\[]+$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function expandMusicTokens(input: string): string[] {
+  const out = new Set<string>();
+  for (const t of tokenizeNormalized(input)) {
+    if (t) out.add(t);
+  }
+  const folded = foldStylizedText(input);
+  if (folded) {
+    for (const t of folded.split(' ')) {
+      if (t) out.add(t);
+    }
+  }
+  for (const t of Array.from(out)) {
+    if (t === 'bzrp') out.add('bizarrap');
+    else if (t === 'bizarrap') out.add('bzrp');
+    else if (t === 'sesion' || t === 'sesiones' || t === 'sessions') out.add('session');
+    else if (t === 'session') out.add('sesion');
+  }
+  return Array.from(out);
+}
+
+function expandArtistAliases(artists: readonly string[]): string[] {
+  const out = new Set<string>();
+  for (const raw of artists) {
+    const clean = String(raw ?? '').trim();
+    if (!clean) continue;
+    out.add(clean);
+    const k = normalizeArtistKey(clean);
+    if (k === 'cruzzi') out.add('Cruz Cafune');
+    else if (k === 'cruz cafune') out.add('Cruzzi');
+  }
+  return Array.from(out);
+}
 
 function scoreEntityQueryMatch(
   query: string,
@@ -445,7 +500,8 @@ function scoreEntityQueryMatch(
   albumName?: string
 ): number {
   const normQuery = normalizeSearchText(query).replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const collapsedQuery = collapseNormalized(query);
+  const foldedQuery = foldStylizedText(query);
+  const collapsedQuery = foldedQuery.replace(/\s+/g, '');
   const queryTokens = tokenizeNormalized(query);
   if (!normQuery || queryTokens.length === 0) return 0;
 
@@ -453,27 +509,76 @@ function scoreEntityQueryMatch(
   const evalTokens = sigTokensRaw.length > 0 ? sigTokensRaw : queryTokens;
 
   const normTitle = normalizeSearchText(title).replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim();
-  const titleWords = new Set(tokenizeNormalized(title));
-  const normArtists = artists
+  const foldedTitle = foldStylizedText(title);
+  const cleanTitleNoFeat = normalizeSearchText(stripFeaturedForMatch(title))
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const foldedCleanTitle = foldStylizedText(stripFeaturedForMatch(title));
+  const titleWords = new Set(expandMusicTokens(title));
+
+  const expandedArtists = expandArtistAliases(artists);
+  const normArtists = expandedArtists
     .map((a) => normalizeSearchText(a).replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim())
     .filter(Boolean);
-  const collapsedArtists = artists.map((a) => collapseNormalized(a)).filter(Boolean);
-  const artistWords = new Set(normArtists.flatMap((a) => tokenizeNormalized(a)));
+  const collapsedArtists = expandedArtists.map((a) => foldStylizedText(a).replace(/\s+/g, '')).filter(Boolean);
+  const artistWords = new Set(expandedArtists.flatMap((a) => expandMusicTokens(a)));
   const normArtistJoined = normArtists.join(' ');
-  const albumWords = new Set(albumName ? tokenizeNormalized(albumName) : []);
+  const albumWords = new Set(albumName ? expandMusicTokens(albumName) : []);
   const normAlbum = albumName ? normalizeSearchText(albumName).replace(/[^a-z0-9\s]+/g, ' ').replace(/\s+/g, ' ').trim() : '';
 
   const normTitleCore = stripLeadingArticle(normTitle);
+  const cleanTitleCore = stripLeadingArticle(cleanTitleNoFeat);
+  const foldedTitleCore = stripLeadingArticle(foldedCleanTitle);
   const normQueryCore = stripLeadingArticle(normQuery);
+  const foldedQueryCore = stripLeadingArticle(foldedQuery);
   let score = 0;
-  if (normTitle === normQuery || (normQueryCore.length >= 4 && normTitleCore === normQueryCore)) {
-    score += 180;
+
+  const isExactTitle =
+    normTitle === normQuery ||
+    foldedTitle === foldedQuery ||
+    cleanTitleNoFeat === normQuery ||
+    foldedCleanTitle === foldedQuery ||
+    (normQueryCore.length >= 4 &&
+      (normTitleCore === normQueryCore ||
+        cleanTitleCore === normQueryCore ||
+        foldedTitleCore === foldedQueryCore));
+
+  if (isExactTitle) {
+    score += evalTokens.length === 1 ? 165 : 180;
+  } else if (
+    evalTokens.length === 1 &&
+    normQuery.length >= 4 &&
+    (normTitle.startsWith(`${normQuery} `) ||
+      foldedTitle.startsWith(`${foldedQuery} `) ||
+      cleanTitleCore.startsWith(`${normQueryCore} `))
+  ) {
+    score += 115;
+  } else if (
+    foldedQuery.length >= 5 &&
+    (computeBoundedEditDistance(foldedQuery, foldedCleanTitle, 1) <= 1 ||
+      (foldedQueryCore.length >= 5 && computeBoundedEditDistance(foldedQueryCore, foldedTitleCore, 1) <= 1))
+  ) {
+    score += 145;
   }
+
   if (collapsedQuery.length >= 4 && collapsedArtists.some((a) => a === collapsedQuery)) {
     score += 155;
+  } else if (
+    evalTokens.length === 1 &&
+    collapsedQuery.length >= 4 &&
+    normArtists.some((a) => /^[a-z]\s+/.test(a) && a.slice(2) === normQuery)
+  ) {
+    // Dotted/single-initial artist names like "D.Valentino" or "C. Tangana" when user types "valentino"
+    score += 140;
   }
   for (const a of normArtists) {
-    if (`${a} ${normTitle}` === normQuery || `${normTitle} ${a}` === normQuery) {
+    if (
+      `${a} ${normTitle}` === normQuery ||
+      `${normTitle} ${a}` === normQuery ||
+      `${a} ${cleanTitleNoFeat}` === normQuery ||
+      `${cleanTitleNoFeat} ${a}` === normQuery
+    ) {
       score += 185;
       break;
     }
@@ -483,10 +588,19 @@ function scoreEntityQueryMatch(
   let matchedArtist = 0;
   let covered = 0;
 
-  for (const tok of evalTokens) {
-    const titleSim = scoreFuzzyTokenMatch(tok, titleWords, normTitle);
-    const artistSim = scoreFuzzyTokenMatch(tok, artistWords, normArtistJoined);
-    const hitAlbum = scoreFuzzyTokenMatch(tok, albumWords, normAlbum) >= 0.68;
+  for (const rawTok of evalTokens) {
+    const tokVariants = expandMusicTokens(rawTok);
+    let titleSim = 0;
+    let artistSim = 0;
+    let albumSim = 0;
+    for (const v of tokVariants) {
+      titleSim = Math.max(titleSim, scoreFuzzyTokenMatch(v, titleWords, foldedTitle));
+      artistSim = Math.max(artistSim, scoreFuzzyTokenMatch(v, artistWords, normArtistJoined));
+      if (normAlbum) {
+        albumSim = Math.max(albumSim, scoreFuzzyTokenMatch(v, albumWords, normAlbum));
+      }
+    }
+    const hitAlbum = albumSim >= 0.68;
 
     if (titleSim === 1.0) {
       matchedTitle++;
@@ -531,8 +645,19 @@ function scoreEntityQueryMatch(
     score += 95;
   }
 
-  if (normTitle.startsWith(normQuery) || (normQueryCore.length >= 4 && normTitleCore.startsWith(normQueryCore))) {
+  if (
+    normTitle.startsWith(normQuery) ||
+    foldedTitle.startsWith(foldedQuery) ||
+    (normQueryCore.length >= 4 && normTitleCore.startsWith(normQueryCore))
+  ) {
     score += 18;
+  }
+  if (
+    evalTokens.length === 1 &&
+    normQuery.length >= 3 &&
+    normArtists.some((a) => a.startsWith(normQuery) && a !== normQuery)
+  ) {
+    score += 55;
   }
   const hay = `${title} ${artists.join(' ')} ${albumName ?? ''}`;
   if (LOW_QUALITY_VERSION_RE.test(hay) && !LOW_QUALITY_VERSION_RE.test(query)) {
@@ -836,9 +961,14 @@ export class RecommendationEngine implements IRecommendationEngine {
         );
         const rawSceneFit = this.isSpanishSceneDominant() ? this.scoreTrackSceneFit(track) : 0;
         const popBoost = scoreTrackPopularityBoost(track);
-        // On catalog tracks with real popularity ranks (Deezer), cap sceneFit to a tiny tie-breaker
-        // so SEO-stuffed Spanish cover albums never outrank the authentic original artist.
-        const sceneFit = popBoost > 0 ? Math.min(14, Math.round(rawSceneFit * 0.12)) : rawSceneFit * 3.0;
+        // Never allow Spanish sceneFit to explode (+400) on unranked iTunes/YT tracks or zero-match songs!
+        // Keep it a gentle tie-breaker when queryScore > 0 (slightly larger when neither track has popularity metadata).
+        const sceneFit =
+          queryScore <= 0
+            ? 0
+            : popBoost > 0
+              ? Math.min(16, Math.round(rawSceneFit * 0.14))
+              : Math.min(38, Math.round(rawSceneFit * 0.35));
         return {
           track,
           primaryArtistKey: normalizeArtistKey(track.artists[0]?.name ?? ''),
@@ -846,8 +976,7 @@ export class RecommendationEngine implements IRecommendationEngine {
           score:
             queryScore +
             popBoost +
-            artistScore * 0.25 +
-            genreBonus * 0.15 +
+            (queryScore > 0 ? artistScore * 0.25 + genreBonus * 0.15 : 0) +
             sceneFit +
             skipPenalty +
             positionBonus * 0.2,
@@ -1118,12 +1247,15 @@ export class RecommendationEngine implements IRecommendationEngine {
       .map((artist, idx) => {
         const normName = normalizeSearchText(artist.name);
         const collapsedName = collapseNormalized(artist.name);
-        const artistWordSet = new Set(tokenizeNormalized(artist.name));
-        let matchScore = 0;
-        if (
+        const expandedArtistNames = expandArtistAliases([artist.name]);
+        const artistWordSet = new Set(expandedArtistNames.flatMap((n) => expandMusicTokens(n)));
+        const isExactAliasMatch =
           normQuery.length > 0 &&
-          (normName === normQuery || (collapsedQuery.length >= 4 && collapsedName === collapsedQuery))
-        ) {
+          (normName === normQuery ||
+            isSameArtistAlias(normName, normQuery) ||
+            (collapsedQuery.length >= 4 && collapsedName === collapsedQuery));
+        let matchScore = 0;
+        if (isExactAliasMatch) {
           matchScore = 195;
         } else if (
           queryTokens.length > 0 &&
@@ -1131,17 +1263,30 @@ export class RecommendationEngine implements IRecommendationEngine {
         ) {
           matchScore = 170;
         } else if (
+          normQuery.length >= 3 &&
+          (normName.startsWith(normQuery) || collapsedName.startsWith(collapsedQuery))
+        ) {
+          matchScore = 165;
+        } else if (
           normQuery.length > 0 &&
           (normName.includes(normQuery) ||
-            normQuery.includes(normName) ||
             (collapsedQuery.length >= 4 && collapsedName.includes(collapsedQuery)))
         ) {
           matchScore = 115;
+        } else if (normQuery.length > 0 && normQuery.includes(normName) && normName.length >= 4) {
+          matchScore = 80;
         } else if (queryTokens.length > 0) {
           const sims = queryTokens.map((t) => scoreFuzzyTokenMatch(t, artistWordSet, normName));
           if (sims.every((s) => s >= 0.68)) {
             const avg = sims.reduce((acc, v) => acc + v, 0) / sims.length;
             matchScore = Math.round(165 * avg);
+          } else if (
+            collapsedQuery.length >= 4 &&
+            expandedArtistNames.some(
+              (cand) => computeBoundedEditDistance(collapsedQuery, collapseNormalized(cand), 1) <= 1
+            )
+          ) {
+            matchScore = 155;
           }
         }
         const appearsInSongs =
@@ -1154,12 +1299,14 @@ export class RecommendationEngine implements IRecommendationEngine {
         const isFavArtist =
           this.favoriteArtists.has(normalizeArtistKey(artist.name)) ||
           Boolean(personalSignals?.favoriteArtistKeys?.has(normalizeArtistKey(artist.name)));
+        const subs = this.parseSubscribersCount(artist.subscribersText);
+        const subsBonus = subs !== null && subs > 0 ? Math.min(48, Math.log10(subs + 1) * 7) : 0;
         const affinityBonus = matchScore > 0 ? aff * 4 + (isFavArtist ? 110 : 0) : 0;
         const sceneBonus = matchScore > 0 ? this.scoreArtistSceneBonus(artist, trackSceneMap) : 0;
         return {
           artist,
           idx,
-          score: matchScore + affinityBonus + sceneBonus,
+          score: matchScore + subsBonus + affinityBonus + sceneBonus,
         };
       })
       .filter((x): x is { artist: ArtistSummary; idx: number; score: number } => x !== null)
@@ -1221,19 +1368,51 @@ export class RecommendationEngine implements IRecommendationEngine {
     personalSignals?: SearchPersonalSignals
   ): TopResultMatch | undefined {
     const normQuery = normalizeSearchText(query);
-    const collapsedQuery = collapseNormalized(query);
+    const foldedQuery = foldStylizedText(query);
+    const collapsedQuery = foldedQuery.replace(/\s+/g, '');
     const queryTokens = tokenizeNormalized(query);
     const spanishDom = this.isSpanishSceneDominant();
 
     const trackSceneMap = new Map<string, number>();
+    const hasAnyPopularity = bundle.songs.some((s) => typeof s.popularity === 'number' && s.popularity > 0);
+    const artistSubstantialHits = new Map<string, number>();
+    let bestExactSongPop = 0;
+
     for (const s of bundle.songs) {
       const cue = this.scoreTrackSceneFit(s);
-      if (cue <= 0) continue;
+      const isSubstantial = !hasAnyPopularity || (s.popularity ?? 0) >= 40_000;
+      const cleanT = foldStylizedText(stripFeaturedForMatch(s.title));
+      if (
+        normQuery.length >= 3 &&
+        (cleanT === foldedQuery ||
+          (foldedQuery.length >= 4 && stripLeadingArticle(cleanT) === stripLeadingArticle(foldedQuery)))
+      ) {
+        bestExactSongPop = Math.max(bestExactSongPop, s.popularity ?? 0);
+      }
       for (const a of s.artists) {
         const k = normalizeArtistKey(a.name);
         const ck = collapseNormalized(a.name);
-        trackSceneMap.set(k, Math.max(trackSceneMap.get(k) ?? 0, cue));
-        trackSceneMap.set(ck, Math.max(trackSceneMap.get(ck) ?? 0, cue));
+        if (isSubstantial) {
+          if (k) artistSubstantialHits.set(k, (artistSubstantialHits.get(k) ?? 0) + 1);
+          if (ck && ck !== k) artistSubstantialHits.set(ck, (artistSubstantialHits.get(ck) ?? 0) + 1);
+        }
+        if (cue > 0) {
+          trackSceneMap.set(k, Math.max(trackSceneMap.get(k) ?? 0, cue));
+          trackSceneMap.set(ck, Math.max(trackSceneMap.get(ck) ?? 0, cue));
+        }
+      }
+    }
+
+    let maxPrefixArtistSubs = 0;
+    for (const ar of bundle.artists) {
+      const n = normalizeSearchText(ar.name);
+      const cn = collapseNormalized(ar.name);
+      if (
+        (normQuery.length >= 3 && n.startsWith(normQuery) && n !== normQuery) ||
+        (collapsedQuery.length >= 3 && cn.startsWith(collapsedQuery) && cn !== collapsedQuery)
+      ) {
+        const s = this.parseSubscribersCount(ar.subscribersText) ?? 0;
+        if (s > maxPrefixArtistSubs) maxPrefixArtistSubs = s;
       }
     }
 
@@ -1243,25 +1422,34 @@ export class RecommendationEngine implements IRecommendationEngine {
     for (const artist of bundle.artists) {
       const normName = normalizeSearchText(artist.name);
       const collapsedName = collapseNormalized(artist.name);
+      const expandedArtistNames = expandArtistAliases([artist.name]);
       const exact =
         normQuery.length > 0 &&
-        (normName === normQuery || (collapsedQuery.length >= 4 && collapsedName === collapsedQuery))
+        (normName === normQuery ||
+          isSameArtistAlias(normName, normQuery) ||
+          (collapsedQuery.length >= 4 && collapsedName === collapsedQuery))
           ? 660
           : 0;
-      const artistWordSet = new Set(tokenizeNormalized(artist.name));
+      const artistWordSet = new Set(expandedArtistNames.flatMap((n) => expandMusicTokens(n)));
       const allTokensInArtist =
         queryTokens.length > 0 && queryTokens.every((t) => artistWordSet.has(t)) ? 560 : 0;
       const rawAffinity = this.getEffectiveAffinity(artist.name);
-      const favoritePrefixBoost =
+      const subs = this.parseSubscribersCount(artist.subscribersText);
+      const isPrefixMatch =
         normQuery.length >= 3 &&
-        rawAffinity >= 2 &&
-        (normName.startsWith(normQuery) || collapsedName.startsWith(collapsedQuery))
+        (normName.startsWith(normQuery) || collapsedName.startsWith(collapsedQuery));
+      const favoritePrefixBoost =
+        isPrefixMatch && rawAffinity >= 2
           ? 560 + Math.min(200, rawAffinity * 20)
-          : 0;
+          : isPrefixMatch && subs !== null && subs >= 50_000
+            ? 560
+            : 0;
       const partial =
-        exact === 0 && normQuery.length > 0 && (normName.includes(normQuery) || normQuery.includes(normName))
+        exact === 0 && normQuery.length > 0 && normName.includes(normQuery)
           ? 140
-          : 0;
+          : exact === 0 && normQuery.length > 0 && normQuery.includes(normName) && normName.length >= 4
+            ? 80
+            : 0;
       let fuzzyArtist = 0;
       if (exact === 0 && allTokensInArtist === 0 && queryTokens.length > 0) {
         const sims = queryTokens.map((t) => scoreFuzzyTokenMatch(t, artistWordSet, normName));
@@ -1270,7 +1458,9 @@ export class RecommendationEngine implements IRecommendationEngine {
           fuzzyArtist = Math.round(620 * avg);
         } else if (
           collapsedQuery.length >= 4 &&
-          computeBoundedEditDistance(collapsedQuery, collapsedName, 1) <= 1
+          expandedArtistNames.some(
+            (cand) => computeBoundedEditDistance(collapsedQuery, collapseNormalized(cand), 1) <= 1
+          )
         ) {
           fuzzyArtist = 530;
         }
@@ -1279,16 +1469,43 @@ export class RecommendationEngine implements IRecommendationEngine {
       if (normQuery.length > 0 && textMatch === 0) {
         continue;
       }
-      const subs = this.parseSubscribersCount(artist.subscribersText);
-      if (subs !== null && subs < 500 && rawAffinity <= 0) {
+      const artistKey = normalizeArtistKey(artist.name);
+      const songHits = Math.max(
+        artistSubstantialHits.get(artistKey) ?? 0,
+        artistSubstantialHits.get(collapsedName) ?? 0
+      );
+      const isCompoundCollabArtist = /,|&|\bfeat\.?\b/i.test(artist.name);
+      if (isCompoundCollabArtist && (subs === null || subs < 25_000) && bundle.songs.length > 0) {
+        // Fake compound artist profiles (e.g. "Bizarrap, Quevedo", "Bizarrap & Shakira") must never hijack the actual song
+        textMatch = Math.min(textMatch, 360);
+      } else if (subs !== null && subs < 500 && rawAffinity <= 0) {
         textMatch = Math.min(textMatch, 420);
+      } else if (
+        subs !== null &&
+        subs < 30_000 &&
+        songHits === 0 &&
+        rawAffinity <= 0 &&
+        bestExactSongPop >= 50_000
+      ) {
+        // Obscure homonym artists named after famous songs ("Blinding Lights", "Bohemian Rhapsody") must not hijack the hit song
+        textMatch = Math.min(textMatch, 410);
+      } else if (
+        exact > 0 &&
+        subs !== null &&
+        subs < 20_000 &&
+        songHits === 0 &&
+        maxPrefixArtistSubs >= Math.max(50_000, subs * 25)
+      ) {
+        // Tiny exact-name artists (e.g. "BIZ", "Quev") eclipsed by a superstar prefix artist ("Bizarrap", "Quevedo")
+        textMatch = Math.min(textMatch, 260);
       }
       const isFavArtist =
-        this.favoriteArtists.has(normalizeArtistKey(artist.name)) ||
-        Boolean(personalSignals?.favoriteArtistKeys?.has(normalizeArtistKey(artist.name)));
+        this.favoriteArtists.has(artistKey) ||
+        Boolean(personalSignals?.favoriteArtistKeys?.has(artistKey));
       const affinity = Math.min(120, Math.max(-40, rawAffinity * 3)) + (isFavArtist ? 85 : 0);
+      const subsTie = subs !== null && subs > 0 ? Math.min(45, Math.log10(subs + 1) * 6) : 0;
       const sceneBonus = this.scoreArtistSceneBonus(artist, trackSceneMap) * 0.6;
-      const score = textMatch + affinity + sceneBonus;
+      const score = textMatch + subsTie + affinity + sceneBonus;
       if (score > bestScore) {
         bestScore = score;
         bestCandidate = { kind: 'artist', item: artist };
@@ -1306,12 +1523,16 @@ export class RecommendationEngine implements IRecommendationEngine {
         continue;
       }
       const normTitle = normalizeSearchText(song.title);
-      const titleWordSet = new Set(tokenizeNormalized(song.title));
-      const titleWordHits = queryTokens.filter((t) => titleWordSet.has(t)).length;
+      const foldedCleanTitle = foldStylizedText(stripFeaturedForMatch(song.title));
+      const titleWordSet = new Set(expandMusicTokens(song.title));
+      const titleWordHits = queryTokens.filter((t) =>
+        expandMusicTokens(t).some((v) => scoreFuzzyTokenMatch(v, titleWordSet, foldedCleanTitle) >= 0.68)
+      ).length;
       const isTitleMatched =
         normQuery.length > 0 &&
         (normTitle === normQuery ||
-          (normQuery.length >= 3 && normTitle.startsWith(normQuery)) ||
+          foldedCleanTitle === foldedQuery ||
+          (normQuery.length >= 3 && (normTitle.startsWith(normQuery) || foldedCleanTitle.startsWith(foldedQuery))) ||
           titleWordHits > 0);
       const cappedQueryMatch = isTitleMatched ? queryMatch + 160 : Math.min(queryMatch, 320);
       const artistAffinity =

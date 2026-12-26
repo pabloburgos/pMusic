@@ -1,6 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Track } from '@pmusic/core';
 import {
+  DEFAULT_LOAD_TIMEOUT_MS,
   DjCuePlanner,
   DjQueueReorderer,
   DualDeckAudioEngine,
@@ -1250,6 +1251,238 @@ describe('@pmusic/audio-engine', () => {
     } finally {
       await engine.dispose();
       (globalThis as { document?: unknown }).document = prevDoc;
+    }
+  });
+
+  it('aborts hung track loads at 5s even after loadstart or empty canplay, and cancels cleanly on real playback or pause', async () => {
+    vi.useFakeTimers();
+    const created: ReturnType<typeof createFakeBrowserAudioElement>[] = [];
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => {
+        const el = createFakeBrowserAudioElement();
+        el.readyState = 0;
+        el.play = () => new Promise<void>(() => {});
+        created.push(el);
+        return el;
+      },
+      body: { appendChild: () => {} },
+    };
+
+    const engine = new DualDeckAudioEngine({
+      resolveStreamUrl: async (t) => `https://stream.test/${t.id}`,
+    });
+    try {
+      expect(DEFAULT_LOAD_TIMEOUT_MS).toBe(5000);
+      await engine.init();
+      const errs: Array<{ code: string; cause?: unknown }> = [];
+      engine.onError((e) => errs.push({ code: e.code, cause: e.cause }));
+
+      // 1) Stuck load: loadstart + empty canplay (readyState=2) must NOT cancel 5s watchdog
+      const loadP1 = engine.loadAndPlay(SAMPLE_TRACKS[0]!, 0);
+      await vi.advanceTimersByTimeAsync(1600);
+      await loadP1;
+      const deckA = created[0]!;
+      deckA.readyState = 0;
+      deckA.dispatch('loadstart');
+      deckA.readyState = 2;
+      deckA.dispatch('canplay');
+      await vi.advanceTimersByTimeAsync(3300);
+      expect(errs).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(200);
+      expect(errs).toHaveLength(1);
+      expect(errs[0]?.code).toBe('TRACK_UNPLAYABLE');
+      expect(errs[0]?.cause).toBe('LOAD_TIMEOUT');
+      expect(engine.getState().isPlaying).toBe(false);
+      expect(engine.getState().isBuffering).toBe(false);
+      expect(deckA.src).toBe('');
+
+      // 2) Real playback start (currentTime advancing) cancels watchdog — ZERO false timeouts
+      errs.length = 0;
+      const loadP2 = engine.loadAndPlay(SAMPLE_TRACKS[1]!, 0);
+      await vi.advanceTimersByTimeAsync(1600);
+      await loadP2;
+      deckA.paused = false;
+      deckA.readyState = 3;
+      deckA.currentTime = 0.25;
+      deckA.dispatch('timeupdate');
+      expect(engine.isActiveLoadPlaybackConfirmed()).toBe(true);
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(errs).toHaveLength(0);
+      expect(engine.getState().isPlaying).toBe(true);
+
+      // 3) User pause during loading cancels watchdog — ZERO false timeouts while paused
+      const loadP3 = engine.loadAndPlay(SAMPLE_TRACKS[2]!, 0);
+      await vi.advanceTimersByTimeAsync(1600);
+      await loadP3;
+      engine.pause();
+      await vi.advanceTimersByTimeAsync(8000);
+      expect(errs).toHaveLength(0);
+      expect(engine.getState().isPlaying).toBe(false);
+
+      // 4) Hanging resolveStreamUrl is aborted at 5s instead of freezing forever
+      const hangingEngine = new DualDeckAudioEngine({
+        resolveStreamUrl: () => new Promise<string>(() => {}),
+      });
+      const hangErrs: Array<{ code: string; cause?: unknown }> = [];
+      hangingEngine.onError((e) => hangErrs.push({ code: e.code, cause: e.cause }));
+      await hangingEngine.init();
+      const hangLoad = hangingEngine.loadAndPlay(SAMPLE_TRACKS[3]!, 0);
+      await vi.advanceTimersByTimeAsync(5100);
+      await hangLoad;
+      expect(hangErrs).toHaveLength(1);
+      expect(hangErrs[0]?.code).toBe('TRACK_UNPLAYABLE');
+      expect(hangErrs[0]?.cause).toBe('LOAD_TIMEOUT');
+      await hangingEngine.dispose();
+    } finally {
+      await engine.dispose();
+      (globalThis as { document?: unknown }).document = prevDoc;
+      vi.useRealTimers();
+    }
+  });
+
+  it('allows at most 1 fast recovery retry on early HTTP error without resetting the 5s total load deadline', async () => {
+    vi.useFakeTimers();
+    const prevDoc = (globalThis as { document?: unknown }).document;
+    const prevHtmlAudio = (globalThis as { HTMLAudioElement?: unknown }).HTMLAudioElement;
+
+    class MockHtmlAudioElement {
+      public crossOrigin = 'anonymous';
+      public preload = 'auto';
+      public src = '';
+      public readyState = 0;
+      public currentTime = 0;
+      public duration = 180;
+      public volume = 1;
+      public playbackRate = 1;
+      public paused = true;
+      public ended = false;
+      public seeking = false;
+      public error: { code: number } | null = null;
+      public dataset: Record<string, string> = {};
+      public style: Record<string, string> = {};
+      public assignedSrcs: string[] = [];
+      private listeners = new Map<string, Set<() => void>>();
+
+      public setAttribute(): void {}
+      public removeAttribute(attr: string): void {
+        if (attr === 'src') this.src = '';
+      }
+      public load(): void {
+        if (this.src) this.assignedSrcs.push(this.src);
+      }
+      public play(): Promise<void> {
+        return new Promise<void>(() => {});
+      }
+      public pause(): void {
+        this.paused = true;
+      }
+      public remove(): void {}
+      public addEventListener(ev: string, fn: () => void, opts?: { once?: boolean }): void {
+        const set = this.listeners.get(ev) ?? new Set<() => void>();
+        if (opts?.once) {
+          const wrapped = () => {
+            set.delete(wrapped);
+            fn();
+          };
+          set.add(wrapped);
+        } else {
+          set.add(fn);
+        }
+        this.listeners.set(ev, set);
+      }
+      public removeEventListener(ev: string, fn: () => void): void {
+        this.listeners.get(ev)?.delete(fn);
+      }
+      public dispatch(ev: string): void {
+        for (const fn of Array.from(this.listeners.get(ev) ?? [])) {
+          fn();
+        }
+      }
+    }
+
+    const created: MockHtmlAudioElement[] = [];
+    (globalThis as { HTMLAudioElement?: unknown }).HTMLAudioElement = MockHtmlAudioElement;
+    (globalThis as { document?: unknown }).document = {
+      createElement: () => {
+        const el = new MockHtmlAudioElement();
+        created.push(el);
+        return el;
+      },
+      body: { appendChild: () => {} },
+    };
+
+    let fallbackCalls = 0;
+    const engine = new DualDeckAudioEngine({
+      resolveStreamUrl: async (t) => `https://stream.test/api/stream/${t.id}?quality=high`,
+      resolveFallbackStreamUrl: async (t) => {
+        fallbackCalls += 1;
+        return `https://stream.test/api/stream/${t.id}?quality=medium`;
+      },
+    });
+
+    try {
+      await engine.init();
+      const errs: Array<{ code: string; cause?: unknown }> = [];
+      engine.onError((e) => errs.push({ code: e.code, cause: e.cause }));
+
+      // Case A: Early error at t=1.2s triggers 1 fast retry; second error at t=2.0s immediately fails (no 3-5 retry storm!)
+      const loadP1 = engine.loadAndPlay(SAMPLE_TRACKS[0]!, 0);
+      await vi.advanceTimersByTimeAsync(1200);
+      const deckA = created[0]!;
+      deckA.error = { code: 4 };
+      deckA.dispatch('error');
+      await vi.advanceTimersByTimeAsync(350);
+      await loadP1;
+      expect(fallbackCalls).toBe(1);
+      expect(errs).toHaveLength(0);
+      expect(deckA.src).toContain('fresh=1');
+
+      // Second error fails immediately without any further retry
+      deckA.error = { code: 4 };
+      deckA.dispatch('error');
+      expect(fallbackCalls).toBe(1);
+      expect(errs).toHaveLength(1);
+      expect(errs[0]?.code).toBe('TRACK_UNPLAYABLE');
+
+      // Case B: Early error at t=1.0s triggers 1 retry that hangs silently — original 5.0s deadline STILL fires at t=5.0s!
+      errs.length = 0;
+      fallbackCalls = 0;
+      const loadP2 = engine.loadAndPlay(SAMPLE_TRACKS[1]!, 0);
+      await vi.advanceTimersByTimeAsync(1000);
+      deckA.error = { code: 4 };
+      deckA.dispatch('error');
+      await vi.advanceTimersByTimeAsync(600);
+      await loadP2;
+      expect(fallbackCalls).toBe(1);
+      expect(errs).toHaveLength(0);
+
+      // Advance to t=4900ms total (still under 5s) -> not timed out yet
+      await vi.advanceTimersByTimeAsync(3300);
+      expect(errs).toHaveLength(0);
+
+      // Cross t=5000ms original deadline -> aborts immediately (deadline was NOT reset!)
+      await vi.advanceTimersByTimeAsync(200);
+      expect(errs).toHaveLength(1);
+      expect(errs[0]?.cause).toBe('LOAD_TIMEOUT');
+
+      // Case C: Late error at t=3.8s (< 1.6s remaining budget) does NOT retry at all — fails fast immediately!
+      errs.length = 0;
+      fallbackCalls = 0;
+      const loadP3 = engine.loadAndPlay(SAMPLE_TRACKS[2]!, 0);
+      await vi.advanceTimersByTimeAsync(3800);
+      await loadP3;
+      deckA.error = { code: 4 };
+      deckA.dispatch('error');
+      expect(fallbackCalls).toBe(0);
+      expect(errs).toHaveLength(1);
+      expect(errs[0]?.code).toBe('TRACK_UNPLAYABLE');
+    } finally {
+      await engine.dispose();
+      (globalThis as { document?: unknown }).document = prevDoc;
+      (globalThis as { HTMLAudioElement?: unknown }).HTMLAudioElement = prevHtmlAudio;
+      vi.useRealTimers();
     }
   });
 });

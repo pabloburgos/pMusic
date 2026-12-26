@@ -15,6 +15,8 @@ import {
   type UserEqConfig,
 } from '@pmusic/core';
 
+export const DEFAULT_LOAD_TIMEOUT_MS = 5000;
+
 export interface DualDeckAudioEngineOptions {
   resolveStreamUrl?: (track: Track) => Promise<string>;
   resolveFallbackStreamUrl?: (
@@ -23,6 +25,7 @@ export interface DualDeckAudioEngineOptions {
     attempt?: number
   ) => Promise<string | null>;
   onStreamTelemetry?: (durationMs: number, failed: boolean) => void;
+  loadTimeoutMs?: number;
 }
 
 interface DeckChannelNodes {
@@ -298,7 +301,17 @@ export class DualDeckAudioEngine implements IAudioEngine {
     attempt?: number
   ) => Promise<string | null>;
   private readonly onStreamTelemetryFn?: (durationMs: number, failed: boolean) => void;
+  private readonly loadTimeoutMs: number;
   private readonly loadStartWallByDeck = new Map<DeckId, number>();
+  private loadWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
+  private loadRetryTimer: ReturnType<typeof setTimeout> | null = null;
+  private activeLoadGen = 0;
+  private activeLoadTrackId = '';
+  private activeLoadStartSec = 0;
+  private activeLoadStartWallMs = 0;
+  private activeLoadDeadlineWallMs = 0;
+  private activeLoadPlaybackConfirmed = false;
+  private activeLoadRecoveryAttempted = false;
   private audioCtx: AudioContext | null = null;
   private userEqNodes: BiquadFilterNode[] = [];
   private masterGainNode: GainNode | null = null;
@@ -404,7 +417,145 @@ export class DualDeckAudioEngine implements IAudioEngine {
       (async (track: Track) => `/api/stream/${encodeURIComponent(track.id)}?quality=high`);
     this.resolveFallbackStreamUrlFn = options.resolveFallbackStreamUrl;
     this.onStreamTelemetryFn = options.onStreamTelemetry;
+    this.loadTimeoutMs =
+      typeof options.loadTimeoutMs === 'number' && Number.isFinite(options.loadTimeoutMs) && options.loadTimeoutMs > 0
+        ? options.loadTimeoutMs
+        : DEFAULT_LOAD_TIMEOUT_MS;
     this.loadCachedTrackLoudness();
+  }
+
+  private clearLoadWatchdog(): void {
+    if (this.loadWatchdogTimer) {
+      clearTimeout(this.loadWatchdogTimer);
+      this.loadWatchdogTimer = null;
+    }
+    if (this.loadRetryTimer) {
+      clearTimeout(this.loadRetryTimer);
+      this.loadRetryTimer = null;
+    }
+  }
+
+  private armLoadWatchdog(
+    loadGen: number,
+    trackId: string,
+    startSec: number,
+    timeoutMs = this.loadTimeoutMs
+  ): void {
+    this.clearLoadWatchdog();
+    const safeTimeout = Math.max(250, timeoutMs);
+    this.activeLoadGen = loadGen;
+    this.activeLoadTrackId = trackId;
+    this.activeLoadStartSec = Math.max(0, startSec);
+    this.activeLoadStartWallMs = Date.now();
+    this.activeLoadDeadlineWallMs = this.activeLoadStartWallMs + safeTimeout;
+    this.activeLoadPlaybackConfirmed = false;
+    this.activeLoadRecoveryAttempted = false;
+
+    if (typeof setTimeout === 'function') {
+      this.loadWatchdogTimer = setTimeout(() => {
+        this.handleLoadWatchdogTimeout(loadGen);
+      }, safeTimeout);
+      (this.loadWatchdogTimer as { unref?: () => void }).unref?.();
+    }
+  }
+
+  private confirmActiveLoadPlayback(loadGen = this.activeLoadGen): void {
+    if (loadGen !== this.activeLoadGen || this.activeLoadGen === 0) return;
+    this.activeLoadPlaybackConfirmed = true;
+    this.activeLoadDeadlineWallMs = 0;
+    this.hasPlayedAnyTrack = true;
+    this.clearLoadWatchdog();
+  }
+
+  public isActiveLoadPlaybackConfirmed(): boolean {
+    return this.activeLoadPlaybackConfirmed;
+  }
+
+  public abortActiveLoad(): void {
+    ++this.loadGeneration;
+    this.activeLoadGen = 0;
+    this.activeLoadTrackId = '';
+    this.activeLoadStartWallMs = 0;
+    this.activeLoadDeadlineWallMs = 0;
+    this.activeLoadPlaybackConfirmed = false;
+    this.activeLoadRecoveryAttempted = false;
+    this.clearLoadWatchdog();
+    this.isLoadingTrack = false;
+    this.isPlaying = false;
+    this.isBuffering = false;
+    this.loadStartWallByDeck.delete(this.activeDeck);
+
+    if (this.deckA && this.deckB) {
+      const active = this.getDeck(this.activeDeck);
+      try {
+        active.audio.pause();
+      } catch {
+        // ignore in synthetic audio contexts
+      }
+      try {
+        if (typeof active.audio.removeAttribute === 'function') {
+          active.audio.removeAttribute('src');
+        } else {
+          active.audio.src = '';
+        }
+        if (typeof active.audio.load === 'function') {
+          active.audio.load();
+        }
+      } catch {
+        // ignore in synthetic audio contexts
+      }
+    }
+    this.emitState();
+  }
+
+  private handleLoadWatchdogTimeout(loadGen: number): void {
+    this.loadWatchdogTimer = null;
+    if (
+      this.disposed ||
+      loadGen !== this.loadGeneration ||
+      loadGen !== this.activeLoadGen ||
+      this.activeLoadPlaybackConfirmed ||
+      !this.isPlaying ||
+      this.isTransitioning
+    ) {
+      return;
+    }
+
+    if (this.deckA && this.deckB) {
+      const deck = this.getDeck(this.activeDeck);
+      const audio = deck.audio;
+      const isBrowserAudio = typeof (audio as { readyState?: unknown }).readyState === 'number';
+      if (!isBrowserAudio) {
+        this.confirmActiveLoadPlayback(loadGen);
+        return;
+      }
+      if (
+        !audio.paused &&
+        Number.isFinite(audio.currentTime) &&
+        audio.currentTime >= this.activeLoadStartSec + 0.05
+      ) {
+        this.confirmActiveLoadPlayback(loadGen);
+        return;
+      }
+    }
+
+    const elapsedMs =
+      this.activeLoadStartWallMs > 0
+        ? Math.max(0, Date.now() - this.activeLoadStartWallMs)
+        : this.loadTimeoutMs;
+    this.loadStartWallByDeck.delete(this.activeDeck);
+    this.onStreamTelemetryFn?.(elapsedMs, true);
+    this.abortActiveLoad();
+
+    const err = new DomainError(
+      'TRACK_UNPLAYABLE',
+      'La canción tardó más de 5 segundos en cargar',
+      undefined,
+      'LOAD_TIMEOUT'
+    );
+    for (const listener of this.errorListeners) {
+      listener(err);
+    }
   }
 
   private getEffectiveNormalizationMode(): VolumeNormalizationMode | 'off' {
@@ -634,6 +785,29 @@ export class DualDeckAudioEngine implements IAudioEngine {
 
     if (!this.watchdogTimer) {
       this.watchdogTimer = setInterval(() => {
+        if (
+          this.activeLoadGen === this.loadGeneration &&
+          this.activeLoadGen > 0 &&
+          !this.activeLoadPlaybackConfirmed &&
+          this.activeLoadDeadlineWallMs > 0 &&
+          this.isPlaying &&
+          !this.isTransitioning
+        ) {
+          if (!this.isLoadingTrack && this.deckA && this.deckB) {
+            const activeAudio = this.getDeck(this.activeDeck).audio;
+            if (
+              !activeAudio.paused &&
+              Number.isFinite(activeAudio.currentTime) &&
+              activeAudio.currentTime >= this.activeLoadStartSec + 0.05
+            ) {
+              this.confirmActiveLoadPlayback(this.loadGeneration);
+            }
+          }
+          if (!this.activeLoadPlaybackConfirmed && Date.now() >= this.activeLoadDeadlineWallMs) {
+            this.handleLoadWatchdogTimeout(this.loadGeneration);
+            return;
+          }
+        }
         if (this.isLoadingTrack) return;
         if (!this.isPlaying || this.isTransitioning || !this.deckA || !this.deckB) return;
         const deck = this.getDeck(this.activeDeck);
@@ -783,6 +957,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       return;
     }
     this.eofFiredKey = key;
+    this.clearLoadWatchdog();
     this.isPlaying = false;
     this.isBuffering = false;
     if (this.durationSec > 0 && this.positionSec > this.durationSec) {
@@ -887,7 +1062,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
     audio.addEventListener('durationchange', syncDuration);
     audio.addEventListener('canplay', () => {
       syncDuration();
-      markBufferingOff();
+      if (audio.readyState >= 3 || this.activeLoadPlaybackConfirmed) {
+        markBufferingOff();
+      }
     });
     audio.addEventListener('loadstart', markBufferingOn);
     audio.addEventListener('waiting', markBufferingOn);
@@ -895,6 +1072,14 @@ export class DualDeckAudioEngine implements IAudioEngine {
     audio.addEventListener('playing', () => {
       if (this.activeDeck === id) {
         this.hasPlayedAnyTrack = true;
+        const progressed =
+          !audio.paused &&
+          Number.isFinite(audio.currentTime) &&
+          audio.currentTime >= this.activeLoadStartSec + 0.05;
+        const fullyBufferedPlaying = !audio.paused && audio.readyState >= 4;
+        if (progressed || fullyBufferedPlaying) {
+          this.confirmActiveLoadPlayback(this.loadGeneration);
+        }
       }
       markBufferingOff();
     });
@@ -903,6 +1088,13 @@ export class DualDeckAudioEngine implements IAudioEngine {
 
     audio.addEventListener('timeupdate', () => {
       if (this.activeDeck === id && !this.isLoadingTrack) {
+        if (
+          !audio.paused &&
+          Number.isFinite(audio.currentTime) &&
+          audio.currentTime >= this.activeLoadStartSec + 0.05
+        ) {
+          this.confirmActiveLoadPlayback(this.loadGeneration);
+        }
         if (audio.currentTime > 0.3 && !audio.paused) {
           this.hasPlayedAnyTrack = true;
         }
@@ -955,6 +1147,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
             : this.durationSec;
         const curPos = Number.isFinite(audio.currentTime) ? audio.currentTime : this.positionSec;
         if (this.isPlaying && !this.isTransitioning && realDur > 4 && curPos >= realDur - 5) {
+          this.clearLoadWatchdog();
           this.triggerTrackEnded(id);
           return;
         }
@@ -971,22 +1164,45 @@ export class DualDeckAudioEngine implements IAudioEngine {
           const activeTrack = id === 'A' ? this.deckA?.track : this.deckB?.track;
           const retryKey = activeTrack?.id ?? audio.src;
           const retries = this.streamRetryCount.get(retryKey) ?? 0;
-          const maxRetries = this.hasPlayedAnyTrack ? 3 : 5;
-          if (retries < maxRetries) {
+          const isInitialLoad = !this.activeLoadPlaybackConfirmed;
+          const remainingBudgetMs =
+            this.activeLoadDeadlineWallMs > 0
+              ? this.activeLoadDeadlineWallMs - Date.now()
+              : 0;
+          // Initial load: allow at most 1 fast recovery ONLY if well within remaining 5s budget (never resets 5s deadline).
+          // Mid-song recovery (after playback started): allow up to 2 fast resume attempts bounded by a 5s watchdog.
+          const canRetryInitial =
+            isInitialLoad &&
+            !this.activeLoadRecoveryAttempted &&
+            retries < 1 &&
+            remainingBudgetMs >= 1600;
+          const canRetryMidSong = !isInitialLoad && retries < 2;
+
+          if (canRetryInitial || canRetryMidSong) {
             const nextAttempt = retries + 1;
             const retryGen = this.loadGeneration;
-            const backoffSchedule = [280, 600, 1000, 1400, 1800];
-            const backoffMs = backoffSchedule[Math.min(nextAttempt - 1, backoffSchedule.length - 1)] ?? 1200;
+            const backoffMs = isInitialLoad ? 120 : nextAttempt === 1 ? 250 : 600;
             this.streamRetryCount.set(retryKey, nextAttempt);
+            if (isInitialLoad) {
+              this.activeLoadRecoveryAttempted = true;
+            } else {
+              this.armLoadWatchdog(retryGen, activeTrack?.id ?? '', curPos, this.loadTimeoutMs);
+              this.activeLoadRecoveryAttempted = true;
+            }
             this.isBuffering = true;
             this.emitState();
             const failedSrc = audio.src;
             const applyRetrySrc = (nextSrc: string) => {
               if (
+                this.disposed ||
                 this.loadGeneration !== retryGen ||
                 this.activeDeck !== id ||
                 !this.isPlaying
               ) {
+                return;
+              }
+              if (isInitialLoad && this.activeLoadDeadlineWallMs - Date.now() < 400) {
+                this.handleLoadWatchdogTimeout(retryGen);
                 return;
               }
               this.loadStartWallByDeck.set(id, Date.now());
@@ -1016,22 +1232,39 @@ export class DualDeckAudioEngine implements IAudioEngine {
             };
             const stripFresh = (u: string) =>
               u.replace(/([?&])fresh=\d+(&|$)/g, (_, sep, tail) => (tail === '&' ? sep : ''));
-            setTimeout(() => {
+            if (this.loadRetryTimer) {
+              clearTimeout(this.loadRetryTimer);
+              this.loadRetryTimer = null;
+            }
+            this.loadRetryTimer = setTimeout(() => {
+              this.loadRetryTimer = null;
               if (
+                this.disposed ||
                 this.loadGeneration !== retryGen ||
                 this.activeDeck !== id ||
                 !this.isPlaying
               ) {
                 return;
               }
+              const fallbackBudgetMs = isInitialLoad
+                ? Math.max(250, Math.min(800, this.activeLoadDeadlineWallMs - Date.now() - 500))
+                : 1500;
               if (activeTrack && this.resolveFallbackStreamUrlFn) {
-                void this.resolveFallbackStreamUrlFn(activeTrack, failedSrc, nextAttempt)
+                let fbTimer: ReturnType<typeof setTimeout> | null = null;
+                void Promise.race([
+                  this.resolveFallbackStreamUrlFn(activeTrack, failedSrc, nextAttempt).catch(
+                    () => null
+                  ),
+                  new Promise<null>((resolve) => {
+                    fbTimer = setTimeout(() => resolve(null), fallbackBudgetMs);
+                    (fbTimer as { unref?: () => void }).unref?.();
+                  }),
+                ])
+                  .finally(() => {
+                    if (fbTimer) clearTimeout(fbTimer);
+                  })
                   .then((fallbackUrl) => {
                     const cleanBase = stripFresh(fallbackUrl || failedSrc);
-                    applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
-                  })
-                  .catch(() => {
-                    const cleanBase = stripFresh(failedSrc);
                     applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
                   });
                 return;
@@ -1039,11 +1272,11 @@ export class DualDeckAudioEngine implements IAudioEngine {
               const cleanBase = stripFresh(failedSrc);
               applyRetrySrc(`${cleanBase}${cleanBase.includes('?') ? '&' : '?'}fresh=1`);
             }, backoffMs);
+            (this.loadRetryTimer as { unref?: () => void }).unref?.();
             return;
           }
         }
-        this.isPlaying = false;
-        this.emitState();
+        this.abortActiveLoad();
         const err = new DomainError('TRACK_UNPLAYABLE', 'No se pudo cargar el audio completo de esta pista');
         for (const listener of this.errorListeners) {
           listener(err);
@@ -1215,7 +1448,17 @@ export class DualDeckAudioEngine implements IAudioEngine {
     setAudioParamSmooth(deck.delayFeedbackNode?.gain, this.audioCtx, 0, 0.025);
   }
 
-  public async loadAndPlay(track: Track, startSec = 0): Promise<void> {
+  public async loadAndPlay(
+    track: Track,
+    startSec = 0,
+    loadTimeoutMsOverride?: number
+  ): Promise<void> {
+    const effectiveLoadTimeoutMs =
+      typeof loadTimeoutMsOverride === 'number' &&
+      Number.isFinite(loadTimeoutMsOverride) &&
+      loadTimeoutMsOverride > 0
+        ? loadTimeoutMsOverride
+        : this.loadTimeoutMs;
     this.cancelIdleAudioSuspend();
     if (this.audioCtx && this.audioCtx.state === 'suspended') {
       try {
@@ -1229,6 +1472,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       await this.init();
     }
     this.cancelActiveTransition();
+    this.clearLoadWatchdog();
     const loadGen = ++this.loadGeneration;
     ++this.inactiveDeckEpoch;
     const reusablePreload = this.preloadInflight?.trackId === track.id ? this.preloadInflight : null;
@@ -1277,14 +1521,23 @@ export class DualDeckAudioEngine implements IAudioEngine {
 
         const isAlreadyPlayable =
           otherDeck.audio.readyState >= 3 || otherDeck.audio.src.startsWith('blob:');
+        this.isPlaying = true;
         this.isBuffering = !isAlreadyPlayable;
         this.bufferedPct = isAlreadyPlayable ? 1 : 0;
+        this.armLoadWatchdog(loadGen, track.id, safeStart, effectiveLoadTimeoutMs);
         this.onStreamTelemetryFn?.(0, false);
 
         if (loadGen === this.loadGeneration) {
           this.isLoadingTrack = false;
         }
         await this.play();
+        if (
+          loadGen === this.loadGeneration &&
+          !otherDeck.audio.paused &&
+          otherDeck.audio.readyState >= 4
+        ) {
+          this.confirmActiveLoadPlayback(loadGen);
+        }
         return;
       }
 
@@ -1304,21 +1557,41 @@ export class DualDeckAudioEngine implements IAudioEngine {
       this.resetEofTracking(this.positionSec);
       this.resetDeckDsp(deck, 1.0);
       this.applyActiveTrackNormalization();
+      this.isPlaying = true;
       this.isBuffering = true;
       this.bufferedPct = 0;
+      this.armLoadWatchdog(loadGen, track.id, safeStart, effectiveLoadTimeoutMs);
       this.emitState();
 
       this.loadStartWallByDeck.set(this.activeDeck, Date.now());
       let streamUrl = '';
+      let resolveTimedOut = false;
       try {
-        streamUrl = reusablePreload
-          ? await reusablePreload.promise
-          : await this.resolveStreamUrlFn(track);
+        const resolveBudgetMs = Math.max(
+          250,
+          this.activeLoadDeadlineWallMs - Date.now()
+        );
+        const rawPromise = reusablePreload
+          ? reusablePreload.promise
+          : this.resolveStreamUrlFn(track);
+        let resolveTimer: ReturnType<typeof setTimeout> | null = null;
+        const raced = await Promise.race([
+          rawPromise.then((u) => ({ kind: 'ok' as const, url: u })),
+          new Promise<{ kind: 'timeout' }>((resolve) => {
+            resolveTimer = setTimeout(() => resolve({ kind: 'timeout' }), resolveBudgetMs);
+            (resolveTimer as { unref?: () => void }).unref?.();
+          }),
+        ]).finally(() => {
+          if (resolveTimer) clearTimeout(resolveTimer);
+        });
+        if (raced.kind === 'timeout') {
+          resolveTimedOut = true;
+        } else {
+          streamUrl = raced.url;
+        }
       } catch (resolveErr) {
         if (loadGen === this.loadGeneration && this.deckA && this.deckB) {
-          this.isPlaying = false;
-          this.isBuffering = false;
-          this.emitState();
+          this.abortActiveLoad();
           const msg =
             resolveErr instanceof Error && resolveErr.message
               ? resolveErr.message
@@ -1328,6 +1601,10 @@ export class DualDeckAudioEngine implements IAudioEngine {
             listener(domainErr);
           }
         }
+        return;
+      }
+      if (resolveTimedOut) {
+        this.handleLoadWatchdogTimeout(loadGen);
         return;
       }
       if (loadGen !== this.loadGeneration || !this.deckA || !this.deckB) return;
@@ -1814,18 +2091,51 @@ export class DualDeckAudioEngine implements IAudioEngine {
     if (!this.deckA || !this.deckB || !this.audioUnlockAttached) {
       await this.init();
     }
+    const playGen = this.loadGeneration;
     const deck = this.getDeck(this.activeDeck);
+    const isBrowserAudio = typeof (deck.audio as { readyState?: unknown }).readyState === 'number';
+    this.isPlaying = true;
+    if (
+      isBrowserAudio &&
+      !this.activeLoadPlaybackConfirmed &&
+      this.activeLoadGen !== playGen &&
+      Boolean(deck.audio.src)
+    ) {
+      this.armLoadWatchdog(
+        playGen,
+        deck.track?.id ?? this.activeLoadTrackId,
+        this.positionSec,
+        this.loadTimeoutMs
+      );
+    }
     await playAudioWithTimeout(deck.audio, 1500);
+    if (this.disposed || playGen !== this.loadGeneration) {
+      return;
+    }
     this.resetEofTracking(this.positionSec);
     this.isPlaying = true;
-    const isBrowserAudio = typeof (deck.audio as { readyState?: unknown }).readyState === 'number';
-    if (!isBrowserAudio || deck.audio.readyState >= 3 || deck.audio.src.startsWith('blob:')) {
+    if (!isBrowserAudio) {
+      this.confirmActiveLoadPlayback(playGen);
       this.isBuffering = false;
+    } else if (deck.audio.readyState >= 3 || deck.audio.src.startsWith('blob:')) {
+      this.isBuffering = false;
+      if (
+        !deck.audio.paused &&
+        ((Number.isFinite(deck.audio.currentTime) &&
+          deck.audio.currentTime >= this.activeLoadStartSec + 0.05) ||
+          deck.audio.src.startsWith('blob:'))
+      ) {
+        this.confirmActiveLoadPlayback(playGen);
+      }
     }
     this.emitState();
   }
 
   public pause(): void {
+    this.clearLoadWatchdog();
+    ++this.loadGeneration;
+    this.activeLoadGen = 0;
+    this.activeLoadDeadlineWallMs = 0;
     if (!this.deckA || !this.deckB) return;
     this.positionSec = this.getLivePositionSec();
     this.deckA.audio.pause();
@@ -1865,6 +2175,16 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
     if (!this.deckA || !this.deckB) return;
     const deck = this.getDeck(this.activeDeck);
+    if (
+      this.activeLoadGen === this.loadGeneration &&
+      this.activeLoadGen > 0 &&
+      !this.activeLoadPlaybackConfirmed &&
+      this.activeLoadDeadlineWallMs > 0 &&
+      Date.now() >= this.activeLoadDeadlineWallMs
+    ) {
+      this.handleLoadWatchdogTimeout(this.loadGeneration);
+      return;
+    }
     if (this.isPlaying && deck.audio.paused && deck.audio.src) {
       try {
         void deck.audio.play()?.catch?.(() => undefined);
@@ -1881,6 +2201,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
     }
     const safePos = Math.max(0, Math.min(this.durationSec || 3600, positionSec));
     this.positionSec = safePos;
+    if (!this.activeLoadPlaybackConfirmed) {
+      this.activeLoadStartSec = safePos;
+    }
     this.resetEofTracking(safePos);
     if (this.deckA && this.deckB) {
       const deck = this.getDeck(this.activeDeck);
@@ -2343,6 +2666,8 @@ export class DualDeckAudioEngine implements IAudioEngine {
     onAudioFadeStart?: (effectiveDurationSec: number) => void
   ): Promise<void> {
     await this.init();
+    this.clearLoadWatchdog();
+    this.activeLoadPlaybackConfirmed = true;
     if (this.isTransitioning) {
       this.cancelActiveTransition();
     }
@@ -3309,6 +3634,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       clearInterval(this.watchdogTimer);
       this.watchdogTimer = null;
     }
+    this.clearLoadWatchdog();
     this.audioUnlockCleanup?.();
     this.audioUnlockCleanup = null;
     this.audioUnlockAttached = false;

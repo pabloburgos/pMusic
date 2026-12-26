@@ -279,6 +279,7 @@ let cachedTauriApiBase = '';
 let tauriApiBaseInflight: Promise<string> | null = null;
 let localApiReady = false;
 let localApiReadyInflight: Promise<boolean> | null = null;
+let localApiProbeFailedUntilMs = 0;
 
 export function getCachedTauriApiBaseUrl(): string {
   if (cachedTauriApiBase) return cachedTauriApiBase;
@@ -301,7 +302,7 @@ function resolveAndroidStreamBaseUrl(): string {
  * during cold starts, preventing "song unavailable" errors on the first track after app launch/update.
  * Returns immediately (0 ms) once ready or in non-local-proxy runtimes.
  */
-export async function waitForLocalApiReady(timeoutMs = 3500): Promise<boolean> {
+export async function waitForLocalApiReady(timeoutMs = 1500): Promise<boolean> {
   if (localApiReady || typeof window === 'undefined' || typeof fetch !== 'function') {
     return true;
   }
@@ -311,12 +312,20 @@ export async function waitForLocalApiReady(timeoutMs = 3500): Promise<boolean> {
     localApiReady = true;
     return true;
   }
+  // If a recent probe already timed out (e.g. mixed-content fetch restriction or busy proxy),
+  // avoid stalling every single track play behind another multi-second health-check loop.
+  if (localApiProbeFailedUntilMs > Date.now()) {
+    return false;
+  }
   if (localApiReadyInflight) {
     return localApiReadyInflight;
   }
 
   localApiReadyInflight = (async (): Promise<boolean> => {
-    const deadline = Date.now() + Math.max(400, timeoutMs);
+    // On Android, PMusicStreamProxy is already bound before getStreamBaseUrl() returns a port;
+    // keep the health probe ultra-brief so playback fires immediately.
+    const effectiveTimeout = !tauriInvoke && androidBaseInitial ? Math.min(timeoutMs, 500) : timeoutMs;
+    const deadline = Date.now() + Math.max(250, effectiveTimeout);
     while (Date.now() < deadline) {
       let base = '';
       if (tauriInvoke) {
@@ -327,7 +336,7 @@ export async function waitForLocalApiReady(timeoutMs = 3500): Promise<boolean> {
       }
       if (base) {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const probeTimer = setTimeout(() => ctrl?.abort(), 700);
+        const probeTimer = setTimeout(() => ctrl?.abort(), 400);
         try {
           const res = await fetch(`${base.replace(/\/+$/, '')}/api/health`, {
             method: 'GET',
@@ -337,14 +346,16 @@ export async function waitForLocalApiReady(timeoutMs = 3500): Promise<boolean> {
           clearTimeout(probeTimer);
           if (res.ok) {
             localApiReady = true;
+            localApiProbeFailedUntilMs = 0;
             return true;
           }
         } catch {
           clearTimeout(probeTimer);
         }
       }
-      await new Promise((r) => setTimeout(r, 120));
+      await new Promise((r) => setTimeout(r, 80));
     }
+    localApiProbeFailedUntilMs = Date.now() + 12_000;
     return false;
   })().finally(() => {
     localApiReadyInflight = null;

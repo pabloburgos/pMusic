@@ -540,6 +540,11 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         apiRelatedCache.clear();
         apiTrackCache.clear();
         try {
+          (streamResolver as unknown as { trimMemory?: () => void }).trimMemory?.();
+        } catch {
+          // ignore
+        }
+        try {
           const gcFn = (globalThis as unknown as { gc?: () => void }).gc;
           if (typeof gcFn === 'function') gcFn();
         } catch {
@@ -1529,16 +1534,27 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
               if (accessToken && cachedHead.finalUrl.includes('googleapis.com')) {
                 tailHdrs.Authorization = `Bearer ${accessToken}`;
               }
+              const tailConnectTimer = setTimeout(() => abortTail(), 4500);
+              (tailConnectTimer as { unref?: () => void }).unref?.();
               const tailResp = await fetchFn(cachedHead.finalUrl, {
                 method: 'GET',
                 headers: tailHdrs,
                 redirect: 'follow',
                 signal: tailAc.signal,
-              });
+              }).finally(() => clearTimeout(tailConnectTimer));
               if ((tailResp.ok || tailResp.status === 206) && tailResp.body) {
                 const tailReader = tailResp.body.getReader();
                 while (!tailAc.signal.aborted) {
-                  const { done, value } = await tailReader.read();
+                  let readTimer: ReturnType<typeof setTimeout> | null = null;
+                  const { done, value } = await Promise.race([
+                    tailReader.read(),
+                    new Promise<never>((_, rej) => {
+                      readTimer = setTimeout(() => rej(new Error('DRIVE_READ_STALL')), 8000);
+                      (readTimer as { unref?: () => void }).unref?.();
+                    }),
+                  ]).finally(() => {
+                    if (readTimer) clearTimeout(readTimer);
+                  });
                   if (done) break;
                   if (value && !tailAc.signal.aborted) {
                     if (!res.write(value)) {
@@ -1629,14 +1645,43 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           method: 'HEAD' | 'GET',
           reqRange?: string
         ): Promise<Response> => {
+          const fetchHop = async (u: string, redirect: 'manual' | 'follow'): Promise<Response> => {
+            const hopAc = new AbortController();
+            const onOuter = () => {
+              try {
+                hopAc.abort();
+              } catch {
+                // ignore
+              }
+            };
+            if (ac.signal.aborted) onOuter();
+            else ac.signal.addEventListener('abort', onOuter, { once: true });
+            const hopTimer = setTimeout(() => {
+              try {
+                hopAc.abort(new DOMException('Drive connect timeout', 'TimeoutError'));
+              } catch {
+                // ignore
+              }
+            }, 4500);
+            (hopTimer as { unref?: () => void }).unref?.();
+            try {
+              const r = await fetchFn(u, {
+                method,
+                headers: buildHeadersForUrl(u, reqRange),
+                redirect,
+                signal: hopAc.signal,
+              });
+              clearTimeout(hopTimer);
+              return r;
+            } catch (e) {
+              clearTimeout(hopTimer);
+              ac.signal.removeEventListener('abort', onOuter);
+              throw e;
+            }
+          };
           let currentUrl = startUrl;
           for (let hop = 0; hop < 5; hop++) {
-            const resp = await fetchFn(currentUrl, {
-              method,
-              headers: buildHeadersForUrl(currentUrl, reqRange),
-              redirect: 'manual',
-              signal: ac.signal,
-            });
+            const resp = await fetchHop(currentUrl, 'manual');
             if (
               (resp.status === 301 ||
                 resp.status === 302 ||
@@ -1664,12 +1709,7 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
             }
             return resp;
           }
-          return fetchFn(currentUrl, {
-            method,
-            headers: buildHeadersForUrl(currentUrl, reqRange),
-            redirect: 'follow',
-            signal: ac.signal,
-          });
+          return fetchHop(currentUrl, 'follow');
         };
 
         let up: Response;
@@ -1840,7 +1880,16 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         const reader = up.body.getReader();
         try {
           while (!ac.signal.aborted) {
-            const { done, value } = await reader.read();
+            let readTimer: ReturnType<typeof setTimeout> | null = null;
+            const { done, value } = await Promise.race([
+              reader.read(),
+              new Promise<never>((_, rej) => {
+                readTimer = setTimeout(() => rej(new Error('DRIVE_READ_STALL')), 8000);
+                (readTimer as { unref?: () => void }).unref?.();
+              }),
+            ]).finally(() => {
+              if (readTimer) clearTimeout(readTimer);
+            });
             if (done) break;
             if (value && !ac.signal.aborted) {
               if (!res.write(value)) {
@@ -1946,7 +1995,8 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
         const streamId = decodeURIComponent(pathname.slice('/api/stream/'.length));
         const titleParam = urlObj.searchParams.get('title') ?? undefined;
         const artistParam = urlObj.searchParams.get('artist') ?? undefined;
-        const durParam = urlObj.searchParams.get('durationSec');
+        const durParam =
+          urlObj.searchParams.get('durationSec') ?? urlObj.searchParams.get('duration');
         const durationSec = durParam ? Number(durParam) : undefined;
         const rawQuality = urlObj.searchParams.get('quality');
         const quality: 'low' | 'medium' | 'high' =
@@ -1960,18 +2010,22 @@ export function createPMusicApiHandler(options: PMusicApiHandlerOptions = {}) {
           await streamResolver.pipe(streamId, req, res, {
             title: titleParam,
             artist: artistParam,
-            durationSec: Number.isFinite(durationSec) ? durationSec : undefined,
+            durationSec: Number.isFinite(durationSec) && (durationSec as number) > 0 ? durationSec : undefined,
             quality,
             fresh,
           })
         ) {
           return true;
         }
+        if (res.writableEnded || res.destroyed) {
+          return true;
+        }
+        const failureReason = streamResolver.getLastFailureReason() ?? 'not_found';
         const errMsg =
-          streamResolver.getLastFailureReason() === 'bot_check'
+          failureReason === 'bot_check'
             ? 'YouTube bloqueó esta IP con verificación anti-bot. Cambia de red o reintenta en unos minutos.'
             : 'No se pudo cargar el audio completo de esta pista';
-        sendJson(res, 503, { error: errMsg });
+        sendJson(res, 503, { error: errMsg, reason: failureReason });
         return true;
       }
 

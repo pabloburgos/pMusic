@@ -157,8 +157,91 @@ const SpotlightSearchModalInner: React.FC = () => {
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [inputValue, setInputValue] = useState(searchQuery);
+  const [activeNavIdx, setActiveNavIdx] = useState<number>(-1);
   const typingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const sbSearchPlaceholder = useRotatingSearchPlaceholder({ paused: Boolean(inputValue) });
+
+  const visibleSongs = useMemo(
+    () =>
+      spotlightFilter === 'all' || spotlightFilter === 'songs'
+        ? searchResults.songs.slice(0, spotlightFilter === 'songs' ? 10 : 6)
+        : [],
+    [searchResults.songs, spotlightFilter]
+  );
+  const visibleArtists = useMemo(
+    () =>
+      spotlightFilter === 'all' || spotlightFilter === 'artists'
+        ? searchResults.artists.slice(0, spotlightFilter === 'artists' ? 6 : 3)
+        : [],
+    [searchResults.artists, spotlightFilter]
+  );
+  const visibleAlbums = useMemo(
+    () =>
+      spotlightFilter === 'all' || spotlightFilter === 'albums'
+        ? searchResults.albums.slice(0, spotlightFilter === 'albums' ? 6 : 3)
+        : [],
+    [searchResults.albums, spotlightFilter]
+  );
+
+  const navActions = useMemo(() => {
+    if (!hasQuery) return [] as Array<{ key: string; run: () => void }>;
+    const list: Array<{ key: string; run: () => void }> = [];
+    for (const t of visibleSongs) {
+      list.push({
+        key: `song:${t.id}`,
+        run: () => {
+          addRecentSearchTrack(t);
+          setSpotlightOpen(false);
+          void playTrack(t, [t]);
+        },
+      });
+    }
+    for (const ar of visibleArtists) {
+      list.push({
+        key: `artist:${ar.id}`,
+        run: () => {
+          addRecentSearchArtist({
+            id: ar.id,
+            name: ar.name,
+            thumbnailUrl: ar.thumbnailUrl,
+          });
+          setSpotlightOpen(false);
+          void openArtistDetail(ar.id, {
+            name: ar.name,
+            thumbnailUrl: ar.thumbnailUrl,
+          });
+        },
+      });
+    }
+    for (const al of visibleAlbums) {
+      list.push({
+        key: `album:${al.id}`,
+        run: () => {
+          setSpotlightOpen(false);
+          void openAlbumDetail(al.id, {
+            title: al.title,
+            artist: al.artists?.[0]?.name,
+          });
+        },
+      });
+    }
+    return list;
+  }, [
+    hasQuery,
+    visibleSongs,
+    visibleArtists,
+    visibleAlbums,
+    addRecentSearchTrack,
+    addRecentSearchArtist,
+    setSpotlightOpen,
+    playTrack,
+    openArtistDetail,
+    openAlbumDetail,
+  ]);
+
+  useEffect(() => {
+    setActiveNavIdx(-1);
+  }, [trimmedQuery, spotlightFilter]);
 
   useEffect(() => {
     if (!typingTimerRef.current) {
@@ -175,6 +258,7 @@ const SpotlightSearchModalInner: React.FC = () => {
   useEffect(() => {
     if (!spotlightOpen) return;
     setInputValue(usePMusicStore.getState().searchQuery);
+    setActiveNavIdx(-1);
     const id = setTimeout(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -184,6 +268,7 @@ const SpotlightSearchModalInner: React.FC = () => {
 
   const handleInputChange = (nextVal: string) => {
     setInputValue(nextVal);
+    setActiveNavIdx(-1);
     if (typingTimerRef.current) {
       clearTimeout(typingTimerRef.current);
       typingTimerRef.current = null;
@@ -202,6 +287,13 @@ const SpotlightSearchModalInner: React.FC = () => {
       });
     }, 55);
   };
+
+  const activeNavKey = activeNavIdx >= 0 ? navActions[activeNavIdx]?.key : undefined;
+  const hasVisibleFilteredResults =
+    (spotlightFilter === 'all' && Boolean(bestResult)) ||
+    visibleSongs.length > 0 ||
+    visibleArtists.length > 0 ||
+    visibleAlbums.length > 0;
 
   if (!spotlightOpen) return null;
 
@@ -227,6 +319,10 @@ const SpotlightSearchModalInner: React.FC = () => {
           role="search"
           onSubmit={(e) => {
             e.preventDefault();
+            if (activeNavIdx >= 0 && navActions[activeNavIdx]) {
+              navActions[activeNavIdx]!.run();
+              return;
+            }
             if (typingTimerRef.current) {
               clearTimeout(typingTimerRef.current);
               typingTimerRef.current = null;
@@ -246,6 +342,21 @@ const SpotlightSearchModalInner: React.FC = () => {
             placeholder={sbSearchPlaceholder}
             value={inputValue}
             onChange={(e) => handleInputChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setSpotlightOpen(false);
+                return;
+              }
+              if (!hasQuery || navActions.length === 0) return;
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActiveNavIdx((prev) => (prev + 1 >= navActions.length ? 0 : prev + 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActiveNavIdx((prev) => (prev <= 0 ? navActions.length - 1 : prev - 1));
+              }
+            }}
             className="pm-input-frameless flex-1 bg-transparent text-[14px] font-medium pm-text-primary placeholder:text-[var(--pm-text-tertiary)] focus:outline-none"
           />
           {isSearching && (
@@ -582,10 +693,10 @@ const SpotlightSearchModalInner: React.FC = () => {
               >
                 {(
                   [
-                    { id: 'all', label: 'Todo' },
-                    { id: 'songs', label: 'Canciones' },
-                    { id: 'artists', label: 'Artistas' },
-                    { id: 'albums', label: 'Álbumes' },
+                    { id: 'all', label: 'Todo', count: 0 },
+                    { id: 'songs', label: 'Canciones', count: searchResults.songs.length },
+                    { id: 'artists', label: 'Artistas', count: searchResults.artists.length },
+                    { id: 'albums', label: 'Álbumes', count: searchResults.albums.length },
                   ] as const
                 ).map((chip) => {
                   const active = spotlightFilter === chip.id;
@@ -594,13 +705,18 @@ const SpotlightSearchModalInner: React.FC = () => {
                       key={chip.id}
                       type="button"
                       onClick={() => setSpotlightFilter(chip.id)}
-                      className={`pm-compact-btn rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
+                      className={`pm-compact-btn inline-flex items-center gap-1 rounded-full px-3 py-1 text-[11px] font-bold transition-colors ${
                         active
                           ? 'bg-white text-[#08080A]'
                           : 'bg-white/[0.06] pm-text-secondary hover:bg-white/[0.12] hover:pm-text-primary'
                       }`}
                     >
-                      {chip.label}
+                      <span>{chip.label}</span>
+                      {chip.count > 0 && (
+                        <span className={`tabular-nums text-[10px] ${active ? 'opacity-65' : 'opacity-55'}`}>
+                          {chip.count}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -804,7 +920,9 @@ const SpotlightSearchModalInner: React.FC = () => {
                           setSpotlightOpen(false);
                           void playTrack(t, [t]);
                         }}
-                        className="pm-hover group flex h-14 cursor-pointer items-center gap-2.5 rounded-[10px] px-2 transition-colors"
+                        className={`pm-hover group flex h-14 cursor-pointer items-center gap-2.5 rounded-[10px] px-2 transition-colors ${
+                          activeNavKey === `song:${t.id}` ? 'bg-white/[0.1]' : ''
+                        }`}
                       >
                         <button
                           type="button"
@@ -922,7 +1040,9 @@ const SpotlightSearchModalInner: React.FC = () => {
                             thumbnailUrl: ar.thumbnailUrl,
                           });
                         }}
-                        className="pm-hover flex h-13 w-full items-center gap-3 rounded-[10px] px-2 text-left transition-colors"
+                        className={`pm-hover flex h-13 w-full items-center gap-3 rounded-[10px] px-2 text-left transition-colors ${
+                          activeNavKey === `artist:${ar.id}` ? 'bg-white/[0.1]' : ''
+                        }`}
                       >
                         <img
                           src={ar.thumbnailUrl}
@@ -965,7 +1085,9 @@ const SpotlightSearchModalInner: React.FC = () => {
                                 artist: al.artists?.[0]?.name,
                               });
                             }}
-                            className="pm-hover flex h-13 w-full items-center gap-3 rounded-[10px] px-2 text-left transition-colors"
+                            className={`pm-hover flex h-13 w-full items-center gap-3 rounded-[10px] px-2 text-left transition-colors ${
+                              activeNavKey === `album:${al.id}` ? 'bg-white/[0.1]' : ''
+                            }`}
                           >
                             <img
                               src={al.thumbnailUrl}
@@ -996,6 +1118,34 @@ const SpotlightSearchModalInner: React.FC = () => {
                     <span>Buscando en el catálogo…</span>
                   </div>
                 )}
+
+              {!isSearching && !hasVisibleFilteredResults && (
+                <div
+                  data-testid="spotlight-empty-results"
+                  className="flex flex-col items-center justify-center gap-2 px-4 py-7 text-center"
+                >
+                  <p className="text-xs font-medium pm-text-secondary">
+                    No encontramos resultados para «{trimmedQuery}»
+                  </p>
+                  {spotlightFilter !== 'all' ? (
+                    <button
+                      type="button"
+                      onClick={() => setSpotlightFilter('all')}
+                      className="pm-btn-secondary pm-compact-btn rounded-full px-3 py-1 text-[11px] font-semibold"
+                    >
+                      Ver en Todo
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void setSearchQuery(trimmedQuery, true)}
+                      className="pm-btn-secondary pm-compact-btn rounded-full px-3 py-1 text-[11px] font-semibold"
+                    >
+                      Reintentar búsqueda
+                    </button>
+                  )}
+                </div>
+              )}
 
               <button
                 type="button"

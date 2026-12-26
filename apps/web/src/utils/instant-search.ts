@@ -96,12 +96,42 @@ function getFastHaystack(track: Track): string {
 
 const trackMetaCache = new WeakMap<Track, PrecomputedTrackMeta>();
 
+function foldStylizedLocal(input: string): string {
+  return fastFoldText(input)
+    .replace(/(?<=[a-z0-9])!(?=[a-z0-9])/g, 'i')
+    .replace(/(?<=[a-z0-9])\$/g, 's')
+    .replace(/\$(?=[a-z0-9])/g, 's')
+    .replace(/(?<=[a-z0-9])@(?=[a-z0-9])/g, 'a')
+    .replace(/['’]/g, '')
+    .replace(/(?<=[a-z0-9])\.(?=[a-z0-9])/g, '');
+}
+
+function isSameArtistAliasLocal(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return (
+    (a === 'cruz cafune' || a === 'cruzzi') &&
+    (b === 'cruz cafune' || b === 'cruzzi')
+  );
+}
+
+const LOCAL_LOW_QUALITY_COVER_RE =
+  /\b(karaoke|tribute|tributo|cover\s+version|cover\s+of|piano\s+cover|lullaby|8-?bit|ringtone|music\s+box|made\s+famous\s+by|originally\s+performed\s+by|homenaje\s+a|sweet\s+little\s+band|parodia|parody)\b|\(\s*cover\b|\[\s*cover\b/i;
+
+const LOCAL_ALT_VERSION_RE =
+  /\b(live|en\s+vivo|en\s+directo|directo|en\s+concierto|concierto|ac[uú]stic[oa]|acoustic|unplugged|cumbia|salsa|bachata|sped\s+up|slowed|nightcore|8d|instrumental|remix|demo|cover)\b/i;
+
 function getTrackMeta(track: Track): PrecomputedTrackMeta {
   let cached = trackMetaCache.get(track);
   if (cached) return cached;
 
   const normTitle = fastFoldText(track.title);
   const titleWords = new Set(normTokens(track.title));
+  const stylizedTitle = foldStylizedLocal(track.title);
+  if (stylizedTitle !== normTitle) {
+    const sToks = normTokens(stylizedTitle);
+    for (let j = 0; j < sToks.length; j++) titleWords.add(sToks[j]!);
+  }
 
   let normArtistsJoined = '';
   const artistWords = new Set<string>();
@@ -115,6 +145,19 @@ function getTrackMeta(track: Track): PrecomputedTrackMeta {
     const toks = normTokens(na);
     for (let j = 0; j < toks.length; j++) {
       artistWords.add(toks[j]!);
+    }
+    const styA = foldStylizedLocal(rawName);
+    if (styA !== na) {
+      const sToks = normTokens(styA);
+      for (let j = 0; j < sToks.length; j++) artistWords.add(sToks[j]!);
+    }
+    if (na === 'cruzzi') {
+      artistWords.add('cruz');
+      artistWords.add('cafune');
+      normArtistsJoined = `${normArtistsJoined} cruz cafune`;
+    } else if (na === 'cruz cafune') {
+      artistWords.add('cruzzi');
+      normArtistsJoined = `${normArtistsJoined} cruzzi`;
     }
   }
 
@@ -474,6 +517,15 @@ function scoreLocalTrack(
   ) {
     score += 130;
   }
+  if (
+    normArtistsJoined === normQuery ||
+    track.artists.some((a) => {
+      const na = fastFoldText(a.name);
+      return na === normQuery || isSameArtistAliasLocal(na, normQuery);
+    })
+  ) {
+    score += 110;
+  }
 
   let covered = 0;
   let titleHits = 0;
@@ -527,7 +579,18 @@ export function scoreLocalTrackQueryOnly(query: string, track: Track): number {
   const normQuery = fastFoldText(trimmed);
   const qTokens = normTokens(trimmed);
   if (!normQuery || qTokens.length === 0) return 0;
-  return scoreLocalTrack(qTokens, normQuery, track);
+  let score = scoreLocalTrack(qTokens, normQuery, track);
+  if (score <= 0) return 0;
+  const hay = `${track.title} ${track.artists.map((a) => a.name).join(' ')} ${track.album?.name ?? ''}`;
+  if (LOCAL_LOW_QUALITY_COVER_RE.test(hay) && !LOCAL_LOW_QUALITY_COVER_RE.test(trimmed)) {
+    score -= 180;
+  } else if (LOCAL_ALT_VERSION_RE.test(track.title) && !LOCAL_ALT_VERSION_RE.test(trimmed)) {
+    score -= 55;
+  }
+  if (typeof track.popularity === 'number' && Number.isFinite(track.popularity) && track.popularity > 0) {
+    score += Math.round(Math.pow(Math.min(1, track.popularity / 1_000_000), 0.72) * 80);
+  }
+  return Math.max(0, score);
 }
 
 export function buildInstantLocalSearchBundle(
@@ -828,8 +891,18 @@ export function preferExactArtistTopResult(
   const artists = bundle.artists ?? [];
   const songs = bundle.songs ?? [];
   if (qNorm.length >= 2) {
+    const hasAnyPop = songs.some((s) => typeof s.popularity === 'number' && s.popularity > 0);
     const artistSongHits = new Map<string, number>();
+    let bestExactSongPop = 0;
     for (const s of songs) {
+      const isSubstantial = !hasAnyPop || (s.popularity ?? 0) >= 40_000;
+      const cleanT = norm(
+        (s?.title ?? '').replace(/\s*[([]\s*(?:feat\.?|ft\.?|featuring|with|con)\s+[^)\]]+[)\]]/gi, '')
+      );
+      if (cleanT === qNorm) {
+        bestExactSongPop = Math.max(bestExactSongPop, s.popularity ?? 0);
+      }
+      if (!isSubstantial) continue;
       for (const ar of s.artists ?? []) {
         const aNorm = norm(ar?.name);
         if (aNorm) artistSongHits.set(aNorm, (artistSongHits.get(aNorm) ?? 0) + 1);
@@ -841,6 +914,7 @@ export function preferExactArtistTopResult(
         const aNorm = norm(a?.name);
         return (
           aNorm !== qNorm &&
+          !isSameArtistAliasLocal(aNorm, qNorm) &&
           (aNorm.startsWith(qNorm) || aNorm.split(' ').some((w) => w.startsWith(qNorm)))
         );
       })
@@ -861,28 +935,75 @@ export function preferExactArtistTopResult(
       ? (artistSongHits.get(norm(bestPrefixArtist.name)) ?? 0)
       : 0;
 
-    // 1. Exact artist name match surfaces Artist card — UNLESS it's an empty ghost profile eclipsed by a major prefix artist
-    const exactArtist = artists.find((a) => norm(a?.name) === qNorm);
+    const hasHitSongMatchingPrefix = songs.some((s) => {
+      const tNorm = norm(s?.title);
+      if (tNorm === qNorm && (s.popularity ?? 0) >= 50_000) return true;
+      if (qNorm.length >= 4 && tNorm.startsWith(`${qNorm} `) && (s.popularity ?? 0) >= 200_000) {
+        return true;
+      }
+      return false;
+    });
+
+    // 1. Exact or alias artist match surfaces Artist card — UNLESS it is a ghost/obscure homonym/compound collab
+    const exactArtist = artists.find((a) => {
+      const aNorm = norm(a?.name);
+      return aNorm === qNorm || isSameArtistAliasLocal(aNorm, qNorm);
+    });
     if (exactArtist) {
       const exactPop = parseArtistSubscribersCount(exactArtist.subscribersText);
       const exactHits = artistSongHits.get(norm(exactArtist.name)) ?? 0;
+      const isCompoundCollab = /,|&|\bfeat\.?\b/i.test(exactArtist.name);
       const isGhostEclipsed =
-        exactPop < 300 &&
-        exactHits === 0 &&
         Boolean(bestPrefixArtist) &&
         bestPrefixArtist!.id !== exactArtist.id &&
-        (bestPrefixPop >= 1500 || bestPrefixHits >= 2);
+        ((exactHits === 0 && exactPop < 300 && (bestPrefixPop >= 1500 || bestPrefixHits >= 2)) ||
+          (exactHits <= 1 &&
+            exactPop < 20_000 &&
+            bestPrefixPop >= Math.max(50_000, exactPop * 25) &&
+            bestPrefixHits >= exactHits) ||
+          (exactPop < 20_000 && bestPrefixPop >= Math.max(200_000, exactPop * 50)));
+      const candidateSongIncludesExactArtist =
+        candidate?.kind === 'song' &&
+        candidate.item.artists.some((a) => {
+          const an = norm(a?.name);
+          return an === qNorm || isSameArtistAliasLocal(an, qNorm);
+        });
+      const isHomonymEclipsedByFamousSong =
+        candidate?.kind === 'song' &&
+        !candidateSongIncludesExactArtist &&
+        ((isCompoundCollab && exactPop < 25_000) ||
+          (exactPop < 30_000 &&
+            (bestExactSongPop >= 50_000 || (hasHitSongMatchingPrefix && bestPrefixPop < 30_000))));
+      if (isHomonymEclipsedByFamousSong) {
+        return candidate;
+      }
       if (!isGhostEclipsed) {
         return { kind: 'artist', item: exactArtist };
       }
       if (bestPrefixArtist) {
+        // Don't promote a tiny prefix artist (e.g. "Blinding Sunrise", 1660 fans) over a mega-hit song ("Blinding Lights")
+        if (
+          candidate?.kind === 'song' &&
+          hasHitSongMatchingPrefix &&
+          bestPrefixPop < 30_000 &&
+          bestPrefixHits === 0
+        ) {
+          return candidate;
+        }
         return { kind: 'artist', item: bestPrefixArtist };
       }
     }
-    // 2. Strong artist prefix match promotes Artist when no exact song title matches qNorm
+    // 2. Strong artist prefix match promotes Artist when no exact/mega-hit prefix song title matches qNorm
     if (qNorm.length >= 3 && bestPrefixArtist) {
-      const exactSong = songs.find((s) => norm(s?.title) === qNorm);
-      if (!exactSong) {
+      const matchingHitSong = songs.find((s) => {
+        const tNorm = norm(s?.title);
+        if (tNorm === qNorm) return true;
+        if (qNorm.length >= 4 && tNorm.startsWith(`${qNorm} `) && (s.popularity ?? 0) >= 200_000) {
+          return true;
+        }
+        return false;
+      });
+      if (!matchingHitSong) {
         return { kind: 'artist', item: bestPrefixArtist };
       }
     }
@@ -925,6 +1046,9 @@ export function mergeSearchBundles(
         thumbnailHighUrl: rt.thumbnailHighUrl || lt.thumbnailHighUrl || rt.thumbnailUrl || lt.thumbnailUrl,
         album: lt.album?.name ? lt.album : rt.album,
         isExplicit: lt.isExplicit || rt.isExplicit,
+        ...(rt.popularity !== undefined || lt.popularity !== undefined
+          ? { popularity: Math.max(rt.popularity ?? 0, lt.popularity ?? 0) || undefined }
+          : {}),
       });
     } else {
       pushSong(lt);

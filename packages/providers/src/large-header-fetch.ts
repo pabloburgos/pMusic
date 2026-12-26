@@ -1,13 +1,51 @@
+import type { IncomingMessage } from 'node:http';
 import type { Readable } from 'node:stream';
 
 const LARGE_HTTP_HEADER_SIZE_BYTES = 131_072; // 128 KB (YouTube responses exceed Undici's 16 KB default)
 const MAX_REDIRECTS = 5;
+const DEFAULT_HEADER_TIMEOUT_MS = 10_000;
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const NO_BODY_STATUSES = new Set([204, 205, 304]);
 
 const originalGlobalFetch = globalThis.fetch;
 let cachedFetch: typeof fetch | null = null;
+
+async function loadNodeFetchModules() {
+  const [httpMod, httpsMod, zlibMod, streamMod] = await Promise.all([
+    import('node:http'),
+    import('node:https'),
+    import('node:zlib'),
+    import('node:stream'),
+  ]);
+  return {
+    httpMod,
+    httpsMod,
+    zlibMod,
+    streamMod,
+    httpAgent: new httpMod.Agent({
+      keepAlive: true,
+      keepAliveMsecs: 15_000,
+      maxSockets: 32,
+      maxFreeSockets: 8,
+    }),
+    httpsAgent: new httpsMod.Agent({
+      keepAlive: true,
+      keepAliveMsecs: 15_000,
+      maxSockets: 32,
+      maxFreeSockets: 8,
+    }),
+  };
+}
+
+let nodeModsPromise: ReturnType<typeof loadNodeFetchModules> | null = null;
+
+function getNodeFetchModules(): ReturnType<typeof loadNodeFetchModules> {
+  if (!nodeModsPromise) {
+    nodeModsPromise = loadNodeFetchModules();
+  }
+  return nodeModsPromise;
+}
 
 async function readRequestBodyBuffer(
   input: RequestInfo | URL,
@@ -60,12 +98,8 @@ export function getLargeHeaderFetch(): typeof fetch {
       return globalThis.fetch(input, init);
     }
 
-    const [httpMod, httpsMod, zlibMod, streamMod] = await Promise.all([
-      import('node:http'),
-      import('node:https'),
-      import('node:zlib'),
-      import('node:stream'),
-    ]);
+    const { httpMod, httpsMod, zlibMod, streamMod, httpAgent, httpsAgent } =
+      await getNodeFetchModules();
 
     const initialUrl =
       typeof input === 'string'
@@ -110,6 +144,8 @@ export function getLargeHeaderFetch(): typeof fetch {
 
       return new Promise<Response>((resolve, reject) => {
         let settled = false;
+        let activeRes: IncomingMessage | null = null;
+        let activeOutputStream: NodeJS.ReadableStream | null = null;
         const cleanupAbort = (): void => {
           if (signal && onAbort) {
             signal.removeEventListener('abort', onAbort);
@@ -131,9 +167,13 @@ export function getLargeHeaderFetch(): typeof fetch {
             path: `${urlObj.pathname}${urlObj.search}`,
             method,
             headers: reqHeaders,
+            agent: isHttps ? httpsAgent : httpAgent,
             maxHeaderSize: LARGE_HTTP_HEADER_SIZE_BYTES,
           },
           (res) => {
+            // Clear header/connect timeout once upstream starts responding so paused audio streams are not cut off
+            req.setTimeout(0);
+            activeRes = res;
             const status = res.statusCode ?? 200;
             const statusText = res.statusMessage ?? '';
             const locationHeader = res.headers.location;
@@ -212,6 +252,7 @@ export function getLargeHeaderFetch(): typeof fetch {
               respHeaders.delete('content-length');
             }
 
+            activeOutputStream = outputStream;
             const webBody = streamMod.Readable.toWeb(outputStream as Readable) as unknown as ReadableStream<Uint8Array>;
             res.once('end', cleanupAbort);
             res.once('close', cleanupAbort);
@@ -222,9 +263,28 @@ export function getLargeHeaderFetch(): typeof fetch {
           }
         );
 
+        req.setTimeout(DEFAULT_HEADER_TIMEOUT_MS, () => {
+          const timeoutErr = new DOMException('Upstream response header timeout', 'TimeoutError');
+          req.destroy(timeoutErr);
+          fail(timeoutErr);
+        });
+
         const onAbort = (): void => {
           const reason = signal?.reason ?? new DOMException('The operation was aborted.', 'AbortError');
-          req.destroy(reason instanceof Error ? reason : new Error(String(reason)));
+          const err = reason instanceof Error ? reason : new Error(String(reason));
+          req.destroy(err);
+          try {
+            activeRes?.destroy(err);
+          } catch {
+            // ignore
+          }
+          try {
+            if (activeOutputStream && activeOutputStream !== activeRes) {
+              (activeOutputStream as { destroy?: (e?: Error) => void }).destroy?.(err);
+            }
+          } catch {
+            // ignore
+          }
           fail(reason);
         };
 
