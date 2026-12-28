@@ -458,12 +458,14 @@ describe('v0.36.64: 5s Playback Watchdog, Circuit Breaker, Search Recall/Ranking
       resolve(__dirname, '../platform/android-yt-decipher.ts'),
       'utf-8'
     );
-    expect(buildApkSrc).toContain('RESOLVE_HARD_CAP_MS = 3900L');
+    expect(buildApkSrc).toMatch(/RESOLVE_HARD_CAP_MS = (?:3900|4300)L/);
     expect(buildApkSrc).toContain('YT_EU_CONSENT_COOKIE');
     expect(buildApkSrc).toContain('"/api/itunes-proxy"');
     expect(buildApkSrc).toContain('yt-player-js');
     expect(buildApkSrc).toContain('extractVideoRenderersFast');
-    expect(androidDecipherSrc).toContain("['YTMUSIC', 'MWEB', 'IOS']");
+    expect(androidDecipherSrc).toContain("resolveSingleClient('MWEB')");
+    expect(androidDecipherSrc).toContain("resolveSingleClient('YTMUSIC')");
+    expect(androidDecipherSrc).toContain("resolveSingleClient('IOS')");
     expect(androidDecipherSrc).toContain('verifiedMid: true');
     expect(androidDecipherSrc).toContain("k.toLowerCase() !== 'accept-encoding'");
   });

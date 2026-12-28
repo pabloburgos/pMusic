@@ -1391,8 +1391,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="167"
-    android:versionName="0.36.64">
+    android:versionCode="168"
+    android:versionName="0.36.65">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2314,7 +2314,8 @@ public class PMusicPlaybackService extends Service {
     // WebView owns Android AudioFocus natively for HTMLAudio/WebAudio; do not steal focus from it here.
     private void updateLocks(boolean playing) {
         try {
-            if (playing) {
+            boolean keepAwake = playing || MainActivity.shouldKeepWebViewAwake();
+            if (keepAwake) {
                 if (wakeLock != null && !wakeLock.isHeld()) {
                     wakeLock.acquire(6 * 60 * 60 * 1000L);
                 }
@@ -2608,6 +2609,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -2615,7 +2617,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.64";
+    private static final String NATIVE_APP_VERSION = "0.36.65";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2707,9 +2709,27 @@ public class MainActivity extends Activity {
     private static final String YT_WEB_UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
     private static final String YT_EU_CONSENT_COOKIE = "CONSENT=PENDING+987; SOCS=CAESHAgBEhJnd3NfMjAyNDAxMDEtMF9SQzIaAmVzIAEaBgiA_LyaBg";
     private static final long STREAM_CACHE_TTL_MS = 35L * 60L * 1000L;
-    private static final long RESOLVE_HARD_CAP_MS = 3900L;
-    private static final long PREFETCH_HARD_CAP_MS = 3200L;
+    private static final long RESOLVE_HARD_CAP_MS = 4300L;
+    private static final long DOWNLOAD_RESOLVE_HARD_CAP_MS = 11500L;
+    private static final long PREFETCH_HARD_CAP_MS = 3600L;
     private static final int HEAD_CAPTURE_BYTES = 196608;
+    private static final int FAST_HEAD_CAPTURE_BYTES = 65536;
+    private static final AtomicInteger sActiveOfflineDownloads = new AtomicInteger(0);
+    private static volatile long sKeepWebViewAwakeUntilMs = 0L;
+
+    static void extendWebViewAwakeWindow(long ms) {
+        long until = System.currentTimeMillis() + Math.max(0L, ms);
+        if (until > sKeepWebViewAwakeUntilMs) {
+            sKeepWebViewAwakeUntilMs = until;
+        }
+    }
+
+    static boolean shouldKeepWebViewAwake() {
+        return PMusicPlaybackService.isCurrentlyPlaying()
+                || sActiveOfflineDownloads.get() > 0
+                || sActivePlaybackResolves.get() > 0
+                || System.currentTimeMillis() < sKeepWebViewAwakeUntilMs;
+    }
     private static final Pattern YT_ID_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]{11}$");
     private static final Pattern HARD_UNWANTED_PATTERN = Pattern.compile("\\\\b(karaoke|instrumental|backing track|sin voz|minus one|acapella|a capella|cover|ai cover|reaction|reaccion|sped up|slowed|nightcore|8d audio|8d|reverb|bass boosted|tutorial|letra|lyrics|parodia|parody|tribute|pitched|karaoke version|instrumental version|mashup|bootleg|megamix|mixtape|dj set|break intro|dj intro|intro edit)\\\\b");
     private static final Pattern REMIX_PATTERN = Pattern.compile("\\\\b(remix|rmx|vip mix|club mix|extended mix|flip|rework|refix|radio edit)\\\\b");
@@ -3107,7 +3127,7 @@ public class MainActivity extends Activity {
         webView = new WebView(this) {
             @Override
             protected void onWindowVisibilityChanged(int visibility) {
-                if (PMusicPlaybackService.isCurrentlyPlaying()) {
+                if (shouldKeepWebViewAwake()) {
                     super.onWindowVisibilityChanged(View.VISIBLE);
                 } else {
                     super.onWindowVisibilityChanged(visibility);
@@ -4100,10 +4120,12 @@ public class MainActivity extends Activity {
                                 }
                             }
                         }
+                        boolean isDlReq = "1".equals(uri.getQueryParameter("download"));
+                        long reqCapMs = isDlReq ? DOWNLOAD_RESOLVE_HARD_CAP_MS : RESOLVE_HARD_CAP_MS;
                         ResolvedStream fullStream;
                         sActivePlaybackResolves.incrementAndGet();
                         try {
-                            fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + RESOLVE_HARD_CAP_MS, false);
+                            fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + reqCapMs, false);
                         } finally {
                             sActivePlaybackResolves.decrementAndGet();
                         }
@@ -4305,12 +4327,20 @@ public class MainActivity extends Activity {
 
     private void dispatchMediaActionToJs(final String action, final double seekSec) {
         if (webView == null || Build.VERSION.SDK_INT < 19 || action == null) return;
+        extendWebViewAwakeWindow(60000L);
         final String qAct = JSONObject.quote(action);
         final String js = "if(window.__pmusicNativeMediaAction){window.__pmusicNativeMediaAction(" + qAct + "," + seekSec + ");}else{window.__pmusicQueuedMediaAction={action:" + qAct + ",seek:" + seekSec + "};}";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (webView != null) webView.evaluateJavascript(js, null);
+                if (webView != null) {
+                    try {
+                        webView.onResume();
+                        webView.resumeTimers();
+                    } catch (Throwable ignoredResume) {
+                    }
+                    webView.evaluateJavascript(js, null);
+                }
             }
         });
     }
@@ -4327,12 +4357,20 @@ public class MainActivity extends Activity {
 
     private void dispatchCarPlaySearchToJs(final String query) {
         if (webView == null || Build.VERSION.SDK_INT < 19 || query == null) return;
+        extendWebViewAwakeWindow(60000L);
         final String qStr = JSONObject.quote(query);
         final String js = "if(window.__pmusicPlayFromSearch){window.__pmusicPlayFromSearch(" + qStr + ");}else{window.__pmusicQueuedPlayFromSearch=" + qStr + ";}";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (webView != null) webView.evaluateJavascript(js, null);
+                if (webView != null) {
+                    try {
+                        webView.onResume();
+                        webView.resumeTimers();
+                    } catch (Throwable ignoredResume) {
+                    }
+                    webView.evaluateJavascript(js, null);
+                }
             }
         });
     }
@@ -4349,12 +4387,20 @@ public class MainActivity extends Activity {
 
     private void dispatchCarPlayMediaIdToJs(final String mediaId) {
         if (webView == null || Build.VERSION.SDK_INT < 19 || mediaId == null) return;
+        extendWebViewAwakeWindow(60000L);
         final String qMid = JSONObject.quote(mediaId);
         final String js = "if(window.__pmusicPlayFromMediaId){window.__pmusicPlayFromMediaId(" + qMid + ");}else{window.__pmusicQueuedPlayFromMediaId=" + qMid + ";}";
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
-                if (webView != null) webView.evaluateJavascript(js, null);
+                if (webView != null) {
+                    try {
+                        webView.onResume();
+                        webView.resumeTimers();
+                    } catch (Throwable ignoredResume) {
+                    }
+                    webView.evaluateJavascript(js, null);
+                }
             }
         });
     }
@@ -4409,7 +4455,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         dispatchAppBackgroundedToJs(true);
-        if (webView != null && PMusicPlaybackService.isCurrentlyPlaying()) {
+        if (webView != null && shouldKeepWebViewAwake()) {
             try {
                 webView.onResume();
                 webView.resumeTimers();
@@ -4422,7 +4468,7 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         dispatchAppBackgroundedToJs(true);
-        if (webView != null && PMusicPlaybackService.isCurrentlyPlaying()) {
+        if (webView != null && shouldKeepWebViewAwake()) {
             try {
                 webView.onResume();
                 webView.resumeTimers();
@@ -5300,6 +5346,9 @@ public class MainActivity extends Activity {
             } else if (cleanSrc.startsWith("/")) {
                 cleanSrc = "http://127.0.0.1:" + localStreamPort + cleanSrc;
             }
+            if (cleanSrc.contains("/api/stream/") && !cleanSrc.contains("download=1")) {
+                cleanSrc = cleanSrc + (cleanSrc.contains("?") ? "&" : "?") + "download=1";
+            }
             File dir = getOfflineAudioDir();
             String key = offlineHashKey(trackId);
             File finalBin = new File(dir, key + ".bin");
@@ -5312,6 +5361,7 @@ public class MainActivity extends Activity {
             boolean success = false;
             String savedMime = "audio/mp4";
             long totalBytes = 0L;
+            sActiveOfflineDownloads.incrementAndGet();
             try {
                 conn = (HttpURLConnection) new URL(cleanSrc).openConnection();
                 conn.setRequestMethod("GET");
@@ -5376,6 +5426,7 @@ public class MainActivity extends Activity {
                 }
                 success = true;
             } finally {
+                sActiveOfflineDownloads.decrementAndGet();
                 if (fos != null) { try { fos.close(); } catch (Exception ignoredC) {} }
                 if (in != null) { try { in.close(); } catch (Exception ignoredC2) {} }
                 if (conn != null) { try { conn.disconnect(); } catch (Exception ignoredC3) {} }
@@ -6408,12 +6459,29 @@ public class MainActivity extends Activity {
                                 chunkOk = true;
                             }
                         } else if ((code == 403 || code == 410 || code >= 500) && attempt < 2) {
+                            try { Thread.sleep(attempt == 0 ? 200L : 500L); } catch (InterruptedException ie) { break; }
                             synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
-                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality);
+                            if (attempt == 1) {
+                                String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist, qDurSec);
+                                if (!metaNoQ.isEmpty()) {
+                                    synchronized (videoIdByMetaCache) {
+                                        String oldVid = videoIdByMetaCache.remove(metaNoQ);
+                                        if (oldVid != null) markVideoIdRecentlyFailed(oldVid);
+                                    }
+                                }
+                            }
+                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + DOWNLOAD_RESOLVE_HARD_CAP_MS, false);
                             if (refreshed != null) active = refreshed;
                         }
                     } catch (IOException ioe) {
-                        if (cursor > reqStart && attempt == 2) break;
+                        if (attempt < 2) {
+                            try { Thread.sleep(attempt == 0 ? 200L : 500L); } catch (InterruptedException ie) { break; }
+                            synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
+                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + DOWNLOAD_RESOLVE_HARD_CAP_MS, false);
+                            if (refreshed != null) active = refreshed;
+                        } else if (cursor > reqStart) {
+                            break;
+                        }
                     } finally {
                         if (c != null) { try { c.disconnect(); } catch (Exception ignoredD) {} }
                     }
@@ -7105,10 +7173,12 @@ public class MainActivity extends Activity {
                     return;
                 }
             }
+            boolean isDlReq = "1".equals(uri.getQueryParameter("download")) || (!"HEAD".equals(method) && getHeaderIgnoreCase(reqHeaders, "range") == null);
+            long reqCapMs = isDlReq ? DOWNLOAD_RESOLVE_HARD_CAP_MS : RESOLVE_HARD_CAP_MS;
             ResolvedStream fullStream;
             sActivePlaybackResolves.incrementAndGet();
             try {
-                fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + RESOLVE_HARD_CAP_MS, false);
+                fullStream = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + reqCapMs, false);
             } finally {
                 sActivePlaybackResolves.decrementAndGet();
             }
@@ -7646,7 +7716,8 @@ public class MainActivity extends Activity {
                     }
                 });
 
-                int maxCands = Math.min(2, mergedCandidates.size());
+                boolean isDownloadMode = (deadlineMs - System.currentTimeMillis()) > 6000L;
+                int maxCands = Math.min(isDownloadMode ? 4 : 2, mergedCandidates.size());
                 for (int i = 0; i < maxCands; i++) {
                     if (isPrefetch && sActivePlaybackResolves.get() > 0) return null;
                     if (System.currentTimeMillis() < ytBotCooldownUntilMs) break;
@@ -7654,7 +7725,7 @@ public class MainActivity extends Activity {
                     if (remPlay < 450L) break;
                     String candVid = mergedCandidates.get(i).videoId;
                     long candDeadline = (i + 1 < maxCands && remPlay > 1800L)
-                            ? Math.min(deadlineMs, System.currentTimeMillis() + (long) (remPlay * 0.68))
+                            ? Math.min(deadlineMs, System.currentTimeMillis() + (long) (remPlay * (isDownloadMode ? 0.55 : 0.68)))
                             : deadlineMs;
                     ResolvedStream rs = fetchYoutubeIosPlayerStream(candVid, targetDur, qQuality, candDeadline);
                     if (rs != null) {
@@ -7662,7 +7733,10 @@ public class MainActivity extends Activity {
                         if (!metaNoDur.isEmpty()) rememberVideoIdForMeta(metaNoDur, candVid);
                         return rs;
                     }
-                    markVideoIdRecentlyFailed(candVid);
+                    // Never blacklist a valid videoId simply because the wall-clock deadline expired on slow 4G
+                    if (deadlineMs - System.currentTimeMillis() >= 250L) {
+                        markVideoIdRecentlyFailed(candVid);
+                    }
                 }
             }
 
@@ -8082,6 +8156,7 @@ public class MainActivity extends Activity {
         final String reqId = "dec_" + sDecipherReqSeq.getAndIncrement();
         final YtDecipherWaiter waiter = new YtDecipherWaiter();
         sPendingYtDeciphers.put(reqId, waiter);
+        extendWebViewAwakeWindow(60000L);
         try {
             final String jsCall = "try{if(typeof window.__pmusicAndroidDecipherVideo==='function'){window.__pmusicAndroidDecipherVideo("
                     + JSONObject.quote(reqId) + ","
@@ -8094,6 +8169,11 @@ public class MainActivity extends Activity {
             runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
+                    try {
+                        wv.onResume();
+                        wv.resumeTimers();
+                    } catch (Throwable ignoredResume) {
+                    }
                     try {
                         wv.evaluateJavascript(jsCall, null);
                     } catch (Throwable ignoredJs) {
@@ -8121,10 +8201,44 @@ public class MainActivity extends Activity {
                     : null;
             String ua = obj.optString("userAgent", "");
             if (ua.isEmpty()) ua = YT_WEB_UA;
-            // Already verified mid-range 206 inside android-yt-decipher.ts when verifiedMid==true -> only capture head!
-            long headDeadline = Math.max(deadlineMs, System.currentTimeMillis() + 900L);
-            ProbeHeadResult probe = probeAndCaptureHead(url, ua, totalLen, false, verifiedMid, headDeadline);
-            if (!probe.ok) return null;
+            // Already verified mid-range 206 inside android-yt-decipher.ts when verifiedMid==true -> fast 64KB head capture only!
+            // If 4G stalls during head capture, keep the verified URL (headBytes = null) instead of discarding & blacklisting it.
+            byte[] capturedHead = null;
+            long resolvedTotal = totalLen;
+            if (verifiedMid) {
+                HttpURLConnection hc = null;
+                try {
+                    hc = (HttpURLConnection) new URL(url).openConnection();
+                    hc.setRequestMethod("GET");
+                    hc.setConnectTimeout(650);
+                    hc.setReadTimeout(700);
+                    hc.setInstanceFollowRedirects(true);
+                    hc.setRequestProperty("User-Agent", ua);
+                    hc.setRequestProperty("Range", "bytes=0-" + (FAST_HEAD_CAPTURE_BYTES - 1));
+                    hc.setRequestProperty("Accept", "*/*");
+                    int code = hc.getResponseCode();
+                    String ctype = hc.getContentType();
+                    boolean html = ctype != null && ctype.toLowerCase(Locale.ROOT).startsWith("text/html");
+                    if ((code == 200 || code == 206) && !html) {
+                        long headTotal = parseTotalLenFromContentRange(hc.getHeaderField("Content-Range"));
+                        if (headTotal > 0L) resolvedTotal = headTotal;
+                        byte[] hBytes = readBoundedBytes(hc.getInputStream(), FAST_HEAD_CAPTURE_BYTES);
+                        if (hBytes.length >= 4096 || (resolvedTotal > 0L && resolvedTotal < 4096L && hBytes.length > 0)) {
+                            capturedHead = hBytes;
+                        }
+                    }
+                } catch (Exception ignoredFastHead) {
+                    // Keep verifiedMid URL even if head prefetch timed out on slow 4G
+                } finally {
+                    if (hc != null) { try { hc.disconnect(); } catch (Exception ignoredHcDc) {} }
+                }
+            } else {
+                long headDeadline = Math.max(deadlineMs, System.currentTimeMillis() + 900L);
+                ProbeHeadResult probe = probeAndCaptureHead(url, ua, totalLen, false, false, headDeadline);
+                if (!probe.ok) return null;
+                capturedHead = probe.headBytes;
+                if (probe.totalContentLength > 0L) resolvedTotal = probe.totalContentLength;
+            }
             return new ResolvedStream(
                     url,
                     mime,
@@ -8133,8 +8247,8 @@ public class MainActivity extends Activity {
                     codec,
                     bitrate,
                     false,
-                    probe.headBytes,
-                    probe.totalContentLength > 0L ? probe.totalContentLength : totalLen,
+                    capturedHead,
+                    resolvedTotal,
                     lufs
             );
         } catch (Throwable ignored) {

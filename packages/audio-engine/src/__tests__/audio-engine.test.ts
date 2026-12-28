@@ -1308,7 +1308,11 @@ describe('@pmusic/audio-engine', () => {
       deckA.currentTime = 0.25;
       deckA.dispatch('timeupdate');
       expect(engine.isActiveLoadPlaybackConfirmed()).toBe(true);
-      await vi.advanceTimersByTimeAsync(8000);
+      for (let i = 0; i < 4; i++) {
+        await vi.advanceTimersByTimeAsync(2000);
+        deckA.currentTime += 2.0;
+        deckA.dispatch('timeupdate');
+      }
       expect(errs).toHaveLength(0);
       expect(engine.getState().isPlaying).toBe(true);
 

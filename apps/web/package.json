@@ -1,6 +1,6 @@
 {
   "name": "@pmusic/web",
-  "version": "0.36.64",
+  "version": "0.36.65",
   "private": true,
   "type": "module",
   "scripts": {

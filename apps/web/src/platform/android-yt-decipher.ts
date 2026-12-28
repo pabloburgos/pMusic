@@ -398,7 +398,7 @@ async function decipherVideoForAndroid(
     return { ok: false, error: 'invalid_video_id' };
   }
 
-  const clampedBudget = Math.max(1200, Math.min(4500, Math.round(budgetMs || DEFAULT_DECIPHER_BUDGET_MS)));
+  const clampedBudget = Math.max(1200, Math.min(9000, Math.round(budgetMs || DEFAULT_DECIPHER_BUDGET_MS)));
   const deadlineMs = Date.now() + clampedBudget;
 
   try {
@@ -407,22 +407,21 @@ async function decipherVideoForAndroid(
       return { ok: false, error: 'innertube_timeout' };
     }
 
-    // Proven Dec-2026 order: YTMUSIC (100% prog itag=18 + loudness_db) -> MWEB (100% prog itag=18) -> IOS (audio-only AAC)
-    const clients = ['YTMUSIC', 'MWEB', 'IOS'] as const;
-
-    for (const client of clients) {
+    const resolveSingleClient = async (
+      client: 'YTMUSIC' | 'MWEB' | 'IOS'
+    ): Promise<AndroidYtDecipherResult | null> => {
       const remForClient = deadlineMs - Date.now();
-      if (remForClient < 350) break;
+      if (remForClient < 350) return null;
 
       try {
         const info: any = await awaitWithBudget<any>(
           yt.getBasicInfo(videoId, { client }),
-          Math.min(1800, remForClient - 150)
+          Math.min(2200, Math.max(400, remForClient - 150))
         );
-        if (!info) continue;
+        if (!info) return null;
 
         const statusStr = String(info?.playability_status?.status ?? '');
-        if (statusStr && statusStr !== 'OK') continue;
+        if (statusStr && statusStr !== 'OK') return null;
 
         const matchesDur = (f: any): boolean => {
           if (!expectedDurSec || expectedDurSec < 45) return true;
@@ -430,13 +429,22 @@ async function decipherVideoForAndroid(
           if (!Number.isFinite(approxSec) || approxSec <= 10) return true;
           return Math.abs(approxSec - expectedDurSec) <= Math.max(35, expectedDurSec * 0.45);
         };
+        const minValidDur = (f: any): boolean => {
+          const approxSec = Number(f?.approx_duration_ms ?? 0) / 1000;
+          return !Number.isFinite(approxSec) || approxSec <= 0 || approxSec >= 35;
+        };
 
-        const progressive = (info.streaming_data?.formats ?? []).filter(
-          (f: any) => Boolean(f?.has_audio) && matchesDur(f)
+        const rawProg = (info.streaming_data?.formats ?? []).filter((f: any) => Boolean(f?.has_audio));
+        const rawAdap = (info.streaming_data?.adaptive_formats ?? []).filter(
+          (f: any) => Boolean(f?.has_audio) && !f?.has_video
         );
-        const adaptiveAudio = (info.streaming_data?.adaptive_formats ?? []).filter(
-          (f: any) => Boolean(f?.has_audio) && !f?.has_video && matchesDur(f)
-        );
+        const progMatched = rawProg.filter(matchesDur);
+        const adapMatched = rawAdap.filter(matchesDur);
+        // If strict duration window rejects every format (e.g. remixes/live/extended), fall back to any >=35s audio
+        const progressive =
+          progMatched.length > 0 || adapMatched.length > 0 ? progMatched : rawProg.filter(minValidDur);
+        const adaptiveAudio =
+          progMatched.length > 0 || adapMatched.length > 0 ? adapMatched : rawAdap.filter(minValidDur);
 
         const progSorted = [...progressive].sort((a: any, b: any) => {
           const ap = a?.itag === 18 ? 1 : 0;
@@ -462,12 +470,14 @@ async function decipherVideoForAndroid(
           const bestAdap = tryAdaptive && adapSorted.length > 0 ? adapSorted[0] : null;
 
           if (bestAdap) {
-            // Give adaptive a tight budget so a slow 403/stall NEVER delays progressive itag=18!
             const adapDeadline = Math.min(deadlineMs, Date.now() + 750);
             const adapTask = decipherAndProbeFormat(yt, bestAdap, ua, adapDeadline);
             const progTask = decipherAndProbeFormat(yt, bestProg, ua, deadlineMs);
             const progOut = await progTask;
-            const adapOut = await awaitWithBudget(adapTask, progOut?.probe.ok ? 200 : Math.max(250, adapDeadline - Date.now()));
+            const adapOut = await awaitWithBudget(
+              adapTask,
+              progOut?.probe.ok ? 200 : Math.max(250, adapDeadline - Date.now())
+            );
             if (adapOut?.probe.ok) {
               adaptiveBlockedUntilMs = 0;
               return buildSuccessResult(info, adapOut, ua);
@@ -484,10 +494,9 @@ async function decipherVideoForAndroid(
               return buildSuccessResult(info, progOut, ua);
             }
           }
-          continue;
+          return null;
         }
 
-        // Fallback / IOS client (audio-only adaptive formats, e.g. itag=140 AAC)
         const seqCandidates =
           client === 'IOS'
             ? adapSorted.slice(0, 2)
@@ -500,10 +509,68 @@ async function decipherVideoForAndroid(
             return buildSuccessResult(info, out, ua);
           }
         }
+        return null;
       } catch {
-        // try next InnerTube client
+        return null;
       }
-    }
+    };
+
+    // Race YTMUSIC and MWEB in parallel (120ms stagger favors YTMUSIC loudness_db when fast,
+    // while MWEB rescues immediately if YTMUSIC is slow or rejects on 4G!)
+    const primaryRace = await new Promise<AndroidYtDecipherResult | null>((resolve) => {
+      let settled = false;
+      let mwebStarted = false;
+      let pending = 1;
+      let staggerTimer: ReturnType<typeof setTimeout> | null = null;
+
+      const finish = (res: AndroidYtDecipherResult | null) => {
+        if (settled) return;
+        settled = true;
+        if (staggerTimer) {
+          clearTimeout(staggerTimer);
+          staggerTimer = null;
+        }
+        resolve(res);
+      };
+
+      const startMweb = () => {
+        if (settled || mwebStarted) return;
+        mwebStarted = true;
+        pending++;
+        void resolveSingleClient('MWEB')
+          .then((res) => {
+            if (res?.ok) finish(res);
+            else if (--pending === 0) finish(null);
+          })
+          .catch(() => {
+            if (--pending === 0) finish(null);
+          });
+      };
+
+      staggerTimer = setTimeout(startMweb, 120);
+      (staggerTimer as { unref?: () => void }).unref?.();
+
+      void resolveSingleClient('YTMUSIC')
+        .then((res) => {
+          if (res?.ok) finish(res);
+          else {
+            pending--;
+            startMweb();
+            if (pending === 0) finish(null);
+          }
+        })
+        .catch(() => {
+          pending--;
+          startMweb();
+          if (pending === 0) finish(null);
+        });
+    });
+    if (primaryRace?.ok) return primaryRace;
+
+    // Last resort: IOS audio-only adaptive formats
+    const iosHit = await resolveSingleClient('IOS');
+    if (iosHit?.ok) return iosHit;
+
     return { ok: false, error: 'no_streamable_format' };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : 'decipher_failed' };

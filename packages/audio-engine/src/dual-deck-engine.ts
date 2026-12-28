@@ -379,6 +379,10 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private lastProgressWallMs = 0;
   private lastRecoveryNudgeWallMs = 0;
   private lastHardSeekRecoveryWallMs = 0;
+  private midStallRecoveryAttempts = 0;
+  private midStallRecoveryInFlight = false;
+  private midStallRecoverySrc = '';
+  private midStallFatalEmittedForSrc = '';
   private lastAudioCtxResumeWallMs = 0;
   private lastHiddenEmitMs = 0;
   private disposed = false;
@@ -846,7 +850,14 @@ export class DualDeckAudioEngine implements IAudioEngine {
         }
 
         const curSrc = audio.src || deck.track?.id || '';
-        if (curSrc !== this.lastObservedSrc || Math.abs(curTime - this.lastObservedTime) >= 0.04) {
+        const timeDelta = Math.abs(curTime - this.lastObservedTime);
+        if (curSrc !== this.lastObservedSrc || timeDelta >= 0.04) {
+          if (curSrc !== this.lastObservedSrc || timeDelta >= 0.25) {
+            this.midStallRecoveryAttempts = 0;
+            this.midStallRecoveryInFlight = false;
+            this.midStallRecoverySrc = curSrc;
+            this.midStallFatalEmittedForSrc = '';
+          }
           this.lastObservedSrc = curSrc;
           this.lastObservedTime = curTime;
           this.lastProgressWallMs = nowMs;
@@ -870,9 +881,9 @@ export class DualDeckAudioEngine implements IAudioEngine {
         if (
           !audio.ended &&
           !audio.seeking &&
-          realDur > 12 &&
-          curTime > 1 &&
-          curTime < realDur - 4.5 &&
+          realDur > 8 &&
+          curTime > 0.05 &&
+          curTime < realDur - 4.0 &&
           (audio.readyState < 3 || audio.paused) &&
           stalledMs >= 2800
         ) {
@@ -881,7 +892,139 @@ export class DualDeckAudioEngine implements IAudioEngine {
             this.emitState();
           }
         }
-        if (
+
+        // Mid-playback stall rescue & guaranteed 5.5s auto-skip (fixes car 4G 2-second freezes)
+        // Detects frozen currentTime even when Chromium reports a stale readyState >= 3.
+        const isBrowserAudioEl = typeof (audio as { readyState?: unknown }).readyState === 'number';
+        const isMidPlaybackStall =
+          isBrowserAudioEl &&
+          !audio.ended &&
+          !audio.seeking &&
+          this.isPlaying &&
+          !this.isTransitioning &&
+          realDur > 8 &&
+          curTime > 0.05 &&
+          curTime < realDur - 4.0;
+
+        if (isMidPlaybackStall && stalledMs >= 2800 && this.midStallRecoveryAttempts === 0 && !this.midStallRecoveryInFlight) {
+          this.midStallRecoveryAttempts = 1;
+          this.midStallRecoveryInFlight = true;
+          this.midStallRecoverySrc = curSrc;
+          const resumeAt = curTime;
+          const stallGen = this.loadGeneration;
+          const trackSnapshot = deck.track;
+          const fallbackFn = this.resolveFallbackStreamUrlFn;
+          if (fallbackFn && trackSnapshot) {
+            void (async () => {
+              let freshUrl: string | null = null;
+              try {
+                freshUrl = await Promise.race<string | null>([
+                  fallbackFn(trackSnapshot, curSrc, 1),
+                  new Promise<null>((resolve) => {
+                    const t = setTimeout(() => resolve(null), 2600);
+                    (t as { unref?: () => void }).unref?.();
+                  }),
+                ]);
+              } catch {
+                freshUrl = null;
+              } finally {
+                if (this.midStallRecoverySrc === curSrc) {
+                  this.midStallRecoveryInFlight = false;
+                }
+              }
+              if (
+                this.disposed ||
+                stallGen !== this.loadGeneration ||
+                !this.isPlaying ||
+                this.isTransitioning
+              ) {
+                return;
+              }
+              if (freshUrl && freshUrl !== curSrc) {
+                try {
+                  audio.src = freshUrl;
+                  audio.load?.();
+                  if (resumeAt > 0.2) {
+                    try {
+                      audio.currentTime = resumeAt;
+                    } catch {
+                      // ignore before metadata
+                    }
+                  }
+                  const onReadySeek = () => {
+                    if (resumeAt > 0.2 && Math.abs((audio.currentTime || 0) - resumeAt) > 0.5) {
+                      try {
+                        audio.currentTime = resumeAt;
+                      } catch {
+                        // ignore
+                      }
+                    }
+                  };
+                  audio.addEventListener?.('loadedmetadata', onReadySeek, { once: true });
+                  void audio.play()?.catch?.(() => {});
+                  this.lastObservedSrc = freshUrl;
+                  this.midStallRecoverySrc = freshUrl;
+                  this.lastHardSeekRecoveryWallMs = Date.now();
+                } catch {
+                  // let fatal stall check at >=5500ms handle auto-skip
+                }
+              } else {
+                try {
+                  audio.currentTime = resumeAt;
+                } catch {
+                  // ignore
+                }
+                void audio.play()?.catch?.(() => {});
+              }
+            })();
+          } else {
+            this.midStallRecoveryInFlight = false;
+            try {
+              audio.currentTime = resumeAt;
+            } catch {
+              // ignore
+            }
+            void audio.play()?.catch?.(() => {});
+          }
+        } else if (
+          isMidPlaybackStall &&
+          stalledMs >= 5500 &&
+          this.midStallFatalEmittedForSrc !== curSrc
+        ) {
+          this.midStallFatalEmittedForSrc = curSrc;
+          this.midStallRecoveryInFlight = false;
+          this.isBuffering = false;
+          this.isPlaying = false;
+          this.loadStartWallByDeck.delete(this.activeDeck);
+          try {
+            audio.pause();
+          } catch {
+            // ignore
+          }
+          try {
+            if (typeof audio.removeAttribute === 'function') {
+              audio.removeAttribute('src');
+            } else {
+              audio.src = '';
+            }
+            if (typeof audio.load === 'function') {
+              audio.load();
+            }
+          } catch {
+            // ignore
+          }
+          this.emitState();
+          const err = new DomainError(
+            'TRACK_UNPLAYABLE',
+            'La reproducción se detuvo y no pudo recuperarse',
+            undefined,
+            'LOAD_TIMEOUT'
+          );
+          for (const listener of this.errorListeners) {
+            listener(err);
+          }
+          return;
+        } else if (
           !audio.ended &&
           !audio.seeking &&
           this.isPlaying &&
@@ -938,6 +1081,10 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.lastObservedSrc = '';
     this.lastObservedTime = posSec;
     this.lastProgressWallMs = Date.now();
+    this.midStallRecoveryAttempts = 0;
+    this.midStallRecoveryInFlight = false;
+    this.midStallRecoverySrc = '';
+    this.midStallFatalEmittedForSrc = '';
     this.lastRecoveryNudgeWallMs = 0;
   }
 
