@@ -320,6 +320,7 @@ import {
   type DriveFlacEntry,
 } from '../services/google-drive-flac.ts';
 import {
+  getNetworkSpeedTier,
   isMeteredOrCellularNetwork,
   recordStreamLoadTelemetry,
   resolveEffectiveStreamQuality,
@@ -1405,10 +1406,19 @@ const djPlanner = new DjCuePlanner();
 const audioEngine = new DualDeckAudioEngine({
   resolveStreamUrl: resolveTrackStreamUrl,
   loadTimeoutMs: PLAYBACK_LOAD_TIMEOUT_MS,
+  getNetworkSpeedTier,
   onStreamTelemetry: (durationMs, failed) => {
     recordStreamLoadTelemetry(durationMs, failed);
   },
   resolveFallbackStreamUrl: async (track, failedSrc, attempt = 1) => {
+    const withFresh = (u: string | null | undefined): string | null => {
+      if (!u) return null;
+      const cleaned = u.replace(/([?&])fresh=\d+(&|$)/g, (_, sep, tail) =>
+        tail === '&' ? sep : ''
+      );
+      if (!cleaned.includes('/api/stream/')) return cleaned;
+      return `${cleaned}${cleaned.includes('?') ? '&' : '?'}fresh=1`;
+    };
     if (failedSrc.includes('/api/drive-stream/')) {
       if (attempt === 1) {
         const tok = await syncEngine.getGoogleProviderToken().catch(() => null);
@@ -1417,33 +1427,51 @@ const audioEngine = new DualDeckAudioEngine({
         } else {
           currentGdriveAccessToken = null;
           if (isAndroidAppAssetsHost()) {
-            return resolveTrackStreamUrl(track, 'high', { skipOffline: true, skipDrive: true });
+            return withFresh(
+              await resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true })
+            );
           }
         }
         return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: false });
       }
-      return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true });
+      return withFresh(
+        await resolveTrackStreamUrl(track, 'low', { skipOffline: true, skipDrive: true })
+      );
     }
     if (failedSrc.includes('/api/stream/')) {
+      const netTier = getNetworkSpeedTier();
       if (attempt === 1) {
+        if (netTier === 'slow') {
+          return withFresh(
+            await resolveTrackStreamUrl(track, 'low', { skipOffline: true, skipDrive: true })
+          );
+        }
+        if (netTier === 'moderate' && !failedSrc.includes('quality=medium') && !failedSrc.includes('quality=low')) {
+          return withFresh(
+            await resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true })
+          );
+        }
         if (failedSrc.includes('quality=low')) {
           if (fastStartOverrideForTrack?.trackId === track.id) {
             fastStartOverrideForTrack = null;
           }
-          return resolveTrackStreamUrl(track, 'high', { skipOffline: true, skipDrive: true });
+          return withFresh(
+            await resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true })
+          );
         }
-        // First retry preserves current requested quality before stepping down
-        return resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true });
+        // Always append &fresh=1 so the proxy refreshes broken URLs/downloads instead of returning the exact same stream
+        return withFresh(
+          await resolveTrackStreamUrl(track, undefined, { skipOffline: true, skipDrive: true })
+        );
       }
       if (failedSrc.includes('quality=low')) {
-        return resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true });
+        return withFresh(
+          await resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true })
+        );
       }
-      if (!failedSrc.includes('quality=medium') && !failedSrc.includes('quality=low')) {
-        return resolveTrackStreamUrl(track, 'medium', { skipOffline: true, skipDrive: true });
-      }
-      if (!failedSrc.includes('quality=low')) {
-        return resolveTrackStreamUrl(track, 'low', { skipOffline: true, skipDrive: true });
-      }
+      return withFresh(
+        await resolveTrackStreamUrl(track, 'low', { skipOffline: true, skipDrive: true })
+      );
     }
     return null;
   },

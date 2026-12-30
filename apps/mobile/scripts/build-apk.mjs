@@ -1391,8 +1391,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="168"
-    android:versionName="0.36.65">
+    android:versionCode="169"
+    android:versionName="0.36.66">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2617,7 +2617,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.65";
+    private static final String NATIVE_APP_VERSION = "0.36.66";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2716,6 +2716,73 @@ public class MainActivity extends Activity {
     private static final int FAST_HEAD_CAPTURE_BYTES = 65536;
     private static final AtomicInteger sActiveOfflineDownloads = new AtomicInteger(0);
     private static volatile long sKeepWebViewAwakeUntilMs = 0L;
+    private static volatile long sMeasuredBytesPerSec = 0L;
+
+    static void recordDownloadThroughput(long bytes, long elapsedMs) {
+        if (bytes < 16384L || elapsedMs < 40L) return;
+        long sample = Math.max(1000L, (bytes * 1000L) / elapsedMs);
+        long prev = sMeasuredBytesPerSec;
+        sMeasuredBytesPerSec = prev <= 0L ? sample : (long) (prev * 0.65 + sample * 0.35);
+    }
+
+    private String effectiveNetSpeedTier(String qQuality) {
+        if ("low".equals(qQuality)) return "slow";
+        long measured = sMeasuredBytesPerSec;
+        if (measured > 0L && measured < 150000L) return "slow";
+        boolean metered = false;
+        int downKbps = 0;
+        try {
+            android.net.ConnectivityManager cm =
+                    (android.net.ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm != null) {
+                metered = cm.isActiveNetworkMetered();
+                if (Build.VERSION.SDK_INT >= 23) {
+                    android.net.Network net = cm.getActiveNetwork();
+                    if (net != null) {
+                        android.net.NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                        if (caps != null) {
+                            downKbps = caps.getLinkDownstreamBandwidthKbps();
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignoredNet) {
+        }
+        if (downKbps > 0 && downKbps < 1500) return "slow";
+        if (measured > 0L && measured < 600000L) return "moderate";
+        if ("medium".equals(qQuality) || metered || (downKbps > 0 && downKbps < 5000)) return "moderate";
+        return "fast";
+    }
+
+    private static long adaptiveChunkSpan(String tier, long offset) {
+        if ("slow".equals(tier)) return offset < 524288L ? 196608L : 262144L;
+        if ("moderate".equals(tier)) return offset < 1048576L ? 393216L : 524288L;
+        return offset < 1048576L ? 524288L : 1048576L;
+    }
+
+    private static int adaptiveConnectTimeoutMs(String tier) {
+        if ("slow".equals(tier)) return 12000;
+        if ("moderate".equals(tier)) return 8000;
+        return 5000;
+    }
+
+    private static int adaptiveReadTimeoutMs(String tier) {
+        if ("slow".equals(tier)) return 28000;
+        if ("moderate".equals(tier)) return 18000;
+        return 12000;
+    }
+
+    private static long adaptiveStreamWindowBytes(String tier) {
+        if ("slow".equals(tier)) return 1048576L;
+        if ("moderate".equals(tier)) return 2097152L;
+        return 4194304L;
+    }
+
+    private static String stepDownStreamQuality(String q) {
+        if ("low".equals(q)) return "low";
+        if ("medium".equals(q)) return "low";
+        return "medium";
+    }
 
     static void extendWebViewAwakeWindow(long ms) {
         long until = System.currentTimeMillis() + Math.max(0L, ms);
@@ -4818,6 +4885,7 @@ public class MainActivity extends Activity {
             @Override
             public void run() {
                 ResolvedStream active = initialStream;
+                String activeQuality = qQuality;
                 long offset = startOffset;
                 byte[] buf = new byte[32768];
                 boolean completed = false;
@@ -4827,25 +4895,29 @@ public class MainActivity extends Activity {
                             if (!dlKey.equals(sLatestActiveStreamDlKey) && (System.currentTimeMillis() - dl.lastAccessMs > 4000L)) {
                                 break;
                             }
-                            long chunkSpan = offset < 1048576L ? 524288L : 1048576L;
+                            String tier = effectiveNetSpeedTier(activeQuality);
+                            long chunkSpan = adaptiveChunkSpan(tier, offset);
                             long chunkEnd = Math.min(total - 1L, offset + chunkSpan - 1L);
                             boolean chunkOk = false;
-                            for (int attempt = 0; attempt < 3 && !chunkOk; attempt++) {
+                            for (int attempt = 0; attempt < 4 && !chunkOk; attempt++) {
                                 if (!dlKey.equals(sLatestActiveStreamDlKey) && (System.currentTimeMillis() - dl.lastAccessMs > 4000L)) {
                                     break;
                                 }
                                 HttpURLConnection c = null;
+                                int lastCode = 0;
                                 try {
+                                    long tChunkStart = System.currentTimeMillis();
                                     c = (HttpURLConnection) new URL(active.url).openConnection();
                                     c.setRequestMethod("GET");
-                                    c.setConnectTimeout("low".equals(qQuality) ? 9000 : 5000);
-                                    c.setReadTimeout("low".equals(qQuality) ? 18000 : 12000);
+                                    c.setConnectTimeout(adaptiveConnectTimeoutMs(tier));
+                                    c.setReadTimeout(adaptiveReadTimeoutMs(tier));
                                     c.setInstanceFollowRedirects(true);
                                     c.setRequestProperty("User-Agent", active.userAgent);
                                     c.setRequestProperty("Range", "bytes=" + offset + "-" + chunkEnd);
                                     c.setRequestProperty("Accept", "*/*");
                                     c.setRequestProperty("Connection", "keep-alive");
                                     int code = c.getResponseCode();
+                                    lastCode = code;
                                     String upCt = c.getContentType();
                                     boolean isHtml = upCt != null && upCt.toLowerCase(Locale.ROOT).contains("text/html");
                                     if ((code == 206 || (code == 200 && offset == 0L)) && !isHtml) {
@@ -4873,6 +4945,7 @@ public class MainActivity extends Activity {
                                         }
                                         try { in.close(); } catch (Exception ignoredIn) {}
                                         if (got > 0L) {
+                                            recordDownloadThroughput(got, System.currentTimeMillis() - tChunkStart);
                                             fos.flush();
                                             dl.bytesAvailable = offset;
                                             synchronized (dl.dataLock) {
@@ -4889,18 +4962,36 @@ public class MainActivity extends Activity {
                                 } finally {
                                     if (c != null) { try { c.disconnect(); } catch (Exception ignoredDc) {} }
                                 }
-                                if (!chunkOk && attempt < 2) {
+                                if (!chunkOk && attempt < 3) {
                                     if (!dlKey.equals(sLatestActiveStreamDlKey) && (System.currentTimeMillis() - dl.lastAccessMs > 4000L)) {
                                         break;
                                     }
                                     try {
-                                        Thread.sleep(attempt == 0 ? 150L : 400L);
+                                        Thread.sleep(attempt == 0 ? 150L : (attempt == 1 ? 400L : 850L));
                                     } catch (InterruptedException ie) {
                                         break;
                                     }
                                     synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
-                                    ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + RESOLVE_HARD_CAP_MS, false);
-                                    if (refreshed != null) active = refreshed;
+                                    boolean rotateVid = (lastCode == 403 || lastCode == 410) || attempt >= 2;
+                                    if (rotateVid) {
+                                        String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist, qDurSec);
+                                        if (!metaNoQ.isEmpty()) {
+                                            synchronized (videoIdByMetaCache) {
+                                                String oldVid = videoIdByMetaCache.remove(metaNoQ);
+                                                if (oldVid != null) markVideoIdRecentlyFailed(oldVid);
+                                            }
+                                        }
+                                    }
+                                    String retryQ = attempt >= 1 ? stepDownStreamQuality(activeQuality) : activeQuality;
+                                    String retryKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + retryQ;
+                                    ResolvedStream refreshed = getOrResolveFullStream(retryKey, rawTrackId, qTitle, qArtist, qDurSec, retryQ, System.currentTimeMillis() + Math.max(RESOLVE_HARD_CAP_MS, 6000L), false);
+                                    if (refreshed != null && refreshed.totalContentLength == total) {
+                                        active = refreshed;
+                                        activeQuality = retryQ;
+                                    } else if (refreshed != null && offset == 0L) {
+                                        active = refreshed;
+                                        activeQuality = retryQ;
+                                    }
                                 }
                             }
                             if (!chunkOk) {
@@ -6227,8 +6318,11 @@ public class MainActivity extends Activity {
         if (totalLen > 0L) {
             if (reqEnd < reqStart) reqEnd = totalLen - 1L;
 
-            // PROGRESSIVE FILE-BACKED STREAM-THROUGH CACHE + BOUNDED 206 SLICES FOR ZERO-CUT <audio>
+            // PROGRESSIVE LIVE-TAILED FILE-BACKED STREAMING (ZERO 64KB/2s SOCKET TEARDOWN!)
             if (hasClientRange) {
+                String streamTier = effectiveNetSpeedTier(qQuality);
+                boolean hasValidHead = cachedHead != null && cachedHead.length > 0
+                        && isValidAudioHeader(cachedHead, Math.min(cachedHead.length, 64));
                 ActiveTrackDownload dl = startOrJoinStreamDownload(
                         cacheKey,
                         rawTrackId,
@@ -6237,93 +6331,113 @@ public class MainActivity extends Activity {
                         qDurSec,
                         qQuality,
                         active,
-                        cachedHead
+                        hasValidHead ? cachedHead : null
                 );
 
-                if (cachedHead != null && cachedHead.length > 0 && reqStart < cachedHead.length) {
-                    long sliceEnd = Math.min(reqEnd, (long) (cachedHead.length - 1));
-                    long sliceLen = sliceEnd - reqStart + 1L;
-                    if (sliceLen > 0L) {
-                        StringBuilder hsb = new StringBuilder();
-                        hsb.append("HTTP/1.1 206 Partial Content\\r\\n");
-                        hsb.append("Access-Control-Allow-Origin: *\\r\\n");
-                        hsb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
-                        hsb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                        hsb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
-                        hsb.append("Accept-Ranges: bytes\\r\\n");
-                        hsb.append("Cache-Control: no-cache\\r\\n");
-                        hsb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
-                        if (!active.codec.isEmpty()) hsb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
-                        if (active.bitrate > 0L) hsb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
-                        if (active.loudnessLufs != null) hsb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
-                        hsb.append("Content-Type: ").append(active.mime).append("\\r\\n");
-                        hsb.append("Content-Length: ").append(sliceLen).append("\\r\\n");
-                        hsb.append("Content-Range: bytes ").append(reqStart).append('-').append(sliceEnd).append('/').append(totalLen).append("\\r\\n");
-                        hsb.append("Connection: close\\r\\n\\r\\n");
-                        out.write(hsb.toString().getBytes(StandardCharsets.US_ASCII));
-                        out.write(cachedHead, (int) reqStart, (int) sliceLen);
-                        out.flush();
+                // Serve continuously from cachedHead straight into the live ActiveTrackDownload file
+                // on a SINGLE open loopback socket (up to 1-4MB adaptive window, or client's explicit range end)
+                // so Chromium never suffers a 2-second cut at byte 65536!
+                boolean farSeekAhead = reqStart > (dl.bytesAvailable + 1572864L);
+                if (!farSeekAhead) {
+                    boolean headCoversStart = hasValidHead && reqStart < cachedHead.length;
+                    if (!headCoversStart && !dl.failed) {
+                        long headWaitMs = reqStart == 0L
+                                ? ("slow".equals(streamTier) ? 6500L : 4500L)
+                                : ("slow".equals(streamTier) ? 12000L : 8500L);
+                        long headDeadlineMs = System.currentTimeMillis() + headWaitMs;
+                        synchronized (dl.dataLock) {
+                            while (!dl.failed && !dl.finished && dl.bytesAvailable <= reqStart) {
+                                long remMs = headDeadlineMs - System.currentTimeMillis();
+                                if (remMs <= 0L) break;
+                                try {
+                                    dl.dataLock.wait(Math.min(150L, remMs));
+                                } catch (InterruptedException ie) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    long initialAvail = Math.max(headCoversStart ? cachedHead.length : 0L, dl.bytesAvailable);
+                    if (initialAvail > reqStart) {
+                        long streamWindow = adaptiveStreamWindowBytes(streamTier);
+                        long outEnd = Math.min(reqEnd, reqStart + streamWindow - 1L);
+                        long outLen = outEnd - reqStart + 1L;
+                        StringBuilder ssb = new StringBuilder();
+                        ssb.append("HTTP/1.1 206 Partial Content\\r\\n");
+                        ssb.append("Access-Control-Allow-Origin: *\\r\\n");
+                        ssb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
+                        ssb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
+                        ssb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
+                        ssb.append("Accept-Ranges: bytes\\r\\n");
+                        ssb.append("Cache-Control: no-cache\\r\\n");
+                        ssb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                        if (!active.codec.isEmpty()) ssb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
+                        if (active.bitrate > 0L) ssb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
+                        if (active.loudnessLufs != null) ssb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
+                        ssb.append("Content-Type: ").append(active.mime).append("\\r\\n");
+                        ssb.append("Content-Length: ").append(outLen).append("\\r\\n");
+                        ssb.append("Content-Range: bytes ").append(reqStart).append('-').append(outEnd).append('/').append(totalLen).append("\\r\\n");
+                        ssb.append("Connection: close\\r\\n\\r\\n");
+                        try {
+                            out.write(ssb.toString().getBytes(StandardCharsets.US_ASCII));
+                            long cursor = reqStart;
+                            if (headCoversStart) {
+                                int headOff = (int) cursor;
+                                int headTake = (int) Math.min((long) (cachedHead.length - headOff), outEnd - cursor + 1L);
+                                if (headTake > 0) {
+                                    out.write(cachedHead, headOff, headTake);
+                                    out.flush();
+                                    cursor += headTake;
+                                }
+                            }
+                            long stallBudgetMs = "slow".equals(streamTier) ? 28000L : ("moderate".equals(streamTier) ? 20000L : 14000L);
+                            long lastAdvanceMs = System.currentTimeMillis();
+                            while (cursor <= outEnd) {
+                                dl.lastAccessMs = System.currentTimeMillis();
+                                long avail = dl.bytesAvailable;
+                                if (avail > cursor) {
+                                    int wantLen = (int) Math.min(65536L, Math.min(avail - cursor, outEnd - cursor + 1L));
+                                    byte[] diskSlice = readActiveDownloadSlice(dl, cursor, wantLen);
+                                    if (diskSlice != null && diskSlice.length > 0) {
+                                        out.write(diskSlice);
+                                        out.flush();
+                                        cursor += diskSlice.length;
+                                        lastAdvanceMs = System.currentTimeMillis();
+                                        continue;
+                                    }
+                                    if (dl.finished || dl.failed) break;
+                                }
+                                if (dl.failed || dl.finished) break;
+                                if (System.currentTimeMillis() - lastAdvanceMs >= stallBudgetMs) break;
+                                synchronized (dl.dataLock) {
+                                    if (!dl.failed && !dl.finished && dl.bytesAvailable <= cursor) {
+                                        try {
+                                            dl.dataLock.wait(120L);
+                                        } catch (InterruptedException ie) {
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            out.flush();
+                        } catch (IOException clientClosed) {
+                            // Client closed socket (seek/skip) — exit cleanly without triggering 502
+                        }
                         return true;
                     }
                 }
 
-                // Serve sequentially from the continuously-buffered ActiveTrackDownload unless user seeked far ahead (> 1.5 MB)
-                boolean farSeekAhead = reqStart > (dl.bytesAvailable + 1572864L);
-                if (!farSeekAhead && !dl.failed) {
-                    long waitBudgetMs = reqStart == 0L ? 3200L : 8000L;
-                    long deadlineMs = System.currentTimeMillis() + waitBudgetMs;
-                    synchronized (dl.dataLock) {
-                        while (!dl.failed && !dl.finished && dl.bytesAvailable <= reqStart) {
-                            long remMs = deadlineMs - System.currentTimeMillis();
-                            if (remMs <= 0L) break;
-                            try {
-                                dl.dataLock.wait(Math.min(200L, remMs));
-                            } catch (InterruptedException ie) {
-                                break;
-                            }
-                        }
-                    }
-                    long avail = dl.bytesAvailable;
-                    dl.lastAccessMs = System.currentTimeMillis();
-                    if (avail > reqStart) {
-                        long maxSliceEnd = Math.min(reqEnd, Math.min(avail - 1L, reqStart + 524287L));
-                        int wantLen = (int) Math.max(0L, maxSliceEnd - reqStart + 1L);
-                        byte[] diskSlice = readActiveDownloadSlice(dl, reqStart, wantLen);
-                        if (diskSlice != null && diskSlice.length > 0) {
-                            long actualEnd = reqStart + (long) diskSlice.length - 1L;
-                            StringBuilder ssb = new StringBuilder();
-                            ssb.append("HTTP/1.1 206 Partial Content\\r\\n");
-                            ssb.append("Access-Control-Allow-Origin: *\\r\\n");
-                            ssb.append("Access-Control-Allow-Methods: GET, HEAD, OPTIONS\\r\\n");
-                            ssb.append("Access-Control-Allow-Headers: Range, Content-Type, Accept\\r\\n");
-                            ssb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
-                            ssb.append("Accept-Ranges: bytes\\r\\n");
-                            ssb.append("Cache-Control: no-cache\\r\\n");
-                            ssb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
-                            if (!active.codec.isEmpty()) ssb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
-                            if (active.bitrate > 0L) ssb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
-                            if (active.loudnessLufs != null) ssb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
-                            ssb.append("Content-Type: ").append(active.mime).append("\\r\\n");
-                            ssb.append("Content-Length: ").append(diskSlice.length).append("\\r\\n");
-                            ssb.append("Content-Range: bytes ").append(reqStart).append('-').append(actualEnd).append('/').append(totalLen).append("\\r\\n");
-                            ssb.append("Connection: close\\r\\n\\r\\n");
-                            out.write(ssb.toString().getBytes(StandardCharsets.US_ASCII));
-                            out.write(diskSlice);
-                            out.flush();
-                            return true;
-                        }
-                    }
-                }
-
-                long sliceSpan = farSeekAhead ? 262143L : (isLowQ ? 393215L : 524287L);
-                long boundedEnd = Math.min(reqEnd, reqStart + sliceSpan);
+                long sliceSpan = farSeekAhead ? 262143L : adaptiveChunkSpan(streamTier, reqStart);
+                long boundedEnd = Math.min(reqEnd, reqStart + sliceSpan - 1L);
                 byte[] verifiedSlice = null;
                 byte[] chunkBuf = new byte[32768];
-                int maxDirectAttempts = reqStart == 0L ? 1 : 2;
-                int directConnTimeout = reqStart == 0L ? 2500 : (isLowQ ? 8000 : 4500);
-                int directReadTimeout = reqStart == 0L ? 4000 : (isLowQ ? 14000 : 9000);
+                int maxDirectAttempts = 3;
+                int directConnTimeout = adaptiveConnectTimeoutMs(streamTier);
+                int directReadTimeout = adaptiveReadTimeoutMs(streamTier);
+                String directQuality = qQuality;
                 for (int attempt = 0; attempt < maxDirectAttempts && verifiedSlice == null; attempt++) {
                     HttpURLConnection c = null;
+                    int lastCode = 0;
                     try {
                         c = (HttpURLConnection) new URL(active.url).openConnection();
                         c.setRequestMethod("GET");
@@ -6335,6 +6449,7 @@ public class MainActivity extends Activity {
                         c.setRequestProperty("Accept", "*/*");
                         c.setRequestProperty("Connection", "keep-alive");
                         int code = c.getResponseCode();
+                        lastCode = code;
                         String upType = c.getContentType();
                         boolean isHtml = upType != null && upType.toLowerCase(Locale.ROOT).contains("text/html");
                         if ((code == 206 || (code == 200 && reqStart == 0L)) && !isHtml) {
@@ -6354,19 +6469,26 @@ public class MainActivity extends Activity {
                                 break;
                             }
                         }
-                        if (attempt + 1 < maxDirectAttempts) {
-                            synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
-                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + RESOLVE_HARD_CAP_MS, false);
-                            if (refreshed != null) active = refreshed;
-                        }
                     } catch (IOException ioe) {
-                        if (attempt + 1 < maxDirectAttempts) {
-                            synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
-                            ResolvedStream refreshed = getOrResolveFullStream(cacheKey, rawTrackId, qTitle, qArtist, qDurSec, qQuality, System.currentTimeMillis() + RESOLVE_HARD_CAP_MS, false);
-                            if (refreshed != null) active = refreshed;
-                        }
+                        // retry with stepped-down quality / fresh URL below
                     } finally {
                         if (c != null) { try { c.disconnect(); } catch (Exception ignoredD) {} }
+                    }
+                    if (attempt + 1 < maxDirectAttempts) {
+                        synchronized (fullStreamCache) { fullStreamCache.remove(cacheKey); }
+                        if (lastCode == 403 || lastCode == 410 || attempt >= 1) {
+                            String metaNoQ = buildMetaCacheKeyNoQuality(qTitle, qArtist, qDurSec);
+                            if (!metaNoQ.isEmpty()) {
+                                synchronized (videoIdByMetaCache) {
+                                    String oldVid = videoIdByMetaCache.remove(metaNoQ);
+                                    if (oldVid != null) markVideoIdRecentlyFailed(oldVid);
+                                }
+                            }
+                        }
+                        directQuality = stepDownStreamQuality(directQuality);
+                        String retryKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + directQuality;
+                        ResolvedStream refreshed = getOrResolveFullStream(retryKey, rawTrackId, qTitle, qArtist, qDurSec, directQuality, System.currentTimeMillis() + Math.max(RESOLVE_HARD_CAP_MS, 6000L), false);
+                        if (refreshed != null) active = refreshed;
                     }
                 }
                 if (verifiedSlice == null || verifiedSlice.length == 0) {
@@ -6381,7 +6503,7 @@ public class MainActivity extends Activity {
                 ssb.append("Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, X-PMusic-Stream-Quality, X-PMusic-Stream-Codec, X-PMusic-Stream-Bitrate, X-PMusic-Loudness-Lufs\\r\\n");
                 ssb.append("Accept-Ranges: bytes\\r\\n");
                 ssb.append("Cache-Control: no-cache\\r\\n");
-                ssb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
+                ssb.append("X-PMusic-Stream-Quality: ").append(directQuality).append("\\r\\n");
                 if (!active.codec.isEmpty()) ssb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
                 if (active.bitrate > 0L) ssb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
                 if (active.loudnessLufs != null) ssb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
@@ -8223,7 +8345,8 @@ public class MainActivity extends Activity {
                         long headTotal = parseTotalLenFromContentRange(hc.getHeaderField("Content-Range"));
                         if (headTotal > 0L) resolvedTotal = headTotal;
                         byte[] hBytes = readBoundedBytes(hc.getInputStream(), FAST_HEAD_CAPTURE_BYTES);
-                        if (hBytes.length >= 4096 || (resolvedTotal > 0L && resolvedTotal < 4096L && hBytes.length > 0)) {
+                        if ((hBytes.length >= 4096 || (resolvedTotal > 0L && resolvedTotal < 4096L && hBytes.length > 0))
+                                && isValidAudioHeader(hBytes, Math.min(hBytes.length, 64))) {
                             capturedHead = hBytes;
                         }
                     }

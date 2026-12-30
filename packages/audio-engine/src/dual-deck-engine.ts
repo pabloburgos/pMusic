@@ -25,6 +25,7 @@ export interface DualDeckAudioEngineOptions {
     attempt?: number
   ) => Promise<string | null>;
   onStreamTelemetry?: (durationMs: number, failed: boolean) => void;
+  getNetworkSpeedTier?: () => 'fast' | 'moderate' | 'slow' | 'offline';
   loadTimeoutMs?: number;
 }
 
@@ -301,6 +302,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     attempt?: number
   ) => Promise<string | null>;
   private readonly onStreamTelemetryFn?: (durationMs: number, failed: boolean) => void;
+  private readonly getNetworkSpeedTierFn?: () => 'fast' | 'moderate' | 'slow' | 'offline';
   private readonly loadTimeoutMs: number;
   private readonly loadStartWallByDeck = new Map<DeckId, number>();
   private loadWatchdogTimer: ReturnType<typeof setTimeout> | null = null;
@@ -376,6 +378,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
   private eofFiredKey = '';
   private lastObservedSrc = '';
   private lastObservedTime = -1;
+  private lastObservedBufferedEnd = -1;
   private lastProgressWallMs = 0;
   private lastRecoveryNudgeWallMs = 0;
   private lastHardSeekRecoveryWallMs = 0;
@@ -421,6 +424,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       (async (track: Track) => `/api/stream/${encodeURIComponent(track.id)}?quality=high`);
     this.resolveFallbackStreamUrlFn = options.resolveFallbackStreamUrl;
     this.onStreamTelemetryFn = options.onStreamTelemetry;
+    this.getNetworkSpeedTierFn = options.getNetworkSpeedTier;
     this.loadTimeoutMs =
       typeof options.loadTimeoutMs === 'number' && Number.isFinite(options.loadTimeoutMs) && options.loadTimeoutMs > 0
         ? options.loadTimeoutMs
@@ -851,7 +855,31 @@ export class DualDeckAudioEngine implements IAudioEngine {
 
         const curSrc = audio.src || deck.track?.id || '';
         const timeDelta = Math.abs(curTime - this.lastObservedTime);
-        if (curSrc !== this.lastObservedSrc || timeDelta >= 0.04) {
+        let bufferedEndNow = -1;
+        try {
+          if (audio.buffered && audio.buffered.length > 0) {
+            for (let bi = 0; bi < audio.buffered.length; bi++) {
+              const bs = audio.buffered.start(bi);
+              const be = audio.buffered.end(bi);
+              if (Number.isFinite(be) && be > bufferedEndNow && bs <= curTime + 2.0) {
+                bufferedEndNow = be;
+              }
+            }
+          }
+        } catch {
+          // ignore invalid TimeRanges
+        }
+        const bufferGrowing =
+          bufferedEndNow > curTime + 0.05 &&
+          this.lastObservedBufferedEnd >= 0 &&
+          bufferedEndNow - this.lastObservedBufferedEnd >= 0.15;
+        if (curSrc !== this.lastObservedSrc) {
+          this.lastObservedBufferedEnd = bufferedEndNow;
+        } else if (bufferedEndNow > this.lastObservedBufferedEnd) {
+          this.lastObservedBufferedEnd = bufferedEndNow;
+        }
+
+        if (curSrc !== this.lastObservedSrc || timeDelta >= 0.04 || bufferGrowing) {
           if (curSrc !== this.lastObservedSrc || timeDelta >= 0.25) {
             this.midStallRecoveryAttempts = 0;
             this.midStallRecoveryInFlight = false;
@@ -861,7 +889,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
           this.lastObservedSrc = curSrc;
           this.lastObservedTime = curTime;
           this.lastProgressWallMs = nowMs;
-          if (audio.readyState >= 3 && this.isBuffering) {
+          if (audio.readyState >= 3 && this.isBuffering && timeDelta >= 0.04) {
             this.isBuffering = false;
           }
         }
@@ -893,11 +921,14 @@ export class DualDeckAudioEngine implements IAudioEngine {
           }
         }
 
-        // Mid-playback stall rescue & guaranteed 5.5s auto-skip (fixes car 4G 2-second freezes)
-        // Detects frozen currentTime even when Chromium reports a stale readyState >= 3.
+        // Network-adaptive mid-playback stall rescue & guaranteed auto-skip (fixes car/mobile 2s freezes)
+        // Detects frozen currentTime even when Chromium reports a stale readyState >= 3,
+        // while adapting patience to real network speed and NEVER aborting an actively buffering stream.
+        const netTier = this.getNetworkSpeedTierFn?.() ?? 'fast';
         const isBrowserAudioEl = typeof (audio as { readyState?: unknown }).readyState === 'number';
         const isMidPlaybackStall =
           isBrowserAudioEl &&
+          netTier !== 'offline' &&
           !audio.ended &&
           !audio.seeking &&
           this.isPlaying &&
@@ -906,22 +937,32 @@ export class DualDeckAudioEngine implements IAudioEngine {
           curTime > 0.05 &&
           curTime < realDur - 4.0;
 
-        if (isMidPlaybackStall && stalledMs >= 2800 && this.midStallRecoveryAttempts === 0 && !this.midStallRecoveryInFlight) {
-          this.midStallRecoveryAttempts = 1;
+        const recovery1AtMs = netTier === 'slow' ? 7000 : netTier === 'moderate' ? 4500 : 2800;
+        const recovery2AtMs = netTier === 'slow' ? 14000 : netTier === 'moderate' ? 9500 : 0;
+        const fatalAtMs = netTier === 'slow' ? 22000 : netTier === 'moderate' ? 15000 : 5500;
+        const fallbackBudgetMs = netTier === 'slow' ? 5500 : netTier === 'moderate' ? 4000 : 2600;
+        const wantsRecovery1 = this.midStallRecoveryAttempts === 0 && stalledMs >= recovery1AtMs;
+        const wantsRecovery2 =
+          recovery2AtMs > 0 && this.midStallRecoveryAttempts === 1 && stalledMs >= recovery2AtMs;
+
+        if (isMidPlaybackStall && (wantsRecovery1 || wantsRecovery2) && !this.midStallRecoveryInFlight) {
+          const nextAttempt = this.midStallRecoveryAttempts + 1;
+          this.midStallRecoveryAttempts = nextAttempt;
           this.midStallRecoveryInFlight = true;
           this.midStallRecoverySrc = curSrc;
           const resumeAt = curTime;
           const stallGen = this.loadGeneration;
           const trackSnapshot = deck.track;
           const fallbackFn = this.resolveFallbackStreamUrlFn;
+          this.onStreamTelemetryFn?.(Math.max(2800, stalledMs), false);
           if (fallbackFn && trackSnapshot) {
             void (async () => {
               let freshUrl: string | null = null;
               try {
                 freshUrl = await Promise.race<string | null>([
-                  fallbackFn(trackSnapshot, curSrc, 1),
+                  fallbackFn(trackSnapshot, curSrc, nextAttempt),
                   new Promise<null>((resolve) => {
-                    const t = setTimeout(() => resolve(null), 2600);
+                    const t = setTimeout(() => resolve(null), fallbackBudgetMs);
                     (t as { unref?: () => void }).unref?.();
                   }),
                 ]);
@@ -963,32 +1004,29 @@ export class DualDeckAudioEngine implements IAudioEngine {
                   audio.addEventListener?.('loadedmetadata', onReadySeek, { once: true });
                   void audio.play()?.catch?.(() => {});
                   this.lastObservedSrc = freshUrl;
+                  this.lastObservedBufferedEnd = -1;
                   this.midStallRecoverySrc = freshUrl;
                   this.lastHardSeekRecoveryWallMs = Date.now();
                 } catch {
-                  // let fatal stall check at >=5500ms handle auto-skip
+                  // let fatal stall check handle auto-skip
                 }
               } else {
-                try {
-                  audio.currentTime = resumeAt;
-                } catch {
-                  // ignore
+                // Never seek to resumeAt on the SAME URL (aborts Chromium's in-flight Range download!)
+                if (audio.paused) {
+                  void audio.play()?.catch?.(() => {});
                 }
-                void audio.play()?.catch?.(() => {});
               }
             })();
           } else {
             this.midStallRecoveryInFlight = false;
-            try {
-              audio.currentTime = resumeAt;
-            } catch {
-              // ignore
+            if (audio.paused) {
+              void audio.play()?.catch?.(() => {});
             }
-            void audio.play()?.catch?.(() => {});
           }
         } else if (
           isMidPlaybackStall &&
-          stalledMs >= 5500 &&
+          stalledMs >= fatalAtMs &&
+          (!this.midStallRecoveryInFlight || stalledMs >= fatalAtMs + 3000) &&
           this.midStallFatalEmittedForSrc !== curSrc
         ) {
           this.midStallFatalEmittedForSrc = curSrc;
@@ -996,6 +1034,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
           this.isBuffering = false;
           this.isPlaying = false;
           this.loadStartWallByDeck.delete(this.activeDeck);
+          this.onStreamTelemetryFn?.(stalledMs, true);
           try {
             audio.pause();
           } catch {
@@ -1080,6 +1119,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
     this.eofFiredKey = '';
     this.lastObservedSrc = '';
     this.lastObservedTime = posSec;
+    this.lastObservedBufferedEnd = -1;
     this.lastProgressWallMs = Date.now();
     this.midStallRecoveryAttempts = 0;
     this.midStallRecoveryInFlight = false;

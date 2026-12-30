@@ -15,7 +15,7 @@ interface AndroidYtDecipherResult {
 }
 
 const YOUTUBE_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
-const PO_BLOCK_CIRCUIT_MS = 10 * 60_000;
+const PO_BLOCK_CIRCUIT_MS = 90_000;
 const YT_WEB_UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 const YT_IOS_UA =
@@ -456,34 +456,47 @@ async function decipherVideoForAndroid(
         const adapSorted = [...adaptiveAudio].sort((a: any, b: any) => {
           const ab = Number(a?.average_bitrate ?? a?.bitrate ?? 0);
           const bb = Number(b?.average_bitrate ?? b?.bitrate ?? 0);
-          if (quality === 'low') return ab - bb;
+          if (quality === 'low') {
+            const aTier = ab >= 24000 && ab <= 68000 ? 2 : ab > 68000 ? 1 : 0;
+            const bTier = bb >= 24000 && bb <= 68000 ? 2 : bb > 68000 ? 1 : 0;
+            if (aTier !== bTier) return bTier - aTier;
+            return ab - bb;
+          }
+          if (quality === 'medium' || quality === 'auto') {
+            const aTier = ab >= 64000 && ab <= 140000 ? 2 : ab >= 40000 ? 1 : 0;
+            const bTier = bb >= 64000 && bb <= 140000 ? 2 : bb >= 40000 ? 1 : 0;
+            if (aTier !== bTier) return bTier - aTier;
+            return quality === 'auto' ? ab - bb : bb - ab;
+          }
           return bb - ab;
         });
 
         const ua = clientUserAgent(client);
         const tryAdaptive = Date.now() >= adaptiveBlockedUntilMs;
 
-        // Fast parallel probe: on YTMUSIC/MWEB, race best adaptive alongside progressive itag=18
-        // so adaptive PO-token 403 NEVER adds sequential latency!
+        // Fast parallel probe: on YTMUSIC/MWEB, race best audio-only adaptive alongside progressive itag=18
+        // so adaptive PO-token 403 NEVER adds sequential latency, while avoiding giant 15-25MB video+audio
+        // MP4s whenever audio-only (~2-3MB) succeeds!
         if (client !== 'IOS' && progSorted.length > 0) {
           const bestProg = progSorted[0];
           const bestAdap = tryAdaptive && adapSorted.length > 0 ? adapSorted[0] : null;
 
           if (bestAdap) {
-            const adapDeadline = Math.min(deadlineMs, Date.now() + 750);
+            const adapDeadline = Math.min(deadlineMs, Date.now() + 1200);
             const adapTask = decipherAndProbeFormat(yt, bestAdap, ua, adapDeadline);
             const progTask = decipherAndProbeFormat(yt, bestProg, ua, deadlineMs);
             const progOut = await progTask;
             const adapOut = await awaitWithBudget(
               adapTask,
-              progOut?.probe.ok ? 200 : Math.max(250, adapDeadline - Date.now())
+              progOut?.probe.ok ? 350 : Math.max(300, adapDeadline - Date.now())
             );
             if (adapOut?.probe.ok) {
               adaptiveBlockedUntilMs = 0;
               return buildSuccessResult(info, adapOut, ua);
             }
             if (progOut?.probe.ok) {
-              if (!adapOut || adapOut.probe.status === 403) {
+              // Only trip the circuit breaker on CONFIRMED HTTP 403/410, NEVER on transient slow-4G timeouts!
+              if (adapOut && (adapOut.probe.status === 403 || adapOut.probe.status === 410)) {
                 adaptiveBlockedUntilMs = Date.now() + PO_BLOCK_CIRCUIT_MS;
               }
               return buildSuccessResult(info, progOut, ua);
