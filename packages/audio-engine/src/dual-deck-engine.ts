@@ -1734,6 +1734,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
       if (!otherDeck.audio.paused) {
         otherDeck.audio.pause();
       }
+      this.resetDeckDsp(deck, 0);
       this.resetDeckDsp(otherDeck, 0);
 
       deck.track = track;
@@ -1742,7 +1743,6 @@ export class DualDeckAudioEngine implements IAudioEngine {
       this.durationSec = track.durationSec > 0 ? track.durationSec : 195;
       this.positionSec = safeStart;
       this.resetEofTracking(this.positionSec);
-      this.resetDeckDsp(deck, 1.0);
       this.applyActiveTrackNormalization();
       this.isPlaying = true;
       this.isBuffering = true;
@@ -1800,6 +1800,7 @@ export class DualDeckAudioEngine implements IAudioEngine {
         deck.audio.crossOrigin = 'anonymous';
       }
       deck.audio.src = streamUrl;
+      this.resetDeckDsp(deck, 1.0);
       this.applyActiveTrackNormalization();
       const startedAtWall = this.loadStartWallByDeck.get(this.activeDeck) ?? Date.now();
       deck.audio.addEventListener(

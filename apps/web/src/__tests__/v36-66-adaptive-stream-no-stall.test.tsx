@@ -228,6 +228,8 @@ describe('v0.36.66 network-adaptive continuous streaming & zero mid-song cut/ski
     expect(buildApk).toContain('adaptiveStreamWindowBytes(');
     expect(buildApk).toContain('stepDownStreamQuality(');
     expect(buildApk).toContain('PROGRESSIVE LIVE-TAILED FILE-BACKED STREAMING');
+    expect(buildApk).toContain('servedToClient');
+    expect(buildApk).toContain('minStartPrebufferBytes(');
 
     const decipher = readFileSync(
       resolve(repoRoot, 'apps/web/src/platform/android-yt-decipher.ts'),

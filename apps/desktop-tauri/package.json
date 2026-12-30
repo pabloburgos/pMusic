@@ -1,6 +1,6 @@
 {
   "name": "@pmusic/desktop-tauri",
-  "version": "0.36.66",
+  "version": "0.36.67",
   "private": true,
   "type": "module",
   "description": "pMusic Desktop (Tauri v2) — Reproductor Hi-Fi nativo ligero sobre WebView2 + Rust.",

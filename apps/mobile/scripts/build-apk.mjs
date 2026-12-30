@@ -1391,8 +1391,8 @@ writeFileSync(
   `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="es.pmusic.app"
-    android:versionCode="169"
-    android:versionName="0.36.66">
+    android:versionCode="170"
+    android:versionName="0.36.67">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -2617,7 +2617,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
 public class MainActivity extends Activity {
-    private static final String NATIVE_APP_VERSION = "0.36.66";
+    private static final String NATIVE_APP_VERSION = "0.36.67";
     private volatile File activeOtaDir = null;
 
     private static int compareSemverNative(String a, String b) {
@@ -2776,6 +2776,11 @@ public class MainActivity extends Activity {
         if ("slow".equals(tier)) return 1048576L;
         if ("moderate".equals(tier)) return 2097152L;
         return 4194304L;
+    }
+
+    private static long minStartPrebufferBytes(String tier, long totalLen) {
+        long target = "slow".equals(tier) ? 196608L : 262144L;
+        return totalLen > 0L ? Math.min(totalLen, target) : target;
     }
 
     private static String stepDownStreamQuality(String q) {
@@ -4803,6 +4808,7 @@ public class MainActivity extends Activity {
         volatile Double loudnessLufs = null;
         volatile boolean finished = false;
         volatile boolean failed = false;
+        volatile boolean servedToClient = false;
         volatile long lastAccessMs = System.currentTimeMillis();
 
         ActiveTrackDownload(String key, File partFile, File finalCacheFile, boolean isDrive) {
@@ -4879,25 +4885,27 @@ public class MainActivity extends Activity {
         }
         sActiveDownloads.put(dlKey, dl);
 
-        final FileOutputStream fos = initFos;
+        final FileOutputStream initialFos = initFos;
         final long startOffset = seeded;
         activeDownloadPool.execute(new Runnable() {
             @Override
             public void run() {
                 ResolvedStream active = initialStream;
                 String activeQuality = qQuality;
+                long activeTotal = total;
+                FileOutputStream activeFos = initialFos;
                 long offset = startOffset;
                 byte[] buf = new byte[32768];
                 boolean completed = false;
                 try {
                     try {
-                        while (offset < total) {
+                        while (offset < activeTotal) {
                             if (!dlKey.equals(sLatestActiveStreamDlKey) && (System.currentTimeMillis() - dl.lastAccessMs > 4000L)) {
                                 break;
                             }
                             String tier = effectiveNetSpeedTier(activeQuality);
                             long chunkSpan = adaptiveChunkSpan(tier, offset);
-                            long chunkEnd = Math.min(total - 1L, offset + chunkSpan - 1L);
+                            long chunkEnd = Math.min(activeTotal - 1L, offset + chunkSpan - 1L);
                             boolean chunkOk = false;
                             for (int attempt = 0; attempt < 4 && !chunkOk; attempt++) {
                                 if (!dlKey.equals(sLatestActiveStreamDlKey) && (System.currentTimeMillis() - dl.lastAccessMs > 4000L)) {
@@ -4930,12 +4938,12 @@ public class MainActivity extends Activity {
                                             if (offset == 0L && got == 0L && n >= 12 && !isValidAudioHeader(buf, Math.min(n, 64))) {
                                                 throw new IOException("invalid_audio_header");
                                             }
-                                            fos.write(buf, 0, n);
+                                            activeFos.write(buf, 0, n);
                                             got += n;
                                             offset += n;
                                             notifyAccum += n;
                                             if (notifyAccum >= 16384L || got >= want) {
-                                                fos.flush();
+                                                activeFos.flush();
                                                 dl.bytesAvailable = offset;
                                                 synchronized (dl.dataLock) {
                                                     dl.dataLock.notifyAll();
@@ -4946,13 +4954,13 @@ public class MainActivity extends Activity {
                                         try { in.close(); } catch (Exception ignoredIn) {}
                                         if (got > 0L) {
                                             recordDownloadThroughput(got, System.currentTimeMillis() - tChunkStart);
-                                            fos.flush();
+                                            activeFos.flush();
                                             dl.bytesAvailable = offset;
                                             synchronized (dl.dataLock) {
                                                 dl.dataLock.notifyAll();
                                             }
                                         }
-                                        if (got == want || offset >= total) {
+                                        if (got == want || offset >= activeTotal) {
                                             chunkOk = true;
                                             break;
                                         }
@@ -4985,12 +4993,31 @@ public class MainActivity extends Activity {
                                     String retryQ = attempt >= 1 ? stepDownStreamQuality(activeQuality) : activeQuality;
                                     String retryKey = (rawTrackId != null ? rawTrackId : "") + "::" + (qTitle != null ? qTitle.trim() : "") + "::" + retryQ;
                                     ResolvedStream refreshed = getOrResolveFullStream(retryKey, rawTrackId, qTitle, qArtist, qDurSec, retryQ, System.currentTimeMillis() + Math.max(RESOLVE_HARD_CAP_MS, 6000L), false);
-                                    if (refreshed != null && refreshed.totalContentLength == total) {
+                                    if (refreshed != null && refreshed.totalContentLength == activeTotal) {
                                         active = refreshed;
                                         activeQuality = retryQ;
-                                    } else if (refreshed != null && offset == 0L) {
-                                        active = refreshed;
-                                        activeQuality = retryQ;
+                                    } else if (refreshed != null && refreshed.totalContentLength > 0L && (offset == 0L || !dl.servedToClient)) {
+                                        try {
+                                            try { activeFos.flush(); } catch (Throwable ignoredFf) {}
+                                            try { activeFos.close(); } catch (Throwable ignoredCc) {}
+                                            activeFos = new FileOutputStream(partFile, false);
+                                            active = refreshed;
+                                            activeQuality = retryQ;
+                                            activeTotal = refreshed.totalContentLength;
+                                            dl.totalLength = activeTotal;
+                                            dl.mime = refreshed.mime;
+                                            dl.codec = refreshed.codec != null ? refreshed.codec : "";
+                                            dl.bitrate = refreshed.bitrate;
+                                            dl.loudnessLufs = refreshed.loudnessLufs;
+                                            offset = 0L;
+                                            dl.bytesAvailable = 0L;
+                                            chunkEnd = Math.min(activeTotal - 1L, adaptiveChunkSpan(effectiveNetSpeedTier(activeQuality), 0L) - 1L);
+                                            synchronized (dl.dataLock) {
+                                                dl.dataLock.notifyAll();
+                                            }
+                                        } catch (Throwable reopenErr) {
+                                            break;
+                                        }
                                     }
                                 }
                             }
@@ -4999,20 +5026,20 @@ public class MainActivity extends Activity {
                             }
                         }
                     } finally {
-                        try { fos.flush(); } catch (Throwable ignoredF) {}
-                        try { fos.close(); } catch (Throwable ignoredCl) {}
+                        try { activeFos.flush(); } catch (Throwable ignoredF) {}
+                        try { activeFos.close(); } catch (Throwable ignoredCl) {}
                     }
-                    if (offset >= total && partFile.exists() && partFile.length() == total) {
+                    if (offset >= activeTotal && partFile.exists() && partFile.length() == activeTotal) {
                         completed = true;
-                        dl.bytesAvailable = total;
+                        dl.bytesAvailable = activeTotal;
                         dl.finished = true;
                         synchronized (dl.dataLock) {
                             dl.dataLock.notifyAll();
                         }
-                        if (total <= STREAM_DISK_MAX_TRACK_BYTES) {
+                        if (activeTotal <= STREAM_DISK_MAX_TRACK_BYTES) {
                             if (finalFile.exists()) finalFile.delete();
                             if (partFile.renameTo(finalFile)) {
-                                sStreamDiskIndex.put(cacheKey, new StreamDiskEntry(finalFile, total, dl.mime, dl.codec, dl.bitrate, dl.loudnessLufs));
+                                sStreamDiskIndex.put(cacheKey, new StreamDiskEntry(finalFile, activeTotal, dl.mime, dl.codec, dl.bitrate, dl.loudnessLufs));
                                 pruneStreamDiskCache(dir);
                             }
                         } else {
@@ -6339,11 +6366,25 @@ public class MainActivity extends Activity {
                 // so Chromium never suffers a 2-second cut at byte 65536!
                 boolean farSeekAhead = reqStart > (dl.bytesAvailable + 1572864L);
                 if (!farSeekAhead) {
-                    boolean headCoversStart = hasValidHead && reqStart < cachedHead.length;
-                    if (!headCoversStart && !dl.failed) {
-                        long headWaitMs = reqStart == 0L
-                                ? ("slow".equals(streamTier) ? 6500L : 4500L)
-                                : ("slow".equals(streamTier) ? 12000L : 8500L);
+                    if (reqStart == 0L && !dl.failed) {
+                        long prebufferWaitMs = "slow".equals(streamTier) ? 4200L : ("moderate".equals(streamTier) ? 3200L : 2400L);
+                        long prebufferDeadlineMs = System.currentTimeMillis() + prebufferWaitMs;
+                        synchronized (dl.dataLock) {
+                            while (!dl.failed && !dl.finished) {
+                                long curTotal = dl.totalLength > 0L ? dl.totalLength : totalLen;
+                                long needBytes = minStartPrebufferBytes(streamTier, curTotal);
+                                if (dl.bytesAvailable >= needBytes) break;
+                                long remMs = prebufferDeadlineMs - System.currentTimeMillis();
+                                if (remMs <= 0L) break;
+                                try {
+                                    dl.dataLock.wait(Math.min(120L, remMs));
+                                } catch (InterruptedException ie) {
+                                    break;
+                                }
+                            }
+                        }
+                    } else if (!dl.failed && dl.bytesAvailable <= reqStart) {
+                        long headWaitMs = "slow".equals(streamTier) ? 12000L : 8500L;
                         long headDeadlineMs = System.currentTimeMillis() + headWaitMs;
                         synchronized (dl.dataLock) {
                             while (!dl.failed && !dl.finished && dl.bytesAvailable <= reqStart) {
@@ -6357,11 +6398,18 @@ public class MainActivity extends Activity {
                             }
                         }
                     }
-                    long initialAvail = Math.max(headCoversStart ? cachedHead.length : 0L, dl.bytesAvailable);
-                    if (initialAvail > reqStart) {
+                    if (dl.bytesAvailable > reqStart) {
+                        dl.servedToClient = true;
+                        long effectiveTotal = dl.totalLength > 0L ? dl.totalLength : totalLen;
+                        boolean wasOpenEnded = (reqEnd == totalLen - 1L);
+                        long effectiveReqEnd = wasOpenEnded ? (effectiveTotal - 1L) : Math.min(reqEnd, effectiveTotal - 1L);
                         long streamWindow = adaptiveStreamWindowBytes(streamTier);
-                        long outEnd = Math.min(reqEnd, reqStart + streamWindow - 1L);
+                        long outEnd = Math.min(effectiveReqEnd, reqStart + streamWindow - 1L);
                         long outLen = outEnd - reqStart + 1L;
+                        String outMime = (dl.mime != null && !dl.mime.isEmpty()) ? dl.mime : active.mime;
+                        String outCodec = dl.codec != null ? dl.codec : active.codec;
+                        long outBitrate = dl.bitrate > 0L ? dl.bitrate : active.bitrate;
+                        Double outLufs = dl.loudnessLufs != null ? dl.loudnessLufs : active.loudnessLufs;
                         StringBuilder ssb = new StringBuilder();
                         ssb.append("HTTP/1.1 206 Partial Content\\r\\n");
                         ssb.append("Access-Control-Allow-Origin: *\\r\\n");
@@ -6371,25 +6419,16 @@ public class MainActivity extends Activity {
                         ssb.append("Accept-Ranges: bytes\\r\\n");
                         ssb.append("Cache-Control: no-cache\\r\\n");
                         ssb.append("X-PMusic-Stream-Quality: ").append(qQuality).append("\\r\\n");
-                        if (!active.codec.isEmpty()) ssb.append("X-PMusic-Stream-Codec: ").append(active.codec).append("\\r\\n");
-                        if (active.bitrate > 0L) ssb.append("X-PMusic-Stream-Bitrate: ").append(active.bitrate).append("\\r\\n");
-                        if (active.loudnessLufs != null) ssb.append("X-PMusic-Loudness-Lufs: ").append(active.loudnessLufs).append("\\r\\n");
-                        ssb.append("Content-Type: ").append(active.mime).append("\\r\\n");
+                        if (!outCodec.isEmpty()) ssb.append("X-PMusic-Stream-Codec: ").append(outCodec).append("\\r\\n");
+                        if (outBitrate > 0L) ssb.append("X-PMusic-Stream-Bitrate: ").append(outBitrate).append("\\r\\n");
+                        if (outLufs != null) ssb.append("X-PMusic-Loudness-Lufs: ").append(outLufs).append("\\r\\n");
+                        ssb.append("Content-Type: ").append(outMime).append("\\r\\n");
                         ssb.append("Content-Length: ").append(outLen).append("\\r\\n");
-                        ssb.append("Content-Range: bytes ").append(reqStart).append('-').append(outEnd).append('/').append(totalLen).append("\\r\\n");
+                        ssb.append("Content-Range: bytes ").append(reqStart).append('-').append(outEnd).append('/').append(effectiveTotal).append("\\r\\n");
                         ssb.append("Connection: close\\r\\n\\r\\n");
                         try {
                             out.write(ssb.toString().getBytes(StandardCharsets.US_ASCII));
                             long cursor = reqStart;
-                            if (headCoversStart) {
-                                int headOff = (int) cursor;
-                                int headTake = (int) Math.min((long) (cachedHead.length - headOff), outEnd - cursor + 1L);
-                                if (headTake > 0) {
-                                    out.write(cachedHead, headOff, headTake);
-                                    out.flush();
-                                    cursor += headTake;
-                                }
-                            }
                             long stallBudgetMs = "slow".equals(streamTier) ? 28000L : ("moderate".equals(streamTier) ? 20000L : 14000L);
                             long lastAdvanceMs = System.currentTimeMillis();
                             while (cursor <= outEnd) {
